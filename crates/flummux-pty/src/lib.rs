@@ -65,7 +65,8 @@ pub struct PtyCommand {
     /// is still the program that runs (looked up on `PATH` when it has no
     /// `/`); `None` gives the program `argv[0]` as its name.
     pub arg0: Option<OsString>,
-    /// The child's working directory, or the caller's when `None`.
+    /// The child's working directory, which its `PWD` names as given here;
+    /// the caller's, with `PWD` left alone, when `None`.
     pub cwd: Option<PathBuf>,
     /// Environment variables to set, applied after `clear_env`.
     pub env: Vec<(OsString, OsString)>,

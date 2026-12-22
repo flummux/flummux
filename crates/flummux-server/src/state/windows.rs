@@ -203,6 +203,7 @@ mod tests {
     use super::*;
     use crate::command::{Axis, CommandKind};
     use crate::policy::Denied;
+    use crate::start_dir::StartDir;
 
     const W0: WindowId = WindowId(0);
     const W1: WindowId = WindowId(1);
@@ -259,7 +260,7 @@ mod tests {
         assert!(session.dirty);
         let (id, spec, size) = h.last_spawn();
         assert_eq!(id, pane);
-        assert_eq!(spec.cwd, Some(CWD.into()));
+        assert_eq!(spec.cwd, StartDir::Remembered(Some(CWD.into())));
         assert_eq!(size, Size::new(80, 24));
     }
 
@@ -316,7 +317,7 @@ mod tests {
         };
         h.run(human(1), cmd).unwrap();
         let (_, spec, _) = h.last_spawn();
-        assert_eq!(spec.cwd, Some("/elsewhere".into()));
+        assert_eq!(spec.cwd, StartDir::Named("/elsewhere".into()));
     }
 
     #[test]

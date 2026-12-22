@@ -226,6 +226,7 @@ mod tests {
         WindowScope, WindowTarget,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
+    use crate::start_dir::StartDir;
 
     #[test]
     fn kind_matches_variant() {
@@ -236,7 +237,7 @@ mod tests {
                 Command::NewSession {
                     name: None,
                     command: None,
-                    cwd: None,
+                    cwd: StartDir::Remembered(None),
                     size,
                 },
                 CommandKind::NewSession,

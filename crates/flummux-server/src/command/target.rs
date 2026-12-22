@@ -127,6 +127,7 @@ mod tests {
         Axis, CaptureRange, Direction, LayoutChoice, PaneFields, PaneScope, PaneTarget, WaitFor,
         WindowScope, WindowTarget,
     };
+    use crate::start_dir::StartDir;
 
     type Cases = Vec<(Command, Option<&'static str>)>;
 
@@ -137,7 +138,7 @@ mod tests {
                 Command::NewSession {
                     name: None,
                     command: None,
-                    cwd: None,
+                    cwd: StartDir::Remembered(None),
                     size: Size::new(80, 24),
                 },
                 None,

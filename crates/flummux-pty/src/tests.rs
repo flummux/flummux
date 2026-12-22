@@ -104,6 +104,15 @@ async fn without_arg0_the_child_sees_its_program() {
 }
 
 #[tokio::test]
+async fn pwd_is_the_directory_the_child_starts_in() {
+    let mut cmd = command(&["/usr/bin/printenv", "PWD"]);
+    cmd.env.push(("PWD".into(), "/stale".into()));
+    cmd.cwd = Some("/usr/bin".into());
+    let out = run_command(&cmd).await;
+    assert_eq!(out.trim_end(), "/usr/bin");
+}
+
+#[tokio::test]
 async fn child_output_is_readable() {
     assert!(run_sh("printf hi").await.contains("hi"));
 }

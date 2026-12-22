@@ -55,7 +55,8 @@ pub struct ServeOptions {
     /// The file `config` came from, which `source-file` without a path
     /// reads again; `None` when it did not come from a file.
     pub config_source: Option<ConfigSource>,
-    /// The home directory, which `~/` in a `source-file` path stands for.
+    /// The home directory, which `~/` in a `source-file` path stands for and
+    /// where a pane starts whose directory cannot be used.
     pub home: Option<PathBuf>,
     /// `$SHELL`, which `default-shell` falls back to when a reload resolves
     /// the configuration.

@@ -1,6 +1,6 @@
-//! Work the state task starts and never waits for: loads, pane starts and
-//! waits' searches on blocking threads, and pane events forwarded to its
-//! inbox.
+//! Work the state task starts and never waits for: loads, pane starts,
+//! checks of directories and waits' searches on blocking threads, and pane
+//! events forwarded to its inbox.
 
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ use crate::job::{JobLimits, Runs};
 use crate::local_time;
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
+use crate::start_dir;
 use crate::state::{Effect, Matcher, ReloadEnv, State, StatusReport, StatusWork};
 
 /// Where the work the state starts goes.
@@ -27,8 +28,9 @@ pub(crate) struct Outlet {
 }
 
 /// Starts the work the state queued. Nothing here waits: each load, each
-/// pane's start and each search runs on a blocking thread, each status run
-/// as a task, and posts its result to the outlet's inbox.
+/// pane's start, each check of a directory and each search runs on a
+/// blocking thread, each status run as a task, and posts its result to the
+/// outlet's inbox.
 pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
     for effect in state.take_effects() {
         if outlet.inbox.upgrade().is_none() {
@@ -55,6 +57,18 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
                 };
                 tokio::spawn(off_the_state_task(
                     move || spawner.spawn(start),
+                    report,
+                    inbox,
+                ));
+            }
+            Effect::CheckDirectory { pane, id, dir } => {
+                let report = move |checked: Result<_, JoinError>| StateMsg::DirectoryChecked {
+                    pane,
+                    id,
+                    result: checked.map_err(SpawnError::Interrupted).and_then(|r| r),
+                };
+                tokio::spawn(off_the_state_task(
+                    move || start_dir::check(&dir),
                     report,
                     inbox,
                 ));

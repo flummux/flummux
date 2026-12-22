@@ -24,8 +24,8 @@ pub(crate) struct Params {
     /// server, and must not be empty. Defaults to the command the pane last
     /// started.
     command: Option<Vec<String>>,
-    /// The absolute path of the directory the program starts in. Defaults to
-    /// the directory the pane's last command started in.
+    /// The absolute path of the directory the program starts in. It must
+    /// exist. Defaults to the directory the pane was last given.
     cwd: Option<PathBuf>,
 }
 
@@ -41,7 +41,9 @@ spawn_tool!(
             or, with kill, in one whose program still runs, which is hung up first. \
             Returns {} once the new process has started. Kind pane.respawn: allowed on panes \
             this agent created, denied on others by default; kill on a pane whose program \
-            runs is also judged as pane.kill. A process that cannot start leaves the pane dead. ",
+            runs is also judged as pane.kill. A cwd that cannot be used is an error and stops \
+            nothing: a program that still runs is left running, even with kill. A program that \
+            cannot start leaves the pane dead. ",
         missing_target!(pane),
     ),
     reply: ReplyKind::Done,
@@ -57,6 +59,8 @@ spawn_tool!(
 
 #[cfg(test)]
 mod tests {
+    use super::RespawnPane;
+    use crate::tools::Tool;
     use crate::tools::actions::tests::{prepare, request};
     use flummux_protocol::AgentRequest;
     use serde_json::json;
@@ -92,6 +96,13 @@ mod tests {
                 cwd: Some(PathBuf::from("/srv")),
             }
         );
+    }
+
+    #[test]
+    fn the_description_says_what_a_bad_cwd_does() {
+        let description = RespawnPane::DESCRIPTION;
+        let says = "A cwd that cannot be used is an error and stops nothing";
+        assert!(description.contains(says), "{description}");
     }
 
     #[test]

@@ -121,7 +121,7 @@ impl State {
                 size,
             } => {
                 let name = name.as_deref().map(|name| format!(" {}", quoted(name)));
-                let spawned = spawn(command.as_deref(), cwd.as_deref());
+                let spawned = spawn(command.as_deref(), cwd.path());
                 format!(
                     "{} {}{spawned}",
                     name.unwrap_or_default(),

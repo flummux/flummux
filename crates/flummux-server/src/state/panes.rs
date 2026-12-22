@@ -203,6 +203,7 @@ mod tests {
     use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
     use crate::command::{CommandKind, Direction, PaneTarget, Requester};
     use crate::model::ClientId;
+    use crate::start_dir::StartDir;
 
     #[test]
     fn send_input_writes_to_pane() {
@@ -326,7 +327,7 @@ mod tests {
         let (id, spec, size) = h.last_spawn();
         assert_eq!(id, P1);
         assert_eq!(spec.argv, ["/bin/sh"]);
-        assert_eq!(spec.cwd, Some(CWD.into()));
+        assert_eq!(spec.cwd, StartDir::Remembered(Some(CWD.into())));
         assert_eq!(size, Size::new(39, 24));
         h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
@@ -350,7 +351,7 @@ mod tests {
         h.run(human(1), cmd).unwrap();
         let (_, spec, size) = h.last_spawn();
         assert_eq!(spec.argv, ["top"]);
-        assert_eq!(spec.cwd, Some("/elsewhere".into()));
+        assert_eq!(spec.cwd, StartDir::Named("/elsewhere".into()));
         assert_eq!(size, Size::new(80, 11));
         assert_eq!(h.focus_of(0), (P0, None));
     }

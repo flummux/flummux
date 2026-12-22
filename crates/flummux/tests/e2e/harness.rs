@@ -2,7 +2,7 @@
 //! server, the `flummux` processes it starts, and the hang guard.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
@@ -236,11 +236,29 @@ impl Harness {
     /// Like [`Harness::script`], but checks the command succeeded and wrote
     /// nothing to stderr, and returns what it printed.
     pub(crate) async fn script_ok(&self, args: &[&str]) -> String {
-        let out = self.script(args).await;
+        self.quiet_output(&self.command_line(args)).await
+    }
+
+    /// Like [`Harness::script_ok`], but `flummux` is run in `dir`.
+    pub(crate) async fn script_ok_in(&self, dir: &Path, args: &[&str]) -> String {
+        let mut shell: Vec<OsString> = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "cd \"$0\" && exec \"$@\"".into(),
+            dir.into(),
+        ];
+        shell.extend(self.command_line(args));
+        self.quiet_output(&shell).await
+    }
+
+    /// Runs `invocation` to completion, checks it succeeded and wrote
+    /// nothing to stderr, and returns what it printed.
+    async fn quiet_output(&self, invocation: &[OsString]) -> String {
+        let out = self.piped(invocation, &[]).await;
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success() && stderr.is_empty(),
-            "{args:?}: {}: {stderr}",
+            "{invocation:?}: {}: {stderr}",
             out.status
         );
         String::from_utf8_lossy(&out.stdout).into_owned()

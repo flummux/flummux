@@ -65,7 +65,7 @@ pub(crate) fn spawn_on(
     }
     command.envs(cmd.env.iter().map(|(key, value)| (key, value)));
     if let Some(cwd) = &cmd.cwd {
-        command.current_dir(cwd);
+        command.current_dir(cwd).env("PWD", cwd);
     }
     // SAFETY: the hook runs in the child between fork and exec, where only
     // async-signal-safe operations are sound. `prepare_child` calls `setsid`,

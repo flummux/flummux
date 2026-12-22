@@ -26,6 +26,7 @@ mod render;
 mod screen;
 mod session_options;
 mod settings;
+mod start_dir;
 mod state;
 
 #[cfg(test)]
@@ -50,3 +51,4 @@ pub use policy::Denied;
 pub use pty::SpawnError;
 pub use session_options::OptionError;
 pub use settings::{LoadError, ServerConfig, SettingsError, load_server_config};
+pub use start_dir::StartDir;

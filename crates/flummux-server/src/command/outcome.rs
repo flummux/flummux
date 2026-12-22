@@ -91,8 +91,11 @@ pub enum Outcome {
     },
     /// A pane was moved beside another.
     PaneJoined,
-    /// A pane's new process was queued to start: at once for a pane whose
-    /// process had exited, else once the hung-up process has exited.
+    /// A respawn of a pane was accepted. The new process starts at once in a
+    /// pane whose process had exited, else once the old one has. The old one
+    /// is hung up for it at once, or, when a directory was named, only once
+    /// that proved usable: if it is not, the respawn is given up and the old
+    /// process runs on.
     PaneRespawned {
         /// The pane.
         pane: PaneId,
@@ -317,8 +320,8 @@ pub enum CommandError {
     /// A respawn without `kill` of a pane whose process runs.
     #[error("pane {0} is still running")]
     PaneStillRunning(PaneId),
-    /// The pane's process has not started yet, or a respawn is waiting for
-    /// its old process to exit.
+    /// The pane's process has not started yet, or a respawn of it is under
+    /// way.
     #[error("pane {0} has not started yet")]
     PaneStarting(PaneId),
     /// `source-file` named no file and the server has none of its own.

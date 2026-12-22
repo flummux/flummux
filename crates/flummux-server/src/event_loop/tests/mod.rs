@@ -769,6 +769,7 @@ mod paste;
 mod pending;
 mod pulse;
 mod reload;
+mod respawn_check;
 mod scripting;
 mod session;
 mod spawn;

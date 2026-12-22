@@ -7,6 +7,7 @@ use flummux_protocol::{AgentReply, AgentRequest};
 
 use super::*;
 use crate::command::{Actor, Command};
+use crate::start_dir::StartDir;
 use crate::state::Matcher;
 use crate::testing::{config_from, fake_state_running};
 
@@ -229,6 +230,16 @@ impl Wire {
     pub(super) fn start_sizes(&self) -> Vec<Size> {
         let spawned = self.spawned.lock().unwrap();
         spawned.iter().map(|(_, _, size)| *size).collect()
+    }
+
+    /// The directory each pane the fake spawner started was given, in the
+    /// order they started.
+    pub(super) fn start_dirs(&self) -> Vec<StartDir> {
+        let spawned = self.spawned.lock().unwrap();
+        spawned
+            .iter()
+            .map(|(_, spec, _)| spec.cwd.clone())
+            .collect()
     }
 
     /// Connects client `n`, which must be the next one.

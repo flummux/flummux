@@ -37,7 +37,8 @@ pub enum AgentRequest {
         /// Program and arguments, run without a shell; the default command
         /// when `None`.
         command: Option<Vec<String>>,
-        /// Working directory, an absolute path; the server's when `None`.
+        /// Working directory, an absolute path; the home directory when
+        /// `None`.
         cwd: Option<PathBuf>,
     },
     /// Opens a window in a session.

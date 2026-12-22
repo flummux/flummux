@@ -35,7 +35,8 @@ pub(crate) struct ReloadEnv {
     /// The file the server started with, which `source-file` without a path
     /// reads again.
     pub(crate) source: Option<ConfigSource>,
-    /// The home directory, for `~/` in paths.
+    /// The home directory, for `~/` in paths and for a pane whose own
+    /// directory cannot be used to start in.
     pub(crate) home: Option<PathBuf>,
     /// `$SHELL`, for resolving `default-shell`.
     pub(crate) shell: Option<String>,
@@ -262,7 +263,10 @@ mod tests {
             .into_iter()
             .filter_map(|effect| match effect {
                 Effect::LoadConfig { seq, source } => Some((seq, source)),
-                Effect::StartPane(_) | Effect::Match(_) | Effect::Status(_) => None,
+                Effect::StartPane(_)
+                | Effect::CheckDirectory { .. }
+                | Effect::Match(_)
+                | Effect::Status(_) => None,
             })
             .collect()
     }

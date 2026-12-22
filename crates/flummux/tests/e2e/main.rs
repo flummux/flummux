@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 mod cli;
+mod directories;
 mod handshake;
 mod harness;
 #[cfg(feature = "mcp")]

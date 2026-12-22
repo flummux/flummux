@@ -1,7 +1,8 @@
 //! `respawn-pane`: a new process in a pane whose process exited, or, with
-//! `kill`, in one whose process runs, once that process has gone.
+//! `kill`, in one whose process runs, once that process has gone. The check
+//! of a directory named for the latter is in `respawn_check`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use flummux_config::RemainOnExit;
 
@@ -12,6 +13,7 @@ use crate::command::{Command, CommandError, Outcome};
 use crate::model::{ClientId, Dead, Focus, Grab, Launched, Life, PaneExit, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
 use crate::screen::new_screen;
+use crate::start_dir::StartDir;
 
 impl State {
     /// Starts a new process in `pane`: `command` in `cwd`, each the pane's
@@ -21,14 +23,16 @@ impl State {
     /// feeding its old process's last read (see [`State::keep_dead`]). A
     /// pane whose process runs gets it only with `kill`: its process is then
     /// hung up, as when a pane closes, and the new one starts once it has
-    /// exited.
+    /// exited. When `cwd` names a directory, that process runs on until the
+    /// directory is known to be usable, and for good if it is not (see
+    /// [`State::check_then_respawn`]).
     ///
     /// # Errors
     ///
     /// [`CommandError::PaneNotFound`] for an unknown pane,
     /// [`SpawnError::EmptyCommand`] for an empty command,
     /// [`CommandError::PaneStarting`] for a pane whose process has not
-    /// started yet or whose respawn waits, and
+    /// started yet or of which a respawn is under way, and
     /// [`CommandError::PaneStillRunning`] for a running pane without `kill`.
     /// None of them changes anything.
     pub(super) fn respawn_pane(
@@ -38,7 +42,6 @@ impl State {
         command: Option<Vec<String>>,
         cwd: Option<PathBuf>,
     ) -> Result<Outcome, CommandError> {
-        let backlog = self.input_backlog;
         let dying = self.dies_once_fed(pane);
         let found = self
             .pane_mut(pane)
@@ -50,35 +53,54 @@ impl State {
         let launch = Launched {
             argv,
             arg0: name,
-            cwd: cwd.or_else(|| found.launch.cwd.clone()),
+            cwd: StartDir::new(cwd, found.launch.cwd.path().map(Path::to_owned)),
         };
         if launch.argv.is_empty() {
             return Err(SpawnError::EmptyCommand.into());
         }
         match found.life {
-            _ if found.starting => return Err(CommandError::PaneStarting(pane)),
+            _ if found.starting || found.checking.is_some() => {
+                return Err(CommandError::PaneStarting(pane));
+            }
             Life::Respawning(_) => return Err(CommandError::PaneStarting(pane)),
             Life::Live if !kill => return Err(CommandError::PaneStillRunning(pane)),
-            Life::Live => {
-                let (unstarted, _) = PaneHandle::starting(found.size, backlog);
-                found.handle = unstarted;
-                found.life = Life::Respawning(launch);
-                found.starting = true;
-            }
+            Life::Live => match &launch.cwd {
+                StartDir::Named(dir) => {
+                    let dir = dir.clone();
+                    self.check_then_respawn(pane, launch, dir);
+                }
+                StartDir::Remembered(_) => self.hang_up_for(pane, launch),
+            },
             Life::Dead(_) if dying => self.respawn_exited(pane, launch),
             Life::Dead(_) => self.start_respawn(pane, launch),
         }
         Ok(Outcome::PaneRespawned { pane })
     }
 
-    /// What starts in `pane` once its process has exited, when
-    /// `respawn-pane` hung that process up; `None` for any other pane.
+    /// Hangs up `pane`'s process, as when a pane closes, so that `launch`
+    /// starts in the pane once it has exited.
+    pub(super) fn hang_up_for(&mut self, pane: PaneId, launch: Launched) {
+        let backlog = self.input_backlog;
+        let Some(found) = self.pane_mut(pane) else {
+            return;
+        };
+        let (unstarted, _) = PaneHandle::starting(found.size, backlog);
+        found.handle = unstarted;
+        found.life = Life::Respawning(launch);
+        found.starting = true;
+    }
+
+    /// What starts in `pane` once its process has exited: when
+    /// `respawn-pane` hung that process up, or when it exits by itself while
+    /// the directory named for a respawn is checked, since nothing is left
+    /// for the check to protect. `None` for any other pane.
     pub(super) fn respawn_due(&self, pane: PaneId) -> Option<Launched> {
         let found = self.pane(pane)?;
-        let Life::Respawning(launch) = &found.life else {
-            return None;
-        };
-        Some(launch.clone())
+        match &found.life {
+            Life::Respawning(launch) => Some(launch.clone()),
+            Life::Live => found.checking.as_ref().map(|c| c.launch.clone()),
+            Life::Dead(_) => None,
+        }
     }
 
     /// Starts `launch` in `pane`, whose process is gone and whose waits
@@ -123,6 +145,7 @@ impl State {
         found.copy = None;
         found.sync_since = None;
         found.life = Life::Live;
+        found.checking = None;
         found.starting = true;
         found.respawned = true;
         found.program = program_name(launch.argv.first().map_or("", String::as_str));
@@ -187,7 +210,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use flummux_protocol::{Size, WaitEnd};
 
@@ -200,6 +223,7 @@ mod tests {
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, ClientId, Focus, Life, PaneExit, PaneId, SessionId, WindowId};
     use crate::outbox::OutboxReceiver;
+    use crate::start_dir::StartDir;
     use crate::state::StartReply;
 
     /// A respawn of `pane` running what it ran before, hanging up its
@@ -231,7 +255,7 @@ mod tests {
     }
 
     /// What the last process started ran, and where.
-    fn last_launch(h: &Harness) -> (Vec<String>, Option<PathBuf>) {
+    fn last_launch(h: &Harness) -> (Vec<String>, StartDir) {
         let (_, spec, _) = h.last_spawn();
         (spec.argv, spec.cwd)
     }
@@ -254,7 +278,7 @@ mod tests {
         let (pane, spec, size) = h.last_spawn();
         assert_eq!((pane, size), (P0, Size::new(80, 24)));
         assert_eq!(spec.argv, ["/bin/sh"]);
-        assert_eq!(spec.cwd.as_deref(), Some(Path::new(CWD)));
+        assert_eq!(spec.cwd, StartDir::Remembered(Some(CWD.into())));
         assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
         assert!(blank(&h, 0), "a fresh screen, without the dead line");
         assert_runs(&h, 0);
@@ -325,11 +349,12 @@ mod tests {
             cwd: Some(PathBuf::from("/tmp")),
         };
         assert!(h.run(human(1), given).is_ok());
-        let vim = (vec!["vim".to_owned()], Some(PathBuf::from("/tmp")));
-        assert_eq!(last_launch(&h), vim);
+        let vim = |cwd| (vec!["vim".to_owned()], cwd);
+        assert_eq!(last_launch(&h), vim(StartDir::Named("/tmp".into())));
         h.state.process_exited(P1, PaneExit::Status(0));
         assert!(h.run(human(1), respawn(P1, false)).is_ok());
-        assert_eq!(last_launch(&h), vim, "a plain respawn runs them again");
+        let again = vim(StartDir::Remembered(Some("/tmp".into())));
+        assert_eq!(last_launch(&h), again, "a plain respawn runs them again");
         assert_eq!(spawns(&h), 4);
     }
 

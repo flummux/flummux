@@ -175,9 +175,8 @@ fn command(
     })
 }
 
-/// The refusal of a request whose working directory is relative, which the
-/// server would otherwise resolve against its own working directory. It
-/// quotes the directory as [`excerpt`] gives it.
+/// The refusal of a request whose working directory is relative, made before
+/// anything is created. It quotes the directory as [`excerpt`] gives it.
 fn relative_cwd(request: &AgentRequest) -> Option<Reply> {
     let (AgentRequest::SplitPane { cwd: Some(cwd), .. }
     | AgentRequest::NewSession { cwd: Some(cwd), .. }

@@ -12,6 +12,7 @@ use crate::command::{
 };
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
+use crate::start_dir::StartDir;
 use crate::state::harness::{Harness, P0, P1, human, type_bytes};
 
 /// Session `$0` named `a` whose window `@0` is named `w`, running the
@@ -54,7 +55,7 @@ fn rows_creating() -> Vec<Row> {
             Command::NewSession {
                 name: None,
                 command: Some(argv(&["htop"])),
-                cwd: None,
+                cwd: StartDir::Remembered(None),
                 size,
             },
             vec![],
@@ -64,7 +65,7 @@ fn rows_creating() -> Vec<Row> {
             Command::NewSession {
                 name: Some("b".into()),
                 command: None,
-                cwd: None,
+                cwd: StartDir::Remembered(None),
                 size,
             },
             vec![],
@@ -1035,7 +1036,7 @@ fn every_text_a_command_carries_is_shown_whole() {
         Command::NewSession {
             name: None,
             command: Some(argv(&["sh", "-c", &long])),
-            cwd: None,
+            cwd: StartDir::Remembered(None),
             size: Size::new(80, 24),
         },
         Command::RenameSession {
@@ -1099,7 +1100,7 @@ fn untrusted_text_stays_on_one_line_inside_its_quotes() {
     let runs = Command::NewSession {
         name: None,
         command: Some(argv(&["sh", "-c", "a\\\nb"])),
-        cwd: None,
+        cwd: StartDir::Remembered(None),
         size: Size::new(80, 24),
     };
     assert_eq!(
@@ -1127,7 +1128,7 @@ fn each_argument_and_the_working_directory_are_shown_apart() {
     let session = |command: &[&str], cwd: Option<&str>| Command::NewSession {
         name: None,
         command: Some(argv(command)),
-        cwd: cwd.map(PathBuf::from),
+        cwd: StartDir::new(cwd.map(PathBuf::from), None),
         size: Size::new(80, 24),
     };
     let one = described(&h, &session(&["sh", "-c", "a b"], None), &[]);

@@ -1,6 +1,7 @@
 //! The server's state and the one place it changes: [`State::dispatch`].
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use flummux_config::{ConfigSource, WindowSize};
@@ -82,6 +83,7 @@ mod reads;
 mod reload;
 mod rename;
 mod respawn;
+mod respawn_check;
 mod sessions;
 mod sizing;
 mod spawn;
@@ -122,6 +124,17 @@ pub(crate) enum Effect {
     /// Start this pane's process on a blocking task, then report back with
     /// `StateMsg::PaneStarted`. The pane is already in its window.
     StartPane(PaneStart),
+    /// Check on a blocking task that a process can start in this directory,
+    /// then report back with `StateMsg::DirectoryChecked` carrying the same
+    /// `pane` and `id`.
+    CheckDirectory {
+        /// The pane to be respawned there.
+        pane: PaneId,
+        /// Which check this is: a respawn waits for one alone.
+        id: u64,
+        /// The directory.
+        dir: PathBuf,
+    },
     /// Run this wait's matcher, each search on a blocking task, reporting
     /// back with `StateMsg::WaitSearched`, until its wait ends or it
     /// matches.
@@ -181,6 +194,8 @@ pub(crate) struct State {
     effects: Vec<Effect>,
     /// How many reloads have been requested; the latest is the one in force.
     reloads_issued: u64,
+    /// How many directory checks have been queued: the last one's id.
+    directory_checks: u64,
     /// The latest reload, until its result arrives.
     pending_reload: Option<reload::PendingReload>,
     /// What the configuration the server started with warns about, until
@@ -258,6 +273,7 @@ impl State {
             reload,
             effects: Vec::new(),
             reloads_issued: 0,
+            directory_checks: 0,
             pending_reload: None,
             start_warnings: Vec::new(),
             backlogs: VecDeque::new(),
