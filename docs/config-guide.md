@@ -861,4 +861,25 @@ These are deliberately not built yet.
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - `new-session` has only `-A`, `-d`, `-F`, `-P` and `-s` (no `-c`, `-D`, `-E`,
   `-e`, `-f`, `-n`, `-t`, `-X`, `-x`, `-y`), and cannot be bound to a key.
+- Panes do not get the environment of the client that creates or attaches to a
+  session. Every pane starts with the environment of the server, which is that
+  of the command that started it, plus flummux's own variables. tmux copies the
+  variables in `update-environment` (`SSH_AUTH_SOCK`, `DISPLAY` and others)
+  from the client instead. So after you log out and in again over SSH, new
+  panes still have the first login's `SSH_AUTH_SOCK`, and `git push` cannot
+  reach your agent. To work around it, give the agent's socket a fixed path
+  that each login points at its own socket, in your login shell's profile
+  (`~/.profile`, or `~/.zprofile` for zsh):
+
+  ```sh
+  if [ -n "$SSH_CONNECTION" ] && [ -S "$SSH_AUTH_SOCK" ] &&
+    [ "$SSH_AUTH_SOCK" != "$HOME/.ssh/agent.sock" ]; then
+    ln -sf "$SSH_AUTH_SOCK" "$HOME/.ssh/agent.sock"
+    export SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
+  fi
+  ```
+
+  It works for servers started after you add it, and the path leads to the
+  agent of the latest login. For `DISPLAY` and the like, `export` the new value
+  in the pane's shell.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).
