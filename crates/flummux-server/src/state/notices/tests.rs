@@ -558,26 +558,11 @@ fn a_key_after_one_a_box_took_does_not_clear_what_its_read_showed() {
 }
 
 #[test]
-fn a_prompt_or_tree_over_a_box_clears_the_line_with_its_own_keys() {
+fn a_prompt_over_a_box_clears_the_line_with_its_own_keys() {
     let (mut h, _rx) = warned_over_a_line();
     open_prompt(&mut h);
     h.input(1, b"x");
     assert_eq!(left(&h), (vec!["w".to_owned()], None));
-
-    let (mut h, _rx) = viewing("");
-    h.input(1, b"\x02w");
-    warn(&mut h, "w");
-    h.show_message(1, "line");
-    h.input(1, b"\x02");
-    h.input(1, b"c");
-    assert_eq!(
-        left(&h),
-        (vec![], Some("line".to_owned())),
-        "a passed chord"
-    );
-    warn(&mut h, "w");
-    h.input(1, b"j");
-    assert_eq!(left(&h), (vec!["w".to_owned()], None), "the tree's own key");
 }
 
 #[test]
@@ -636,17 +621,165 @@ fn a_prompt_over_a_box_that_takes_input_takes_the_keys_first() {
     assert_eq!(h.typed(0), NOTHING);
 }
 
-#[test]
-fn a_tree_takes_the_keys_but_a_chord_it_lets_pass_closes_the_box() {
-    let (mut h, _rx) = viewing("");
-    h.input(1, b"\x02w");
-    warn(&mut h, "w");
+/// Client 1 viewing `%0` and `%1`, side by side, over them a tree that kills
+/// the pane chosen in it, with `%1` selected, which is its line 3.
+fn killing_tree(options: &str) -> (Harness, OutboxReceiver) {
+    let binding = "[bindings]\nb = \"choose-tree 'kill-pane -t %%'\"\n";
+    let (mut h, rx) = viewing(&format!("{options}{binding}"));
+    h.split(0, Axis::LeftRight, false);
+    h.input(1, b"\x02b");
     h.input(1, b"j");
-    assert_eq!(boxes(&h), ["w"]);
+    assert_eq!(selected(&h), Some(3));
+    (h, rx)
+}
+
+/// As [`killing_tree`], with the warning `w` over the tree and the message
+/// line `line`, which stays until a key.
+fn warned_over_a_tree() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = killing_tree(UNTIMED);
+    warn(&mut h, "w");
+    h.show_message(1, "line");
+    assert_eq!(left(&h), (vec!["w".to_owned()], Some("line".to_owned())));
+    (h, rx)
+}
+
+/// The line selected in the tree on client 1's screen, if it shows one.
+fn selected(h: &Harness) -> Option<usize> {
+    let shown = h.state.clients[&ClientId(1)].floats.shown()?;
+    Some(shown.float.tree.as_ref()?.view.selected_at())
+}
+
+fn panes(h: &Harness) -> usize {
+    h.session(0).windows[&WindowId(0)].panes.len()
+}
+
+/// Asserts that the tree of [`warned_over_a_tree`] is as it was, that
+/// nothing ran or was typed, that the message line is still up, and that the
+/// warning is up only if `warned`.
+fn assert_tree_untouched(h: &Harness, warned: bool, after: &[u8]) {
+    let up = if warned { vec!["w".to_owned()] } else { vec![] };
+    assert_eq!(left(h), (up, Some("line".to_owned())), "{after:?}");
+    assert_eq!(selected(h), Some(3), "{after:?}");
+    assert_eq!((panes(h), windows(h)), (2, 1), "{after:?}");
+    assert_eq!(h.typed(0), NOTHING, "{after:?}");
+}
+
+/// Asserts that Enter chooses in the tree, which runs its template.
+fn assert_enter_chooses(h: &mut Harness, after: &[u8]) {
+    h.input(1, b"\r");
+    assert_eq!((selected(h), panes(h)), (None, 1), "{after:?}");
+}
+
+#[test]
+fn a_key_closes_a_warning_over_a_tree_and_the_next_is_the_trees() {
+    for closing in [&b"\r"[..], b"3", b"0", b"j", b"q", b"\x1b[A", b"\x02c"] {
+        let (mut h, _rx) = warned_over_a_tree();
+        h.input(1, closing);
+        assert_tree_untouched(&h, false, closing);
+        assert_enter_chooses(&mut h, closing);
+        assert_eq!(left(&h), (vec![], None), "{closing:?}: the tree's own key");
+    }
+}
+
+#[test]
+fn a_lone_escape_closes_a_warning_over_a_tree_and_not_the_tree() {
+    let (mut h, _rx) = warned_over_a_tree();
+    h.input(1, b"\x1b");
+    assert_tree_untouched(&h, true, b"\x1b");
+    h.clock.advance(PAST_ESCAPE);
+    h.state.act_on_due_keys();
+    assert_tree_untouched(&h, false, b"\x1b");
+    assert_enter_chooses(&mut h, b"\x1b");
+}
+
+#[test]
+fn the_prefix_alone_leaves_a_warning_over_a_tree() {
+    let (mut h, _rx) = warned_over_a_tree();
+    h.input(1, b"\x02");
+    assert_tree_untouched(&h, true, b"\x02");
+    h.input(1, b"c");
+    assert_tree_untouched(&h, false, b"\x02c");
+    assert_enter_chooses(&mut h, b"\x02c");
+}
+
+#[test]
+fn of_several_keys_in_one_read_only_the_first_is_a_warnings_over_a_tree() {
+    let (mut h, _rx) = warned_over_a_tree();
+    h.input(1, b"\rk");
+    assert_eq!((boxes(&h), selected(&h)), (vec![], Some(2)));
+    assert_eq!(panes(&h), 2);
+
+    let (mut h, _rx) = warned_over_a_tree();
+    h.input(1, b"3\r");
+    assert_eq!((selected(&h), panes(&h)), (None, 1));
+
+    let (mut h, _rx) = warned_over_a_tree();
+    h.input(1, b"x\x02");
+    h.input(1, b"c");
+    assert_eq!(windows(&h), 2, "the tree lets the chord after it pass");
+}
+
+#[test]
+fn a_paste_over_a_warning_and_a_tree_reaches_neither() {
+    let (mut h, _rx) = warned_over_a_tree();
+    for read in [
+        &b"\x1b[200~\r3\x1b[201~"[..],
+        b"\x1b[200~p\x1b[201~\r",
+        b"\x1b[200~p",
+        b"\r",
+    ] {
+        h.input(1, read);
+        assert_tree_untouched(&h, true, read);
+    }
+    assert!(h.state.close_notice(ClientId(1)));
+    let last = b"\r\x1b[201~";
+    h.input(1, last);
+    assert_tree_untouched(&h, false, last);
+    assert_enter_chooses(&mut h, last);
+}
+
+#[test]
+fn a_transparent_box_over_a_tree_leaves_it_the_keys() {
+    let (mut h, _rx) = killing_tree("");
+    h.show_message(1, "hi");
+    h.input(1, b"k");
+    assert_eq!((boxes(&h), selected(&h)), (vec!["hi".to_owned()], Some(2)));
+    h.input(1, b"3");
+    assert_eq!((selected(&h), panes(&h)), (None, 1));
+}
+
+#[test]
+fn the_mouse_over_a_warning_and_a_tree_reaches_no_pane() {
+    let (mut h, _rx) = killing_tree("[options]\nmouse = true\n");
+    warn(&mut h, "w");
+    h.state.render_dirty();
+    h.input(1, b"\x1b[<0;60;10M\x1b[<0;60;10m");
+    assert_eq!(h.focus_of(0).0, PaneId(0));
+    assert_eq!((boxes(&h), selected(&h)), (vec!["w".to_owned()], Some(3)));
+}
+
+#[test]
+fn a_prompt_that_waited_behind_a_tree_takes_the_keys_before_a_warning() {
+    let (mut h, _rx) = warned_over_a_tree();
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    h.input(1, b"y");
+    assert_tree_untouched(&h, false, b"y");
+    warn(&mut h, "w");
+    h.input(1, b"xq");
+    assert_eq!((prompt(&h), boxes(&h)), (Some("ok?"), vec![]));
+    warn(&mut h, "w");
+    h.input(1, b"y");
+    assert_eq!(prompt(&h), Some("ok?"), "inside the guard");
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"\x1b[200~y\x1b[201~");
     h.input(1, b"\x02c");
-    assert_eq!(boxes(&h), [""; 0]);
-    assert_eq!(windows(&h), 1, "it does nothing else");
-    assert!(h.state.clients[&ClientId(1)].floats.shows_tree());
+    let both = (Some("ok?"), vec!["w".to_owned()]);
+    assert_eq!((prompt(&h), boxes(&h)), both);
+    h.input(1, b"y");
+    assert_eq!((prompt(&h), boxes(&h)), (None, vec!["w".to_owned()]));
+    h.input(1, b"y");
+    assert_eq!(boxes(&h), [""; 0], "the next key is the warning's");
+    assert_eq!((windows(&h), h.typed(0)), (1, vec![]));
 }
 
 // What a frame shows.

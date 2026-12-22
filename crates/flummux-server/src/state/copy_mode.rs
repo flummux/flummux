@@ -218,8 +218,7 @@ impl State {
     pub(crate) fn base_table(&self, client: ClientId) -> TableId {
         let focus = self.focus(client);
         let covered = self.clients.get(&client).is_some_and(|entry| {
-            entry.floats.shown().is_some()
-                || entry.notices.taker().is_some()
+            entry.box_taker().is_some()
                 || entry
                     .picker
                     .is_some_and(|picker| focus.is_some_and(|f| f.window == picker.window))

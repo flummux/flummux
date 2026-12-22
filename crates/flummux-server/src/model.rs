@@ -14,7 +14,7 @@ use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
 use crate::floating::Floats;
 use crate::format::Span;
-use crate::keys::{Button, PrefixDecoder, Taker};
+use crate::keys::{BoxKind, Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
 use crate::notices::{Notices, Unshown};
 use crate::outbox::OutboxSender;
@@ -885,6 +885,23 @@ impl ClientEntry {
     pub(crate) fn message_due(&self) -> Option<Instant> {
         let line = self.message.as_ref().and_then(|line| line.expiry);
         line.into_iter().chain(self.notices.due()).min()
+    }
+
+    /// How the box on its screen that takes the keys does so, if one does:
+    /// the topmost as they are drawn, so a prompt, else the newest message
+    /// box that takes input, else a tree. Everything that asks who gets a
+    /// key, a chord or a new paste asks this.
+    pub(crate) fn box_taker(&self) -> Option<Taker> {
+        let float = self.floats.taker();
+        let is_tree = matches!(
+            float,
+            Some(Taker::Box {
+                kind: BoxKind::Tree,
+                ..
+            })
+        );
+        let prompt = float.filter(|_| !is_tree);
+        prompt.or_else(|| self.notices.taker()).or(float)
     }
 }
 

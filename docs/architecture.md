@@ -658,10 +658,12 @@ apart, in two stores per client, so that a message can neither hold back a
 prompt nor take its answer: `Notices` holds message boxes, `Floats` everything
 that asks.
 
-- **Input order.** A key goes to the prompt or tree at the front of `Floats`,
-  else to a message box that takes input, else to the pane numbers, else to the
-  bindings and the pane. A chord that a tree lets pass goes to such a message
-  box next.
+- **Input order.** Keys go to what is drawn on top: a prompt at the front of
+  `Floats`, else a message box that takes input, else a tree at the front of
+  `Floats`, else the pane numbers, else the bindings and the pane.
+  `ClientEntry::box_taker` holds the order of the boxes, and the decoder's
+  `Taker`, the routing of actions and the paste rule all ask it. So a key that
+  closes a warning over a tree never chooses a line that the warning hides.
 - **Draw order.** Panes, pane numbers, the status bar, a tree, an ordinary
   message line, message boxes, a warning's message line, a prompt: each over the
   ones before it. So no message box hides a warning, wherever it is shown.

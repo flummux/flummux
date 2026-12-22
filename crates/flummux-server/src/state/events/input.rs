@@ -1,8 +1,10 @@
 //! A client's input: decoding its keys one action at a time under what takes
 //! them, what they are bound to, the messages a key takes down, and the keys
-//! a box takes before anything else sees them. A prompt swallows every key
-//! but its answer. Any key, or the key after the prefix, closes a message box
-//! that takes input; one that does not takes none of them.
+//! a box takes before anything else sees them. They go to the topmost box, as
+//! [`ClientEntry::box_taker`](crate::model::ClientEntry::box_taker) says. A
+//! prompt swallows every key but its answer. Any key, or the key after the
+//! prefix, closes a message box that takes input; one that does not takes
+//! none of them.
 
 use std::time::Instant;
 
@@ -93,16 +95,12 @@ impl State {
         step
     }
 
-    /// What takes the next key `client` types: the prompt or tree on its
-    /// screen, else a message box that takes input, else the pane numbers,
-    /// else its focused pane, which that key closes if the pane is dead and
-    /// was kept until one is typed.
+    /// What takes the next key `client` types: the box on its screen that
+    /// [`ClientEntry::box_taker`](crate::model::ClientEntry::box_taker)
+    /// picks, else the pane numbers, else its focused pane, which that key
+    /// closes if the pane is dead and was kept until one is typed.
     fn taker(&mut self, client: ClientId) -> Taker {
-        let boxed = self
-            .clients
-            .get(&client)
-            .and_then(|entry| entry.floats.taker().or_else(|| entry.notices.taker()));
-        if let Some(taker) = boxed {
+        if let Some(taker) = self.box_taker(client) {
             return taker;
         }
         if let Some(picker) = self.picker_on_show(client) {
@@ -117,6 +115,12 @@ impl State {
         } else {
             Taker::Pane
         }
+    }
+
+    /// How the box on `client`'s screen that takes its keys does so, if one
+    /// does; none for an unknown client.
+    fn box_taker(&self, client: ClientId) -> Option<Taker> {
+        self.clients.get(&client)?.box_taker()
     }
 
     /// Notes that `client` has `key`, decoded for `table`, run now, as
@@ -154,25 +158,21 @@ impl State {
             .is_some_and(|entry| entry.keys.take_prefix_press());
         let typed = actions.iter().any(|action| match action {
             InputAction::Mouse(_) | InputAction::Focus(_) => false,
-            InputAction::Key { table, .. } => !self.notice_is_next(client, *table != TableId::ROOT),
-            InputAction::Forward(_) | InputAction::Paste { starts: true, .. } => {
-                !self.notice_is_next(client, false)
-            }
+            InputAction::Key { .. }
+            | InputAction::Forward(_)
+            | InputAction::Paste { starts: true, .. } => !self.notice_is_next(client),
             InputAction::Paste { starts: false, .. } => !self
                 .clients
                 .get(&client)
                 .is_some_and(|entry| matches!(entry.paste_taker, Taker::Notice { .. })),
         });
-        typed || (prefix_pressed && !self.notice_is_next(client, true))
+        typed || (prefix_pressed && !self.notice_is_next(client))
     }
 
-    /// Whether a message box takes the next key `client` types, or its next
-    /// `chord`, the prefix and the key after it, which a tree lets pass.
-    fn notice_is_next(&self, client: ClientId, chord: bool) -> bool {
-        self.clients.get(&client).is_some_and(|entry| {
-            let passed = entry.floats.shown().is_none() || (chord && entry.floats.shows_tree());
-            passed && entry.notices.taker().is_some()
-        })
+    /// Whether a message box takes the next key `client` types, a chord's
+    /// included.
+    fn notice_is_next(&self, client: ClientId) -> bool {
+        matches!(self.box_taker(client), Some(Taker::Notice { .. }))
     }
 
     /// Whether a box on `client`'s screen took `action`, ending the box if it
@@ -214,10 +214,10 @@ impl State {
     }
 
     /// Whether a message box on `client`'s screen that takes input took
-    /// `action`, which no prompt did: every key, which closes the newest and
-    /// does nothing else, unless its `read` held a paste, when the box
-    /// stays. The mouse and host focus reports pass, and so does a paste,
-    /// which [`State::paste_swallowed`] judges first.
+    /// `action`, which it does not under a prompt: every key, which closes
+    /// the newest and does nothing else, unless its `read` held a paste, when
+    /// the box stays. The mouse and host focus reports pass, and so does a
+    /// paste, which [`State::paste_swallowed`] judges first.
     pub(crate) fn notice_takes(
         &mut self,
         client: ClientId,
@@ -225,20 +225,13 @@ impl State {
         read: ReadSoFar,
     ) -> bool {
         let is_key = matches!(action, InputAction::Key { .. } | InputAction::Forward(_));
-        if !is_key || !self.has_notice_taking_input(client) {
+        if !is_key || !self.notice_is_next(client) {
             return false;
         }
         if !read.pasted && self.close_notice(client) {
             self.hand_on(client);
         }
         true
-    }
-
-    /// Whether a message box that takes input is on `client`'s screen.
-    fn has_notice_taking_input(&self, client: ClientId) -> bool {
-        self.clients
-            .get(&client)
-            .is_some_and(|entry| entry.notices.taker().is_some())
     }
 
     /// Hands what `client`'s decoder holds, which came after the key that

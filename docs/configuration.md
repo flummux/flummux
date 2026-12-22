@@ -1497,8 +1497,10 @@ line replaces it like any other.
 **Prompts.** The confirmation, rename and search prompts are drawn over messages
 and get what you type first, so a message neither hides a prompt nor holds one
 back. They go where `position` under `[options.prompt]` says, or in the middle
-when they do not fit there. Messages are drawn over a `choose-tree` tree, which
-still gets the keys typed without the prefix first.
+when they do not fit there. Messages are drawn over a `choose-tree` tree too. A
+warning's box over it takes the next key, which does nothing in the tree; the
+key after that is the tree's. Under any other message the tree gets its keys as
+if the message were not there.
 
 ### Window names and titles
 
