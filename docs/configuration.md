@@ -217,12 +217,12 @@ may be in both tables. A key table of your own is a third place keys live: see
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on, or a box (a rename prompt or a `choose-tree`
 tree, say), the pane numbers or a dead pane that a key closes is up, or, for a
-client whose terminal was asked for mouse reports by a program (see
-[mouse](#mouse)), from then on. With none
+client whose terminal has been asked for mouse reports, by `mouse = true` or by
+a program (see [mouse](#mouse)), from then until it detaches. With none
 of these, every byte goes to the pane except the prefix, and
-outside a paste. With one of the first three, or once a program asked, a key
-that is not bound still
-reaches the pane byte for byte, as typed; under a tree, none does. An Escape is held for
+outside a paste. With one of the first three, or once the terminal was asked,
+a key that is not bound still reaches the pane byte for byte, as typed; under a
+tree, none does. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
 reads is still one key and cannot fire a binding on its last byte. Bytes that
 arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
@@ -1261,9 +1261,9 @@ A key sequence that stopped part way (the start of a mouse report, say) is
 always held for at least 1 ms, even when `escape-time` is 0. While input is
 decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or any box,
 the pane numbers or a dead pane that a key closes, or, for a client whose
-terminal was asked for mouse reports by a program, from then on), a lone Escape typed
-without the prefix is held in the same way.
-This is so that a key or report split across two reads, as
+terminal has been asked for mouse reports, by `mouse = true` or by a program,
+from then until it detaches), a lone Escape typed without the prefix is held in
+the same way. This is so that a key or report split across two reads, as
 happens over SSH, is still one. A sequence cut off after the prefix is given up
 on in the same way: the prefix is spent then, and what is typed next is typed
 as usual. Over a slow connection that splits an arrow key by more than
@@ -1362,9 +1362,12 @@ coordinates: another pane whose program asked too hears a click on it, and stays
 inactive. Nothing is selected, scrolled, resized or focused. A gesture stays
 with the program that heard its press, as above.
 
-Once a program has asked, that client's input is decoded until it detaches, so
-a report that arrives late is never typed into a shell. Until then every byte
-reaches the pane as typed.
+Once a client's terminal has been asked for mouse reports, by `mouse = true` or
+by a program in the active pane, that client's input is decoded until it
+detaches, so a report that arrives late is never typed into a shell. This holds
+after a reload that turns `mouse` off too. The mouse makes no difference to the
+input of a client whose terminal was never asked: see [Bindings](#bindings) for
+what else has it decoded.
 
 ### focus-events
 
