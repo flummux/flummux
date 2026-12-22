@@ -169,6 +169,24 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_respawn_keeps_copy_mode_and_the_waits() {
+        let (mut h, _viewer) = viewing_remaining("off", "");
+        let mut waiter = h.agent_waiting_on(P0, 2);
+        let enter = Command::EnterCopyMode {
+            pane: P0,
+            page_up: false,
+            exit_at_bottom: false,
+        };
+        assert!(h.run(human(1), enter).is_ok());
+        assert!(h.run(human(1), respawn(true, Some("/srv"))).is_ok());
+        h.state.directory_checked(P0, 1, no_srv());
+        assert_eq!(h.shown(1).as_deref(), Some(REFUSED));
+        assert!(h.pane(0).copy.is_some(), "copy mode ended");
+        assert_eq!(drain(&mut waiter), [], "the wait was answered");
+        assert!(!h.state.pending.is_empty(), "the wait was dropped");
+    }
+
+    #[test]
     fn a_good_directory_hangs_the_program_up() {
         let (mut h, _viewer, mut starter) = checking_p0();
         h.state.directory_checked(P0, 1, Ok(()));
