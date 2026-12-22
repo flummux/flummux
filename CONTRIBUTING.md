@@ -51,7 +51,9 @@ When clients print `[lost server]`, look at the end of the server's log. A
 panic is recorded there as an `ERROR` with its location and a backtrace: put
 that whole record in the issue. If the log just stops, say so, and say whether
 `FLUMMUX_LOG` was set or the disk was full: with neither, the server was killed
-or crashed without a panic. The log is `NAME.log` in the socket directory (see
+or crashed without a panic. A server you started yourself with `flummux server`
+writes what its log cannot take to stderr, so look there too. The log is
+`NAME.log` in the socket directory (see
 [SECURITY.md](SECURITY.md#the-socket)), and `NAME` is `default` unless you
 gave `-L`. Read the record before you post it: a panic message can quote text
 from a pane.
