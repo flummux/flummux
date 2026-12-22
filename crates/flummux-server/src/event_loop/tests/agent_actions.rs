@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use flummux_protocol::{
-    AgentReply, AgentRequest, LayoutStep, PaneDirection, PaneStep, PanesOf, PresetLayout,
-    SplitAxis, SwapWith,
+    AgentReply, AgentRequest, LayoutStep, MessageKind, MessagePosition, PaneDirection, PaneStep,
+    PanesOf, PresetLayout, SplitAxis, SwapWith,
 };
 
 use super::agent::{Scene, agent};
@@ -378,6 +378,9 @@ fn dangerous_rows() -> [(&'static str, AgentRequest, &'static str); 6] {
             AgentRequest::DisplayMessage {
                 session: Some(0),
                 text: "hi".into(),
+                kind: None,
+                position: None,
+                display_time_ms: None,
             },
             MESSAGE,
         ),
@@ -928,6 +931,9 @@ fn message_to(session: Option<u32>, text: &str) -> AgentRequest {
     AgentRequest::DisplayMessage {
         session,
         text: text.into(),
+        kind: None,
+        position: None,
+        display_time_ms: None,
     }
 }
 
@@ -952,6 +958,41 @@ fn display_message_reaches_every_client_of_the_session() {
     assert!(shows(&mut w, PERSON, "hi"), "client 1");
     assert!(shows(&mut w, 3, "hi"), "client 3");
     assert_eq!(w.wire.shown(4), (None, None), "client 4");
+}
+
+/// A `DisplayMessage` request that says how each thing about the message
+/// `text` is shown: in a box at the bottom left until a key.
+fn message_with_every_option(text: &str) -> AgentRequest {
+    AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: text.into(),
+        kind: Some(MessageKind::Box),
+        position: Some(MessagePosition::BottomLeft),
+        display_time_ms: Some(0),
+    }
+}
+
+#[test]
+fn an_agent_chooses_how_one_message_is_shown() {
+    let mut w = crowd("client.message");
+    let text = "#{pane_id}";
+    let done = Ok(AgentReply::Done);
+    assert_eq!(w.ask(message_with_every_option(text)), done);
+    let client = ClientId(PERSON);
+    assert_eq!(w.wire.state.notices_on(client), [text], "in a box");
+    w.wire.request(PERSON, ClientMessage::Input(b"x".to_vec()));
+    assert_eq!(w.wire.state.notices_on(client), [""; 0], "until a key");
+    w.wire.shown(PERSON);
+    assert_eq!(w.ask(message_to(Some(0), "hi")), done);
+    assert!(shows(&mut w, PERSON, "hi"), "the next one is a line again");
+}
+
+#[test]
+fn an_agents_message_is_denied_whatever_it_overrides() {
+    let mut w = Stage::new("");
+    let denied = Err(format!("client.message denied: {MESSAGE}"));
+    assert_eq!(w.ask(message_with_every_option("hi")), denied);
+    w.assert_person_untouched();
 }
 
 #[test]

@@ -530,11 +530,7 @@ mod tests {
         let resolved =
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
         let (mut h, _rx) = Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24));
-        let show = Command::DisplayMessage {
-            client: ClientId(1),
-            text: "hi".into(),
-        };
-        h.run(human(1), show).unwrap();
+        h.show_message(1, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b[1;"), []);
         assert_eq!(h.shown(1).as_deref(), Some("hi"));
         h.state.apply_config(config_from(text));

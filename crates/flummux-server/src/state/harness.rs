@@ -9,7 +9,9 @@ use flummux_protocol::{
 
 use super::{Limits, StartReply, State, Ticket};
 pub(super) use crate::command::Command;
-use crate::command::{Actor, Ask, Axis, CommandError, CommandKind, Outcome, PaneTarget, WaitFor};
+use crate::command::{
+    Actor, Ask, Axis, CommandError, CommandKind, MessageOverrides, Outcome, PaneTarget, WaitFor,
+};
 use crate::floating::MAX_FLOATS;
 use crate::floating::tests::{Y, float};
 use crate::model::{AgentId, ClientId, Pane, PaneExit, Session, SessionId, Window};
@@ -413,6 +415,7 @@ impl Harness {
         let show = Command::DisplayMessage {
             client: ClientId(n),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         self.run(human(n), show).unwrap();
     }

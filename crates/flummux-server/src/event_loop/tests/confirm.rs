@@ -7,7 +7,7 @@ mod copy_mode;
 mod layout;
 mod wait;
 
-use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
+use flummux_protocol::{AgentReply, AgentRequest, KeyInput, MessageKind, MessagePosition};
 
 use super::agent::{hello, split};
 use super::keys::cell_at;
@@ -317,17 +317,24 @@ fn the_timeout_denies_and_takes_the_prompt_down() {
     s.assert_settled(denied(1, TIMED_OUT), true);
 }
 
+/// A request to show `hi` to the clients of session `$0`, as configured.
+fn say_hi() -> AgentRequest {
+    AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: "hi".into(),
+        kind: None,
+        position: None,
+        display_time_ms: None,
+    }
+}
+
 #[test]
 fn a_prompt_is_asked_and_timed_at_once_over_a_message_box() {
     let toml = format!(
         "[options.message]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
     );
     let mut s = Scene::configured(&toml);
-    let message = AgentRequest::DisplayMessage {
-        session: Some(0),
-        text: "hi".into(),
-    };
-    s.send(AGENT, 1, message);
+    s.send(AGENT, 1, say_hi());
     assert_eq!(s.replies(AGENT), [done(1)]);
     s.send(AGENT, 2, kill(0));
     assert_eq!(s.prompts(PERSON), [killing(0)]);
@@ -927,13 +934,9 @@ fn shows(s: &mut Scene, n: u64, text: &str) -> bool {
 #[test]
 fn display_message_under_request_asks_once_for_every_client() {
     let request = "request = [\"client.message\"]";
-    let message = AgentRequest::DisplayMessage {
-        session: Some(0),
-        text: "hi".into(),
-    };
     for yes in [true, false] {
         let mut s = with_two_clients(request);
-        s.send(AGENT, 1, message.clone());
+        s.send(AGENT, 1, say_hi());
         assert_eq!(
             s.prompts(PERSON),
             [body("display-message: \"hi\"", 0)],
@@ -949,6 +952,26 @@ fn display_message_under_request_asks_once_for_every_client() {
         assert_eq!(s.replies(AGENT), [reply]);
         assert_eq!(shows(&mut s, PERSON, "hi"), yes, "client 1");
         assert_eq!(shows(&mut s, OTHER, "hi"), yes, "client 3");
+    }
+}
+
+#[test]
+fn a_confirmed_message_is_asked_about_and_shown_with_its_overrides() {
+    let mut s = with_two_clients("request = [\"client.message\"]");
+    let message = AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: "hi".into(),
+        kind: Some(MessageKind::Box),
+        position: Some(MessagePosition::Top),
+        display_time_ms: Some(5000),
+    };
+    s.send(AGENT, 1, message);
+    let line = "display-message -T box -P top -d 5000: \"hi\"";
+    assert_eq!(s.prompts(PERSON), [body(line, 0)]);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    for client in [PERSON, OTHER] {
+        assert_eq!(s.wire.state.notices_on(ClientId(client)), ["hi"]);
     }
 }
 

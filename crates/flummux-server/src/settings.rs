@@ -10,6 +10,7 @@ use flummux_config::{
 use flummux_protocol::Color;
 
 use crate::bindings::KeyTable;
+use crate::command::MessageOverrides;
 use crate::format::{Format, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
@@ -145,6 +146,17 @@ pub(crate) struct MessageSettings {
     /// How long a message stays, though a key takes a line down sooner;
     /// `None` keeps it until the client types a key.
     pub(crate) lasts: Option<Duration>,
+}
+
+impl MessageSettings {
+    /// These settings where `overrides` leaves them, for one message.
+    pub(crate) fn with(&self, overrides: &MessageOverrides) -> MessageSettings {
+        MessageSettings {
+            kind: overrides.kind.unwrap_or(self.kind),
+            position: overrides.position.unwrap_or(self.position),
+            lasts: overrides.lasts.unwrap_or(self.lasts),
+        }
+    }
 }
 
 /// How `display-panes` shows the pane numbers.
@@ -426,7 +438,7 @@ fn naming_options(
 
 /// How long something shown for `millis` milliseconds lasts: `None`, until
 /// a key, for 0.
-fn lasting(millis: u32) -> Option<Duration> {
+pub(crate) fn lasting(millis: u32) -> Option<Duration> {
     (millis > 0).then(|| Duration::from_millis(u64::from(millis)))
 }
 

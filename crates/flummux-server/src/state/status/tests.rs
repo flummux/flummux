@@ -346,11 +346,7 @@ fn a_one_row_client_has_no_bar() {
 #[test]
 fn a_message_takes_the_bar_row() {
     let (mut h, _rx) = Harness::viewing_options(|o| o.message.kind = MessageType::Line);
-    let show = Command::DisplayMessage {
-        client: ClientId(1),
-        text: "hi".into(),
-    };
-    h.run(human(1), show).unwrap();
+    h.show_message(1, "hi");
     assert!(h.frame_row(1, 23).starts_with("hi "));
     h.clock.advance(Duration::from_secs(1));
     h.state.expire_messages();

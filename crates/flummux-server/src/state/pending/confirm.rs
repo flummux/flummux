@@ -371,7 +371,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::{TOO_LONG, Then};
-    use crate::command::{Command, CommandKind};
+    use crate::command::{Command, CommandKind, MessageOverrides};
     use crate::floating::{Content, Ending, MAX_BODY_CHARS, Opener};
     use crate::model::{ClientId, PaneId};
     use crate::state::buffers::tests::{paste, set, writing};
@@ -384,6 +384,7 @@ mod tests {
         let shown = |text: String| Command::DisplayMessage {
             client: ClientId(1),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         let kinds = [CommandKind::DisplayMessage];
         let empty = h

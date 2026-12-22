@@ -38,9 +38,9 @@ pub use buffers::BufferError;
 pub use command::BufferPin;
 pub use command::{
     Actor, Ask, Axis, BufferRow, CaptureRange, Command, CommandError, CommandKind, CommandTarget,
-    Direction, DisplayText, ExitWatch, LayoutChoice, LineBound, Outcome, PaneFields, PaneRow,
-    PaneScope, PaneTarget, Preset, Requester, SessionRow, TreeOptions, WaitFor, WaitPattern,
-    WindowRow, WindowScope, WindowTarget,
+    Direction, DisplayText, ExitWatch, LayoutChoice, LineBound, MessageOverrides, Outcome,
+    PaneFields, PaneRow, PaneScope, PaneTarget, Preset, Requester, SessionRow, TreeOptions,
+    WaitFor, WaitPattern, WindowRow, WindowScope, WindowTarget,
 };
 pub use copy::{AfterCopy, CopyAction, CopySource, CopyWhat, Motion as CopyMotion, RectChange};
 pub use copy::{CopySearch, SearchDirection, SearchText};

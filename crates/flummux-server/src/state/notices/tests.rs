@@ -1,10 +1,11 @@
 use std::time::{Duration, Instant};
 
+use flummux_config::BoxPosition;
 use flummux_protocol::{Attrs, Color, Size};
 
 use super::*;
 use crate::bindings::TableId;
-use crate::command::{Axis, Command};
+use crate::command::{Axis, Command, MessageOverrides};
 use crate::floating::ANSWER_GUARD;
 use crate::floating::tests::{Y, float, line_box};
 use crate::layout::Rect;
@@ -94,6 +95,13 @@ fn prompt(h: &Harness) -> Option<&str> {
     Some(&shown.float.content.body)
 }
 
+/// Asserts that client 1 shows `hi` on its line alone, and just started to.
+fn assert_new_line(h: &Harness) {
+    assert_eq!(boxes(h), [""; 0]);
+    assert_eq!(row_message(h).as_deref(), Some("hi"));
+    assert_eq!(due(h), Some(h.state.now() + DISPLAY_TIME));
+}
+
 // How a message is shown.
 
 #[test]
@@ -142,9 +150,7 @@ fn a_client_with_no_room_for_a_box_or_attached_to_nothing_gets_a_line() {
     let tiny = Size::new(5, 5);
     let (mut h, _rx) = Harness::viewing_configured(config_from(""), INPUT_BACKLOG, tiny);
     h.show_message(1, "hi");
-    assert_eq!(boxes(&h), [""; 0]);
-    assert_eq!(row_message(&h).as_deref(), Some("hi"));
-    assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
+    assert_new_line(&h);
 
     let mut h = Harness::safe();
     let _rx = h.client(1, 80, 24);
@@ -324,6 +330,7 @@ fn an_agents_message_is_transparent_to_input() {
     let show = Command::DisplayMessage {
         client: ClientId(1),
         text: "hi".into(),
+        overrides: MessageOverrides::default(),
     };
     h.run(agent(7), show).unwrap();
     assert_eq!(boxes(&h), ["hi"]);
@@ -712,4 +719,95 @@ fn a_centred_box_over_the_status_bar_hides_its_entries_from_the_mouse() {
             .all(|e| e.cols.end <= covered.start || e.cols.start >= covered.end),
         "{left:?} under {covered:?}"
     );
+}
+
+// Overrides for one message.
+
+/// Shows client 1 `hi` with `overrides`, as a person asks for it.
+fn show_with(h: &mut Harness, overrides: MessageOverrides) {
+    let show = Command::DisplayMessage {
+        client: ClientId(1),
+        text: "hi".into(),
+        overrides,
+    };
+    h.run(human(1), show).unwrap();
+}
+
+#[test]
+fn one_message_can_be_a_line_where_messages_are_boxes() {
+    let (mut h, _rx) = viewing("");
+    let line = MessageOverrides {
+        kind: Some(MessageType::Line),
+        position: Some(BoxPosition::Top),
+        ..MessageOverrides::default()
+    };
+    show_with(&mut h, line);
+    assert_new_line(&h);
+    h.show_message(1, "next");
+    assert_eq!(boxes(&h), ["next"]);
+}
+
+#[test]
+fn one_message_can_be_a_box_where_messages_are_lines() {
+    let (mut h, _rx) = viewing(LINE);
+    let boxed = MessageOverrides {
+        kind: Some(MessageType::Box),
+        ..MessageOverrides::default()
+    };
+    show_with(&mut h, boxed);
+    assert_eq!(boxes(&h), ["hi"]);
+    let rect = place(&h);
+    assert_eq!((rect.row, rect.col + rect.cols), (0, 80));
+    assert_eq!(row_message(&h), None);
+    h.show_message(1, "next");
+    assert_eq!(boxes(&h), ["hi"]);
+    assert_eq!(row_message(&h).as_deref(), Some("next"));
+}
+
+#[test]
+fn one_message_can_go_somewhere_else() {
+    let (configured, _rx) = showing("[options.message]\nposition = \"bottom-left\"\n");
+    let (mut h, _rx) = viewing("");
+    let moved = MessageOverrides {
+        position: Some(BoxPosition::BottomLeft),
+        ..MessageOverrides::default()
+    };
+    show_with(&mut h, moved);
+    assert_eq!(place(&h), place(&configured));
+    assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
+    h.show_message(1, "hi");
+    assert_eq!(place(&h).row, 0);
+}
+
+#[test]
+fn one_message_can_last_another_time() {
+    let lasting = |lasts| MessageOverrides {
+        lasts: Some(lasts),
+        ..MessageOverrides::default()
+    };
+    let (mut h, _rx) = viewing("");
+    show_with(&mut h, lasting(None));
+    assert_eq!(due(&h), None);
+    h.input(1, b"x");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(h.typed(0).concat(), b"x");
+    h.show_message(1, "hi");
+    assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
+
+    let (mut h, _rx) = viewing(UNTIMED);
+    let five = Duration::from_secs(5);
+    show_with(&mut h, lasting(Some(five)));
+    assert_eq!(due(&h), Some(h.state.now() + five));
+    h.show_message(1, "hi");
+    assert_eq!(due(&h), None);
+}
+
+#[test]
+fn a_bound_message_is_shown_as_its_flags_say() {
+    let bound = "[root-bindings]\nF6 = \"display-message -T line -d 0 '#S'\"\n";
+    let (mut h, _rx) = viewing(bound);
+    h.input(1, b"\x1b[17~");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(row_message(&h).as_deref(), Some("a"));
+    assert_eq!(due(&h), None);
 }

@@ -420,9 +420,9 @@ impl State {
                 focus,
             } => self.join_pane(pane, beside, axis, focus),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
-            Command::DisplayMessage { client, text } => self.show_message(client, &text),
-            Command::DisplayPanes { client } => self.display_panes(client),
-            Command::ChooseTree { client, options } => self.choose_tree(actor, client, options),
+            Command::DisplayMessage { client, .. }
+            | Command::DisplayPanes { client }
+            | Command::ChooseTree { client, .. } => self.execute_display(actor, client, cmd),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),

@@ -3,31 +3,56 @@
 
 use flummux_config::MessageType;
 
-use crate::command::{CommandError, DisplayText, InSession, Outcome, PaneFields, Shown};
+use crate::command::{
+    Actor, Command, CommandError, DisplayText, InSession, MessageOverrides, Outcome, PaneFields,
+    Shown,
+};
 use crate::format::{Context, Span};
 use crate::model::{ClientEntry, ClientId, Message};
 use crate::notices::{Notice, Unshown};
 use crate::render::{BorderStyle, MESSAGE_STYLE};
+use crate::settings::MessageSettings;
 use crate::state::State;
 use crate::state::floating::screen_of;
 
 impl State {
-    /// Shows the message `text` to `client`, as [`State::display_message`]
-    /// does: a plain text as it is written, a format expanded against its
-    /// pane, with its styles.
+    /// Runs a command that shows `client` something over its panes, which
+    /// [`Self::execute`] sends here. Any other command shows nothing and
+    /// fails as [`CommandError::ClientNotFound`].
+    pub(super) fn execute_display(
+        &mut self,
+        actor: &Actor,
+        client: ClientId,
+        cmd: Command,
+    ) -> Result<Outcome, CommandError> {
+        match cmd {
+            Command::DisplayMessage {
+                text, overrides, ..
+            } => self.show_message(client, &text, &overrides),
+            Command::DisplayPanes { .. } => self.display_panes(client),
+            Command::ChooseTree { options, .. } => self.choose_tree(actor, client, options),
+            _ => Err(CommandError::ClientNotFound(client)),
+        }
+    }
+
+    /// Shows the message `text` to `client` as `[options.message]` says where
+    /// `overrides` does not: a plain text as it is written, a format expanded
+    /// against its pane, with its styles.
     ///
     /// # Errors
     ///
     /// [`CommandError::PaneNotFound`] if a format's pane has gone,
     /// [`CommandError::Format`] if its expansion passes a bound, and
     /// [`CommandError::ClientNotFound`] if `client` has gone.
-    pub(in crate::state) fn show_message(
+    fn show_message(
         &mut self,
         client: ClientId,
         text: &DisplayText,
+        overrides: &MessageOverrides,
     ) -> Result<Outcome, CommandError> {
+        let settings = self.config.message.with(overrides);
         let notice = match text.shown() {
-            Shown::Plain(text) => self.text_notice(text.clone()),
+            Shown::Plain(text) => plain_notice(text.clone(), settings),
             Shown::Format { format, pane } => {
                 let row = self.pane_row(*pane, PaneFields::written_by(Some(format)))?;
                 let ctx = Context {
@@ -36,7 +61,7 @@ impl State {
                 };
                 let boxed = format.expand_styled(&ctx, BorderStyle::PLAIN)?;
                 let line = format.expand_styled(&ctx, MESSAGE_STYLE)?;
-                self.notice(boxed, line)
+                notice(boxed, line, settings)
             }
         };
         self.show_notice(client, notice)
@@ -59,24 +84,7 @@ impl State {
     /// `text` as a message without styles of its own, shown as
     /// `[options.message]` says.
     pub(in crate::state) fn text_notice(&self, text: String) -> Notice {
-        self.notice(
-            plain(text.clone(), BorderStyle::PLAIN),
-            plain(text, MESSAGE_STYLE),
-        )
-    }
-
-    /// The message that says `boxed` in a box and `line` on a line, shown as
-    /// `[options.message]` says and transparent to input.
-    fn notice(&self, boxed: Vec<Span>, line: Vec<Span>) -> Notice {
-        let message = self.config.message;
-        Notice {
-            boxed,
-            line,
-            kind: message.kind,
-            position: message.position,
-            lasts: message.lasts,
-            takes_input: false,
-        }
+        plain_notice(text, self.config.message)
     }
 
     /// Shows `notice` to `client`: in a box, or on its message line when the
@@ -189,6 +197,28 @@ impl State {
             self.redraw_client(client);
         }
         changed
+    }
+}
+
+/// `text` as a message without styles of its own, shown as `settings` say.
+fn plain_notice(text: String, settings: MessageSettings) -> Notice {
+    notice(
+        plain(text.clone(), BorderStyle::PLAIN),
+        plain(text, MESSAGE_STYLE),
+        settings,
+    )
+}
+
+/// The message that says `boxed` in a box and `line` on a line, shown as
+/// `settings` say and transparent to input.
+fn notice(boxed: Vec<Span>, line: Vec<Span>, settings: MessageSettings) -> Notice {
+    Notice {
+        boxed,
+        line,
+        kind: settings.kind,
+        position: settings.position,
+        lasts: settings.lasts,
+        takes_input: false,
     }
 }
 

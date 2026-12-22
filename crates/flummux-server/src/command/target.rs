@@ -119,8 +119,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, LayoutChoice, PaneFields, PaneScope, PaneTarget, WaitFor,
-        WindowScope, WindowTarget,
+        Axis, CaptureRange, Direction, LayoutChoice, MessageOverrides, PaneFields, PaneScope,
+        PaneTarget, WaitFor, WindowScope, WindowTarget,
     };
     use crate::start_dir::StartDir;
 
@@ -147,6 +147,14 @@ mod tests {
             ),
             (
                 Command::DetachClient { client, from: None },
+                Some("client 3"),
+            ),
+            (
+                Command::DisplayMessage {
+                    client,
+                    text: String::new().into(),
+                    overrides: MessageOverrides::default(),
+                },
                 Some("client 3"),
             ),
             (Command::DisplayPanes { client }, Some("client 3")),
@@ -215,7 +223,7 @@ mod tests {
     }
 
     fn pane_and_window_cases() -> Cases {
-        let (pane, window, session, client) = (PaneId(2), WindowId(0), SessionId(1), ClientId(3));
+        let (pane, window, session) = (PaneId(2), WindowId(0), SessionId(1));
         vec![
             (
                 Command::SendInput {
@@ -280,13 +288,6 @@ mod tests {
                 Some("%2"),
             ),
             (Command::ScrollPane { pane, lines: 1 }, Some("%2")),
-            (
-                Command::DisplayMessage {
-                    client,
-                    text: String::new().into(),
-                },
-                Some("client 3"),
-            ),
             (
                 Command::SourceFile {
                     path: None,

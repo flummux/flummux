@@ -56,11 +56,7 @@ fn a_message_box_over_copy_mode_leaves_its_keys_alone() {
         );
         let mut s = Scene::configured(&toml);
         s.input(PERSON, b"\x02[");
-        let message = AgentRequest::DisplayMessage {
-            session: Some(0),
-            text: "hi".into(),
-        };
-        s.send(AGENT, 1, message);
+        s.send(AGENT, 1, say_hi());
         assert_eq!(s.wire.state.notices_on(ClientId(PERSON)), ["hi"], "{keys}");
         assert_eq!(s.base_table(), table, "{keys}: under the box");
         s.input(PERSON, b"q");

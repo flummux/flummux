@@ -15,6 +15,8 @@ pub(crate) use checks::{Check, Subject};
 pub use display::DisplayText;
 pub(crate) use display::Shown;
 pub use kind::CommandKind;
+pub use message::MessageOverrides;
+pub(crate) use message::Named;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
 pub(crate) use rows::InSession;
@@ -29,6 +31,7 @@ mod arrange;
 mod checks;
 mod display;
 mod kind;
+mod message;
 mod outcome;
 mod rows;
 mod target;
@@ -400,13 +403,15 @@ pub enum Command {
         /// live output.
         lines: i32,
     },
-    /// Show a client a message, in a box over its panes or on a line, for as
-    /// long as `[options.message]` says.
+    /// Show a client a message, in a box over its panes or on a line, as
+    /// `[options.message]` says where `overrides` does not.
     DisplayMessage {
         /// The client that shows it.
         client: ClientId,
         /// What it says.
         text: DisplayText,
+        /// How it is shown, where that is not as configured.
+        overrides: MessageOverrides,
     },
     /// Show the number of each pane on show over it on a client's screen,
     /// until `display-panes-time` passes or the client types a key. A single

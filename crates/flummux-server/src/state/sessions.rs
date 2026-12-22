@@ -381,11 +381,7 @@ mod tests {
     #[test]
     fn a_message_is_laid_out_for_the_clamped_width() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let show = Command::DisplayMessage {
-            client: ClientId(1),
-            text: "hi".into(),
-        };
-        h.run(human(1), show).unwrap();
+        h.show_message(1, "hi");
         let resize = Command::ResizeClient {
             client: ClientId(1),
             size: Size { cols: 0, rows: 24 },

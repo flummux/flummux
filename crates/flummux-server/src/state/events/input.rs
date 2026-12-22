@@ -384,6 +384,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
+    use crate::command::MessageOverrides;
     use crate::floating::tests::{ESCAPE, N, Y, float, line_box};
     use crate::floating::{ANSWER_GUARD, Shown};
     use crate::model::SessionId;
@@ -663,6 +664,7 @@ mod tests {
         let show = |client: u64, text: &str| Command::DisplayMessage {
             client: ClientId(client),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         h.run(human(1), show(1, "first")).unwrap();
         h.run(human(1), show(1, "second")).unwrap();
@@ -676,6 +678,7 @@ mod tests {
         let cmd = Command::DisplayMessage {
             client: ClientId(1),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         h.run(human(1), cmd).unwrap();
     }

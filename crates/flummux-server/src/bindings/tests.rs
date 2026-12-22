@@ -3,7 +3,7 @@ use std::time::Duration;
 use flummux_config::{Config, Origin, Table};
 
 use super::*;
-use crate::command::{DisplayText, LayoutChoice, LineBound, Preset};
+use crate::command::{DisplayText, LayoutChoice, LineBound, MessageOverrides, Preset};
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
@@ -348,6 +348,28 @@ fn kills_and_renames(session: SessionId, window: WindowId) -> Vec<(Binding, Comm
     table
 }
 
+/// A message with its own way of being shown, and the command it stands for
+/// when the client is `ClientId(9)` and looking at `pane`.
+fn message(pane: PaneId) -> (Binding, Command) {
+    let format = Format::parse("#S", Scope::Pane, "display-message").unwrap();
+    let overrides = MessageOverrides {
+        lasts: Some(None),
+        ..MessageOverrides::default()
+    };
+    let binding = Binding::DisplayMessage {
+        target: None,
+        message: format.clone(),
+        print: false,
+        overrides,
+    };
+    let command = Command::DisplayMessage {
+        client: ClientId(9),
+        text: DisplayText::format(format, pane),
+        overrides,
+    };
+    (binding, command)
+}
+
 /// The commands every binding stands for when the client is `ClientId(9)`
 /// and looking at session `s`, window `w` and pane `p`.
 fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
@@ -417,18 +439,9 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             Binding::BreakPane { focus: false },
             Command::BreakPane { pane, focus: false },
         ),
-        (
-            display("#S"),
-            Command::DisplayMessage {
-                client: ClientId(9),
-                text: DisplayText::format(
-                    Format::parse("#S", Scope::Pane, "display-message").unwrap(),
-                    pane,
-                ),
-            },
-        ),
         (Binding::KillServer, Command::KillServer),
     ];
+    table.push(message(pane));
     table.extend(kills_and_renames(session, window));
     table
 }
@@ -993,6 +1006,7 @@ fn a_printing_message_lists_its_pane() {
         target: None,
         message: message.clone(),
         print: true,
+        overrides: MessageOverrides::default(),
     };
     assert_eq!(printing.prints(), Some("display-message -p"));
     assert_eq!(printing.format(), Some(&message));
