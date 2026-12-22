@@ -423,10 +423,11 @@ impl PrefixDecoder {
     /// pane unless it is a binding: forwarding the start of an escape
     /// sequence at once would let the rest of it, in the next read, be
     /// decoded as keys of its own and fire a binding. A key typed after the
-    /// prefix is swallowed then, so that it does not take what is typed next
-    /// for the rest of it. A paste is given [`PASTE_IDLE`] from its latest
-    /// read, and the held rest of a start bracket that is owed is given
-    /// `escape-time` too.
+    /// prefix ends then too, as the key it is alone or swallowed (see
+    /// [`PrefixDecoder::give_up`]), so that it does not take what is typed
+    /// next for the rest of it. A paste is given [`PASTE_IDLE`] from its
+    /// latest read, and the held rest of a start bracket that is owed is
+    /// given `escape-time` too.
     fn settle(&mut self, out: &mut Output<'_>) {
         let due = out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD);
         self.partial_due = match self.state {
