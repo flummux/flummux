@@ -861,4 +861,8 @@ These are deliberately not built yet.
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - `new-session` has only `-A`, `-d`, `-F`, `-P` and `-s` (no `-c`, `-D`, `-E`,
   `-e`, `-f`, `-n`, `-t`, `-X`, `-x`, `-y`), and cannot be bound to a key.
+- Hyperlinks (`OSC 8`) are shown as plain text, and a program cannot save and
+  restore its title (`CSI 22 t`, `CSI 23 t`).
+- A program sets the shape of its cursor, but there is no `cursor-style`,
+  `cursor-colour` or `prompt-cursor-style` option, and no cursor colour.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).
