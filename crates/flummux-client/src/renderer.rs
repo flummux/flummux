@@ -854,7 +854,7 @@ mod tests {
     use super::test_terminal::{Probe, TestTerminal};
     use super::*;
     use crate::AttachOutcome;
-    use flummux_protocol::{Cell, CellRun, Cursor, FrameUpdate, Size, TermModes};
+    use flummux_protocol::{Cell, CellRun, Cursor, CursorStyle, FrameUpdate, Size, TermModes};
     use std::io;
     use std::time::Duration;
 
@@ -877,6 +877,7 @@ mod tests {
                 row: 0,
                 col: 0,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         }

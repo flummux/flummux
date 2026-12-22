@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Attrs, CellWidth, Color};
+use flummux_protocol::{Attrs, CellWidth, Color, CursorStyle};
 
 fn screen(cols: u16, rows: u16, input: &[u8]) -> (Box<dyn Screen>, Vec<u8>) {
     let mut s = new_screen(Size::new(cols, rows), 2000);
@@ -210,7 +210,8 @@ fn plain_text_lands_in_grid() {
         Cursor {
             row: 0,
             col: 5,
-            visible: true
+            visible: true,
+            style: CursorStyle::default(),
         }
     );
 }

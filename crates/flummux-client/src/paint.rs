@@ -4,7 +4,9 @@ use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
-use flummux_protocol::{Attrs, Cell, CellRun, CellWidth, Color, FrameUpdate, Style, TermModes};
+use flummux_protocol::{
+    Attrs, Cell, CellRun, CellWidth, Color, CursorShape, CursorStyle, FrameUpdate, Style, TermModes,
+};
 use std::io::{self, Write};
 
 /// Writes a colour as raw SGR; `layer` is 38 for foreground, 48 for
@@ -111,6 +113,17 @@ const SAVE_TITLE: &str = "\x1b[22;0t";
 /// Pops the title [`SAVE_TITLE`] pushed and sets it again.
 const RESTORE_TITLE: &str = "\x1b[23;0t";
 
+/// Makes the cursor blink in the shape it has.
+const BLINK_ON: &str = "\x1b[?12h";
+/// Undoes [`BLINK_ON`].
+const BLINK_OFF: &str = "\x1b[?12l";
+/// The terminal's own shape, blinking: no DECSCUSR number says it, so mode 12
+/// does.
+const BLINKING_DEFAULT: CursorStyle = CursorStyle {
+    shape: CursorShape::Default,
+    blinking: true,
+};
+
 /// Starts a synchronized update: the host holds its display until [`END_SYNC`].
 const BEGIN_SYNC: &str = "\x1b[?2026h";
 /// Ends a synchronized update. Hosts without the mode ignore both sequences.
@@ -119,6 +132,26 @@ const END_SYNC: &str = "\x1b[?2026l";
 /// Queues the sequence for one mode, `on` or off.
 fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> io::Result<()> {
     queue!(out, Print(if on { enable } else { disable }))
+}
+
+/// Queues DECSCUSR for `style`.
+fn queue_decscusr<W: Write>(out: &mut W, style: CursorStyle) -> io::Result<()> {
+    write!(out, "\x1b[{} q", style.decscusr())
+}
+
+/// Queues what takes the host terminal's cursor from the style `from` to
+/// `to`.
+fn queue_cursor_style<W: Write>(out: &mut W, from: CursorStyle, to: CursorStyle) -> io::Result<()> {
+    if from == BLINKING_DEFAULT {
+        queue!(out, Print(BLINK_OFF))?;
+    }
+    if [from.shape, to.shape] != [CursorShape::Default; 2] {
+        queue_decscusr(out, to)?;
+    }
+    if to == BLINKING_DEFAULT {
+        queue!(out, Print(BLINK_ON))?;
+    }
+    Ok(())
 }
 
 /// What became of the host terminal's own title.
@@ -146,6 +179,9 @@ pub(crate) struct Painter {
     focus_events: bool,
     /// What became of the host terminal's own title.
     title: HostTitle,
+    /// The cursor style last written; `None` while none was and the host
+    /// terminal's own is untouched.
+    cursor_style: Option<CursorStyle>,
 }
 
 impl Painter {
@@ -177,15 +213,27 @@ impl Painter {
         }
         self.queue_modes(out, frame.modes)?;
         queue!(out, MoveTo(frame.cursor.col, frame.cursor.row))?;
+        self.set_cursor_style(out, frame.cursor.style)?;
         if frame.cursor.visible {
             queue!(out, Show)?;
         }
         Ok(())
     }
 
+    /// Gives the host terminal's cursor the style `new`, unless it is the one
+    /// last written.
+    fn set_cursor_style<W: Write>(&mut self, out: &mut W, new: CursorStyle) -> io::Result<()> {
+        let old = self.cursor_style.unwrap_or_default();
+        if new != old {
+            self.cursor_style = Some(new);
+            queue_cursor_style(out, old, new)?;
+        }
+        Ok(())
+    }
+
     /// Turns every mirrored mode off, ends any synchronized update a paint
-    /// cut short left open, and restores the host terminal's title if one
-    /// was set; used when the client exits.
+    /// cut short left open, and restores the host terminal's cursor style
+    /// and title, each if one was set; used when the client exits.
     pub(crate) fn reset_modes<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         // Unconditional: on exit the terminal must be clean even if our
         // mirror of its state has drifted.
@@ -199,6 +247,12 @@ impl Painter {
         queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
         self.focus_events = false;
         queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
+        if let Some(style) = self.cursor_style {
+            if style == BLINKING_DEFAULT {
+                queue!(out, Print(BLINK_OFF))?;
+            }
+            queue_decscusr(out, CursorStyle::default())?;
+        }
         if self.title == HostTitle::Saved {
             queue!(out, Print(RESTORE_TITLE))?;
         }
@@ -206,11 +260,12 @@ impl Painter {
     }
 
     /// Records that what [`Painter::reset_modes`] queued reached the
-    /// terminal, so the host's title is no longer saved. Until then every
-    /// reset restores it, so a teardown whose write failed and the one tried
-    /// after it both do.
+    /// terminal, so the host's title is no longer saved and its cursor has
+    /// its own style. Until then every reset restores both, so a teardown
+    /// whose write failed and the one tried after it both do.
     pub(crate) fn reset_written(&mut self) {
         self.title = HostTitle::Untouched;
+        self.cursor_style = None;
     }
 
     /// Sets the host terminal's title to `title`, less every control
@@ -304,6 +359,7 @@ mod tests {
                 row: 0,
                 col: 0,
                 visible: false,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         }
@@ -570,6 +626,7 @@ mod tests {
             row: 4,
             col: 9,
             visible: true,
+            style: CursorStyle::default(),
         };
         let out = render(&f);
         assert!(out.ends_with("\x1b[5;10H\x1b[?25h\x1b[?2026l"), "{out:?}");
@@ -614,6 +671,81 @@ mod tests {
         );
         p.reset_written();
         assert!(!written(|out| p.reset_modes(out)).contains("\x1b[23;0t"));
+    }
+
+    /// A frame that draws nothing and shows the cursor at row 4, column 9.
+    fn styled_frame(shape: CursorShape, blinking: bool) -> FrameUpdate {
+        FrameUpdate {
+            cursor: Cursor {
+                row: 4,
+                col: 9,
+                visible: true,
+                style: CursorStyle { shape, blinking },
+            },
+            ..frame(false, vec![])
+        }
+    }
+
+    #[test]
+    fn a_cursor_style_is_written_once_before_the_cursor_shows() {
+        let mut painter = Painter::new();
+        let bar = styled_frame(CursorShape::Bar, false);
+        let out = paint_all(&mut painter, &bar);
+        assert!(
+            out.ends_with("\x1b[5;10H\x1b[6 q\x1b[?25h\x1b[?2026l"),
+            "{out:?}"
+        );
+        assert!(!paint_all(&mut painter, &bar).contains(" q"));
+    }
+
+    #[test]
+    fn each_change_of_cursor_style_writes_what_it_needs() {
+        use CursorShape::{Bar, Block, Default, Underline};
+        let mut painter = Painter::new();
+        let steps = [
+            ((Bar, true), "\x1b[5 q"),
+            ((Bar, false), "\x1b[6 q"),
+            ((Underline, false), "\x1b[4 q"),
+            ((Default, false), "\x1b[0 q"),
+            ((Default, true), "\x1b[?12h"),
+            ((Default, false), "\x1b[?12l"),
+            ((Default, true), "\x1b[?12h"),
+            ((Block, false), "\x1b[?12l\x1b[2 q"),
+            ((Default, true), "\x1b[0 q\x1b[?12h"),
+        ];
+        for ((shape, blinking), expected) in steps {
+            let out = paint_all(&mut painter, &styled_frame(shape, blinking));
+            let painted = format!("\x1b[5;10H{expected}\x1b[?25h");
+            assert!(out.contains(&painted), "{shape:?} {blinking}: {out:?}");
+        }
+    }
+
+    #[test]
+    fn the_default_cursor_style_writes_nothing() {
+        let mut painter = Painter::new();
+        let out = paint_all(&mut painter, &styled_frame(CursorShape::Default, false));
+        let reset = written(|out| painter.reset_modes(out));
+        for text in [out, reset] {
+            assert!(
+                !text.contains(" q") && !text.contains("\x1b[?12"),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn teardown_restores_the_cursor_until_it_is_known_written() {
+        let mut painter = Painter::new();
+        paint_all(&mut painter, &styled_frame(CursorShape::Bar, false));
+        paint_all(&mut painter, &styled_frame(CursorShape::Default, false));
+        for _ in 0..2 {
+            assert!(written(|out| painter.reset_modes(out)).ends_with("\x1b[0 q"));
+        }
+        painter.reset_written();
+        assert!(!written(|out| painter.reset_modes(out)).contains(" q"));
+
+        paint_all(&mut painter, &styled_frame(CursorShape::Default, true));
+        assert!(written(|out| painter.reset_modes(out)).ends_with("\x1b[?12l\x1b[0 q"));
     }
 
     #[test]

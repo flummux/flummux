@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, Cursor, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, CursorStyle, Size, TermModes};
 use flummux_term as term;
 
 use super::{Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
@@ -96,6 +96,7 @@ impl Screen for TermScreen {
             row: cursor.row,
             col: cursor.col,
             visible: cursor.visible,
+            style: CursorStyle::default(),
         }
     }
 

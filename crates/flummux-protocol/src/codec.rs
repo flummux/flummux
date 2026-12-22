@@ -100,7 +100,10 @@ async fn read_exact_or_truncated<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cell, CellRun, CellWidth, Cursor, FrameUpdate, ServerMessage, Size, TermModes};
+    use crate::{
+        Cell, CellRun, CellWidth, Cursor, CursorShape, CursorStyle, FrameUpdate, ServerMessage,
+        Size, TermModes,
+    };
     use tokio::io::duplex;
 
     /// Feeds raw bytes to `read_message` and closes the stream.
@@ -172,6 +175,7 @@ mod tests {
                 row: 3,
                 col: 4,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         });
@@ -226,6 +230,10 @@ mod tests {
                 row: 2,
                 col: 7,
                 visible: true,
+                style: CursorStyle {
+                    shape: CursorShape::Bar,
+                    blinking: true,
+                },
             },
             modes: TermModes {
                 app_cursor: true,

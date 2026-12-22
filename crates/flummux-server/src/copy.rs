@@ -16,7 +16,7 @@ mod words;
 use std::ops::Range;
 
 use flummux_config::ModeKeys;
-use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
+use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size, TermModes};
 
 pub(crate) use action::Acted;
 pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
@@ -226,6 +226,7 @@ impl CopyMode {
                 row: row.unwrap_or(0),
                 col,
                 visible: row.is_some() && col < size.cols,
+                style: CursorStyle::default(),
             },
             modes,
         }

@@ -1,7 +1,7 @@
 //! Composes a window's panes and the borders between them into one grid,
 //! and fits that grid to a client's screen.
 
-use flummux_protocol::{Cell, CellWidth, Cursor, Size};
+use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size};
 
 use super::Grid;
 use super::glyphs::{Neighbours, glyph};
@@ -225,6 +225,7 @@ fn shifted_cursor(cursor: Cursor, client: Size, offset: (u16, u16)) -> Cursor {
             row,
             col,
             visible: cursor.visible && col < client.cols && row < client.rows,
+            style: cursor.style,
         },
         _ => hidden_cursor(),
     }
@@ -236,6 +237,7 @@ fn hidden_cursor() -> Cursor {
         row: 0,
         col: 0,
         visible: false,
+        style: CursorStyle::default(),
     }
 }
 
@@ -255,6 +257,7 @@ fn pane_cursor(window: Size, pane: &PaneView) -> Cursor {
         row,
         col,
         visible: local.visible && inside,
+        style: local.style,
     }
 }
 
@@ -476,12 +479,14 @@ mod tests {
             row: 1,
             col: 6,
             visible: true,
+            style: CursorStyle::default(),
         };
         let panned = draw(Size::new(4, 4), &View::single(pane.clone()));
         let at_the_cursor = Cursor {
             row: 1,
             col: 2,
             visible: true,
+            style: CursorStyle::default(),
         };
         assert_eq!(panned.cursor, at_the_cursor, "the view pans to the cursor");
         assert!(draw(Size::new(8, 4), &View::single(pane)).cursor.visible);
@@ -1050,6 +1055,7 @@ mod tests {
             row: 1,
             col: 2,
             visible: true,
+            style: CursorStyle::default(),
         };
         let g = draw(Size::new(7, 5), &one(Size::new(7, 5), r(4, 0, 3, 5), s));
         assert_eq!(
@@ -1057,7 +1063,8 @@ mod tests {
             Cursor {
                 row: 1,
                 col: 6,
-                visible: true
+                visible: true,
+                style: CursorStyle::default()
             }
         );
     }
@@ -1069,6 +1076,7 @@ mod tests {
             row: 0,
             col: 4,
             visible: true,
+            style: CursorStyle::default(),
         };
         let mut view = one(Size::new(6, 2), r(0, 0, 3, 2), s);
         view.separators = vec![sep(r(3, 0, 1, 2), Axis::LeftRight)];
@@ -1251,6 +1259,7 @@ mod tests {
             row: 4,
             col: 8,
             visible: true,
+            style: CursorStyle::default(),
         };
         let g = draw(Size::new(4, 2), &View::single(pane));
         assert_eq!([text(&g, 0), text(&g, 1)], ["6789", "ghij"], "from (6, 3)");
@@ -1258,6 +1267,7 @@ mod tests {
             row: 1,
             col: 2,
             visible: true,
+            style: CursorStyle::default(),
         };
         assert_eq!(g.cursor, cursor);
     }
