@@ -2,9 +2,9 @@
 //! up, the host terminal wraps each paste in [`PASTE_START`] and
 //! [`PASTE_END`]. Everything from the one to the other, brackets included,
 //! is marked as pasted, in every read it arrives in, and is never read as
-//! keys, so it reaches the pane whole or, begun under a box, not at all. A
-//! paste that goes quiet for [`PASTE_IDLE`] counts as over, so that a lost
-//! end bracket cannot leave the bindings off.
+//! keys, so it reaches the pane whole or, begun under a box or the pane
+//! numbers, not at all. A paste that goes quiet for [`PASTE_IDLE`] counts as
+//! over, so that a lost end bracket cannot leave the bindings off.
 
 use std::time::Duration;
 
