@@ -152,6 +152,9 @@ pub(crate) struct PrefixDecoder {
     /// Bytes to decode before the next of the client's input: one that cut a
     /// key short, or those of a start bracket that did not complete.
     replay: VecDeque<u8>,
+    /// Whether the client's terminal may send mouse reports, whatever the
+    /// key table says: see [`PrefixDecoder::expect_mouse`].
+    expects_mouse: bool,
     /// What the client did that its callers ask about.
     activity: Activity,
     /// What takes the keys.
@@ -214,6 +217,7 @@ impl Default for PrefixDecoder {
             typed: None,
             pending: None,
             replay: VecDeque::new(),
+            expects_mouse: false,
             activity: Activity::default(),
             taker: Taker::default(),
             begun: Taker::default(),
@@ -271,13 +275,14 @@ impl PrefixDecoder {
     /// paste that went quiet for [`PASTE_IDLE`] are over too. Its actions
     /// were typed when the bytes they came from arrived, not at `now`.
     ///
-    /// Every byte is decoded into keys, whatever `keys` say, while anything
-    /// but a live pane takes them: it is then given only whole keys and whole
+    /// Every byte is decoded into keys, whatever `keys` say, once mouse
+    /// reports are expected ([`PrefixDecoder::expect_mouse`]), and while
+    /// anything but a live pane takes them: it is then given only whole keys and whole
     /// characters, and never part of a paste, however the input is split
     /// across reads.
     pub(crate) fn decode_next(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Decoded {
         self.take_next_base();
-        let decodes_all = keys.decodes_all() || self.taker.decodes_all();
+        let decodes_all = keys.decodes_all() || self.expects_mouse || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
         let held_at = self.fed_at.unwrap_or(now);
         self.expire_into(&mut out);
@@ -382,6 +387,15 @@ impl PrefixDecoder {
     /// among them belongs to what came after it.
     pub(crate) fn hand_on(&mut self, taker: Taker) {
         self.begun = taker;
+    }
+
+    /// Has every byte from now on decoded, and mouse reports read as events,
+    /// also under a key table with the mouse off: the client's terminal is
+    /// being asked to report the mouse. Nothing undoes it, a reset or a
+    /// switch of table included: reports the terminal sent before it heard
+    /// that it was to stop are still on their way, and must not be typed.
+    pub(crate) fn expect_mouse(&mut self) {
+        self.expects_mouse = true;
     }
 
     /// Notes that `key`, just decoded for `table`, is run at `now`: a key
@@ -624,7 +638,8 @@ impl PrefixDecoder {
     /// given all of it, or turns out to be a key, which is forgotten. One
     /// whose rest is owed stays held, to be decoded as typed if the bracket
     /// does not complete. Bytes to replay are kept too: they come after the
-    /// key that asked for the reset.
+    /// key that asked for the reset. Mouse reports are still expected if
+    /// they were.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let typed = self.typed.take().filter(|typed| !typed.is_empty());
@@ -645,6 +660,7 @@ impl PrefixDecoder {
             taker: self.taker,
             next_base: self.next_base,
             replay: std::mem::take(&mut self.replay),
+            expects_mouse: self.expects_mouse,
             paste_start: self.paste_start,
             start_held,
             owed_from: self.owed_from.filter(|_| start_held),
@@ -1043,7 +1059,8 @@ impl PrefixDecoder {
             return;
         }
         if (0x40..=0x7E).contains(&byte) {
-            if out.keys.mouse() && params.first() == Some(&b'<') && matches!(byte, b'M' | b'm') {
+            let reads_mouse = out.keys.mouse() || self.expects_mouse;
+            if reads_mouse && params.first() == Some(&b'<') && matches!(byte, b'M' | b'm') {
                 self.mouse_report(&params, byte, meta, out);
                 return;
             }
@@ -1079,6 +1096,8 @@ impl PrefixDecoder {
     /// is swallowed when it comes as the key typed after the prefix or as the
     /// first one in a table, as an unbound key is, and is still a use of the
     /// client; one that ends a repeat window is an event like any other.
+    /// While the mouse option is off no report ends either mode: tmux hands
+    /// an event to a program before it looks at its key tables then.
     /// A report that follows a held Escape (`meta`) leaves that Escape as a
     /// key of its own, which then uses up the prefix or repeat mode.
     fn mouse_report(&mut self, params: &[u8], final_byte: u8, meta: bool, out: &mut Output<'_>) {
@@ -1087,6 +1106,11 @@ impl PrefixDecoder {
             self.resume(pending);
             return;
         };
+        if !out.keys.mouse() {
+            self.resume(pending);
+            out.mouse(event);
+            return;
+        }
         if event.kind.is_unbound_press() && matches!(pending, Some(Pending::Key(_))) {
             self.activity.used = true;
             return;
