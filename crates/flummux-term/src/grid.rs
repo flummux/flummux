@@ -159,12 +159,10 @@ impl Row {
         blanked
     }
 
-    /// Whether the row shows nothing: no cell carries an end, and every
-    /// cell is a space or tab with no marks, in the default colours, with
-    /// no attribute that draws on a blank. Bold, dim, italic and hidden do
-    /// not.
+    /// Whether the row shows nothing: no cell of it does. The row's ends do
+    /// not count: a wrap or padding mark shows nothing (X38).
     fn is_blank(&self) -> bool {
-        self.ends.is_empty() && self.cells.iter().all(shows_nothing)
+        self.cells.iter().all(draws_nothing)
     }
 }
 
@@ -180,17 +178,22 @@ pub(crate) fn orphan_at(cells: &[Cell], col: usize) -> bool {
     }
 }
 
-/// Whether `cell` shows nothing: a space or tab with no marks, in the
-/// default colours, with no attribute that draws on a blank. Bold, dim,
-/// italic and hidden do not.
-pub(crate) fn shows_nothing(cell: &Cell) -> bool {
+/// Whether nothing of `cell` can be seen: a space or tab with no marks, on
+/// the default background, with no attribute that draws on a blank. Its text
+/// colour does not matter, and neither do bold, dim, italic and hidden.
+fn draws_nothing(cell: &Cell) -> bool {
     let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
     matches!(cell.ch, ' ' | '\t')
         && cell.zerowidth.is_empty()
-        && cell.width == CellWidth::Normal
-        && cell.fg == Color::Default
         && cell.bg == Color::Default
         && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
+}
+
+/// Whether reflow may drop `cell` from the end of a line: nothing of it can
+/// be seen, it is no half of a wide character, and its text colour is the
+/// default.
+pub(crate) fn shows_nothing(cell: &Cell) -> bool {
+    draws_nothing(cell) && cell.width == CellWidth::Normal && cell.fg == Color::Default
 }
 
 /// The live screen. Rows are shared so a copy of the screen costs a pointer
@@ -389,6 +392,8 @@ pub(crate) struct History {
     offset: usize,
     /// Lines ever pushed, wrapping. Clearing leaves it.
     pushed: u64,
+    /// How many of the oldest lines never come back onto the screen (X39).
+    settled: usize,
 }
 
 impl History {
@@ -400,6 +405,7 @@ impl History {
             limit,
             offset: 0,
             pushed: 0,
+            settled: 0,
         }
     }
 
@@ -450,6 +456,18 @@ impl History {
         self.limit
     }
 
+    /// How many of the oldest lines are settled: they were in history when
+    /// ED 2 or a reset cleared the screen, and never come back onto it
+    /// (X39).
+    pub(crate) fn settled(&self) -> usize {
+        self.settled
+    }
+
+    /// Settles the oldest `lines` lines, at most all of them, and no others.
+    pub(crate) fn settle(&mut self, lines: usize) {
+        self.settled = lines.min(self.rows.len());
+    }
+
     /// Puts the view `offset` lines back, but no further than the oldest
     /// line.
     pub(crate) fn set_offset(&mut self, offset: usize) {
@@ -465,6 +483,7 @@ impl History {
         }
         if self.rows.len() == self.limit {
             self.rows.pop_front();
+            self.settled = self.settled.saturating_sub(1);
         }
         let row = self.trimmed(row);
         self.rows.push_back(row);
@@ -479,6 +498,7 @@ impl History {
     /// where it is.
     pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> impl Iterator<Item = Row> {
         let from = self.rows.len().saturating_sub(n);
+        self.settled = self.settled.min(from);
         self.rows
             .drain(from..)
             .map(move |row| Arc::unwrap_or_clone(row).padded(cols))
@@ -507,6 +527,7 @@ impl History {
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
         self.offset = 0;
+        self.settled = 0;
     }
 
     /// The line on row `row` of the view, if that row shows history.
@@ -746,28 +767,39 @@ mod tests {
         assert_eq!(rows(&t), ["a", "b", ""]);
     }
 
+    /// X38: alacritty adds a blank line to an empty history, and counts a row
+    /// of spaces that wrapped, or that were printed in a colour.
     #[test]
-    fn ed_2_on_a_blank_screen_with_no_history_makes_one_blank_line() {
-        let t = with_history(100, b"\x1b[2J");
-        assert_eq!(t.scroll_position(), (0, 1));
-        let t = with_history(100, b"\x1b[2J\x1b[2J");
-        assert_eq!(t.scroll_position(), (0, 1));
+    fn x38_a_clear_moves_only_the_rows_down_to_the_last_that_shows_something() {
+        for (bytes, lines) in [
+            ("", 0),
+            ("             ", 0),
+            ("\x1b[3;1H\x1b[1;2;3;8m ", 0),
+            ("\x1b[2;1H\x1b[32m ", 0),
+            ("\x1b[3;1H\t", 0),
+            ("             \r\nx", 3),
+            ("\x1b[3;1H\x1b[4m ", 3),
+            ("\x1b[3;1H\x1b[7m ", 3),
+            ("\x1b[2;1H\x1b[9m ", 2),
+            ("\x1b[2;1H\x1b[41m ", 2),
+            ("\x1b[2;1H \u{301}", 2),
+        ] {
+            for clear in ["\x1b[2J", "\x1bc"] {
+                let t = with_history(100, format!("{bytes}{clear}").as_bytes());
+                assert_eq!(t.scroll_position(), (0, lines), "{bytes:?} {clear:?}");
+            }
+        }
     }
 
     #[test]
-    fn ed_2_counts_styled_blanks_as_text() {
-        for (bytes, lines) in [
-            (&b"\x1b[3;1H\x1b[4m \x1b[2J"[..], 3),
-            (b"\x1b[3;1H\x1b[1;2;3;8m \x1b[2J", 1),
-            (b"\x1b[2;1H\x1b[41m \x1b[2J", 2),
-            (b"\x1b[2;1H\x1b[32m \x1b[2J", 2),
-            (b"\x1b[3;1H\t\x1b[2J", 1),
-            ("\x1b[2;1H \u{301}\x1b[2J".as_bytes(), 2),
-            (b"          a\x1b[2;1H\x1b[2K\x1b[2J", 1),
-            (b"\x1b[2;1H          a\x1b[3;1H\x1b[2K\x1b[2J", 1),
-        ] {
-            let t = with_history(100, bytes);
-            assert_eq!(t.scroll_position(), (0, lines), "{bytes:?}");
+    fn x38_rows_that_show_nothing_never_push_lines_out_of_a_full_history() {
+        for spaces in ["", " ", "             ", "\x1b[32m             "] {
+            for clear in ["\x1b[2J", "\x1bc"] {
+                let bytes = format!("old\r\n\r\n\r\n\x1b[H{spaces}{clear}");
+                let mut t = with_history(1, bytes.as_bytes());
+                t.scroll(1);
+                assert_eq!(rows(&t), ["old", "", ""], "{spaces:?} {clear:?}");
+            }
         }
     }
 
@@ -786,12 +818,68 @@ mod tests {
         assert_eq!(t.scroll_position(), (3, 7));
     }
 
+    /// X37: alacritty drops the history on a reset; tmux keeps it.
     #[test]
-    fn reset_clears_history() {
+    fn x37_reset_moves_the_rows_in_use_into_history() {
+        let mut t = with_history(100, b"\x1b[31mone\x1b[m\r\ntwo\r\nthree\r\nfour\x1bc");
+        assert_live(&t, 4, ["", "", ""]);
+        t.scroll(4);
+        assert_eq!(rows(&t), ["one", "two", "three"]);
+        assert_eq!(cell(&t, 0, 0).fg, Color::Indexed(1));
+        t.scroll(-3);
+        assert_eq!(rows(&t), ["four", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_returns_a_scrolled_view_to_the_live_screen() {
         let mut t = with_history(100, TEN);
         t.scroll(3);
         t.feed(b"\x1bc");
-        assert_eq!(t.scroll_position(), (0, 0));
+        assert_live(&t, 10, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_of_a_blank_screen_adds_no_history() {
+        assert_live(&with_history(100, b"\x1bc"), 0, ["", "", ""]);
+        assert_live(&with_history(100, b"a\r\nb\x1bc\x1bc"), 2, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_keeps_history_to_its_limit() {
+        let mut t = with_history(4, TEN);
+        t.feed(b"\x1bc");
+        assert_live(&t, 4, ["", "", ""]);
+        t.scroll(4);
+        assert_eq!(rows(&t), ["g", "h", "i"]);
+        assert_live(&with_history(0, b"a\r\nb\x1bc"), 0, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_ed_3_after_a_reset_drops_the_history() {
+        assert_live(&with_history(100, b"a\r\nb\x1bc\x1b[3J"), 0, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_on_the_alternate_screen_keeps_the_primary_screens_lines() {
+        let mut t = with_history(100, TEN);
+        t.scroll(3);
+        t.feed(b"\x1b[?1049h\x1b[Halt\x1bc");
+        assert!(!t.modes().alt_screen);
+        assert_live(&t, 10, ["", "", ""]);
+        t.scroll(3);
+        assert_eq!(rows(&t), ["h", "i", "j"]);
+    }
+
+    #[test]
+    fn x37_reset_during_a_synchronized_update_keeps_every_line() {
+        let mut t = with_history(100, TEN);
+        t.scroll(2);
+        t.feed(b"\x1b[?2026h\r\nk\x1bc");
+        assert!(!t.sync_open());
+        assert_live(&t, 11, ["", "", ""]);
+        t.feed(b"\x1b[?2026h");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["k", "", ""]);
     }
 
     #[test]

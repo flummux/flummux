@@ -3,6 +3,8 @@ use flummux_protocol::Color;
 use crate::testing::{at, cell, pads, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
+mod cleared;
+
 /// Asserts no view row of `t` keeps a background colour.
 fn no_background(t: &Terminal) {
     for row in 0..t.size().rows {
@@ -78,7 +80,7 @@ fn x16_widening_keeps_rows_below_the_cursor() {
     let mut t = term(
         10,
         3,
-        b"h1\r\nh2\r\nh3\r\n\x1b[2J\x1b[Haaaaaaaaaabbbbbbbbbb\x1b[3;1Hzz\x1b[2;4H",
+        b"h1\r\nh2\r\nh3\r\n\r\n\r\n\x1b[Haaaaaaaaaabbbbbbbbbb\x1b[3;1Hzz\x1b[2;4H",
     );
     t.resize(Size::new(15, 3));
     assert_eq!(rows(&t), ["aaaaaaaaaabbbbb", "bbbbb", "zz"]);
@@ -90,7 +92,7 @@ fn widening_drops_blank_rows_below_the_cursor_to_pull_history_down() {
     let mut t = term(
         10,
         3,
-        b"h1\r\nh2\r\nh3\r\n\x1b[2J\x1b[Haaaaaaaaaabbbbbbbbbb\x1b[2;4H",
+        b"h1\r\nh2\r\nh3\r\n\r\n\r\n\x1b[Haaaaaaaaaabbbbbbbbbb\x1b[2;4H",
     );
     t.resize(Size::new(15, 3));
     assert_eq!(rows(&t), ["h3", "aaaaaaaaaabbbbb", "bbbbb"]);
@@ -778,4 +780,21 @@ fn x36_clears_on_the_alternate_screen_leave_the_history_joined() {
     let mut t = term(10, 3, bytes);
     t.resize(Size::new(20, 3));
     assert_eq!(rows(&t), ["abcdefghijKLM", "x", "y"]);
+}
+
+/// X37 with X36: a reset clears the row the newest line of history wrapped
+/// onto, whether that line was on the screen or in history already.
+#[test]
+fn x37_a_reset_ends_the_line_it_leaves_newest_in_history() {
+    for bytes in [
+        "aaaabb\r  \x1bcx",
+        "aaaabb\r\nc\r\nd\x1b[1;1H  \x1b[2;1H \x1b[3;1H \x1bcx",
+    ] {
+        let mut t = term(4, 3, bytes.as_bytes());
+        assert_eq!(t.scroll_position(), (0, 1), "{bytes:?}");
+        t.resize(Size::new(8, 3));
+        assert_eq!(rows(&t), ["x", "", ""], "{bytes:?}");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["aaaa", "x", ""], "{bytes:?}");
+    }
 }

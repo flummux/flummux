@@ -233,8 +233,8 @@ Each pane's PTY output is parsed into a screen grid with scrollback by
 `flummux-term`, our own emulator. It drives `vte`'s low-level parser, so it
 owns the meaning of every sequence. Every count is clamped to the screen
 before any work, so one sequence costs O(screen area): REP in insert mode,
-for one, writes about two screens of cells. ED 3 and RIS, which drop the
-history, cost O(history). The server
+for one, writes about two screens of cells. ED 3, which drops the history,
+costs O(history). The server
 wraps it in an internal `Screen` trait: **no `vte` type appears outside
 `flummux-term`, and no `flummux-term` type outside the server's `screen`
 module**. The renderer and `capture-pane` (from the command line or an agent)
@@ -256,6 +256,18 @@ tmux, the join ends when the next row is scrolled away, or when one sequence
 clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then draws
 there, such as a shell's prompt, never joins the output above. Overwriting the
 row, or erasing part of it, keeps the join.
+
+A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
+hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
+screen it returns to the primary one, as in xterm, where tmux stays: `reset`
+must get a person out of the screen of a program that died there.
+
+RIS, and ED 2 on the primary screen, first move that screen's rows into
+history, down to the last row that shows something. Rows below it that hold
+only spaces are left out, where tmux keeps them, so they never push older
+lines out of a full history. Blank rows above it move with the rest. Whatever
+is in history after either one stays there: a pane that grows brings back only
+lines that left the screen since.
 
 **OSC strings.** vte keeps an OSC string in a buffer inline in its parser,
 with its `std` feature off so that the buffer cannot grow without bound. The
