@@ -787,12 +787,24 @@ output keeps arriving, is the change the profile points at: in the same runs,
 pacing at 4 or 16 ms cut the render share to 0.1–40 %. It delays an echo by up
 to the interval, so it is a separate decision, not made here.
 
+Terminals disagree on how wide a character is: an emoji with a variation
+selector, a joined emoji, a letter or line of ambiguous width. So the client
+trusts the host terminal's cursor only after an ASCII character without
+combining marks. After any other it moves the cursor to where the server has the
+next cell before it prints that cell, and a character the host draws at another
+width cannot shift the rest of the row or the pane beside it. The two halves of
+a flag are printed in one piece, since a terminal may join only what is printed
+without a break. A move takes up to 10 bytes: a 200×60 screen full of CJK grows
+from 19 to 68 kB, recorded sessions of vim, less, htop and a shell by about 1 %
+or less when painted once per 1 KiB of output.
+
 Round-trip tests in the `flummux` crate check the two halves together: they
 feed output to a pane's emulator, paint every frame the server would send, feed
 the painted bytes to a second emulator and compare the screens cell by cell and
-the cursor. The server's `LonePane` and the client's `FramePainter` exist only
-for them, take and give only bytes and protocol types, and reach no server or
-client state.
+the cursor. One test has the second emulator draw a character at another width
+and checks that only that character's columns differ. The server's `LonePane`
+and the client's `FramePainter` exist only for them, take and give only bytes
+and protocol types, and reach no server or client state.
 
 The client paints on a dedicated thread that is the only writer to the host
 terminal. The loop that forwards input hands it three slots: the unpainted
