@@ -368,6 +368,22 @@ fn an_exit_check_while_a_kill_respawn_waits_does_not_end_the_wait() {
 }
 
 #[test]
+fn an_exit_found_before_a_kill_respawn_ends_the_wait_while_the_respawn_waits() {
+    let mut w = waiting_for_exit_in_the_backlog();
+    w.check(FIXED_PID);
+    ask_respawn(&mut w, true);
+    w.due(CHECK_MS);
+    w.still_held("the output read when the exit was found is not fed yet");
+    w.feed_turns();
+    w.due(CHECK_MS);
+    let ended = [waited(1, WaitEnd::Exited, "kay", false)];
+    assert_eq!(w.wire.queued(AGENT), ended, "the old process still runs");
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.wire.state.start_queued_panes();
+    w.ends(&[reply(20, Ok(AgentReply::Done))]);
+}
+
+#[test]
 fn a_command_that_exits_before_the_output_read_is_fed_ends_the_wait_after_it() {
     let mut w = waiting_for_exit_in_the_backlog();
     w.check(FIXED_PID);

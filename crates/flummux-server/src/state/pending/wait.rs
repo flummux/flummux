@@ -17,8 +17,9 @@
 //! the background is not taken for one that exited. A command that starts
 //! and ends between two checks is not seen. A pane has no process to ask
 //! once it is dead but not yet said to be, its last read still being fed,
-//! or while a kill respawn waits for its old process: a check then finds
-//! nothing, and the wait ends when the pane settles that exit.
+//! or while a kill respawn waits for its old process: a check then cannot
+//! find an exit, and the wait ends when the pane settles its process's. An
+//! exit that a check found before then still ends the wait, as below.
 //!
 //! Output the pane has read may still wait to be fed. Neither an exit nor
 //! quiet ends a wait before it: an exit ends the wait once the output read
@@ -149,9 +150,9 @@ impl Wait {
     /// the command watched has exited, and the output in `unfed` when a check
     /// first found so is fed. Reads the group from `pane` once, unless an
     /// earlier check found the exit, and schedules the next check. A pane
-    /// with no process to ask tells nothing of the command: its process's
-    /// exit, which [`State::end_waits_on_exit`] acts on, ends the wait
-    /// instead.
+    /// with no process to ask tells nothing of the command: unless an earlier
+    /// check found the exit, its process's exit, which
+    /// [`State::end_waits_on_exit`] acts on, ends the wait instead.
     fn exit_due(
         &mut self,
         now: Instant,

@@ -991,12 +991,13 @@ an agent gets holds search text it did not supply.
   all of it; a respawn before then drops it and ends the waits as a kill
   respawn does.
   Until then, as while a kill respawn waits for the old process, the pane has
-  no process to ask, so the 100 ms check never ends a wait.
+  no process to ask, so the 100 ms check cannot find that a command exited.
   On a live pane a check that finds the command gone ends the wait only once
   the backlog it found is fed, not what is read later, which another program
-  may print without end. A pane whose backlog holds output of the wait's is not
-  quiet. So neither ends a wait before the start it asked for is fed; the
-  timeout may.
+  may print without end. An exit so found ends the wait then even if the
+  pane has no process to ask by that time. A pane whose backlog holds output of
+  the wait's is not quiet. So neither ends a wait before the start it asked for
+  is fed; the timeout may.
   At a respawn `RecentOutput` drops what precedes the old program's output, if
   that program printed, so it marks one boundary between programs and keeps two
   programs' output at most, even when more would fit in 64 KiB. A respawn that

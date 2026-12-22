@@ -421,11 +421,12 @@ wait whose start lies in it ends `exit` with `cut` set. Closing the pane drops
 that output too: such a wait ends `pane-closed` with `cut` set.
 A wait on a pane that `remain-on-exit` keeps ends `exit` only once the server
 has shown all the output it read; a `respawn-pane` before then drops the rest,
-with `cut` set as above.
-`quiet` ends a wait only once the output the server has read is shown, so the
-reply holds it. `until_exit` ends one only once the output the server had read
-when it found the command gone is shown; output read after that may be left out.
-The timeout waits for neither.
+with `cut` set as above. An `until_exit` wait whose command was found gone
+earlier can end sooner, as below.
+`quiet` ends a wait only once the output the server has read from the wait's
+start on is shown, so the reply holds it. `until_exit` ends one only once the
+output the server had read when it found the command gone is shown; output read
+after that may be left out. The timeout waits for neither.
 The kept output is at most that of the pane's current program and of the last
 program before it that printed anything, however little that was: a respawn
 drops what was printed before the program it replaces if that program printed

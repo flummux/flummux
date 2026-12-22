@@ -574,7 +574,9 @@ pub enum AgentReply {
         /// newline and tab. At most [`MAX_WAIT_TEXT`] (65,536) bytes, the
         /// latest kept, cut at a character boundary.
         text: String,
-        /// Set whenever earlier text was left out to keep within the bound.
+        /// Set when the start of that output is missing from `text`: it was
+        /// left out to keep within the bound, was not kept for the wait's
+        /// `after`, or was dropped before the server showed it.
         cut: bool,
     },
     /// An [`AgentRequest::SetBuffer`] or [`AgentRequest::RenameBuffer`]
