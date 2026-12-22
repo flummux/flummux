@@ -414,7 +414,8 @@ mod tests {
     use super::*;
     use crate::renderer::test_terminal::{Probe, TestTerminal};
     use flummux_protocol::{
-        Cell, CellRun, Cursor, DetachReason, FrameUpdate, TermModes, read_message, write_message,
+        Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, TermModes, read_message,
+        write_message,
     };
     use std::future::Future;
     use std::pin::Pin;
@@ -465,6 +466,7 @@ mod tests {
                 row: 0,
                 col: 2,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         })

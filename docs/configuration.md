@@ -1476,6 +1476,19 @@ when it leaves. Saving and restoring use xterm's title stack: a terminal that
 keeps none ignores both, and the last title flummux set stays. A client that is
 never sent a title touches none of this.
 
+### The cursor's shape
+
+A program chooses the shape of its cursor (block, underline or bar) and
+whether it blinks with `CSI Ps SP q`, as Neovim, fish and shells in vi mode do
+to tell insert mode from normal mode, and the blink alone with `CSI ? 12 h` and
+`CSI ? 12 l`. Your terminal shows what the active pane's program asked for, and
+its own cursor for a pane that asked for nothing, in copy mode and in the
+rename and search prompts. When the client leaves it gives the terminal its
+default cursor back, if it ever changed it. A program that ends without
+restoring the cursor leaves its shape in the pane, as in tmux, even across
+`reset` and `respawn-pane`, which end only its blink; `printf '\033[0 q'`
+brings the default back.
+
 ### Styles
 
 Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
@@ -2203,3 +2216,9 @@ sends nothing.
   `keep-last`, `keep-group` and `detach-on-destroy` are missing. There is no
   `show-options` or `set-window-option`, and `E:` does
   not expand a session's own value
+- The options `cursor-style`, `cursor-colour`, `prompt-cursor-style` and
+  `prompt-cursor-colour`, and the cursor's colour (`OSC 12`): a pane whose
+  program asks for no shape shows the terminal's own cursor
+- Hyperlinks: the text of an `OSC 8` link is shown without its link
+- The title stack: a program that saves and restores its title (`CSI 22 t`,
+  `CSI 23 t`) is ignored, so the last title it set stays

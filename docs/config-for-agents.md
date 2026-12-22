@@ -626,6 +626,8 @@ Do not write these. They are errors or do nothing.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.
+- `cursor-style`, `cursor-colour`, `prompt-cursor-style` and
+  `prompt-cursor-colour`. A program sets its cursor's shape itself.
 
 The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 `capture-pane`, `display-message -p` and `list-buffers` exist for `flummux

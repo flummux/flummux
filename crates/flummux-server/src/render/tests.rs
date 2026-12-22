@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Attrs, Color, Cursor, Size, TermModes};
+use flummux_protocol::{Attrs, Color, Cursor, CursorStyle, Size, TermModes};
 
 use crate::format::Span;
 
@@ -26,6 +26,7 @@ pub(super) fn snapshot(size: Size, rows: &[&str]) -> Snapshot {
             row: 0,
             col: 0,
             visible: true,
+            style: CursorStyle::default(),
         },
         modes: TermModes::default(),
     }
@@ -116,6 +117,7 @@ fn identical_grids_send_no_runs() {
         row: 2,
         col: 3,
         visible: false,
+        style: CursorStyle::default(),
     };
     b.modes.app_cursor = true;
     let u = diff(Some(&a), &b);

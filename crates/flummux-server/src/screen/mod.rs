@@ -54,6 +54,10 @@ pub(crate) struct OverLimit;
 
 /// A terminal emulator holding one pane's screen.
 pub(crate) trait Screen: Send {
+    /// A blank screen of `size` keeping `history` lines, for a new program in
+    /// the same pane. It takes nothing from this one but the shape of the
+    /// cursor, not blinking.
+    fn renewed(&self, size: Size, history: usize) -> Box<dyn Screen>;
     /// Parses PTY output until the step that brings the cells written to
     /// `budget`; a budget of 0 acts as 1. A step is one escape sequence,
     /// or a run of up to 1 KiB of text and the C0 controls within it, and a

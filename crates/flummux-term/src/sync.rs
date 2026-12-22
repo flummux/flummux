@@ -103,6 +103,14 @@ mod tests {
     }
 
     #[test]
+    fn a_style_set_during_an_update_shows_when_it_ends() {
+        let mut t = term(10, 3, &join(&[b"\x1b[6 q", BSU, b"\x1b[4 q"]));
+        assert_eq!(t.cursor().style.decscusr(), 6);
+        t.feed(ESU);
+        assert_eq!(t.cursor().style.decscusr(), 4);
+    }
+
+    #[test]
     fn replies_are_immediate_during_an_update() {
         assert_eq!(replies(10, 3, &join(&[BSU, b"\x1b[6n"])), "\x1b[1;1R");
     }

@@ -7,6 +7,7 @@
 
 mod agent;
 mod codec;
+mod cursor_style;
 mod excerpt;
 mod frame;
 pub mod fuzz;
@@ -20,6 +21,7 @@ pub use agent::{
     SessionInfo, SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, read_message, write_message};
+pub use cursor_style::{CursorShape, CursorStyle};
 pub use excerpt::excerpt;
 pub use frame::{
     Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH,
@@ -32,7 +34,7 @@ pub use socket::{
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

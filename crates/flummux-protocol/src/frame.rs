@@ -1,5 +1,6 @@
 //! Screen content types sent from the server to a client.
 
+use crate::CursorStyle;
 use serde::{Deserialize, Serialize};
 use std::ops::BitOr;
 
@@ -359,7 +360,7 @@ impl Cell {
     }
 }
 
-/// Cursor position and visibility.
+/// Cursor position, visibility and style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
     /// Zero-based row.
@@ -368,6 +369,8 @@ pub struct Cursor {
     pub col: u16,
     /// Whether the cursor is shown.
     pub visible: bool,
+    /// The cursor's shape and blink, kept while it is hidden too.
+    pub style: CursorStyle,
 }
 
 /// Terminal modes the client sets on its host terminal, which encodes the
@@ -519,6 +522,7 @@ mod tests {
                 row: u16::MAX,
                 col: u16::MAX,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         };

@@ -107,6 +107,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   depends on where reads split, not on the bytes, so no feed is kept
 ///   out for it. Each composed stream's golden file was written at its own
 ///   seed's split, which the oracle got right.
+/// - X40 RIS keeping the cursor's shape: the one composed feed that sets a
+///   shape ends by setting the default, so no RIS meets one.
 ///
 /// X25, DECRQM answering for mode 3, is reached: composed feeds ask about
 /// it. It costs no stream its golden file, though, since the files carry

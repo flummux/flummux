@@ -373,7 +373,9 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Cursor, DetachReason, PanesOf, Size, SplitAxis, TermModes, WindowsOf};
+    use flummux_protocol::{
+        Cursor, CursorStyle, DetachReason, PanesOf, Size, SplitAxis, TermModes, WindowsOf,
+    };
 
     use super::*;
 
@@ -463,6 +465,7 @@ mod tests {
                 row: 0,
                 col: 0,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         }

@@ -214,7 +214,7 @@ pub(crate) fn frame_with_status(window: Grid, client: Size, row: u16, cells: &[C
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Attrs, Color, Cursor};
+    use flummux_protocol::{Attrs, Color, Cursor, CursorStyle};
 
     use super::*;
     use crate::render::overlay_message_at;
@@ -403,6 +403,7 @@ mod tests {
             row: 1,
             col: 1,
             visible: true,
+            style: CursorStyle::default(),
         };
         window
     }
