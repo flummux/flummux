@@ -341,8 +341,8 @@ pub(crate) struct ReadSoFar {
     /// answers one or closes one
     /// ([`State::float_takes`](crate::state::State::float_takes)).
     pub(crate) pasted: bool,
-    /// Whether a key of the read has already taken down the client's
-    /// message, so that no later key takes down one the read itself showed.
+    /// Whether a key of the read, not one a message box took, has already
+    /// taken down the client's message, so that no later key takes down one the read itself showed.
     pub(crate) message_cleared: bool,
     /// When the keys being acted on were typed: when the read arrived, or
     /// for a key given up on at its deadline, when the read that left it

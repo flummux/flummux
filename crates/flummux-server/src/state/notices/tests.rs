@@ -411,6 +411,115 @@ fn the_rest_of_a_key_begun_under_a_box_that_has_gone_is_swallowed() {
     assert_eq!(h.typed(0).concat(), b"x");
 }
 
+/// Client 1 under [`UNTIMED`] with the message line `line`, which stays until
+/// a key, and the message `w`, which takes input, up in a box.
+fn warned_over_a_line() -> (Harness, OutboxReceiver) {
+    let toml = format!("{UNTIMED}[root-bindings]\nF6 = \"display-message new\"\n");
+    let (mut h, rx) = warned(&toml);
+    h.show_message(1, "line");
+    assert_eq!(left(&h), (vec!["w".to_owned()], Some("line".to_owned())));
+    (h, rx)
+}
+
+/// What client 1's message boxes and its message line say.
+fn left(h: &Harness) -> (Vec<String>, Option<String>) {
+    (boxes(h), row_message(h))
+}
+
+#[test]
+fn a_key_that_closes_a_box_that_takes_input_leaves_the_line_to_the_next() {
+    for closing in [&b"x"[..], b"\x1b[A", b"\x02c"] {
+        let (mut h, _rx) = warned_over_a_line();
+        h.input(1, closing);
+        assert_eq!(left(&h), (vec![], Some("line".to_owned())), "{closing:?}");
+        assert_eq!(h.typed(0), NOTHING, "{closing:?}");
+        h.input(1, b"y");
+        assert_eq!(left(&h), (vec![], None), "{closing:?}");
+        assert_eq!(h.typed(0).concat(), b"y", "{closing:?}");
+        assert_eq!(windows(&h), 1, "{closing:?}");
+
+        let (mut h, _rx) = warned_over_a_line();
+        h.input(1, &[closing, b"y"].concat());
+        assert_eq!(left(&h), (vec![], None), "{closing:?} and y in one read");
+        assert_eq!(h.typed(0).concat(), b"y", "{closing:?}");
+    }
+}
+
+#[test]
+fn the_prefix_before_a_key_a_box_takes_leaves_the_line() {
+    let (mut h, _rx) = warned_over_a_line();
+    h.input(1, b"\x02");
+    assert_eq!(left(&h), (vec!["w".to_owned()], Some("line".to_owned())));
+    h.input(1, b"c");
+    assert_eq!(left(&h), (vec![], Some("line".to_owned())));
+    h.input(1, b"\x02");
+    assert_eq!(left(&h), (vec![], None), "the box had gone");
+    h.input(1, b"c");
+    assert_eq!(windows(&h), 2, "and its chord runs");
+
+    let (mut h, _rx) = warned_over_a_line();
+    h.input(1, b"x\x02");
+    assert_eq!(left(&h), (vec![], None), "nor is it the box's in one read");
+}
+
+#[test]
+fn what_a_box_swallows_of_a_read_that_held_a_paste_leaves_the_line() {
+    let (mut h, _rx) = warned_over_a_line();
+    for read in [&b"k\x1b[200~p\x1b[201~k"[..], b"\x1b[200~p", b"p"] {
+        h.input(1, read);
+        let both = (vec!["w".to_owned()], Some("line".to_owned()));
+        assert_eq!(left(&h), both, "{read:?}");
+    }
+    assert!(h.state.close_notice(ClientId(1)));
+    h.input(1, b"p\x1b[201~");
+    assert_eq!(left(&h), (vec![], Some("line".to_owned())), "its last part");
+    assert_eq!(h.typed(0), NOTHING);
+    h.input(1, b"\x1b[200~p\x1b[201~");
+    assert_eq!(left(&h), (vec![], None), "a paste begun once it has gone");
+}
+
+#[test]
+fn a_paste_that_reaches_the_pane_under_a_box_clears_the_line() {
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x1b[200~a");
+    warn(&mut h, "w");
+    h.show_message(1, "line");
+    h.input(1, b"b");
+    assert_eq!(left(&h), (vec!["w".to_owned()], None));
+    assert_eq!(h.typed(0).concat(), b"\x1b[200~ab");
+}
+
+#[test]
+fn a_key_after_one_a_box_took_does_not_clear_what_its_read_showed() {
+    let (mut h, _rx) = warned_over_a_line();
+    h.input(1, b"x\x1b[17~y");
+    assert_eq!(left(&h), (vec!["new".to_owned()], None));
+    assert_eq!(h.typed(0).concat(), b"y");
+}
+
+#[test]
+fn a_prompt_or_tree_over_a_box_clears_the_line_with_its_own_keys() {
+    let (mut h, _rx) = warned_over_a_line();
+    open_prompt(&mut h);
+    h.input(1, b"x");
+    assert_eq!(left(&h), (vec!["w".to_owned()], None));
+
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x02w");
+    warn(&mut h, "w");
+    h.show_message(1, "line");
+    h.input(1, b"\x02");
+    h.input(1, b"c");
+    assert_eq!(
+        left(&h),
+        (vec![], Some("line".to_owned())),
+        "a passed chord"
+    );
+    warn(&mut h, "w");
+    h.input(1, b"j");
+    assert_eq!(left(&h), (vec!["w".to_owned()], None), "the tree's own key");
+}
+
 #[test]
 fn the_mouse_passes_a_box_that_takes_input() {
     let config = config_from("[options]\nmouse = true\n");

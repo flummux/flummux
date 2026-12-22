@@ -12,7 +12,7 @@ use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
 use crate::format::UserValues;
-use crate::keys::PrefixDecoder;
+use crate::keys::{PrefixDecoder, Taker};
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
     Window, WindowId,
@@ -481,7 +481,7 @@ impl State {
                 clicks: None,
                 waiting_copy: None,
                 host_focused: true,
-                swallow_paste: false,
+                paste_taker: Taker::default(),
                 agent: None,
                 touched: 0,
             },

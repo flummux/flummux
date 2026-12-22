@@ -139,8 +139,9 @@ impl State {
         Ok(Outcome::MessageShown)
     }
 
-    /// Takes down what any key `client` types does: its message line, and
-    /// its boxes with no time limit that take no input.
+    /// Takes down what any key `client` types does, unless a message box
+    /// takes it: its message line, and its boxes with no time limit that take
+    /// no input.
     pub(in crate::state) fn clear_message(&mut self, client: ClientId) {
         self.change_messages(client, |entry| {
             let line = entry.message.take().is_some();

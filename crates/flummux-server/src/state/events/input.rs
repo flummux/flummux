@@ -57,7 +57,8 @@ impl State {
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
     /// does, but its session is not fitted to it here:
     /// [`State::client_input`] does that once the whole read has been acted
-    /// on. The first step of `read` that types takes down what
+    /// on. The first step of `read` that types something no message box
+    /// takes, as [`State::typed_past_notices`] says, takes down what
     /// [`State::clear_message`] does; no later one does, so a message the
     /// read itself shows stays.
     /// An unknown client gets no actions and its read is done.
@@ -84,7 +85,7 @@ impl State {
         if entry.keys.take_use() {
             self.mark_used(client);
         }
-        let typed = self.took_typing(client, &step.actions);
+        let typed = self.typed_past_notices(client, &step.actions);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
@@ -128,31 +129,50 @@ impl State {
     }
 
     /// Takes `client`'s messages down as [`State::clear_message`] does if the
-    /// decoder just reported a key typed: the prefix, or an action that is a
-    /// key, the bytes of one or a paste.
-    /// Host focus reports and mouse events are not keys.
+    /// decoder just reported a key typed that no message box takes, as
+    /// [`State::typed_past_notices`] says.
     pub(in crate::state) fn clear_message_on_keys(
         &mut self,
         client: ClientId,
         actions: &[InputAction],
     ) {
-        if self.took_typing(client, actions) {
+        if self.typed_past_notices(client, actions) {
             self.clear_message(client);
         }
     }
 
-    /// Whether `client` typed something in the input that decoded to
-    /// `actions`, which [`State::clear_message_on_keys`] says what counts as.
+    /// Whether `client` typed something that no message box takes in the
+    /// input that decoded to `actions`, none of them acted on yet: the
+    /// prefix, or an action that is a key, the bytes of one or a paste. Host
+    /// focus reports and mouse events are not typed. What a message box
+    /// takes does nothing but close it, so it takes no message down.
     /// Forgets that the prefix was pressed, so it counts once.
-    fn took_typing(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
+    fn typed_past_notices(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
         let prefix_pressed = self
             .clients
             .get_mut(&client)
             .is_some_and(|entry| entry.keys.take_prefix_press());
-        let typed = actions
-            .iter()
-            .any(|action| !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)));
-        prefix_pressed || typed
+        let typed = actions.iter().any(|action| match action {
+            InputAction::Mouse(_) | InputAction::Focus(_) => false,
+            InputAction::Key { table, .. } => !self.notice_is_next(client, *table != TableId::ROOT),
+            InputAction::Forward(_) | InputAction::Paste { starts: true, .. } => {
+                !self.notice_is_next(client, false)
+            }
+            InputAction::Paste { starts: false, .. } => !self
+                .clients
+                .get(&client)
+                .is_some_and(|entry| matches!(entry.paste_taker, Taker::Notice { .. })),
+        });
+        typed || (prefix_pressed && !self.notice_is_next(client, true))
+    }
+
+    /// Whether a message box takes the next key `client` types, or its next
+    /// `chord`, the prefix and the key after it, which a tree lets pass.
+    fn notice_is_next(&self, client: ClientId, chord: bool) -> bool {
+        self.clients.get(&client).is_some_and(|entry| {
+            let passed = entry.floats.shown().is_none() || (chord && entry.floats.shows_tree());
+            passed && entry.notices.taker().is_some()
+        })
     }
 
     /// Whether a box on `client`'s screen took `action`, ending the box if it
@@ -287,12 +307,12 @@ impl State {
                 self.close_picker(client);
             }
             if let Some(entry) = self.clients.get_mut(&client) {
-                entry.swallow_paste = taker.covers_pane();
+                entry.paste_taker = taker;
             }
         }
         self.clients
             .get(&client)
-            .is_some_and(|entry| entry.swallow_paste)
+            .is_some_and(|entry| entry.paste_taker.covers_pane())
     }
 
     /// Has `client`'s session redrawn, so what is drawn over its panes

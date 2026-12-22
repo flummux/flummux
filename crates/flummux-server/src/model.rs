@@ -14,7 +14,7 @@ use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
 use crate::floating::Floats;
 use crate::format::Span;
-use crate::keys::{Button, PrefixDecoder};
+use crate::keys::{Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
 use crate::notices::Notices;
 use crate::outbox::OutboxSender;
@@ -864,10 +864,9 @@ pub(crate) struct ClientEntry {
     pub(crate) waiting_copy: Option<WaitingCopy>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
-    /// Whether the paste in progress began while a floating box, a message
-    /// box that takes input or the pane numbers were on its screen, so that
-    /// all of it is swallowed.
-    pub(crate) swallow_paste: bool,
+    /// What took its keys when the paste in progress began, which takes all
+    /// of that paste, whatever comes or goes meanwhile.
+    pub(crate) paste_taker: Taker,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
     pub(crate) agent: Option<AgentSeat>,
