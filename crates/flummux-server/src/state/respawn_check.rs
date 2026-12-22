@@ -181,13 +181,20 @@ mod tests {
         assert_runs(&h, 2);
     }
 
-    #[test]
-    fn an_exit_during_the_check_starts_the_new_program_at_once() {
-        let (mut h, _viewer, mut starter) = checking_p0();
+    /// [`checking_p0`] once `%0`'s process has exited by itself during the
+    /// check: the new one has started, and only then was client 2 answered.
+    fn exited_during_the_check() -> (Harness, OutboxReceiver, OutboxReceiver) {
+        let (mut h, viewer, mut starter) = checking_p0();
         assert!(!h.state.process_exited(P0, PaneExit::Status(0)));
         assert_eq!(replies(&mut starter), [], "answered before the new start");
         assert!(!h.state.start_queued_panes());
         assert_eq!(replies(&mut starter), [None]);
+        (h, viewer, starter)
+    }
+
+    #[test]
+    fn an_exit_during_the_check_starts_the_new_program_at_once() {
+        let (mut h, _viewer, mut starter) = exited_during_the_check();
         assert_eq!(last_dir(&h), StartDir::Named("/srv".into()));
         h.state.directory_checked(P0, 1, no_srv());
         assert_eq!(replies(&mut starter), []);
@@ -197,10 +204,7 @@ mod tests {
 
     #[test]
     fn a_late_result_does_not_touch_a_later_respawn() {
-        let (mut h, _viewer, mut starter) = checking_p0();
-        assert!(!h.state.process_exited(P0, PaneExit::Status(0)));
-        assert!(!h.state.start_queued_panes());
-        assert_eq!(replies(&mut starter), [None]);
+        let (mut h, _viewer, mut starter) = exited_during_the_check();
         respawn_into(&mut h, "/opt");
         assert_eq!(checks(&mut h).last(), Some(&(P0, 2, "/opt".into())));
         h.state.directory_checked(P0, 1, no_srv());
