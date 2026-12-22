@@ -715,8 +715,8 @@ mod tests {
         ];
         for ((shape, blinking), expected) in steps {
             let out = paint_all(&mut painter, &styled_frame(shape, blinking));
-            let painted = format!("\x1b[5;10H{expected}\x1b[?25h");
-            assert!(out.contains(&painted), "{shape:?} {blinking}: {out:?}");
+            let shown = format!("\x1b[5;10H{expected}\x1b[?25h");
+            assert!(out.contains(&shown), "{shape:?} {blinking}: {out:?}");
         }
     }
 
