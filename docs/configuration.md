@@ -2018,8 +2018,9 @@ A server's socket is `DIR/NAME`: `NAME` is `default` unless you started it with
 `-L`, and `DIR` is `$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
 `/tmp/flummux-UID` (an empty variable counts as unset). In a pane, `$FLUMMUX` is
 the path of that pane's server's socket, a comma and the server's process id.
-Each server has its own socket, and a shell in a pane can reach the others too,
-so keep the agent's shell away from all of `DIR`, not from one socket in it.
+Each server has its own socket, and one started with other values of these
+variables has it in another `DIR`. Keep the agent's shell away from every `DIR`
+your servers use, not only from one socket.
 Isolating the agent's shell does
 not cover a program the agent starts in a pane: the server starts it, as you,
 with the socket in its environment. See also
