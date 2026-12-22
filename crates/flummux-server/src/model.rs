@@ -702,27 +702,26 @@ pub(crate) struct Selecting {
     /// The cell pressed, column then row from the pane's top-left corner:
     /// the selection's anchor.
     pub(crate) from: (u16, u16),
+    /// The cell of the client's terminal the pointer was last on, column
+    /// then row: at first the one pressed.
+    pub(crate) pointer: (u16, u16),
     /// The selection, once a drag has started it: the rest of the drag
     /// acts only while it lasts.
     pub(crate) run: Option<SelectionRun>,
-    /// The scrolling while the drag rests on the top or bottom row of the
-    /// part of the pane the client shows.
+    /// The scrolling at the top or bottom row of the part of the pane the
+    /// client shows, or beyond it, while the drag scrolls there.
     pub(crate) edge: Option<EdgeScroll>,
 }
 
-/// A selecting drag resting on the top or bottom row of the part of a pane
-/// its client shows, which scrolls copy mode a line at a time.
+/// The scrolling of a selecting drag that came to the top or bottom row of
+/// the part of a pane its client shows, or is beyond it: copy mode moves a
+/// line at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EdgeScroll {
-    /// Whether its last step went up, on the top row, rather than down: a
-    /// drag report on the other edge starts a new pace. Each step takes
-    /// its way afresh from where `pointer` now is.
+    /// Whether its last step went up, at the top row, rather than down: a
+    /// drag report at the other edge starts a new pace. Each step takes
+    /// its way afresh from where [`Selecting::pointer`] now is.
     pub(crate) up: bool,
-    /// The cell of the client's terminal the pointer is on, column then
-    /// row. Each step places it on the window as the client now shows it,
-    /// to find the edge it is on and the pane's column to put the cursor
-    /// in, as far as the line allows.
-    pub(crate) pointer: (u16, u16),
     /// When it next moves a line.
     pub(crate) next: Instant,
 }
