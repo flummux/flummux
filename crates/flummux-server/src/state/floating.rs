@@ -243,7 +243,7 @@ mod tests {
     use flummux_protocol::{Cell, Size};
 
     use crate::floating::tests::{N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Opener, Shown};
+    use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Opener, Renaming, Shown};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::compose;
@@ -582,6 +582,22 @@ mod tests {
         assert!(shown(&h).float.tree.is_some());
         let rect = shown(&h).panel.rect;
         assert_eq!((rect.col, rect.row, rect.cols, rect.rows), (0, 0, 80, 23));
+    }
+
+    #[test]
+    fn why_a_prompt_closed_is_shown_as_the_configured_type_of_message() {
+        const WHY: &str = "too many boxes are waiting for the rename prompt";
+        for (kind, boxes, line) in [("box", vec![WHY], None), ("line", vec![], Some(WHY))] {
+            let config = config_from(&format!("[options.message]\ntype = \"{kind}\""));
+            let size = Size::new(80, 24);
+            let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, size);
+            h.fill_with_asking_boxes(1);
+            h.state
+                .open_rename_prompt(ClientId(1), Renaming::Session(SessionId(0)))
+                .unwrap();
+            assert_eq!(h.state.notices_on(ClientId(1)), boxes, "{kind}");
+            assert_eq!(row_message(&h).as_deref(), line, "{kind}");
+        }
     }
 
     #[test]

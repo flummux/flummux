@@ -11,7 +11,7 @@ use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, StatusEntry, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::render::Grid;
-use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, human, row_message};
+use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, agent, human, row_message};
 use crate::testing::config_from;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -20,6 +20,10 @@ const DISPLAY_TIME: Duration = Duration::from_millis(750);
 const UNTIMED: &str = "[options.message]\ndisplay-time = 0\n";
 /// A message is a line.
 const LINE: &str = "[options.message]\ntype = \"line\"\n";
+/// Longer than the default `escape-time`.
+const PAST_ESCAPE: Duration = Duration::from_millis(11);
+/// Longer than a paste may go quiet before it counts as over.
+const PAST_PASTE_IDLE: Duration = Duration::from_secs(6);
 /// Nothing was typed into the pane.
 const NOTHING: [Vec<u8>; 0] = [];
 
@@ -36,17 +40,14 @@ fn showing(toml: &str) -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
-/// Shows client 1 the message `text`, which takes input.
+/// Shows client 1 the warning `text`, whose box takes input.
 fn warn(h: &mut Harness, text: &str) {
-    let warning = Notice {
-        lasts: None,
-        takes_input: true,
-        ..h.state.text_notice(text.to_owned())
-    };
-    h.state.show_notice(ClientId(1), warning).unwrap();
+    h.state
+        .display_lasting(ClientId(1), text.to_owned())
+        .unwrap();
 }
 
-/// As [`viewing`], with the message `w`, which takes input, up in a box.
+/// As [`viewing`], with the warning `w` up in a box.
 fn warned(toml: &str) -> (Harness, OutboxReceiver) {
     let (mut h, rx) = viewing(toml);
     warn(&mut h, "w");
@@ -319,6 +320,21 @@ fn copy_mode_keys_work_under_a_transparent_box() {
     assert_eq!(boxes(&h), ["hi"]);
 }
 
+#[test]
+fn an_agents_message_is_transparent_to_input() {
+    let (mut h, _rx) = viewing("[agents]\nallow = [\"client.message\"]\n");
+    let show = Command::DisplayMessage {
+        client: ClientId(1),
+        text: "hi".into(),
+    };
+    h.run(agent(7), show).unwrap();
+    assert_eq!(boxes(&h), ["hi"]);
+    assert_eq!(h.state.clients[&ClientId(1)].notices.taker(), None);
+    h.input(1, b"x");
+    assert_eq!(boxes(&h), ["hi"]);
+    assert_eq!(h.typed(0).concat(), b"x");
+}
+
 // Input under a box that takes it.
 
 #[test]
@@ -476,6 +492,45 @@ fn what_a_box_swallows_of_a_read_that_held_a_paste_leaves_the_line() {
     assert_eq!(h.typed(0), NOTHING);
     h.input(1, b"\x1b[200~p\x1b[201~");
     assert_eq!(left(&h), (vec![], None), "a paste begun once it has gone");
+}
+
+#[test]
+fn a_lone_escape_closes_a_box_that_takes_input_once_escape_time_has_passed() {
+    let (mut h, _rx) = warned_over_a_line();
+    h.input(1, b"\x1b");
+    assert_eq!(left(&h), (vec!["w".to_owned()], Some("line".to_owned())));
+    h.clock.advance(PAST_ESCAPE);
+    h.state.act_on_due_keys();
+    assert_eq!(left(&h), (vec![], Some("line".to_owned())));
+    assert_eq!(h.typed(0), NOTHING);
+}
+
+#[test]
+fn a_key_closes_a_box_after_a_paste_that_never_ended_and_a_new_paste_is_the_panes() {
+    let (mut h, _rx) = warned("");
+    h.input(1, b"\x1b[200~lost");
+    h.clock.advance(PAST_PASTE_IDLE);
+    h.state.on_deadline();
+    assert_eq!(boxes(&h), ["w"]);
+    h.input(1, b"k");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(h.typed(0), NOTHING);
+    let paste = b"\x1b[200~p\x1b[201~";
+    h.input(1, paste);
+    assert_eq!(h.typed(0).concat(), paste);
+}
+
+#[test]
+fn a_key_held_at_a_reload_is_the_boxs_and_leaves_the_line() {
+    let line = || Some("line".to_owned());
+    for (held, boxes) in [(&b"\x1b"[..], vec![]), (b"\x02", vec!["w".to_owned()])] {
+        let (mut h, _rx) = warned_over_a_line();
+        h.input(1, held);
+        assert_eq!(left(&h), (vec!["w".to_owned()], line()), "{held:?}");
+        h.state.apply_config(config_from(UNTIMED));
+        assert_eq!(left(&h), (boxes, line()), "{held:?}");
+        assert_eq!(h.typed(0), NOTHING, "{held:?}");
+    }
 }
 
 #[test]

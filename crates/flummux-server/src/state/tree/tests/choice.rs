@@ -110,7 +110,7 @@ fn a_template_runs_with_the_chosen_id() {
 }
 
 #[test]
-fn a_failing_choice_shows_on_the_message_row() {
+fn a_failing_choice_shows_in_a_message() {
     let (mut h, _rx) = two_sessions(test_config());
     open(&mut h, human(1), Some("rename-session -t '%%' a"));
     h.input(1, b"6");

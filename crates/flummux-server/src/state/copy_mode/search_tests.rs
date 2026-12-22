@@ -228,7 +228,7 @@ fn escape_or_an_empty_answer_searches_nothing() {
 }
 
 #[test]
-fn a_failed_search_shows_on_the_message_row() {
+fn a_failed_search_shows_in_a_message() {
     let (mut h, _rx) = vi_at_top(b"one");
     h.input(1, b"/zzz\r");
     assert_eq!(h.shown(1).as_deref(), Some("no match for \"zzz\""));

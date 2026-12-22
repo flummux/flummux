@@ -1,5 +1,6 @@
 //! Showing the person the configuration's warnings and how a reload went: a
-//! message that lasts until a key, and the notices built from it.
+//! message that lasts until a key, which its box takes, and the notices built
+//! from it.
 
 use std::path::Path;
 
@@ -47,8 +48,9 @@ pub(super) fn reload_text(source: &ConfigSource, file: Option<&Path>) -> String 
 
 impl State {
     /// Shows `text` to `client` as [`State::display_message`] does, but it
-    /// stays, on the line or in a box, until the client types a key,
-    /// whatever `display-time` is.
+    /// stays until the client types a key, whatever `display-time` is. That
+    /// key closes a box and does nothing else; one that clears a line acts as
+    /// it would without it.
     ///
     /// # Errors
     ///
@@ -60,6 +62,7 @@ impl State {
     ) -> Result<Outcome, CommandError> {
         let lasting = Notice {
             lasts: None,
+            takes_input: true,
             ..self.text_notice(text)
         };
         self.show_notice(client, lasting)
@@ -125,7 +128,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use flummux_config::Agents;
     use flummux_protocol::Size;
@@ -186,6 +189,13 @@ mod tests {
     /// What a reload that finds neither of [`two_locations`] says.
     const NOT_FOUND: &str = "/a.toml, /b.toml not found: using the defaults";
 
+    /// Client 1 of 300 columns, whose key has just reloaded `config`.
+    fn reloaded(config: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = reloading(Size::new(300, 24));
+        reload_from(&mut h, Requester::Attached(ClientId(1)), config);
+        (h, rx)
+    }
+
     fn sent(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
@@ -207,6 +217,42 @@ mod tests {
     fn message(h: &Harness, n: u64) -> Option<(String, Option<Instant>)> {
         let due = h.state.clients.get(&ClientId(n))?.message_due();
         Some((h.shown(n)?, due))
+    }
+
+    /// Lets an hour pass, and what is due by then be done.
+    fn pass_an_hour(h: &mut Harness) {
+        h.clock.advance(Duration::from_secs(3600));
+        h.state.on_deadline();
+    }
+
+    /// Asserts that `text` is up in a box at the top right of client 1's
+    /// screen that takes its input, stays for an hour, and closes on a key
+    /// that goes no further.
+    fn assert_warned_in_a_box(h: &mut Harness, text: &str) {
+        let shown = Some((text.to_owned(), None));
+        assert_eq!(h.state.notices_on(ClientId(1)), [text]);
+        assert_eq!(message(h, 1), shown);
+        let entry = &h.state.clients[&ClientId(1)];
+        assert!(entry.notices.taker().is_some(), "it takes input");
+        let places: Vec<_> = entry.notices.panels().map(|panel| panel.rect).collect();
+        assert_eq!((places[0].row, places[0].right()), (0, entry.size.cols));
+        pass_an_hour(h);
+        assert_eq!(message(h, 1), shown);
+        h.input(1, b"x");
+        assert_eq!(message(h, 1), None);
+        h.input(1, b"y");
+        assert_eq!(h.typed(0), [b"y".to_vec()], "the first key was swallowed");
+    }
+
+    /// Asserts that `text` is on client 1's bottom row alone, stays for an
+    /// hour, and goes with a key, which reaches the pane.
+    fn assert_warned_on_a_line(h: &mut Harness, text: &str) {
+        assert_eq!(h.state.notices_on(ClientId(1)), [""; 0]);
+        pass_an_hour(h);
+        assert_eq!(row_message(h).as_deref(), Some(text));
+        h.input(1, b"x");
+        assert_eq!(message(h, 1), None);
+        assert_eq!(h.typed(0), [b"x".to_vec()]);
     }
 
     #[test]
@@ -258,9 +304,8 @@ mod tests {
 
     #[test]
     fn warning_false_leaves_the_plain_reload_message() {
-        let (mut h, _rx) = reloading(Size::new(300, 24));
         let config = format!("{GRANT}warning = false\n");
-        reload_from(&mut h, Requester::Attached(ClientId(1)), &config);
+        let (h, _rx) = reloaded(&config);
         let (text, expiry) = message(&h, 1).unwrap();
         assert_eq!(text, format!("Reloaded {CONFIG}"));
         assert!(expiry.is_some(), "display-time applies");
@@ -268,9 +313,8 @@ mod tests {
 
     #[test]
     fn a_prefix_clash_is_shown_too() {
-        let (mut h, _rx) = reloading(Size::new(300, 24));
         let config = "[options]\nprefix = \"c\"\n";
-        reload_from(&mut h, Requester::Attached(ClientId(1)), config);
+        let (h, _rx) = reloaded(config);
         let (text, _) = message(&h, 1).unwrap();
         let lead = format!("Reloaded {CONFIG}; warning: prefix \"c\" is also");
         assert!(text.starts_with(&lead), "{text}");
@@ -420,6 +464,47 @@ mod tests {
         h.detach(1);
         h.attach(1, Some("a")).unwrap();
         assert_eq!(message(&h, 1), None);
+    }
+
+    #[test]
+    fn start_warnings_are_one_box_that_a_key_closes() {
+        let (mut h, _rx) = holding();
+        h.state
+            .hold_start_warnings(vec!["a".to_owned(), "b".to_owned()]);
+        h.attach(1, Some("a")).unwrap();
+        assert_warned_in_a_box(&mut h, "warning: a; warning: b");
+    }
+
+    #[test]
+    fn a_reloads_warnings_are_one_box_that_a_key_closes() {
+        let (mut h, _rx) = reloaded(GRANT);
+        assert_warned_in_a_box(&mut h, &format!("Reloaded {CONFIG}; warning: {W}"));
+    }
+
+    #[test]
+    fn a_reload_without_warnings_takes_no_input() {
+        let (mut h, _rx) = reloaded("");
+        let shown = format!("Reloaded {CONFIG}");
+        assert_eq!(h.state.notices_on(ClientId(1)), [shown.as_str()]);
+        h.input(1, b"x");
+        assert_eq!(h.typed(0), [b"x".to_vec()]);
+        assert_eq!(h.shown(1), Some(shown), "it stays for display-time");
+        pass_an_hour(&mut h);
+        assert_eq!(h.shown(1), None);
+    }
+
+    #[test]
+    fn a_warning_of_type_line_stays_on_the_row_until_a_key_which_the_pane_gets() {
+        const LINE: &str = "[options.message]\ntype = \"line\"\n";
+        let (mut h, _rx) = holding();
+        h.state.apply_config(config_from(LINE));
+        h.state.hold_start_warnings(vec![H.to_owned()]);
+        h.attach(1, Some("a")).unwrap();
+        assert_warned_on_a_line(&mut h, &format!("warning: {H}"));
+
+        let config = format!("{LINE}{GRANT}");
+        let (mut h, _rx) = reloaded(&config);
+        assert_warned_on_a_line(&mut h, &format!("Reloaded {CONFIG}; warning: {W}"));
     }
 
     #[test]

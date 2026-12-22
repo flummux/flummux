@@ -338,6 +338,30 @@ fn a_prompt_is_asked_and_timed_at_once_over_a_message_box() {
 }
 
 #[test]
+fn a_prompt_is_answered_over_a_warning_which_stays() {
+    let toml = format!("[options.message]\nposition = \"center\"\n[agents]\n{REQUEST_KILL}\n");
+    let mut s = Scene::configured(&toml);
+    s.other_in_its_own_session();
+    s.input(PERSON, b"\x02d");
+    s.wire.state.hold_start_warnings(vec!["w".to_owned()]);
+    s.wire.request(PERSON, attach_session("w", BIG));
+    let warnings = |s: &Scene| s.wire.state.notices_on(ClientId(PERSON));
+    assert_eq!(warnings(&s), ["warning: w"]);
+    s.send(AGENT, 1, kill(1));
+    let asked = killing(1);
+    let rows: Vec<&str> = asked.lines().collect();
+    assert_eq!(layout::drawn_prompt(&mut s, BIG), rows, "over the warning");
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    assert!(!s.alive(1));
+    s.assert_no_prompt();
+    assert_eq!(warnings(&s), ["warning: w"]);
+    s.input(PERSON, b"y");
+    assert_eq!(warnings(&s), [""; 0], "the next key is the warning's");
+    assert_eq!(s.typed(), b"");
+}
+
+#[test]
 fn a_queued_prompt_gets_its_full_time() {
     let mut s = Scene::requesting_kill();
     s.send(AGENT, 1, kill(0));
