@@ -14,7 +14,7 @@ use crate::layout::Rect;
 use crate::model::{ClientEntry, ClientId, Message};
 #[cfg(test)]
 use crate::notices::Notices;
-use crate::notices::{Notice, Unshown};
+use crate::notices::{NOTICE_TITLE, Notice, Unshown};
 use crate::render::{BorderStyle, MESSAGE_STYLE};
 use crate::settings::MessageSettings;
 use crate::state::State;
@@ -33,7 +33,7 @@ impl State {
         match cmd {
             Command::DisplayMessage {
                 text, overrides, ..
-            } => self.show_message(client, &text, &overrides),
+            } => self.show_message(actor, client, &text, &overrides),
             Command::DisplayPanes { .. } => self.display_panes(client),
             Command::ChooseTree { options, .. } => self.choose_tree(actor, client, options),
             _ => Err(CommandError::ClientNotFound(client)),
@@ -42,7 +42,7 @@ impl State {
 
     /// Shows the message `text` to `client` as `[options.message]` says where
     /// `overrides` does not: a plain text as it is written, a format expanded
-    /// against its pane, with its styles.
+    /// against its pane, with its styles. One that an agent sent says so.
     ///
     /// # Errors
     ///
@@ -51,6 +51,7 @@ impl State {
     /// [`CommandError::ClientNotFound`] if `client` has gone.
     fn show_message(
         &mut self,
+        actor: &Actor,
         client: ClientId,
         text: &DisplayText,
         overrides: &MessageOverrides,
@@ -68,6 +69,10 @@ impl State {
                 let line = format.expand_styled(&ctx, MESSAGE_STYLE)?;
                 notice(boxed, line, settings)
             }
+        };
+        let notice = match actor {
+            Actor::Agent { id, .. } => notice.sent_by(&id.to_string(), &self.agent_text(*id)),
+            Actor::Human { .. } => notice,
         };
         self.show_notice(client, notice)
     }
@@ -195,6 +200,13 @@ impl State {
         self.of_notices(client, Notices::texts)
     }
 
+    /// What `client`'s message line says, if it has one.
+    #[cfg(test)]
+    pub(crate) fn line_on(&self, client: ClientId) -> Option<String> {
+        let entry = self.clients.get(&client)?;
+        entry.message.as_ref().map(Message::text)
+    }
+
     /// Where each of `client`'s message boxes is, oldest first; none for an
     /// unknown client.
     #[cfg(test)]
@@ -246,6 +258,8 @@ fn notice(boxed: Vec<Span>, line: Vec<Span>, settings: MessageSettings) -> Notic
         position: settings.position,
         lasts: settings.lasts,
         takes_input: false,
+        title: NOTICE_TITLE.to_owned(),
+        title_needs: 0,
     }
 }
 

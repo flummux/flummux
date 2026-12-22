@@ -9,12 +9,16 @@ use flummux_config::{BoxPosition, MessageType};
 use crate::floating::Screen;
 use crate::format::Span;
 use crate::keys::Taker;
-use crate::render::{Panel, lay_out_notice};
+use crate::render::{MESSAGE_STYLE, NoticeLabels, Panel, lay_out_notice, text_width};
 
+/// What comes before who sent a message, if an agent did.
+const SENDER: &str = "From ";
 /// The most message boxes one client shows.
 const MAX_NOTICES: usize = 1;
 /// The most warnings that wait for one client's message line.
 const MAX_WAITING: usize = 8;
+/// The title of a message's box, unless an agent sent the message.
+pub(crate) const NOTICE_TITLE: &str = "Message";
 /// The text on the bottom edge of a box that a key closes.
 const CLOSING_FOOTER: &str = "any key closes";
 
@@ -35,9 +39,30 @@ pub(crate) struct Notice {
     /// Whether its box takes the client's keys and pastes, which then reach
     /// nothing else. A box that does not is transparent to them.
     pub(crate) takes_input: bool,
+    /// The title of its box.
+    pub(crate) title: String,
+    /// How many columns of `title` its box must show: with room for fewer it
+    /// does not fit.
+    pub(crate) title_needs: usize,
 }
 
 impl Notice {
+    /// This message, marked as sent by the agent `who`, which begins with
+    /// its `id`: in the title of a box, and before the text of a line, where
+    /// nothing the agent wrote comes before it. A box too narrow for the id
+    /// does not fit, and a line is cut at its end, so neither shows the text
+    /// alone.
+    pub(crate) fn sent_by(mut self, id: &str, who: &str) -> Notice {
+        self.title = format!("{SENDER}{who}");
+        self.title_needs = text_width(SENDER) + text_width(id);
+        let from = Span {
+            style: MESSAGE_STYLE,
+            text: format!("{}: ", self.title),
+        };
+        self.line.insert(0, from);
+        self
+    }
+
     /// The text on its box's bottom edge: how to close it, if a key does.
     fn footer(&self) -> Option<&'static str> {
         (self.takes_input || self.lasts.is_none()).then_some(CLOSING_FOOTER)
@@ -45,7 +70,12 @@ impl Notice {
 
     /// Its box laid out on `screen`; `None` when it does not fit there.
     fn panel(&self, screen: Screen) -> Option<Panel> {
-        lay_out_notice(&self.boxed, self.footer(), screen, self.position)
+        let labels = NoticeLabels {
+            title: &self.title,
+            title_needs: self.title_needs,
+            footer: self.footer(),
+        };
+        lay_out_notice(&self.boxed, labels, screen, self.position)
     }
 
     /// When it goes by itself if it is shown at `now`.
@@ -235,7 +265,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
-    use crate::render::{BorderStyle, MESSAGE_STYLE};
+    use crate::render::BorderStyle;
 
     const SIZE: Size = Size { cols: 80, rows: 24 };
     /// Too small for any box.
@@ -259,6 +289,8 @@ mod tests {
             position: BoxPosition::TopRight,
             lasts,
             takes_input: false,
+            title: NOTICE_TITLE.to_owned(),
+            title_needs: 0,
         }
     }
 
@@ -326,6 +358,22 @@ mod tests {
         };
         assert_eq!(notices.push(warning("w"), TINY, t0), [unshown]);
         assert_eq!(notices.texts(), ["up"]);
+    }
+
+    #[test]
+    fn a_box_with_no_room_for_an_agents_id_is_a_line_that_starts_with_it() {
+        let sent = ordinary("x", None).sent_by("agent 0", "agent 0 claude");
+        let now = Instant::now();
+        // The title gets the terminal's columns less 8: 2 beside the box, 4
+        // for its sides and 2 for the spaces around the title.
+        for (cols, boxed) in [(20, true), (19, false)] {
+            let mut notices = Notices::default();
+            let unshown = notices.push(sent.clone(), Size::new(cols, 24), now);
+            assert_eq!(notices.panels().count() == 1, boxed, "{cols} columns");
+            for lost in unshown {
+                assert_eq!(lost.notice.line[0].text, "From agent 0 claude: ");
+            }
+        }
     }
 
     #[test]

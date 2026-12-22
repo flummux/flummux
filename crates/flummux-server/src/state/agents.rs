@@ -87,6 +87,15 @@ impl State {
             .map(|seat| seat.label.as_str())
     }
 
+    /// Who `agent` is to a person: its id, which flummux gave it, then the
+    /// label it chose itself, if it has one.
+    pub(in crate::state) fn agent_text(&self, agent: AgentId) -> String {
+        match self.agent_label(agent) {
+            Some(label) if !label.is_empty() => format!("{agent} {label}"),
+            _ => agent.to_string(),
+        }
+    }
+
     /// Answers request `id` from the agent on `client`. Every request is
     /// owed exactly one reply, so if this one cannot be queued the agent's
     /// connection is dropped: its closing is the only answer left.

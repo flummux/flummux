@@ -24,8 +24,6 @@ const MARGIN: u16 = 2;
 const LABEL_PADDING: usize = 2;
 /// Column of the frame's top and bottom edge where a label's text starts.
 const LABEL_COL: usize = 3;
-/// The title of a message's box.
-const NOTICE_TITLE: &str = "Message";
 /// The columns a message's box may take, its frame included, on a client
 /// too narrow for half its width to be as many.
 const MIN_NOTICE_COLS: u16 = 24;
@@ -73,19 +71,30 @@ pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) 
     })
 }
 
-/// Lays a message out on `screen` at `position`, in a box titled
-/// [`NOTICE_TITLE`] with `footer` on its bottom edge, its text in the styles
-/// of `spans`. The text may be untrusted: it is marked and bounded as one,
-/// as [`Content::new`] does. The box takes at most half the client's width,
-/// or [`MIN_NOTICE_COLS`] if that is more, but as much as any box may when it
-/// would otherwise be too tall. `None` when it does not fit even then.
+/// What the edges of a message's box say.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NoticeLabels<'a> {
+    /// The title on its top edge, cut where the box is too narrow for it.
+    pub(crate) title: &'a str,
+    /// How many columns of `title` must be left for the box to fit.
+    pub(crate) title_needs: usize,
+    /// The text on its bottom edge, if any.
+    pub(crate) footer: Option<&'a str>,
+}
+
+/// Lays a message out on `screen` at `position`, in a box with `labels` on
+/// its edges, its text in the styles of `spans`. The text may be untrusted:
+/// it is marked and bounded as one, as [`Content::new`] does. The box takes at
+/// most half the client's width, or [`MIN_NOTICE_COLS`] if that is more, but
+/// as much as any box may when it would otherwise be too tall. `None` when it
+/// does not fit even then.
 pub(crate) fn lay_out_notice(
     spans: &[Span],
-    footer: Option<&str>,
+    labels: NoticeLabels<'_>,
     screen: Screen,
     position: BoxPosition,
 ) -> Option<Panel> {
-    let content = Content::new(NOTICE_TITLE, &joined_text(spans), footer);
+    let content = Content::new(labels.title, &joined_text(spans), labels.footer);
     let styles = styled_chars(spans).map(|(_, style)| style);
     let safe_spans = spans_of(content.body.chars().zip(styles));
     let widest = widest_box(screen, position);
@@ -94,7 +103,8 @@ pub(crate) fn lay_out_notice(
         let cols = text_cols(&content, box_cols)?;
         let body = wrap_spans(&safe_spans, cols);
         let framed = frame(&content, cols, body.len(), screen, position)?;
-        Some(Panel { body, ..framed })
+        let says_enough = framed.title.len() >= labels.title_needs;
+        says_enough.then_some(Panel { body, ..framed })
     })
 }
 
@@ -771,7 +781,16 @@ mod tests {
     /// `spans` as a message box with no footer in the top-right corner of a
     /// client of `size` with no status bar.
     fn notice(spans: &[Span], size: Size) -> Option<Panel> {
-        lay_out_notice(spans, None, size.into(), BoxPosition::TopRight)
+        lay_out_notice(spans, labels(None), size.into(), BoxPosition::TopRight)
+    }
+
+    /// The labels of a person's message with `footer`.
+    fn labels(footer: Option<&str>) -> NoticeLabels<'_> {
+        NoticeLabels {
+            title: "Message",
+            title_needs: 0,
+            footer,
+        }
     }
 
     #[test]
@@ -797,7 +816,7 @@ mod tests {
         assert_eq!(bare.rect.cols, 9 + SIDES, "as wide as its title");
         let g = drawn(size, &[], &bare, &Look::default());
         assert_eq!(text(&g, 2).trim_start(), "╰───────────╯");
-        let footer = Some("any key closes");
+        let footer = labels(Some("any key closes"));
         let closed =
             lay_out_notice(&spans, footer, size.into(), BoxPosition::BottomLeft).expect("fits");
         assert_eq!(closed.rect.cols, 16 + SIDES, "as wide as its footer");

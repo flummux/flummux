@@ -16,7 +16,7 @@ mod message;
 mod socket;
 
 pub use agent::{
-    AgentReply, AgentRequest, BufferInfo, HIGHLIGHT_MS_RANGE, KeyInput, LayoutStep,
+    AgentReply, AgentRequest, BufferInfo, HIGHLIGHT_MS_RANGE, KeyInput, LayoutStep, MAX_MESSAGE_MS,
     MAX_WAIT_PATTERN, MAX_WAIT_TEXT, MessageKind, MessagePosition, PaneDirection, PaneInfo,
     PaneStep, PanesOf, PresetLayout, SessionInfo, SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd,
     WindowInfo, WindowsOf,

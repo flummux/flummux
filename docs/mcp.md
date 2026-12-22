@@ -224,20 +224,25 @@ at the top right for 750 ms. An agent can choose otherwise for one message:
 
 `type` is `box` or `line`, `position` is one of the values of
 `[options.message]` `position` (a line ignores it), and `display_time` is in
-milliseconds, where `0` keeps the message until you type a key. Each one left
-out comes from your config. An agent's message never takes your keys: what you
-type under it still reaches your pane. While a warning's box is up it shows as a
-line, and prompts are drawn over it, so it cannot cover either. A warning shown
-as a line is drawn over its box too, though a new line replaces that warning, as
-it does any line.
+milliseconds, at most 60000 (a longer time is an error), where `0` keeps the
+message until you type a key. Each one left out comes from your config. An
+agent's message never takes your keys: what you type under it still reaches your
+pane. While a warning's box is up it shows as a line, and prompts are drawn over
+it, so it cannot cover either. A warning shown as a line is drawn over its box
+too, though a new line replaces that warning, as it does any line.
+
+The message says which agent sent it, with the id flummux gave the agent and the
+name the agent gave itself: its box is titled `From agent 0 claude` instead of
+`Message`, and a line starts with `From agent 0 claude: `. The name may be cut
+where there is little room, but a box that has none for the id shows as a line.
 
 Before you allow `client.message`, know that an agent that has it can choose a
-long `display_time` and a position that covers a pane, so its box can hide what
-is there. What you type still reaches the pane beneath. The box is titled
-`Message` whoever sent it, so nothing on it says that it came from an agent. See
-[Messages](configuration.md#messages) for how to remove one.
+position that covers a pane, so its box can hide what is there for up to a
+minute at a time, or for the time your config sets if that is longer. What you
+type still reaches the pane beneath. See [Messages](configuration.md#messages)
+for how to remove one.
 
-It shows its text exactly as written: no format is expanded and no style
+It shows the agent's text exactly as written: no format is expanded and no style
 applied, so `#{session_name}` shows as `#{session_name}`. Control characters
 show as spaces on a line and as U+FFFD in a box, where a linefeed starts a new
 row; bidirectional formatting and zero-width characters show as U+FFFD in both,

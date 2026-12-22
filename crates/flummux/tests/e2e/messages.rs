@@ -16,27 +16,23 @@ pub(crate) async fn attached(h: &Harness, config: &str) -> Terminal {
     term
 }
 
-/// Waits until the message `hi` is in a box at the bottom left of `term`,
-/// just above the status bar, then checks that `x` closes it and reaches
-/// the pane: a message without a time limit.
-pub(crate) async fn assert_bottom_left_until_a_key(term: &mut Terminal) {
-    const BOX: [&str; 3] = [
-        "╭─ Message ────────╮",
-        "│ hi               │",
-        "╰─ any key closes ─╯",
-    ];
-    term.read_until_screen(|rows| rows[20..23] == BOX).await;
+/// Waits until a message is at the bottom left of `term`, just above the
+/// status bar, in a box drawn as `rows_drawn`, then checks that `x` closes
+/// it and reaches the pane: a message without a time limit.
+pub(crate) async fn assert_bottom_left_until_a_key(term: &mut Terminal, rows_drawn: &[&str; 3]) {
+    term.read_until_screen(|rows| rows[20..23] == *rows_drawn)
+        .await;
     term.write(b"x").await;
     term.read_until_screen(|rows| rows[0] == "READYx" && rows[20..23] == [""; 3])
         .await;
 }
 
-/// Waits until the message `hi` is alone on the bottom row of `term`, with
+/// Waits until the message `line` is alone on the bottom row of `term`, with
 /// no box, then checks that `y` takes it down, whatever its time, and
 /// reaches the pane.
-pub(crate) async fn assert_line_until_a_key(term: &mut Terminal) {
+pub(crate) async fn assert_line_until_a_key(term: &mut Terminal, line: &str) {
     let boxed = |rows: &[String]| rows.iter().any(|row| row.contains('╭'));
-    term.read_until_screen(|rows| rows[23] == "hi" && !boxed(rows))
+    term.read_until_screen(|rows| rows[23] == line && !boxed(rows))
         .await;
     term.write(b"y").await;
     term.read_until_screen(|rows| rows[0] == "READYxy" && rows[23].starts_with("[work]"))
@@ -67,7 +63,12 @@ async fn flags_say_how_one_message_is_shown() {
     let mut term = attached(&h, LONG_LASTING).await;
     let until_a_key = ["display-message", "-P", "bottom-left", "-d", "0", "hi"];
     h.script_ok(&until_a_key).await;
-    assert_bottom_left_until_a_key(&mut term).await;
+    let box_drawn = [
+        "╭─ Message ────────╮",
+        "│ hi               │",
+        "╰─ any key closes ─╯",
+    ];
+    assert_bottom_left_until_a_key(&mut term, &box_drawn).await;
     h.script_ok(&["display-message", "-T", "line", "hi"]).await;
-    assert_line_until_a_key(&mut term).await;
+    assert_line_until_a_key(&mut term, "hi").await;
 }

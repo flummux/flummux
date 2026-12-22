@@ -1451,7 +1451,9 @@ display-time = 2000
 load with ``unknown field `display-time` ``. Move the line to fix it.
 
 `display-message` can change each of the three for one message, with `-T`, `-P`
-and `-d`, and so can an agent (see [the MCP guide](mcp.md)):
+and `-d`, and so can an agent, for at most a minute (see
+[the MCP guide](mcp.md)). A message from an agent says so, in its box's title or
+at the start of its line:
 
 ```sh
 flummux display-message -T box -P bottom-left -d 5000 "Build done"

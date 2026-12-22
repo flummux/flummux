@@ -8,6 +8,7 @@ use flummux_protocol::{
 };
 
 use super::agent::{Scene, agent};
+use super::keys::cell_at;
 use super::wire::Wire;
 use super::*;
 use crate::layout::Rect;
@@ -947,9 +948,12 @@ fn crowd(kind: &str) -> Stage {
     w
 }
 
-/// Whether the bottom row shown to client `n` holds `text`.
+/// Whether the bottom row shown to client `n` is the line of the agent's
+/// message `text`, which says first who sent it, cut at the row's width.
 fn shows(w: &mut Stage, n: u64, text: &str) -> bool {
-    matches!(w.wire.shown(n), (Some(row), None) if row.contains(text))
+    let line = format!("From agent 0 test agent: {text}");
+    let is_whole = w.wire.state.line_on(ClientId(n)).as_deref() == Some(&line);
+    is_whole && matches!(w.wire.shown(n), (Some(row), None) if line.starts_with(row.trim_end()))
 }
 
 #[test]
@@ -993,6 +997,59 @@ fn an_agent_chooses_how_one_message_is_shown() {
     w.wire.shown(PERSON);
     assert_eq!(w.ask(message_to(Some(0), "hi")), done);
     assert!(shows(&mut w, PERSON, "hi"), "the next one is a line again");
+}
+
+/// A `DisplayMessage` request that shows `hi` as `kind` for
+/// `display_time_ms`.
+fn timed_message(kind: MessageKind, display_time_ms: u32) -> AgentRequest {
+    AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: "hi".into(),
+        kind: Some(kind),
+        position: None,
+        display_time_ms: Some(display_time_ms),
+    }
+}
+
+#[test]
+fn an_agents_message_lasts_at_most_a_minute_or_until_a_key() {
+    let mut w = crowd("client.message");
+    for ms in [60_001, u32::MAX] {
+        let refused = format!(
+            "display_time must be at most 60000 ms, not {ms}; 0 keeps the message until a key"
+        );
+        assert_eq!(w.ask(timed_message(MessageKind::Box, ms)), Err(refused));
+        assert_eq!(w.wire.shown(PERSON), (None, None), "nothing was shown");
+    }
+    let client = ClientId(PERSON);
+    for ms in [60_000, 0] {
+        let done = Ok(AgentReply::Done);
+        assert_eq!(w.ask(timed_message(MessageKind::Box, ms)), done);
+        assert_eq!(w.wire.state.notices_on(client), ["hi"], "{ms} ms");
+    }
+}
+
+#[test]
+fn a_message_says_which_agent_sent_it_outside_the_agents_text() {
+    let mut w = crowd("client.message");
+    let done = Ok(AgentReply::Done);
+    assert_eq!(w.ask(timed_message(MessageKind::Line, 750)), done);
+    let (row, _) = w.wire.shown(PERSON);
+    assert_eq!(row.as_deref(), Some("From agent 0 test ag"), "cut at 20");
+    assert_eq!(w.ask(timed_message(MessageKind::Box, 750)), done);
+    w.wire.state.render_dirty();
+    let tops = w
+        .wire
+        .queued(PERSON)
+        .into_iter()
+        .filter_map(|msg| match msg {
+            ServerMessage::Frame(update) => (2..SIZE.cols)
+                .map(|col| cell_at(&update, 0, col).map(|cell| cell.ch))
+                .collect::<Option<String>>(),
+            _ => None,
+        });
+    let tops: Vec<String> = tops.collect();
+    assert_eq!(tops, ["╭─ From agent 0 ─╮"]);
 }
 
 #[test]

@@ -972,9 +972,9 @@ fn a_confirmed_message_is_asked_about_and_shown_with_its_overrides() {
     s.answer(PERSON, b"y");
     assert_eq!(s.replies(AGENT), [done(1)]);
     let top = Rect {
-        col: 33,
+        col: 25,
         row: 0,
-        cols: 13,
+        cols: 29,
         rows: 3,
     };
     let clients = [PERSON, OTHER].map(ClientId);

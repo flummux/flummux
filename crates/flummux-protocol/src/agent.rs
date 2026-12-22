@@ -118,8 +118,8 @@ pub enum AgentRequest {
         /// Where its box goes; the server's configured position when `None`.
         /// A line ignores it.
         position: Option<MessagePosition>,
-        /// How many milliseconds it stays, 0 to keep it until a key; the
-        /// server's configured time when `None`.
+        /// How many milliseconds it stays, at most [`MAX_MESSAGE_MS`], 0 to
+        /// keep it until a key; the server's configured time when `None`.
         display_time_ms: Option<u32>,
     },
     /// Detaches every client attached to a session (tmux `detach-client -s`).
@@ -468,6 +468,10 @@ pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
 /// The milliseconds a highlight's `duration_ms` may be. The server refuses a
 /// value outside this range; it never clamps one.
 pub const HIGHLIGHT_MS_RANGE: RangeInclusive<u32> = 100..=10_000;
+/// The most milliseconds an [`AgentRequest::DisplayMessage`]'s
+/// `display_time_ms` may be. The server refuses a longer time; it never
+/// clamps one.
+pub const MAX_MESSAGE_MS: u32 = 60_000;
 /// The most bytes of [`AgentReply::Waited`]'s text: the latest are kept.
 pub const MAX_WAIT_TEXT: usize = 65_536;
 /// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.

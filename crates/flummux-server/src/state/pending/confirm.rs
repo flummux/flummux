@@ -350,10 +350,7 @@ impl State {
     /// Who `actor` is to a person: an agent's id and its label.
     fn asked_by(&self, actor: &Actor) -> String {
         match actor {
-            Actor::Agent { id, .. } => match self.agent_label(*id) {
-                Some(label) if !label.is_empty() => format!("{id} {label}"),
-                _ => id.to_string(),
-            },
+            Actor::Agent { id, .. } => self.agent_text(*id),
             Actor::Human { client } => client.to_string(),
         }
     }

@@ -682,6 +682,14 @@ closes on any key, or on the key after the prefix (the prefix alone leaves it
 up), and that key does nothing else: it takes down no other message either. The
 cursor is hidden and pastes are bracketed and swallowed while such a box is up.
 
+A message an agent sent is marked with who sent it (`Notice::sent_by`), outside
+the text the agent wrote: in the box's title, where a person's message says
+`Message`, or before the text of a line. It names the agent as a confirmation
+does (`State::agent_text`): the id the server gave it, then its own label. A box
+too narrow for the id counts as one that does not fit. An agent's
+`display_time_ms` is refused above `MAX_MESSAGE_MS`, a minute, since no key
+closes a box that has a time.
+
 A client keeps one message box (`MAX_NOTICES`). A new one replaces one that
 takes no input; only one that takes input replaces one that does. A message
 goes on the client's message line instead when its type is `line`, when its box

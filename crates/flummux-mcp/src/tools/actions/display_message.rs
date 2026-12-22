@@ -1,6 +1,6 @@
 //! `display-message`: shows a message on the clients of a session.
 
-use flummux_protocol::{AgentRequest, MessageKind, MessagePosition};
+use flummux_protocol::{AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -22,11 +22,12 @@ pub(crate) struct Params {
     /// `[options.message]` `position`, which is "top-right" unless they
     /// changed it.
     position: Option<Position>,
-    /// How long it stays, in milliseconds, from 0 to 4294967295; 0 keeps it
-    /// until the person types a key. A key takes a line down sooner, but not
-    /// a box. Defaults to the person's
+    /// How long it stays, in milliseconds, from 0 to 60000; a longer time is
+    /// refused, and 0 keeps it until the person types a key. A key takes a
+    /// line down sooner, but not a box. Defaults to the person's
     /// `[options.message]` `display-time`, which is 750 unless they changed
     /// it.
+    #[schemars(range(min = 0, max = MAX_MESSAGE_MS))]
     display_time: Option<u32>,
 }
 
@@ -82,9 +83,9 @@ target_tool!(
     Params,
     "Shows a message to every client attached to a flummux session, in a box over the panes or \
         on a line, as the person's configuration says unless `type`, `position` or \
-        `display_time` says otherwise for this message. It is an error if none is \
-        attached. Kind client.message: denied by \
-        default, since text on a person's screen could pass for flummux's own; the person's \
+        `display_time` says otherwise for this message. The box's title, or the start of the \
+        line, says that this agent sent it. It is an error if none is attached. Kind \
+        client.message: denied by default, since text on a person's screen could pass for flummux's own; the person's \
         [agents] policy must allow it.",
     |target, params| {
         Ok(AgentRequest::DisplayMessage {
@@ -183,5 +184,12 @@ mod tests {
         assert_eq!(schema["required"], json!(["text"]));
         assert_eq!(listed(&schema, "Kind"), TYPES);
         assert_eq!(listed(&schema, "Position"), POSITIONS);
+        let time = &schema["properties"]["display_time"];
+        assert_eq!(
+            (&time["minimum"], &time["maximum"]),
+            (&json!(0), &json!(60_000))
+        );
+        let says = time["description"].as_str().unwrap();
+        assert!(says.contains("from 0 to 60000"), "{says}");
     }
 }

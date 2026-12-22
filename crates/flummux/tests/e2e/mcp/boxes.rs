@@ -213,7 +213,7 @@ async fn a_message_shows_in_a_box_that_a_key_closes_on_its_way_to_the_pane() {
     let words = "a long note from the agent ".repeat(4);
     let showing = format!(r#"{{"target":"$0","text":"{words}"}}"#);
     assert_ok(&bridge.call("display-message", &showing).await);
-    term.read_until("Message").await;
+    term.read_until("From agent 0 e2e-agent").await;
     term.read_until("any key closes").await;
     term.write(b"Z").await;
     term.read_until_next("==========").await;
@@ -235,8 +235,13 @@ async fn an_agent_says_how_one_message_is_shown() {
     let boxed =
         r#"{"target":"$0","text":"hi","type":"box","position":"bottom-left","display_time":0}"#;
     assert_ok(&bridge.call("display-message", boxed).await);
-    assert_bottom_left_until_a_key(&mut term).await;
+    let box_drawn = [
+        "╭─ From agent 0 e2e-agent ─╮",
+        "│ hi                       │",
+        "╰─ any key closes ─────────╯",
+    ];
+    assert_bottom_left_until_a_key(&mut term, &box_drawn).await;
     let line = r#"{"target":"$0","text":"hi","type":"line"}"#;
     assert_ok(&bridge.call("display-message", line).await);
-    assert_line_until_a_key(&mut term).await;
+    assert_line_until_a_key(&mut term, "From agent 0 e2e-agent: hi").await;
 }

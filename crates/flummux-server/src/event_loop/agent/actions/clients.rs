@@ -3,7 +3,7 @@
 //! request runs its command once per client attached to the session.
 
 use flummux_config::{BoxPosition, MessageType};
-use flummux_protocol::{AgentReply, AgentRequest, MessageKind, MessagePosition};
+use flummux_protocol::{AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition};
 
 use super::super::{Confirming, Reply, unmapped};
 use super::same_variants;
@@ -31,27 +31,34 @@ pub(super) fn answer(
             kind,
             position,
             display_time_ms,
-        } => {
-            let overrides = overrides(kind, position, display_time_ms);
-            display_message(state, actor, origin, session, &text, overrides)
-        }
+        } => match overrides(kind, position, display_time_ms) {
+            Ok(overrides) => display_message(state, actor, origin, session, &text, overrides),
+            Err(why) => Reply::Now(Err(why)),
+        },
         AgentRequest::DetachClient { session } => detach_clients(state, actor, origin, session),
         request => unmapped(state, actor, origin, request),
     }
 }
 
 /// How a message is shown whose request names `kind`, `position` and
-/// `display_time_ms`.
+/// `display_time_ms`, or why it is refused: a time over [`MAX_MESSAGE_MS`],
+/// since no key closes a box that has a time limit.
 fn overrides(
     kind: Option<MessageKind>,
     position: Option<MessagePosition>,
     display_time_ms: Option<u32>,
-) -> MessageOverrides {
-    MessageOverrides {
+) -> Result<MessageOverrides, String> {
+    if let Some(ms) = display_time_ms.filter(|&ms| ms > MAX_MESSAGE_MS) {
+        return Err(format!(
+            "display_time must be at most {MAX_MESSAGE_MS} ms, not {ms}; 0 keeps the message \
+             until a key"
+        ));
+    }
+    Ok(MessageOverrides {
         kind: kind.map(type_of),
         position: position.map(position_of),
         lasts: display_time_ms.map(lasting),
-    }
+    })
 }
 
 same_variants! {
