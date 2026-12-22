@@ -90,7 +90,12 @@ impl CopyMode {
                 };
                 self.push_range(&mut text, span.start, end);
             }
-            Shape::Lines => self.push_lines(&mut text, span.start.line, span.end.line),
+            Shape::Lines => {
+                self.push_lines(&mut text, span.start.line, span.end.line);
+                if keys == ModeKeys::Vi {
+                    text.push('\n');
+                }
+            }
             Shape::Rect => {
                 self.push_rect(&mut text, &span);
             }
@@ -110,16 +115,22 @@ impl CopyMode {
         text.out
     }
 
-    /// The logical line `line` is on and a newline, built only until it is
-    /// longer than `limit` bytes.
-    pub(crate) fn line_text(&self, line: usize, limit: usize) -> String {
+    /// The logical line `line` is on, built only until it is longer than
+    /// `limit` bytes. As in tmux, it ends with a newline only where a vi
+    /// selection to the line's end reaches past the text of its last row:
+    /// under vi keys, when that row is blank or the rectangle setting is on.
+    pub(crate) fn line_text(&self, line: usize, keys: ModeKeys, limit: usize) -> String {
         let mut text = Text::new(limit);
         self.push_lines(&mut text, line, line);
+        let last_row = self.logical(line).end - 1;
+        if keys == ModeKeys::Vi && (self.rect || self.text_len(last_row) == 0) {
+            text.push('\n');
+        }
         text.out
     }
 
-    /// The whole logical lines from `first`'s to `last`'s, each with a
-    /// newline.
+    /// The whole logical lines from `first`'s to `last`'s, joined by
+    /// newlines, with none at the end.
     fn push_lines(&self, text: &mut Text, first: usize, last: usize) {
         let start = Pos {
             line: self.logical(first).start,
@@ -130,7 +141,6 @@ impl CopyMode {
             col: u16::MAX,
         };
         self.push_range(text, start, end);
-        text.push('\n');
     }
 
     /// The column the text of `line` ends at: its last cell for a row that
@@ -236,14 +246,41 @@ mod tests {
     }
 
     #[test]
-    fn line_selection_ends_with_a_newline() {
+    fn a_line_selection_ends_with_a_newline_under_vi_keys_alone() {
         let (mut c, vi) = vi_at_top(10, b"aaaaaaaaaabbbbbbbbbbcc");
         c.motion(Motion::CursorDown, &vi);
         c.select_line();
-        assert_eq!(
-            c.selection_text(ModeKeys::Vi, MAX),
-            "aaaaaaaaaabbbbbbbbbbcc\n"
-        );
+        let line = "aaaaaaaaaabbbbbbbbbbcc";
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), format!("{line}\n"));
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), line);
+    }
+
+    #[test]
+    fn a_line_selection_drops_only_its_last_newline_under_emacs_keys() {
+        let mut c = copy_of(20, 3, 0, b"one\r\n\r\ntwo");
+        let emacs = ctx(3, ModeKeys::Emacs);
+        c.motion(Motion::HistoryTop, &emacs);
+        c.select_line();
+        c.motion(Motion::CursorDown, &emacs);
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "one\n");
+        c.motion(Motion::CursorDown, &emacs);
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "one\n\ntwo");
+    }
+
+    #[test]
+    fn a_blank_line_selected_is_a_newline_under_vi_keys_and_nothing_under_emacs() {
+        let (mut c, _) = vi_at_top(20, b"\r\nx");
+        c.select_line();
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "\n");
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "");
+    }
+
+    #[test]
+    fn a_line_as_long_as_the_limit_fits_once_its_newline_is_dropped() {
+        let (mut c, _) = vi_at_top(20, b"abcde");
+        c.select_line();
+        assert_eq!(c.selection_text(ModeKeys::Emacs, 5).len(), 5);
+        assert_eq!(c.selection_text(ModeKeys::Vi, 5).len(), 6);
     }
 
     #[test]
@@ -325,7 +362,7 @@ mod tests {
         let c = thirty_selected(false);
         let text = c.selection_text(ModeKeys::Vi, 50);
         assert!(text.len() > 50 && text.len() <= 51, "{}", text.len());
-        assert!(c.line_text(0, 3).len() <= 4);
+        assert!(c.line_text(0, ModeKeys::Vi, 3).len() <= 4);
     }
 
     #[test]
@@ -358,15 +395,39 @@ mod tests {
         c.motion(Motion::HistoryTop, &vi);
         c.move_to(Pos { line: 0, col: 8 }, &vi);
         assert_eq!(c.end_of_line_text(MAX), "aabbbbbbbbbbcc");
-        assert_eq!(c.line_text(1, MAX), "aaaaaaaaaabbbbbbbbbbcc\n");
+        for keys in [ModeKeys::Vi, ModeKeys::Emacs] {
+            assert_eq!(c.line_text(1, keys, MAX), "aaaaaaaaaabbbbbbbbbbcc");
+        }
     }
 
     #[test]
     fn a_space_carrying_a_mark_ends_a_line_and_is_copied() {
         let c = copy_of(20, 3, 0, "a \u{301}".as_bytes());
-        assert_eq!(c.line_text(0, MAX), "a \u{301}\n");
+        assert_eq!(c.line_text(0, ModeKeys::Emacs, MAX), "a \u{301}");
         let plain = copy_of(20, 3, 0, b"a   ");
-        assert_eq!(plain.line_text(0, MAX), "a\n");
+        assert_eq!(plain.line_text(0, ModeKeys::Emacs, MAX), "a");
+    }
+
+    #[test]
+    fn a_line_copied_under_vi_keys_keeps_its_newline_past_its_text() {
+        let mut c = copy_of(4, 4, 0, b"\r\nab\r\nabcd ");
+        let cases = [
+            (0, "\n", ""),
+            (1, "ab", "ab"),
+            (2, "abcd\n", "abcd"),
+            (3, "abcd\n", "abcd"),
+        ];
+        for (line, vi, emacs) in cases {
+            assert_eq!(c.line_text(line, ModeKeys::Vi, MAX), vi, "line {line}");
+            assert_eq!(
+                c.line_text(line, ModeKeys::Emacs, MAX),
+                emacs,
+                "line {line}"
+            );
+        }
+        c.set_rect(true);
+        assert_eq!(c.line_text(1, ModeKeys::Vi, MAX), "ab\n");
+        assert_eq!(c.line_text(1, ModeKeys::Emacs, MAX), "ab");
     }
 
     /// A copy of 30 lines of `123456789` with a selection from the top-left

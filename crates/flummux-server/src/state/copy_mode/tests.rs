@@ -171,6 +171,18 @@ fn copy_selection_clears_the_selection_and_no_clear_keeps_it() {
 }
 
 #[test]
+fn appended_line_selections_run_together_under_emacs_keys() {
+    let (mut h, _rx) = selecting(b"one\r\ntwo", &[]);
+    acts(&mut h, P0, &["select-line", "copy-selection"]);
+    acts(
+        &mut h,
+        P0,
+        &["cursor-down", "select-line", "append-selection"],
+    );
+    assert_eq!(newest(&h).as_deref(), Some("onetwo"));
+}
+
+#[test]
 fn a_copy_with_no_selection_makes_no_buffer_and_still_cancels() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     h.run(human(1), enter(P0)).unwrap();

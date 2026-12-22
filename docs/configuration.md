@@ -575,10 +575,12 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   key (from the command line, the client `display-message` would show on),
   unless `set-clipboard = "off"`. Rows joined by wrapping are joined without a
   newline, blanks past the end of a line are left out, and a wide character is
-  written once. A line selection ends with a newline; a rectangle's rows are
-  joined by newlines, with none at the end. A copy with no selection makes no
-  buffer. More than a buffer's 1 MiB is refused (`buffer too large`), and copy
-  mode stays on.
+  written once. As in tmux, a line selection ends with a newline under vi keys
+  and without one under emacs keys, so a command copied by a triple click does
+  not run when it is pasted; a blank line alone then copies nothing. A
+  rectangle's rows are joined by newlines, with none at the end. A copy with no
+  selection makes no buffer. More than a buffer's 1 MiB is refused
+  (`buffer too large`), and copy mode stays on.
 - **Searching.** `/` and `?` under vi keys (`C-s` and `C-r` under emacs
   keys) open a prompt, `Search down` or `Search up`, that takes the text to
   look for; Enter searches, Escape cancels, and typing searches nothing until
@@ -628,8 +630,10 @@ repeats a movement; a selection or copy ignores it. The names are tmux's:
 - copying: `copy-selection` (clears the selection), `copy-selection-no-clear`,
   `copy-selection-and-cancel`, `append-selection` (to the newest automatic
   buffer), `append-selection-and-cancel`, `copy-end-of-line` (from the cursor,
-  no newline), `copy-end-of-line-and-cancel`, `copy-line` (the cursor's line
-  and a newline) and `copy-line-and-cancel`. The `copy-pipe` names are
+  no newline), `copy-end-of-line-and-cancel`, `copy-line` (the cursor's line,
+  no newline; under vi keys, as in tmux, a line whose last row is blank keeps
+  it, and so does any line while the rectangle setting is on) and
+  `copy-line-and-cancel`. The `copy-pipe` names are
   accepted for the matching copy, without a command: `copy-pipe`,
   `copy-pipe-no-clear`, `copy-pipe-and-cancel`, `copy-pipe-end-of-line`,
   `copy-pipe-end-of-line-and-cancel`, `copy-pipe-line` and

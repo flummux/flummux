@@ -100,7 +100,7 @@ pub enum CopySource {
     Selection,
     /// From the cursor to the end of its logical line.
     EndOfLine,
-    /// The cursor's logical line, with a newline.
+    /// The cursor's logical line.
     Line,
 }
 
@@ -323,7 +323,7 @@ impl CopyMode {
         let text = match what.source {
             CopySource::Selection => self.selection_text(keys, limit),
             CopySource::EndOfLine => self.end_of_line_text(limit),
-            CopySource::Line => self.line_text(self.cursor.line, limit),
+            CopySource::Line => self.line_text(self.cursor.line, keys, limit),
         };
         Acted::Copied {
             text,
