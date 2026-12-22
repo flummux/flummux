@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use flummux_protocol::{ServerMessage, Size};
 
+use super::super::buffers::tests::paste;
 use super::super::harness::{
     Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
     respawn_restarted, row_message, side_by_side, viewed_by_largest,
@@ -359,6 +360,14 @@ fn later(h: &mut Harness, ms: u64) {
     h.state.mouse_due();
 }
 
+/// Triple-clicks `%0`'s row `row` and lets the copy's time come.
+fn triple_click(h: &mut Harness, row: u16) {
+    for _ in 0..3 {
+        click(h, 7, row);
+    }
+    later(h, 300);
+}
+
 #[test]
 fn a_double_click_selects_a_word_and_copies_it_300_ms_later() {
     let mut h = double_clicked_on_world();
@@ -376,12 +385,34 @@ fn a_double_click_selects_a_word_and_copies_it_300_ms_later() {
 #[test]
 fn a_triple_click_copies_the_line_once() {
     let mut h = two_lines();
-    for _ in 0..3 {
-        click(&mut h, 7, 0);
-    }
-    later(&mut h, 300);
+    triple_click(&mut h, 0);
     assert_eq!(buffers(&h), 1);
+    assert_eq!(newest(&h).as_deref(), Some("hello world"));
+}
+
+#[test]
+fn pasting_a_triple_clicked_line_types_no_enter() {
+    let mut h = two_lines();
+    triple_click(&mut h, 0);
+    h.run(human(1), paste(0, None, false)).unwrap();
+    assert_eq!(h.typed(0).concat(), b"hello world");
+}
+
+#[test]
+fn a_triple_click_under_vi_keys_keeps_the_newline() {
+    let mut h = two_lines();
+    h.state
+        .apply_config(config_from("[options]\nmode-keys = \"vi\"\n"));
+    triple_click(&mut h, 0);
     assert_eq!(newest(&h).as_deref(), Some("hello world\n"));
+}
+
+#[test]
+fn a_triple_click_on_a_blank_line_copies_nothing_and_leaves_copy_mode() {
+    let mut h = two_lines();
+    triple_click(&mut h, 5);
+    assert_eq!(buffers(&h), 0);
+    assert!(!copying(&h, 0));
 }
 
 #[test]
@@ -408,7 +439,7 @@ fn a_fourth_click_makes_the_waiting_copy_first() {
     for _ in 0..4 {
         click(&mut h, 7, 0);
     }
-    assert_eq!(newest(&h).as_deref(), Some("hello world\n"));
+    assert_eq!(newest(&h).as_deref(), Some("hello world"));
     assert!(!copying(&h, 0));
     assert_eq!(h.state.next_deadline(), None);
 }
