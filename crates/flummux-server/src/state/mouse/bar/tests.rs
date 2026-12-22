@@ -95,6 +95,19 @@ fn a_click_on_the_current_window_or_with_another_button_selects_nothing() {
 }
 
 #[test]
+fn the_sideways_wheel_and_thumb_buttons_over_the_bar_do_nothing() {
+    for (position, row) in [(StatusPosition::Bottom, 23), (StatusPosition::Top, 0)] {
+        let (mut h, _rx, [first, ..]) = three_windows(position);
+        for kind in [MouseKind::WheelLeft, MouseKind::WheelRight] {
+            press(&mut h, kind, 10, row);
+            press(&mut h, kind, 40, row);
+        }
+        assert_eq!(active(&h), first);
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+}
+
+#[test]
 fn the_wheel_over_an_entry_steps_through_the_windows() {
     let (mut h, _rx, [first, one, two]) = three_windows(StatusPosition::Bottom);
     let turn = |h: &mut Harness, kind, col, expected| {

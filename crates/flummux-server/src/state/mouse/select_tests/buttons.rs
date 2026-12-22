@@ -137,6 +137,24 @@ fn a_program_hears_every_button_pressed_on_it_and_each_release() {
 }
 
 #[test]
+fn a_sideways_turn_during_a_programs_drag_does_not_end_it() {
+    let events = [
+        (PRESS, 50),
+        (MouseKind::WheelLeft, 50),
+        (DRAG, 52),
+        (RELEASE, 52),
+    ];
+    let (_h, _rx, heard) = heard_by_a_program(SGR, &events);
+    let expected: [&[u8]; 4] = [
+        b"\x1b[<0;10;6M",
+        b"\x1b[<66;10;6M",
+        b"\x1b[<32;12;6M",
+        b"\x1b[<0;12;6m",
+    ];
+    assert_eq!(heard, expected.map(<[u8]>::to_vec));
+}
+
+#[test]
 fn a_press_off_a_programs_pane_ends_its_gesture() {
     let events = [
         (RIGHT_PRESS, 50),

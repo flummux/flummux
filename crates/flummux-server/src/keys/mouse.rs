@@ -68,14 +68,21 @@ pub(crate) enum MouseKind {
     WheelUp,
     /// The wheel turned towards the user.
     WheelDown,
+    /// The wheel turned, or tilted, to the left (button 6).
+    WheelLeft,
+    /// The wheel turned, or tilted, to the right (button 7).
+    WheelRight,
 }
 
 impl MouseKind {
     /// Whether this starts an act of its own, like a key: a button press or
-    /// a wheel turn (a press of buttons 4 and 5 in the X protocol). The
+    /// a wheel turn (a press of buttons 4 to 7 in the X protocol). The
     /// others carry on a gesture or only move the pointer.
     pub(super) fn is_press(self) -> bool {
-        matches!(self, Self::Press(_) | Self::WheelUp | Self::WheelDown)
+        matches!(
+            self,
+            Self::Press(_) | Self::WheelUp | Self::WheelDown | Self::WheelLeft | Self::WheelRight
+        )
     }
 }
 
@@ -95,8 +102,8 @@ pub(crate) struct MouseEvent {
 /// The event an SGR report (`ESC [ < button ; column ; row` and `M` or `m`)
 /// stands for, given its parameter bytes after `ESC [` and its final byte.
 /// Motion with no button held comes in the press form. `None` for anything
-/// else, and for a horizontal wheel or a release of no button, which nothing
-/// here acts on.
+/// else, and for a release of the wheel or of no button, which nothing here
+/// acts on.
 pub(super) fn decode_sgr(params: &[u8], final_byte: u8) -> Option<MouseEvent> {
     let release = match final_byte {
         b'M' => false,
@@ -121,6 +128,8 @@ pub(super) fn decode_sgr(params: &[u8], final_byte: u8) -> Option<MouseEvent> {
         match (code & 3, release) {
             (0, false) => MouseKind::WheelUp,
             (1, false) => MouseKind::WheelDown,
+            (2, false) => MouseKind::WheelLeft,
+            (3, false) => MouseKind::WheelRight,
             _ => return None,
         }
     } else if let Some(button) = Button::from_code(code) {
@@ -154,6 +163,8 @@ fn button_code(event: &MouseEvent) -> u16 {
         MouseKind::Move => MOTION + NO_BUTTON,
         MouseKind::WheelUp => WHEEL,
         MouseKind::WheelDown => WHEEL + 1,
+        MouseKind::WheelLeft => WHEEL + 2,
+        MouseKind::WheelRight => WHEEL + 3,
     };
     base + mods
 }

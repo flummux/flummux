@@ -190,7 +190,9 @@ impl State {
             MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button, pointer),
             MouseKind::Release(button) => self.mouse_release(client, focus, event, button),
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
-            MouseKind::Move => self.mouse_move(client, focus, event),
+            MouseKind::Move | MouseKind::WheelLeft | MouseKind::WheelRight => {
+                self.tell_under_pointer(client, focus, event);
+            }
         }
     }
 
@@ -451,8 +453,9 @@ impl State {
     }
 
     /// Tells the program under the pointer that it moved, if it asked for all
-    /// motion. Moving neither selects a pane nor touches a grab.
-    fn mouse_move(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
+    /// motion, or that the wheel turned sideways, if it asked for the mouse.
+    /// Neither selects a pane nor touches a grab.
+    fn tell_under_pointer(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
         if let Hit::Pane(pane, _) = self.hit(focus, &event) {
             self.forward_mouse(client, focus, pane, event);
         }
@@ -946,6 +949,28 @@ mod tests {
         assert_eq!(scrolled(&h, 1), 0, "the app scrolls, not flummux");
     }
 
+    /// `side_by_side` with the mouse option on and `%1`'s program having
+    /// written `asks`, and what that program is told when client 1's
+    /// terminal sends each of `reports`.
+    fn told_of(asks: &[u8], reports: &[&[u8]]) -> Vec<Vec<u8>> {
+        let (mut h, _rx) = side_by_side();
+        h.state
+            .apply_config(config_from("[options]\nmouse = true\n"));
+        h.state.pane_output(P1, asks);
+        for report in reports {
+            h.input(1, report);
+        }
+        h.typed(1)
+    }
+
+    #[test]
+    fn sideways_wheel_reports_reach_a_program_that_asked_for_the_mouse() {
+        let reports: [&[u8]; 2] = [b"\x1b[<66;50;6M", b"\x1b[<67;50;6M"];
+        let expected = [b"\x1b[<66;9;6M".to_vec(), b"\x1b[<67;9;6M".to_vec()];
+        assert_eq!(told_of(WANTS_MOUSE, &reports), expected);
+        assert_eq!(told_of(b"", &reports), nothing());
+    }
+
     /// Puts `%1` in copy mode, once its program has asked for the mouse.
     fn copy_mode_over_a_program_that_wants_the_mouse(h: &mut Harness) {
         h.print_lines(1, 60);
@@ -978,6 +1003,50 @@ mod tests {
         h.mouse(RELEASE, 51, 5);
         assert_eq!(h.typed(1), nothing());
         assert_eq!(h.focus_of(0).0, P1, "the click still selects the pane");
+    }
+
+    #[test]
+    fn the_sideways_wheel_goes_to_the_program_under_the_pointer_if_it_wants_the_mouse() {
+        for (kind, report) in [
+            (MouseKind::WheelLeft, b"\x1b[<66;10;6M"),
+            (MouseKind::WheelRight, b"\x1b[<67;10;6M"),
+        ] {
+            let (mut h, _rx) = side_by_side();
+            assert_reaches_only_a_program_that_asked(&mut h, kind, WANTS_MOUSE, report);
+        }
+    }
+
+    /// Turns the wheel to each side over `%1` and asserts that nothing is
+    /// typed into it and that neither its view nor its copy moved.
+    fn assert_sideways_wheel_does_nothing(h: &mut Harness) {
+        let view = |h: &Harness| {
+            let pane = h.pane(1);
+            let copy = pane.copy.as_ref().map(|copy| copy.position(pane.size.rows));
+            (scrolled(h, 1), copy)
+        };
+        let before = view(h);
+        h.mouse(MouseKind::WheelLeft, 50, 5);
+        h.mouse(MouseKind::WheelRight, 50, 5);
+        assert_eq!(h.typed(1), nothing());
+        assert_eq!(view(h), before);
+    }
+
+    #[test]
+    fn the_sideways_wheel_scrolls_nothing_and_types_no_arrow_keys() {
+        let (mut h, _rx) = side_by_side();
+        h.print_lines(1, 60);
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        assert_sideways_wheel_does_nothing(&mut h);
+        h.state.pane_output(P1, b"\x1b[?1049h");
+        assert_sideways_wheel_does_nothing(&mut h);
+    }
+
+    #[test]
+    fn the_sideways_wheel_over_a_pane_in_copy_mode_does_nothing() {
+        let (mut h, _rx) = side_by_side();
+        copy_mode_over_a_program_that_wants_the_mouse(&mut h);
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        assert_sideways_wheel_does_nothing(&mut h);
     }
 
     #[test]

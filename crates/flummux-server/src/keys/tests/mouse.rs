@@ -46,6 +46,13 @@ fn sgr_mouse_decoded() {
         decode(b"\x1b[<65;3;3M"),
         [mouse(MouseKind::WheelDown, 2, 2)]
     );
+    assert_eq!(
+        decode(b"\x1b[<66;3;3M\x1b[<67;3;3M"),
+        [
+            mouse(MouseKind::WheelLeft, 2, 2),
+            mouse(MouseKind::WheelRight, 2, 2)
+        ]
+    );
     assert_eq!(decode(b"\x1b[<35;5;6M"), [mouse(MouseKind::Move, 4, 5)]);
     assert_eq!(
         decode(b"\x1b[<39;1;1M"),
@@ -99,8 +106,8 @@ fn unhandled_mouse_reports_are_swallowed() {
         &b"\x1b[<0;10M"[..],
         b"\x1b[<0;0;5M",
         b"\x1b[<35;4;4m",
-        b"\x1b[<66;4;4M",
-        b"\x1b[<67;4;4M",
+        b"\x1b[<66;4;4m",
+        b"\x1b[<67;4;4m",
         b"\x1b[<128;4;4M",
         b"\x1b[<129;4;4M",
         b"\x1b[<160;4;4M",
@@ -210,6 +217,29 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         ),
         Some(b"\x1b[<80;1;1M".to_vec())
     );
+}
+
+/// The report of `kind` with Ctrl held, at a pane's first cell, in each
+/// encoding: X10, UTF-8 and SGR.
+fn ctrl_in_each_encoding(kind: MouseKind) -> [Vec<u8>; 3] {
+    let event = MouseEvent {
+        mods: Mods::CTRL,
+        ..event(kind, 0, 0)
+    };
+    [MouseEncoding::X10, MouseEncoding::Utf8, MouseEncoding::Sgr].map(|encoding| {
+        encode_mouse(&event, (0, 0), modes(MouseReport::Drag, encoding)).expect("reported")
+    })
+}
+
+#[test]
+fn encode_mouse_carries_the_sideways_wheel_in_every_encoding() {
+    for (kind, old, sgr) in [
+        (MouseKind::WheelLeft, b"\x1b[Mr!!", b"\x1b[<82;1;1M"),
+        (MouseKind::WheelRight, b"\x1b[Ms!!", b"\x1b[<83;1;1M"),
+    ] {
+        let expected = [old.to_vec(), old.to_vec(), sgr.to_vec()];
+        assert_eq!(ctrl_in_each_encoding(kind), expected);
+    }
 }
 
 #[test]
@@ -386,6 +416,8 @@ fn reports_that_carry_on_a_gesture_keep_the_prefix_and_presses_end_it() {
         (b"\x1b[<0;2;2M", false),      // press
         (b"\x1b[<64;2;2M", false),     // wheel up
         (b"\x1b[<65;2;2M", false),     // wheel down
+        (b"\x1b[<66;2;2M", false),     // wheel left
+        (b"\x1b[<67;2;2M", false),     // wheel right
     ] {
         let actions = decode(&[b"\x02", report, b"c"].concat());
         let expected = if keeps { key("c") } else { forward(b"c") };
