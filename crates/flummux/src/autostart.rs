@@ -35,8 +35,9 @@ const RESTART_EVERY: Duration = Duration::from_millis(100);
 ///
 /// Fails with the config file's problem if it is invalid, or the socket
 /// directory's if it cannot be made or others could use it, or if the server
-/// cannot be started, ends in failure (reported at once), or does not accept
-/// connections within five seconds; the message points at its log file.
+/// cannot be started, is seen to end in failure (reported at once), or does
+/// not accept connections within five seconds. The message for the last two
+/// points at its log file.
 pub(crate) async fn connect_or_start(
     paths: &SocketPaths,
     name: &str,
@@ -60,13 +61,14 @@ pub(crate) async fn connect_or_start(
 /// Starts a server with `start` and connects to the first server that
 /// answers, whoever started it, giving up `timeout` after the first start.
 ///
-/// A server that ends with success found its name taken, so another is
-/// started: the name may be held by one that is stopping.
+/// A server that ends with success is not serving: it found its name taken,
+/// perhaps by one that is stopping, or has already finished. So another is
+/// started.
 ///
 /// # Errors
 ///
-/// Fails at once if `start` does or a server it started ends in failure, and
-/// at the deadline if nobody has answered.
+/// Fails at once if `start` does or a server it started is seen to end in
+/// failure, and at the deadline if nobody has answered.
 async fn start_until_connected(
     paths: &SocketPaths,
     timeout: Duration,
