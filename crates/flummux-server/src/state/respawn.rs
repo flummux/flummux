@@ -12,7 +12,6 @@ use crate::bindings::Binding;
 use crate::command::{Command, CommandError, Outcome};
 use crate::model::{ClientId, Dead, Focus, Grab, Launched, Life, PaneExit, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
-use crate::screen::new_screen;
 use crate::start_dir::StartDir;
 
 impl State {
@@ -113,12 +112,12 @@ impl State {
     }
 
     /// Starts `launch` in `pane`, whose process is gone and on which no wait
-    /// is held any more: on a fresh screen at the pane's size, out of copy
-    /// mode, with a new handle. Output of the old process not yet fed is
-    /// dropped, so none of it reaches the new screen, and every gesture in
-    /// the pane ends, so the new program hears no drag or release of a press
-    /// it never had, even the release the old program was owed, and its
-    /// first click is a single one.
+    /// is held any more: on a fresh screen at the pane's size, which keeps
+    /// only the shape of the old one's cursor, out of copy mode, with a new
+    /// handle. Output of the old process not yet fed is dropped, so none of it
+    /// reaches the new screen, and every gesture in the pane ends, so the new
+    /// program hears no drag or release of a press it never had, even the
+    /// release the old program was owed, and its first click is a single one.
     pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
         self.drop_backlog(pane);
         let mut in_pane: Vec<ClientId> = self
@@ -141,7 +140,7 @@ impl State {
         };
         let (handle, io) = PaneHandle::starting(found.size, backlog);
         found.handle = handle;
-        found.screen = new_screen(found.size, history);
+        found.screen = found.screen.renewed(found.size, history);
         found.copy = None;
         found.sync_since = None;
         found.life = Life::Live;
@@ -323,6 +322,21 @@ mod tests {
             (spec.argv, spec.arg0),
             (vec!["/bin/sh".to_owned()], Some("-sh".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_respawned_pane_keeps_the_cursors_shape_but_not_its_blink() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        h.state.pane_output(P0, b"\x1b[5 qold");
+        assert!(!h.state.process_exited(P0, PaneExit::Status(0)));
+        assert!(h.run(human(1), respawn(P0, false)).is_ok());
+        assert!(blank(&h, 0));
+        assert_eq!(h.pane(0).screen.cursor().style.decscusr(), 6);
+
+        h.state.pane_output(P0, b"\x1b[3 q");
+        assert!(h.run(human(1), respawn(P0, true)).is_ok());
+        assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
+        assert_eq!(h.pane(0).screen.cursor().style.decscusr(), 4);
     }
 
     #[test]

@@ -67,7 +67,7 @@ impl FramePainter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flummux_protocol::{Cell, CellRun, Cursor, Size, TermModes};
+    use flummux_protocol::{Cell, CellRun, Cursor, CursorStyle, Size, TermModes};
 
     fn frames() -> (FrameUpdate, FrameUpdate) {
         let run = |col: u16, text: &str| CellRun {
@@ -89,6 +89,7 @@ mod tests {
                 row: 0,
                 col,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         };

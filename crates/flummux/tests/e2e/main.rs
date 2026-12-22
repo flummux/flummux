@@ -5,6 +5,7 @@
 
 mod cli;
 mod crash;
+mod cursor;
 mod directories;
 mod handshake;
 mod harness;

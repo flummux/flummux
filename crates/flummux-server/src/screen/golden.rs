@@ -6,7 +6,7 @@
 //! on before `flummux-term`, written out before it was removed: each
 //! hand-written and captured case at split seed 0, each composed stream at
 //! its own seed. Where flummux-term deliberately differs from it, its own
-//! tests pin the behaviour, and no case here reaches it, with four kinds of
+//! tests pin the behaviour, and no case here reaches it, with five kinds of
 //! exception. X19 depends on the split, and the blessing splits avoid it.
 //! The few cases that reach X20, X21, X23, X24 or X27, found after the
 //! oracle was gone, still run with their invariants checked but have no
@@ -21,6 +21,9 @@
 //! ends as the oracle did; `column mode on a single row` passes through X23
 //! and X28 together, which home the cursor where the oracle's one-row
 //! DECSTBM did.
+//! `the cursor style changes whether the cursor blinks` reaches X40, since
+//! it resets a terminal whose cursor has a shape, and keeps its file because
+//! the dump leaves the cursor's style out.
 //! The two reply cases that ask for the cursor's position in origin mode
 //! (X32) lost their files when flummux-term began counting from the region;
 //! they too run with their invariants checked.
@@ -35,10 +38,11 @@
 //! the oracle's reset dropped it (X37), so those files stay the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
-//! the dump writes the protocol's cursor, modes, colours, attributes and
-//! widths, and the server's `PaneModes`, with their `Debug` output, so a
-//! change to one of those types' fields forces a re-bless that is no change
-//! of behaviour.
+//! the dump writes the protocol's modes, colours, attributes and widths, and
+//! the server's `PaneModes`, with their `Debug` output, so a change to one of
+//! those types' fields forces a re-bless that is no change of behaviour. The
+//! cursor's position and visibility are written field by field, without its
+//! style.
 
 mod corpus;
 mod hazard;
@@ -180,16 +184,20 @@ fn styles(row: &[Cell]) -> String {
     out
 }
 
-/// Everything a caller can observe of `screen`, with `replies` the bytes
-/// its feeds answered with: a header, the text, then each row's styles.
+/// Everything a caller can observe of `screen` but the cursor's style, with
+/// `replies` the bytes its feeds answered with: a header, the text, then each
+/// row's styles. The golden files, written from the oracle, do not hold the
+/// cursor's style; direct tests cover it.
 pub(super) fn dump(screen: &dyn Screen, replies: &[u8]) -> String {
     let s = screen.snapshot();
     let (offset, history) = screen.scroll_position();
     let mut out = format!(
-        "size {}x{}\ncursor {:?}\nmodes {:?}\npane modes {:?}\nscroll {offset} of {history}\nreplies \"{}\"\n",
+        "size {}x{}\ncursor Cursor {{ row: {}, col: {}, visible: {} }}\nmodes {:?}\npane modes {:?}\nscroll {offset} of {history}\nreplies \"{}\"\n",
         s.size.cols,
         s.size.rows,
-        s.cursor,
+        s.cursor.row,
+        s.cursor.col,
+        s.cursor.visible,
         s.modes,
         screen.pane_modes(),
         replies.escape_ascii()
@@ -516,7 +524,7 @@ fn assert_invariants(s: &Snapshot, at: &str) {
 mod tests {
     use std::collections::BTreeSet;
 
-    use flummux_protocol::{Cursor, TermModes};
+    use flummux_protocol::{Cursor, CursorStyle, TermModes};
 
     use super::*;
 
@@ -539,6 +547,7 @@ mod tests {
                 row: 0,
                 col: 0,
                 visible: true,
+                style: CursorStyle::default(),
             },
             modes: TermModes::default(),
         }

@@ -10,7 +10,8 @@
 //! otherwise it shows only when the columns change, which composed resizes
 //! never do. X38 (a clear leaving out the bottom rows that show nothing) and
 //! X39 (a pane that grows leaving the cleared lines in history) are kept out by
-//! the same rule, and by the one for RIS.
+//! the same rule, and by the one for RIS. X40 (RIS keeping the cursor's shape)
+//! is not read either, since the dump leaves the cursor's style out.
 
 use flummux_term::char_width;
 

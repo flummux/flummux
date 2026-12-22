@@ -92,7 +92,7 @@ fn compact(runs: Vec<CellRun>, screen: Size) -> Vec<CellRun> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flummux_protocol::{CellWidth, Cursor, MAX_COLS, MAX_ROWS, TermModes};
+    use flummux_protocol::{CellWidth, Cursor, CursorStyle, MAX_COLS, MAX_ROWS, TermModes};
     use std::collections::BTreeMap;
 
     fn cell(ch: char) -> Cell {
@@ -115,6 +115,7 @@ mod tests {
             row,
             col,
             visible: true,
+            style: CursorStyle::default(),
         }
     }
 

@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Size};
+use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size};
 
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
@@ -184,12 +184,13 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
 }
 
 /// Draws `panel` over `grid`, a grid of the client's size, and hides the
-/// cursor, or for a box that takes a line of text puts it after the text,
-/// and asks the host to bracket pastes, so a paste cannot pass for a key
-/// while the box is up. A wide character cut by the box's left or right
-/// edge is blanked, so no half is left beneath it. A panel that does not fit
-/// the grid, as when the client has shrunk since it was laid out, is not
-/// drawn, yet the cursor is still hidden and pastes are still bracketed.
+/// cursor, or for a box that takes a line of text puts the terminal's own
+/// cursor after the text, and asks the host to bracket pastes, so a paste
+/// cannot pass for a key while the box is up. A wide character cut by the
+/// box's left or right edge is blanked, so no half is left beneath it. A
+/// panel that does not fit the grid, as when the client has shrunk since it
+/// was laid out, is not drawn, yet the cursor is still hidden and pastes are
+/// still bracketed.
 pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     let rect = panel.rect;
     let fits = panel.fits(grid.size);
@@ -210,9 +211,12 @@ pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     }
     grid.cursor.visible = false;
     if let Some((row, col)) = panel.caret.filter(|_| fits) {
-        grid.cursor.row = row;
-        grid.cursor.col = col;
-        grid.cursor.visible = true;
+        grid.cursor = Cursor {
+            row,
+            col,
+            visible: true,
+            style: CursorStyle::default(),
+        };
     }
     grid.modes.bracketed_paste = true;
 }
@@ -318,7 +322,7 @@ fn draw_body(grid: &mut Grid, rect: Rect, body: &[Vec<Cell>]) {
 #[cfg(test)]
 mod tests {
     use flummux_config::BorderLines;
-    use flummux_protocol::{Color, MAX_ZEROWIDTH};
+    use flummux_protocol::{Color, CursorShape, MAX_ZEROWIDTH};
 
     use super::super::tests::{at, snapshot, text};
     use super::super::{View, compose};
@@ -431,6 +435,22 @@ mod tests {
         assert_eq!(plain.caret, None);
         let g = drawn(Size::new(10, 3), &[], &plain, &Look::default());
         assert!(!g.cursor.visible);
+    }
+
+    #[test]
+    fn a_caret_box_shows_the_terminals_own_cursor() {
+        let size = Size::new(80, 24);
+        let content = Content::new("Rename window", "vim", None).with_caret();
+        let panel = lay_out(&content, size).unwrap();
+        let mut pane = snapshot(size, &[]);
+        pane.cursor.style = CursorStyle::Shaped {
+            shape: CursorShape::Bar,
+            blinking: false,
+        };
+        let mut g = compose(size, &View::single(pane), &Look::default());
+        overlay_float(&mut g, &panel, &Look::default());
+        assert!(g.cursor.visible);
+        assert_eq!(g.cursor.style, CursorStyle::default());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Attrs, CellWidth, Color};
+use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, CursorStyle};
 
 fn screen(cols: u16, rows: u16, input: &[u8]) -> (Box<dyn Screen>, Vec<u8>) {
     let mut s = new_screen(Size::new(cols, rows), 2000);
@@ -210,9 +210,21 @@ fn plain_text_lands_in_grid() {
         Cursor {
             row: 0,
             col: 5,
-            visible: true
+            visible: true,
+            style: CursorStyle::default(),
         }
     );
+}
+
+#[test]
+fn a_snapshot_carries_the_cursors_style() {
+    let (s, _) = screen(10, 3, b"\x1b[5 q");
+    let blinking_bar = CursorStyle::Shaped {
+        shape: CursorShape::Bar,
+        blinking: true,
+    };
+    assert_eq!(s.snapshot().cursor.style, blinking_bar);
+    assert_eq!(s.cursor(), s.snapshot().cursor);
 }
 
 /// Feeds `input` to a `cols`x3 screen and checks the first rows' text.

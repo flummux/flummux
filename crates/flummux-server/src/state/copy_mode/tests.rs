@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use flummux_config::StatusPosition;
-use flummux_protocol::{Color, Size};
+use flummux_protocol::{Color, CursorStyle, Size};
 
 use super::super::harness::{
     Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human, past_the_buffer_limit,
@@ -340,6 +340,16 @@ fn view_of_a_pane_in_copy_mode_shows_the_copy_marker_and_cursor() {
     h.state.pane_output(P0, b"\x1b[2Jnew");
     assert_eq!(drawn(&h).snapshot.cells, pane.snapshot.cells);
     assert_eq!(shown(&h)[0], "line");
+}
+
+#[test]
+fn copy_mode_shows_the_terminals_own_cursor() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.state.pane_output(P0, b"\x1b[6 q");
+    h.run(human(1), enter(P0)).unwrap();
+    assert_eq!(drawn(&h).snapshot.cursor.style, CursorStyle::default());
+    acts(&mut h, P0, &["cancel"]);
+    assert_eq!(drawn(&h).snapshot.cursor.style.decscusr(), 6);
 }
 
 #[test]
