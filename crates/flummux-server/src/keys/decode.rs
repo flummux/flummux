@@ -1059,8 +1059,9 @@ impl PrefixDecoder {
     /// cut into pending, so moving the mouse, dragging or letting go of a
     /// button cannot cancel a key binding. A button press or wheel turn is an
     /// act of its own and ends it, as in tmux. One that tmux binds to nothing
-    /// is swallowed when it comes as the key typed after the prefix or looked
-    /// up in a table, as an unbound key is, and is still a use of the client.
+    /// is swallowed when it comes as the key typed after the prefix or as the
+    /// first one in a table, as an unbound key is, and is still a use of the
+    /// client; one that ends a repeat window is an event like any other.
     /// A report that follows a held Escape (`meta`) leaves that Escape as a
     /// key of its own, which then uses up the prefix or repeat mode.
     fn mouse_report(&mut self, params: &[u8], final_byte: u8, meta: bool, out: &mut Output<'_>) {

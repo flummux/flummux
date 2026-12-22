@@ -528,9 +528,10 @@ and 9 are the back and forward thumb buttons) are buttons like the right
 one: a press of one joins or replaces a program's grab, and selects, focuses
 and pastes nothing. A sideways turn of the wheel is told to the program
 under the pointer, as motion is, and touches no grab. Straight after the
-prefix, or in a table entered with `switch-client -T`, the decoder swallows
-a sideways turn and a press of buttons 8 to 11, because tmux drops a mouse
-key that nothing binds there. The release of a
+prefix, or as the first key in a table entered with `switch-client -T`, the
+decoder swallows a sideways turn and a press of buttons 8 to 11, because tmux
+drops a mouse key that nothing binds there; in a repeat window either one ends
+the window and is delivered, as in tmux. The release of a
 button the grab does not belong to ends
 nothing and reaches no program, which never heard its press: in the X10
 and UTF-8 encodings, whose releases name no button, it would read as the

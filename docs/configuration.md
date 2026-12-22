@@ -313,8 +313,9 @@ back to the root table:
 6. A paste ends the table, and reaches the pane whole.
 7. A mouse button press or a wheel turn ends the table. Motion, a drag, a
    release and a focus report leave it pending. A sideways turn or a press of
-   buttons 8 to 11 that comes as the key read in `T` is swallowed, as an
-   unbound key is.
+   buttons 8 to 11 that comes as the first key read in `T` is swallowed, as an
+   unbound key is. In a repeat window of `T` it ends the window and reaches the
+   program under the pointer, if that asked for the mouse.
 8. A binding in `T` that runs `switch-client -T U` moves the client to `U`
    for the next key, and ends a repeat window in progress. That is tmux's
    chaining: `a`, then `b`, then `c`.
@@ -1177,7 +1178,8 @@ release), arriving between the prefix and its key leaves the prefix pending. A
 button press or a wheel turn ends it, as in tmux. A sideways turn of the wheel
 or a press of buttons 8 to 11 is also swallowed as it ends it: no key is bound
 to them there, in tmux either, so the program under the pointer is not told of
-it.
+it. In the repeat window after a repeatable key it ends the window and is told
+to that program, if it asked for the mouse.
 
 Choose a control key. A printable prefix that also occurs inside terminal
 escape sequences (`[`, `O`, `;` and the digits) breaks the arrow and function
