@@ -58,6 +58,13 @@ once its last session has ended and no client is connected, or when
 decided to exit, whose `Hello` is dropped unanswered, connects again once,
 starting a new server if it may.
 
+The TUI client reads keys from its stdin and draws on its stdout, so attaching
+is refused when either is not a terminal, before a server is started or
+connected to. tmux checks only its input and draws on that terminal whatever
+its stdout is; flummux draws on stdout, so attaching with it redirected would
+take over the keyboard and show nothing. A client whose input ends ends too, as
+one whose terminal hung up: it could never be typed at again.
+
 ## The command layer
 
 Everything that changes multiplexer state is a `Command`, dispatched through a
@@ -769,7 +776,7 @@ frame, into which newer frames are folded so it never holds more than one
 screen of cells, the latest host modes and the latest clipboard text. A terminal that stops reading
 never holds up input or a detach, and the client's pending output stays
 bounded however long the stall lasts. One path is left as it is: after a stop
-signal, if the terminal never reads again, the paint thread stays blocked in
+signal or the end of the input, if the terminal never reads again, the paint thread stays blocked in
 its write and cannot be joined; the client restores the terminal's termios
 state and exits, and the thread ends with the process.
 
@@ -782,8 +789,8 @@ hand, no dependency) and its paint thread writes it before the next frame, so
 nothing else writes the host terminal. A newer text not yet written replaces
 an older one. A close the client waits for without a bound (detach, server
 end) writes the text still pending after the teardown, in a write of its own,
-so restoring the terminal never waits behind it. A close bounded by a stop
-signal's grace never starts that write: a write cut off when the grace runs
+so restoring the terminal never waits behind it. A close bounded by the
+grace of a stop signal or of the end of the input never starts that write: a write cut off when the grace runs
 out would leave the terminal inside an unterminated OSC 52, taking what the
 shell prints next as clipboard data. Whether a close is bounded is part of the
 close request itself, published in the same step, and a stop that comes after

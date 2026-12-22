@@ -705,6 +705,13 @@ the 100 lines of history above it. When you are done, `flummux kill-session
 -t build` closes the session, and `flummux kill-server` closes every session
 and stops the server.
 
+`flummux attach`, and `flummux` or `new` without `-d`, need a terminal. With
+their input or output redirected (in a pipe, in a `while read` loop fed from a
+file, under `xargs`) they exit 1 with `open terminal failed: not a terminal`,
+before they start or reach a server and without reading any of the input. tmux,
+by contrast, attaches when only its output is redirected. A script uses
+`new -d`.
+
 The reads are for scripts only: binding one to a key is a config error. The
 variables, the default lines and the bounds on what a read prints are in the
 reference under "Formats" and "Capturing a pane".
