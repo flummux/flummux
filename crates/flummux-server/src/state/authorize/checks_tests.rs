@@ -10,7 +10,7 @@ use super::super::harness::{
     set_option, split, type_into,
 };
 use crate::command::{
-    Actor, Axis, CaptureRange, Command, CommandError, CommandKind, Direction, LayoutChoice,
+    Actor, Axis, CaptureRange, Check, Command, CommandError, CommandKind, Direction, LayoutChoice,
     PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope, tree_options,
 };
 use crate::copy::{AtCell, CopyAction, CopySearch};
@@ -408,6 +408,18 @@ fn the_policy_is_asked_every_check_of_every_command_in_order() {
     for (cmd, kinds) in cases {
         assert_eq!(asks(&h, &cmd), kinds, "{cmd:?}");
         assert_eq!(h.state.authorize(&human(1), &cmd).unwrap(), [], "{cmd:?}");
+    }
+}
+
+#[test]
+fn a_check_names_what_it_is_judged_on_exactly_when_its_kind_depends_on_it() {
+    for (cmd, _) in every_command() {
+        for check in cmd.checks() {
+            if let Check::Kind(kind, on) = check {
+                let depends = matches!(kind.access(), Access::OwnPanes | Access::Input);
+                assert_eq!(on.is_some(), depends, "{kind} of {cmd:?}");
+            }
+        }
     }
 }
 

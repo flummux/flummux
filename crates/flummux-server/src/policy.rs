@@ -311,27 +311,16 @@ pub(crate) fn check_unzoom(
 /// Why an agent may not create another pane.
 const PANE_LIMIT: &str = "agents may not own more panes at once than [agents] pane-limit allows";
 
-/// Whether a command of `kind` adds a pane: every session and window holds one.
-pub(crate) fn creates_pane(kind: CommandKind) -> bool {
-    matches!(
-        kind,
-        CommandKind::NewSession | CommandKind::NewWindow | CommandKind::SplitPane
-    )
-}
-
 /// Decides whether `actor` may create another pane when it already owns
-/// `owned`. Humans and kinds that create no pane are never limited, no list
-/// lifts the limit, and it never asks the user.
+/// `owned`, for a command of `kind`, which a refusal names. Humans are never
+/// limited, no list lifts the limit, and it never asks the user.
 pub(crate) fn check_pane_limit(
     policy: &Policy,
     actor: &Actor,
     kind: CommandKind,
     owned: usize,
 ) -> Result<(), Denied> {
-    if matches!(actor, Actor::Agent { .. })
-        && creates_pane(kind)
-        && owned >= policy.pane_limit as usize
-    {
+    if matches!(actor, Actor::Agent { .. }) && owned >= policy.pane_limit as usize {
         return Err(Denied {
             kind,
             reason: PANE_LIMIT,
@@ -351,18 +340,15 @@ pub(crate) const HIGHLIGHT_WINDOW: Duration = Duration::from_secs(60);
 const HIGHLIGHT_RATE: &str = "agents may highlight at most 5 panes a minute";
 
 /// Decides whether `actor` may start another highlight when it started
-/// `recent` in the last [`HIGHLIGHT_WINDOW`]. Humans and kinds other than
-/// `pane.highlight` are never limited, no list lifts the limit, and it never
-/// asks the user.
+/// `recent` in the last [`HIGHLIGHT_WINDOW`], for a command of `kind`, which a
+/// refusal names. Humans are never limited, no list lifts the limit, and it
+/// never asks the user.
 pub(crate) fn check_highlight_rate(
     actor: &Actor,
     kind: CommandKind,
     recent: usize,
 ) -> Result<(), Denied> {
-    if matches!(actor, Actor::Agent { .. })
-        && kind == CommandKind::HighlightPane
-        && recent >= HIGHLIGHT_LIMIT
-    {
+    if matches!(actor, Actor::Agent { .. }) && recent >= HIGHLIGHT_LIMIT {
         return Err(Denied {
             kind,
             reason: HIGHLIGHT_RATE,
@@ -829,7 +815,6 @@ mod tests {
             (kind, "agents may highlight at most 5 panes a minute")
         );
         assert!(check_highlight_rate(&human(), kind, 100).is_ok());
-        assert!(check_highlight_rate(&agent(1), CommandKind::SplitPane, 100).is_ok());
     }
 
     #[test]
@@ -1011,8 +996,6 @@ mod tests {
             })
         );
         assert_eq!(check_pane_limit(&policy, &human(), split, 1000), Ok(()));
-        let resize = CommandKind::ResizePane;
-        assert_eq!(check_pane_limit(&policy, &agent(1), resize, 1000), Ok(()));
 
         let none = Policy::from_config(&Agents {
             pane_limit: 0,

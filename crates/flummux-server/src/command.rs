@@ -11,6 +11,7 @@ use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 use crate::start_dir::StartDir;
 
 pub use arrange::{LayoutChoice, Preset};
+pub(crate) use checks::{Check, Subject};
 pub use display::DisplayText;
 pub(crate) use display::Shown;
 pub use kind::CommandKind;
@@ -25,6 +26,7 @@ pub(crate) use tree::tree_options;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
 mod arrange;
+mod checks;
 mod display;
 mod kind;
 mod outcome;

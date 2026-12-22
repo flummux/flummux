@@ -5,8 +5,8 @@
 use super::{Grant, State};
 use crate::buffers::Buffer;
 use crate::command::{
-    Actor, Ask, BufferPin, CaptureRange, Command, CommandError, CommandKind, CommandTarget,
-    Outcome, Requester,
+    Actor, Ask, BufferPin, CaptureRange, Check, Command, CommandError, CommandKind, Outcome,
+    Requester, Subject,
 };
 use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId};
 use crate::policy::{self, Denied, PaneOwner, Verdict};
@@ -264,18 +264,10 @@ impl State {
         matches!(self.authorize(actor, &capture), Ok(asks) if asks.is_empty())
     }
 
-    /// Asks the policy about `cmd` for `actor`: its own kind on the panes or
-    /// paste buffers it alters (every pane inside a session or window it
-    /// kills or renames, or a session whose option it sets), then the focus
-    /// moves it makes, then the unzoom that splitting, resizing, killing,
-    /// breaking out or joining a pane, or rearranging panes, causes in each
-    /// window it unzooms, then `pane.kill` on a pane whose running program a
-    /// respawn stops, then `session.kill` on a session it may end by leaving
-    /// it unattached, then what it does with paste buffers and the clipboard
-    /// besides, then the panes it adds, then the highlights it starts.
-    /// Returns the kinds whose check asks the user, in that order and
-    /// without repeats; empty when every check allows. The only place the
-    /// server asks `policy`.
+    /// Asks the policy about `cmd` for `actor`: every check of
+    /// [`Command::checks`] that applies now, in that order. Returns the kinds
+    /// whose check asks the user, in that order and without repeats; empty
+    /// when every check allows. The only place the server asks `policy`.
     ///
     /// # Errors
     ///
@@ -286,101 +278,95 @@ impl State {
         actor: &Actor,
         cmd: &Command,
     ) -> Result<Vec<CommandKind>, CommandError> {
-        let policy = &self.config.policy;
-        let own = (
-            cmd.kind(),
-            policy::check(policy, actor, cmd.kind(), self.target_owner(actor, cmd)),
-        );
-        let focus = cmd
-            .focus_kinds()
-            .iter()
-            .map(|&kind| (kind, policy::check(policy, actor, kind, None)));
-        let unzoom = self.unzoom_owners(cmd).into_iter().map(|zoomed| {
-            let verdict = policy::check_unzoom(policy, actor, zoomed);
-            (CommandKind::ZoomPane, verdict)
-        });
-        let judge = |(kind, owner)| (kind, policy::check(policy, actor, kind, owner));
-        let side = self.buffer_side_checks(cmd).into_iter().map(judge);
-        let read = self.read_side_check(cmd).map(judge);
-        let stopped = self
-            .stopped_owner(cmd)
-            .map(|owner| judge((CommandKind::KillPane, Some(owner))));
-        let ended = self
-            .ended_owner(cmd)
-            .map(|owner| judge((CommandKind::KillSession, Some(owner))));
         let mut asked = Vec::new();
-        let all = std::iter::once(own)
-            .chain(focus)
-            .chain(unzoom)
-            .chain(stopped)
-            .chain(ended)
-            .chain(side)
-            .chain(read);
-        for (kind, verdict) in all {
-            if verdict.map_err(CommandError::Denied)? == Verdict::Ask && !asked.contains(&kind) {
+        for check in cmd.checks() {
+            let asks = self
+                .judge(actor, cmd.kind(), check)
+                .map_err(CommandError::Denied)?;
+            if let Some(kind) = asks
+                && !asked.contains(&kind)
+            {
                 asked.push(kind);
             }
         }
-        self.check_counts(actor, cmd)?;
         Ok(asked)
     }
 
-    /// Refuses `cmd` when it would take `actor` past a bound the lists never
-    /// lift: the most panes an agent owns, the most highlights it starts a
-    /// minute.
-    fn check_counts(&self, actor: &Actor, cmd: &Command) -> Result<(), CommandError> {
-        let Actor::Agent { id, .. } = actor else {
-            return Ok(());
+    /// Asks the policy one `check` of a command of kind `of`, which the
+    /// refusal of a bound names. Returns the kind to ask the user about, or
+    /// `None` when the policy allows it or the check does not apply now.
+    ///
+    /// # Errors
+    ///
+    /// The policy's refusal.
+    fn judge(
+        &self,
+        actor: &Actor,
+        of: CommandKind,
+        check: Check<'_>,
+    ) -> Result<Option<CommandKind>, Denied> {
+        let policy = &self.config.policy;
+        let on = |kind, owner| {
+            let verdict = policy::check(policy, actor, kind, owner)?;
+            Ok((verdict == Verdict::Ask).then_some(kind))
         };
-        let kind = cmd.kind();
-        if policy::creates_pane(kind) {
-            policy::check_pane_limit(&self.config.policy, actor, kind, self.panes_owned_by(*id))
-                .map_err(CommandError::Denied)?;
-        }
-        let recent = self.highlights.recent(*id, self.clock.now());
-        policy::check_highlight_rate(actor, kind, recent).map_err(CommandError::Denied)
-    }
-
-    /// Who created the zoomed pane of each window `cmd` would unzoom: the
-    /// commands that unzoom their window, in the windows that are zoomed. A
-    /// join unzooms the window of the pane it moves and the one of the pane
-    /// it goes beside, which count once if they are the same window.
-    fn unzoom_owners(&self, cmd: &Command) -> Vec<PaneOwner> {
-        let (pane, beside) = match cmd {
-            Command::SplitPane { pane, .. }
-            | Command::ResizePane { pane, .. }
-            | Command::KillPane { pane }
-            | Command::BreakPane { pane, .. } => (*pane, None),
-            Command::JoinPane { pane, beside, .. } => (*pane, Some(*beside)),
-            _ => return self.rearranged_zoom_owner(cmd).into_iter().collect(),
+        let on_any = |kind, owner: Option<PaneOwner>| match owner {
+            Some(owner) => on(kind, Some(owner)),
+            None => Ok(None),
         };
-        let mut windows = Vec::new();
-        for loc in std::iter::once(pane)
-            .chain(beside)
-            .filter_map(|pane| self.locate(pane))
-        {
-            if !windows.contains(&loc) {
-                windows.push(loc);
+        let unzoom = |window: Option<&Window>| {
+            let Some(zoomed) = window.and_then(|window| self.zoomed_owner(window)) else {
+                return Ok(None);
+            };
+            let verdict = policy::check_unzoom(policy, actor, zoomed)?;
+            Ok((verdict == Verdict::Ask).then_some(CommandKind::ZoomPane))
+        };
+        match check {
+            Check::Kind(kind, subject) => {
+                on(kind, subject.map(|subject| self.maker(actor, subject)))
+            }
+            Check::Unzoom(window) => unzoom(self.find_window(window)),
+            Check::UnzoomAround(pane) => unzoom(self.locate(pane).and_then(|loc| self.window(loc))),
+            Check::Stop(pane) => on_any(CommandKind::KillPane, self.stopped_owner(pane)),
+            Check::Leave(client) => on_any(CommandKind::KillSession, self.left_owner(client)),
+            Check::MoveTo(client, target) => {
+                on_any(CommandKind::KillSession, self.moved_owner(client, target))
+            }
+            Check::Paste(kind, name) => on_any(kind, self.pasted_owner(name)),
+            Check::PaneLimit => {
+                let owned = actor.agent().map_or(0, |agent| self.panes_owned_by(agent));
+                policy::check_pane_limit(policy, actor, of, owned).map(|()| None)
+            }
+            Check::HighlightRate => {
+                let now = self.clock.now();
+                let recent = actor
+                    .agent()
+                    .map_or(0, |agent| self.highlights.recent(agent, now));
+                policy::check_highlight_rate(actor, of, recent).map(|()| None)
             }
         }
-        windows
-            .into_iter()
-            .filter_map(|loc| self.window(loc))
-            .filter_map(|window| self.zoomed_owner(window))
-            .collect()
     }
 
-    /// [`Self::unzoom_owners`] for the commands that rearrange a window: the
-    /// layout and rotation of a window, and the swap of a pane with another.
-    fn rearranged_zoom_owner(&self, cmd: &Command) -> Option<PaneOwner> {
-        let window = match cmd {
-            Command::SelectLayout { window, .. } | Command::RotateWindow { window, .. } => {
-                self.find_window(*window)?
+    /// Who made everything in `subject`, which `actor` acts on.
+    fn maker(&self, actor: &Actor, subject: Subject<'_>) -> PaneOwner {
+        match subject {
+            Subject::Pane(pane) => self.owner_of(pane),
+            Subject::Panes(a, b) => self.pair_owner(a, b),
+            Subject::Window(window) => self.window_owner(window),
+            Subject::Session(session) => self.session_owner(session),
+            Subject::Zoom(window) => self.zoom_owner(window),
+            Subject::Buffer(name) => PaneOwner(self.writer_of(name)),
+            Subject::Written { name, append } => PaneOwner(self.written_owner(actor, name, append)),
+            Subject::Renamed { name, new_name } => PaneOwner(self.renamed_owner(name, new_name)),
+            Subject::Buffers => {
+                let wrote_all = |agent: &AgentId| {
+                    self.buffers
+                        .iter()
+                        .all(|buffer| buffer.writer == Some(*agent))
+                };
+                PaneOwner(actor.agent().filter(wrote_all))
             }
-            Command::SwapPane { pane, .. } => self.window(self.locate(*pane)?)?,
-            _ => return None,
-        };
-        self.zoomed_owner(window)
+        }
     }
 
     /// Who created the active pane of `window`, if it is zoomed on it.
@@ -388,142 +374,42 @@ impl State {
         window.zoomed.then(|| self.owner_of(window.active))
     }
 
-    /// Who created the pane whose running program `cmd` stops: a respawn
-    /// with `kill` of a pane whose process runs or is starting. Stopping
-    /// it is what `kill-pane` does to the program, so it is judged as
-    /// `pane.kill` too.
-    fn stopped_owner(&self, cmd: &Command) -> Option<PaneOwner> {
-        let Command::RespawnPane {
-            pane, kill: true, ..
-        } = cmd
-        else {
-            return None;
-        };
-        self.pane(*pane)?.runs().then(|| self.owner_of(*pane))
+    /// Who created `pane`, if its program runs or is starting.
+    fn stopped_owner(&self, pane: PaneId) -> Option<PaneOwner> {
+        self.pane(pane)?.runs().then(|| self.owner_of(pane))
     }
 
-    /// Who created every pane `cmd` alters, or wrote every paste buffer it
-    /// reads or changes, for the kinds whose policy depends on it. There are
-    /// four paths: a command whose [`Command::target`] is a pane is judged
-    /// by that pane's owner, `ZoomPane`, whose target is a window, by
-    /// [`Self::zoom_owner`] of the panes the zoom changes, the session and
-    /// window kills and renames and the setting of a session's option by
-    /// [`Self::session_owner`] or [`Self::window_owner`] of every pane
-    /// inside, and the commands on paste buffers alone by
-    /// [`Self::buffer_owner`]. A layout or rotation is judged by
-    /// [`Self::window_owner`], a swap by [`Self::pair_owner`] of the two
-    /// panes it moves. A split has no owner here, because the pane it
-    /// splits is not altered.
-    fn target_owner(&self, actor: &Actor, cmd: &Command) -> Option<PaneOwner> {
-        match (cmd, cmd.target()) {
-            (Command::SplitPane { .. }, _) => None,
-            (Command::ZoomPane { window }, _) => Some(self.zoom_owner(*window)),
-            (
-                Command::KillSession { session }
-                | Command::RenameSession { session, .. }
-                | Command::SetOption { session, .. },
-                _,
-            ) => Some(self.session_owner(*session)),
-            (
-                Command::KillWindow { window }
-                | Command::RenameWindow { window, .. }
-                | Command::SelectLayout { window, .. }
-                | Command::RotateWindow { window, .. },
-                _,
-            ) => Some(self.window_owner(*window)),
-            (Command::SwapPane { pane, with, .. }, _) => Some(self.pair_owner(*pane, *with)),
-            (_, Some(CommandTarget::Pane(pane))) => Some(self.owner_of(pane)),
-            _ => self.buffer_owner(actor, cmd),
-        }
-    }
-
-    /// Who wrote every paste buffer `cmd` reads or changes, for the commands
-    /// on paste buffers alone; `None` for any other command. A write to a
-    /// named buffer that does not exist is `actor`'s own, since it only adds,
-    /// but a new automatic buffer is a person's, since it becomes what a
-    /// person's `prefix ]` pastes next. A rename is `actor`'s own only when
-    /// the buffer it would replace is too, and a listing only when every
-    /// buffer is (or there is none). Any other buffer that does not exist
-    /// is a person's, so an agent probing names is refused by policy rather
-    /// than told what exists.
-    fn buffer_owner(&self, actor: &Actor, cmd: &Command) -> Option<PaneOwner> {
-        let owner = match cmd {
-            Command::SetBuffer {
-                name: Some(name), ..
-            } => self
+    /// Who wrote the paste buffer that `actor` writes with a `set-buffer`. A
+    /// write to a named buffer that does not exist is `actor`'s own, since it
+    /// only adds, but a new automatic buffer is a person's, since it becomes
+    /// what a person's `prefix ]` pastes next.
+    fn written_owner(&self, actor: &Actor, name: Option<&str>, append: bool) -> Option<AgentId> {
+        match name {
+            Some(name) => self
                 .buffers
                 .find(name)
                 .map_or(actor.agent(), |buffer| buffer.writer),
-            Command::SetBuffer {
-                name: None, append, ..
-            } => self.writer_of(None).filter(|_| *append),
-            Command::RenameBuffer { name, new_name, .. } => {
-                let renamed = self.writer_of(name.as_deref());
-                let replaced = self.buffers.find(new_name).map_or(renamed, |b| b.writer);
-                renamed.filter(|_| replaced == renamed)
-            }
-            Command::DeleteBuffer { name, .. } => self.writer_of(name.as_deref()),
-            Command::ListBuffers => actor
-                .agent()
-                .filter(|agent| self.buffers.iter().all(|b| b.writer == Some(*agent))),
-            _ => return None,
-        };
-        Some(PaneOwner(owner))
-    }
-
-    /// The checks `cmd` needs besides its own kind: `client.clipboard` for a
-    /// [`Command::SetBuffer`] that sets a clipboard, and for a
-    /// [`Command::PasteBuffer`] `buffer.read` on the buffer it types, and
-    /// `buffer.write` on it too when it deletes it. A paste with no buffer
-    /// named and none to paste types nothing, so needs neither; a named
-    /// buffer that does not exist is a person's. A copy-mode copy needs
-    /// what a `set-buffer` of its text into a new automatic buffer, or
-    /// appended to the newest, needs.
-    fn buffer_side_checks(&self, cmd: &Command) -> Vec<(CommandKind, Option<PaneOwner>)> {
-        match cmd {
-            Command::SetBuffer {
-                clipboard: Some(_), ..
-            } => vec![(CommandKind::ClientClipboard, None)],
-            Command::PasteBuffer { name, delete, .. } => {
-                let owner = match self.buffers.get(name.as_deref()) {
-                    Ok(None) => return Vec::new(),
-                    Ok(Some(buffer)) => Some(PaneOwner(buffer.writer)),
-                    Err(_) => Some(PaneOwner(None)),
-                };
-                let mut checks = vec![(CommandKind::BufferRead, owner)];
-                if *delete {
-                    checks.push((CommandKind::BufferWrite, owner));
-                }
-                checks
-            }
-            Command::CopyModeAction {
-                action, clipboard, ..
-            } => {
-                let Some(what) = action.copies() else {
-                    return Vec::new();
-                };
-                let owner = self.writer_of(None).filter(|_| what.append());
-                let mut checks = vec![(CommandKind::BufferWrite, Some(PaneOwner(owner)))];
-                checks.extend(self.buffer_side_checks(&Command::copy(
-                    *clipboard,
-                    String::new(),
-                    what.append(),
-                )));
-                checks
-            }
-            _ => Vec::new(),
+            None => self.writer_of(None).filter(|_| append),
         }
     }
 
-    /// The reading of a pane `cmd` does besides its own kind: a copy-mode
-    /// search tells whether the pane's history holds its text, so it is
-    /// also checked as `pane.read` on the pane.
-    fn read_side_check(&self, cmd: &Command) -> Option<(CommandKind, Option<PaneOwner>)> {
-        match cmd {
-            Command::CopyModeSearch { pane, .. } => {
-                Some((CommandKind::CapturePane, Some(self.owner_of(*pane))))
-            }
-            _ => None,
+    /// Who wrote both the paste buffer `name` and the one called `new_name`,
+    /// which a rename would replace, if there is one.
+    fn renamed_owner(&self, name: Option<&str>, new_name: &str) -> Option<AgentId> {
+        let renamed = self.writer_of(name);
+        let replaced = self.buffers.find(new_name).map_or(renamed, |b| b.writer);
+        renamed.filter(|_| replaced == renamed)
+    }
+
+    /// Who wrote the buffer a paste of `name` types. A paste with no buffer
+    /// named and none to paste types nothing, so there is nobody to judge it
+    /// by; a named buffer that does not exist is a person's, so an agent
+    /// probing names is refused by policy rather than told what exists.
+    fn pasted_owner(&self, name: Option<&str>) -> Option<PaneOwner> {
+        match self.buffers.get(name) {
+            Ok(None) => None,
+            Ok(Some(buffer)) => Some(PaneOwner(buffer.writer)),
+            Err(_) => Some(PaneOwner(None)),
         }
     }
 
