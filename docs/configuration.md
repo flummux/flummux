@@ -2013,7 +2013,11 @@ run is decided by the agent's own permission system. If you rely on
 `[agents]`, deny the `flummux` command there. That alone is not enough: any
 process running as you that can reach the socket can send it commands without
 the `flummux` binary. Only isolation that keeps the agent's shell away from
-the socket, such as a sandbox, closes that. Isolating the agent's shell does
+the socket, such as a sandbox, closes that.
+The socket is `DIR/NAME`: `NAME` is `default` unless you gave `-L`, and `DIR` is
+`$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
+`/tmp/flummux-UID`.
+Isolating the agent's shell does
 not cover a program the agent starts in a pane: the server starts it, as you,
 with the socket in its environment. See also
 [SECURITY.md](../SECURITY.md#what-it-does-not-promise).

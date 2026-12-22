@@ -3,7 +3,8 @@
 flummux is a terminal multiplexer in the style of tmux, written in Rust.
 Sessions survive detach, and each holds windows split into panes, driven
 through a prefix key. It is configured with a TOML file. It is designed so
-that AI agents can drive it over MCP, under a policy that is safe by default.
+that AI agents can drive it over MCP, under a policy that by default does not
+let them read, type into or close panes they did not create.
 
 ## Status
 
@@ -100,8 +101,17 @@ Add flummux to your agent host's MCP servers:
 {"command": "flummux", "args": ["mcp"]}
 ```
 
-What the agent may do is the `[agents]` table in your config, safe by default.
-[docs/mcp.md](docs/mcp.md) has the tools, the policy and examples.
+What the agent may do through these tools is the `[agents]` table in your
+config. By default it may open sessions, windows and panes, but not read, type
+into or close panes it did not create. [docs/mcp.md](docs/mcp.md) has the
+tools, the policy and examples.
+
+The policy is a precaution, not a sandbox. It does not limit what the agent's
+own shell runs, or a program the agent starts in a pane. A real boundary has to
+come from outside flummux, such as your agent host's sandbox denying the
+agent's shell the flummux socket. Even that does not cover programs in panes,
+which the server starts as you. See
+[what the policy does not cover](docs/configuration.md#what-the-policy-does-not-cover).
 
 ## Documentation
 
