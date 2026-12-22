@@ -24,8 +24,10 @@ pub(crate) enum Check<'a> {
     /// `session.kill` on the session this client shows, if
     /// `destroy-unattached` is on for it: leaving it may end it.
     Leave(ClientId),
-    /// [`Check::Leave`], unless the target names the session the client
-    /// already shows. A target that names no session counts as a move away.
+    /// [`Check::Leave`], unless the client already shows the session it is
+    /// moved to: the one the target names, or the one used last when the
+    /// target is `None`. A target that is given but cannot be resolved to a
+    /// session counts as a move away.
     MoveTo(ClientId, Option<&'a str>),
     /// This kind on the buffer a paste of this name types; nothing when no
     /// buffer is named and there is none to paste.

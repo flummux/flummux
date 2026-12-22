@@ -97,10 +97,11 @@ impl State {
         Some(self.session_owner(shown))
     }
 
-    /// [`State::left_owner`] for a client that is shown the session `target`
-    /// instead. Showing a client the session it is already on takes it off
-    /// nothing, but a target that names no session is judged like a move
-    /// away.
+    /// [`State::left_owner`] for a client that is to show the session
+    /// `target` names, or the one used last when it is `None`. Showing a
+    /// client the session it is already on takes it off nothing, but a
+    /// target that is given and cannot be resolved to a session is judged
+    /// like a move away.
     pub(super) fn moved_owner(&self, client: ClientId, target: Option<&str>) -> Option<PaneOwner> {
         let shown = self.ephemeral_shown_by(client)?;
         let stays = self
