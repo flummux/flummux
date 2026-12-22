@@ -779,3 +779,20 @@ fn x36_clears_on_the_alternate_screen_leave_the_history_joined() {
     t.resize(Size::new(20, 3));
     assert_eq!(rows(&t), ["abcdefghijKLM", "x", "y"]);
 }
+
+/// X37 with X36: a reset clears the row the newest line of history wrapped
+/// onto, whether that line was on the screen or in history already.
+#[test]
+fn x37_a_reset_ends_the_line_it_leaves_newest_in_history() {
+    for bytes in [
+        "aaaabb\r  \x1bcx",
+        "aaaabb\r\nc\r\nd\x1b[1;1H  \x1b[2;1H \x1b[3;1H \x1bcx",
+    ] {
+        let mut t = term(4, 3, bytes.as_bytes());
+        assert_eq!(t.scroll_position(), (0, 1), "{bytes:?}");
+        t.resize(Size::new(8, 3));
+        assert_eq!(rows(&t), ["x", "", ""], "{bytes:?}");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["aaaa", "x", ""], "{bytes:?}");
+    }
+}

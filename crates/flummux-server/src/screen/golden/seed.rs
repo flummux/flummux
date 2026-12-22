@@ -150,9 +150,11 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// DECRC out would change most streams, so the seeds that reach it run
 /// without a golden file (`X24_COMPOSED`), as X21's do.
 ///
-/// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
-/// no divergence: the oracle re-anchors a scrolled-back view once per
-/// read, not per sequence.
+/// X37, RIS keeping the history, is not reached: a feed may hold RIS only
+/// with `CSI 3 J` straight after it, ending the feed, which leaves the state
+/// the oracle's RIS left. Other bytes after either in the same feed are kept
+/// out because the oracle re-anchors a scrolled-back view once per read, not
+/// per sequence, which is no divergence.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

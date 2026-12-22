@@ -205,6 +205,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_leaves_the_output_before_it_to_capture() {
+        let mut h = Harness::with_session();
+        h.state.pane_output(P0, b"one\r\ntwo\r\nthree\x1bcprompt");
+        assert_eq!(p0(&mut h, CaptureRange::default()).unwrap()[0], "prompt");
+        let everything = p0(&mut h, from(LineBound::Edge)).unwrap();
+        assert_eq!(everything[..4], ["one", "two", "three", "prompt"]);
+    }
+
+    #[test]
     fn escapes_keep_colours() {
         let mut h = Harness::with_session();
         h.state.pane_output(P0, b"\x1b[31mred\x1b[0m");

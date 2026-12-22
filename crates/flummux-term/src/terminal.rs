@@ -2,10 +2,11 @@
 
 use flummux_protocol::Cell;
 
-use crate::alt::Stash;
+use crate::alt::{self, Stash, Switch};
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
+use crate::edit;
 use crate::grid::{self, Grid, History, Row};
 use crate::modes::DecModes;
 use crate::reflow;
@@ -306,15 +307,20 @@ impl Emulator {
         }
     }
 
-    /// RIS: everything but the character REP repeats, the title, the
+    /// RIS: the rows in use on the primary screen move into history, which
+    /// is kept, as in tmux (X37), and the view returns to the live screen.
+    /// Everything else but the character REP repeats, the title, the
     /// replies, clipboard and window name not yet taken and the counts of
     /// freezes, bells and cell writes goes back to how a new terminal
-    /// starts. It is charged a screen of cell writes.
+    /// starts, so the primary screen is on show. It is charged a screen of
+    /// cell writes.
     pub(crate) fn reset(&mut self) {
-        let size = self.size();
-        self.wrote(usize::from(size.cols) * usize::from(size.rows));
-        let fresh = Emulator::new(size, self.config);
+        alt::leave(self, Switch::Plain);
+        edit::retire_screen(self);
+        self.history.reset_view();
+        let fresh = Emulator::new(self.size(), self.config);
         *self = Emulator {
+            history: std::mem::replace(&mut self.history, History::new(0)),
             preceding: self.preceding,
             replies: std::mem::take(&mut self.replies),
             freezes: self.freezes,

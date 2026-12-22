@@ -68,12 +68,14 @@ fn leaves_osc_open(bytes: &[u8]) -> bool {
     open
 }
 
-/// A hazard among the two-byte escapes: DECALN and RIS.
+/// A hazard among the two-byte escapes: DECALN, and RIS unless ED 3 comes
+/// straight after it and ends the feed, which drops the history RIS keeps
+/// (X37) and the oracle's RIS dropped.
 fn escape_hazard(bytes: &[u8]) -> Option<&'static str> {
     for (i, pair) in bytes.windows(2).enumerate() {
         match pair {
-            [0x1b, b'c'] if i + 2 < bytes.len() => {
-                return Some("bytes after RIS in the same feed");
+            [0x1b, b'c'] if &bytes[i + 2..] != b"\x1b[3J" => {
+                return Some("RIS that leaves its history (X37), or bytes after it");
             }
             [0x1b, b'#'] if bytes.get(i + 2) == Some(&b'8') => {
                 return Some("DECALN (X13)");
@@ -202,7 +204,7 @@ mod tests {
             b"\x1b[;4r\x1b[1;3r\x1b[?2;4r\x1b[2;4 r",
             b"\x1b[?1049h\x1b[?1;25h\x1b[4h\x1b7\x1b8",
             b"\x1b[3J",
-            b"\x1bc",
+            b"\x1bc\x1b[3J",
             b"\x1b(0q\x1b(B",
             b"\x1b]0;title\x07\x1b]2;t\x1b\\",
             b"a\x1bP$q",
@@ -213,7 +215,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 22] = [
+        let cases: [(&[u8], &str); 24] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
             ("中".as_bytes(), "X9"),
@@ -221,7 +223,9 @@ mod tests {
             ("中".as_bytes(), "X29"),
             ("中".as_bytes(), "X31"),
             (b"\x1b)0\x0eq\x0f", "X12"),
-            (b"a\x1bcb", "RIS"),
+            (b"a\x1bcb", "X37"),
+            (b"\x1bc", "X37"),
+            (b"\x1bc\x1b[3Jx", "X37"),
             (b"\x1b#8", "X13"),
             (b"\x1b[?2026h", "X4"),
             (b"\x1b[?2026$p", "X4"),

@@ -29,6 +29,8 @@
 //! checked.
 //! The two cases that clear the row a line wrapped onto and then show where
 //! that line ends (X36) lost their files the same way.
+//! The corpus follows a reset with ED 3 wherever the history shows, since
+//! the oracle's reset dropped it (X37), so those files stay the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and

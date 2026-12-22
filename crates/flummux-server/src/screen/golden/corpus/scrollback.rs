@@ -1,9 +1,11 @@
 //! Cases for history and the scrolled-back view.
 //!
 //! A scroll region with a top margin while the view is scrolled back is
-//! kept far from a full history (X5). ED 3 and RIS each end their own
-//! step: the oracle re-anchors the view once per read, and output after
-//! them in the same read would move it by lines counted before they ran.
+//! kept far from a full history (X5). RIS is followed by ED 3 in its step,
+//! because the oracle's RIS dropped the history (X37). ED 3, alone or after
+//! RIS, ends its step: the oracle re-anchors the view once per read, and
+//! output after it in the same read would move it by lines counted before
+//! it ran.
 
 use super::{Case, Feature, Step};
 
@@ -313,7 +315,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
         &[
             Step::Feed(TWENTY),
             Step::Scroll(5),
-            Step::Feed(b"\x1bc"),
+            Step::Feed(b"\x1bc\x1b[3J"),
             Step::Feed(b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n"),
             Step::Scroll(1),
         ],

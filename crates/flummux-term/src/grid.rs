@@ -786,12 +786,68 @@ mod tests {
         assert_eq!(t.scroll_position(), (3, 7));
     }
 
+    /// X37: alacritty drops the history on a reset; tmux keeps it.
     #[test]
-    fn reset_clears_history() {
+    fn x37_reset_moves_the_rows_in_use_into_history() {
+        let mut t = with_history(100, b"\x1b[31mone\x1b[m\r\ntwo\r\nthree\r\nfour\x1bc");
+        assert_live(&t, 4, ["", "", ""]);
+        t.scroll(4);
+        assert_eq!(rows(&t), ["one", "two", "three"]);
+        assert_eq!(cell(&t, 0, 0).fg, Color::Indexed(1));
+        t.scroll(-3);
+        assert_eq!(rows(&t), ["four", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_returns_a_scrolled_view_to_the_live_screen() {
         let mut t = with_history(100, TEN);
         t.scroll(3);
         t.feed(b"\x1bc");
-        assert_eq!(t.scroll_position(), (0, 0));
+        assert_live(&t, 10, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_of_a_blank_screen_adds_no_history() {
+        assert_live(&with_history(100, b"\x1bc"), 0, ["", "", ""]);
+        assert_live(&with_history(100, b"a\r\nb\x1bc\x1bc"), 2, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_keeps_history_to_its_limit() {
+        let mut t = with_history(4, TEN);
+        t.feed(b"\x1bc");
+        assert_live(&t, 4, ["", "", ""]);
+        t.scroll(4);
+        assert_eq!(rows(&t), ["g", "h", "i"]);
+        assert_live(&with_history(0, b"a\r\nb\x1bc"), 0, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_ed_3_after_a_reset_drops_the_history() {
+        assert_live(&with_history(100, b"a\r\nb\x1bc\x1b[3J"), 0, ["", "", ""]);
+    }
+
+    #[test]
+    fn x37_reset_on_the_alternate_screen_keeps_the_primary_screens_lines() {
+        let mut t = with_history(100, TEN);
+        t.scroll(3);
+        t.feed(b"\x1b[?1049h\x1b[Halt\x1bc");
+        assert!(!t.modes().alt_screen);
+        assert_live(&t, 10, ["", "", ""]);
+        t.scroll(3);
+        assert_eq!(rows(&t), ["h", "i", "j"]);
+    }
+
+    #[test]
+    fn x37_reset_during_a_synchronized_update_keeps_every_line() {
+        let mut t = with_history(100, TEN);
+        t.scroll(2);
+        t.feed(b"\x1b[?2026h\r\nk\x1bc");
+        assert!(!t.sync_open());
+        assert_live(&t, 11, ["", "", ""]);
+        t.feed(b"\x1b[?2026h");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["k", "", ""]);
     }
 
     #[test]

@@ -842,7 +842,7 @@ const REGION: &[Case<'static>] = &[
                 )
                 .as_bytes(),
             ),
-            Step::Feed(b"\x1bc"),
+            Step::Feed(b"\x1bc\x1b[3J"),
             Step::Feed(b"abcdefghijklmnop\tq\x1b[1;1H\x1b[2;4r\x1b[S\x1b8zw"),
         ],
     ),
