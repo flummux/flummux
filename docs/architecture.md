@@ -977,10 +977,9 @@ an agent gets holds search text it did not supply.
   cursor strips as it would have from where keeping began or a respawn
   started the program (the same per-byte work a wait does, for kept panes
   only; where keeping began nothing earlier is known, so the stripper starts
-  afresh there). A wait running when a respawn starts a program strips the
-  new program's output afresh too. No match joins two programs' output: at
-  a respawn a wait's matcher starts afresh, and the text it is handed afresh
-  or caught up on comes in one piece per program, each searched on its own.
+  afresh there). No match joins two programs' output: no wait is held across
+  a respawn, and the text a wait's matcher is handed afresh or caught up on
+  comes in one piece per program, each searched on its own.
   A kill respawn drops the old program's backlog unfed and ends the waits on
   the pane first, each marked cut whose cursor lies in that backlog.
   Closing a pane drops its backlog too, at its next turn, and a wait ended
@@ -992,6 +991,9 @@ an agent gets holds search text it did not supply.
   respawn does.
   Until then, as while a kill respawn waits for the old process, the pane has
   no process to ask, so the 100 ms check cannot find that a command exited.
+  A wait begun on a pane that has shown its dead line is not held: it is
+  answered `exit` at once, with the text from its `after`, and its pattern is
+  not searched for.
   On a live pane a check that finds the command gone ends the wait only once
   the backlog it found is fed, not what is read later, which another program
   may print without end. An exit so found ends the wait then even if the
