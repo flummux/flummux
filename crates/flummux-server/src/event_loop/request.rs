@@ -15,11 +15,13 @@ use crate::outbox;
 use crate::pty::PaneEvent;
 use crate::state::{Choice, Pick, State, TreeTake};
 
-/// What the box on a client's screen did with an input action.
+/// What the box on a client's screen did with an input action, or whether a
+/// paste is swallowed because a box or the pane numbers were up when it
+/// began.
 enum Boxed {
     /// Nothing: the action goes on as if no box were up.
     Pass,
-    /// The box took it, and it does nothing else.
+    /// The box took it, or the paste is swallowed: it does nothing else.
     Taken,
     /// A tree took the key that chose this line.
     Chose(Choice),
@@ -411,8 +413,17 @@ impl State {
 
     /// What the box on `client`'s screen, if any, does with `action`, one of
     /// the actions of `read`: a tree takes it as [`State::tree_takes`]
-    /// says, any other box as [`State::float_takes`] says.
+    /// says, any other box as [`State::float_takes`] says. A paste is judged
+    /// before either by whether a box or the pane numbers were up when it
+    /// began, as [`State::paste_swallowed`] says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
+        if let InputAction::Paste { starts, .. } = action {
+            return if self.paste_swallowed(client, *starts) {
+                Boxed::Taken
+            } else {
+                Boxed::Pass
+            };
+        }
         match self.tree_takes(client, action, read.pasted) {
             TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
             TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
@@ -422,9 +433,9 @@ impl State {
     }
 
     /// Runs `action` of `client`, who is looking at `focus`: the pane
-    /// numbers on its screen take it first, then a mouse or focus report is
-    /// handled, and anything else does what it stands for, a key that repeats
-    /// opening its repeat window as it runs. Returns whether
+    /// numbers on its screen take it first unless it is a paste, then a mouse
+    /// or focus report is handled, and anything else does what it stands for,
+    /// a key that repeats opening its repeat window as it runs. Returns whether
     /// it counts as a key, with the result of what it did; `None` when it
     /// did nothing. A digit that picked a pane counts as a key.
     fn run_action(

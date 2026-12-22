@@ -342,8 +342,8 @@ impl Shown {
     ///
     /// The mouse and host focus reports pass. So does a paste: it never
     /// answers or closes a box, and is judged by where it began, in
-    /// [`State::float_takes`](crate::state::State::float_takes). Any key
-    /// ends a box that only shows. A box that asks is answered only by an
+    /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). Any
+    /// key ends a box that only shows. A box that asks is answered only by an
     /// action that is exactly one of its keys, a root key or the bytes the
     /// pane's modes give it, typed at least [`ANSWER_GUARD`] after it was
     /// shown; it swallows every other key, the key after the prefix

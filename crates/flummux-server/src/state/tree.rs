@@ -32,7 +32,7 @@ pub(crate) struct Choice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TreeTake {
     /// No tree is on the client's screen, or the action is a paste, which
-    /// the box rules judge.
+    /// [`State::paste_swallowed`] judges before a tree sees it.
     NotTree,
     /// The tree lets the action go on as if it were not up.
     Pass,
@@ -88,7 +88,8 @@ impl State {
     /// `pasted`. Keys after the prefix, and in a key table, pass, and so do
     /// focus reports; every other key goes to the tree, unless the read held
     /// a paste, when it is swallowed. Bytes for the pane and the mouse are
-    /// swallowed. A paste is left to the box rules, which swallow it whole.
+    /// swallowed. A paste is not the tree's to take:
+    /// [`State::paste_swallowed`] judges it before a tree sees it.
     /// A key that closes the tree does nothing else; the keys after it act
     /// on what is there then.
     pub(crate) fn tree_takes(
