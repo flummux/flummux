@@ -17,7 +17,7 @@ use crate::paint::Painter;
 use crossterm::cursor::Show;
 use crossterm::queue;
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
-use flummux_protocol::FrameUpdate;
+use flummux_protocol::{FrameUpdate, MouseReport};
 use std::any::Any;
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
@@ -32,12 +32,10 @@ const BEL: u8 = 0x07;
 /// The reporting modes the server wants the host terminal to have on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HostModes {
-    /// Mouse reporting.
-    mouse: bool,
+    /// How much of the mouse is reported.
+    mouse: MouseReport,
     /// Focus in and out reporting.
     focus_events: bool,
-    /// All pointer motion, with `mouse`.
-    motion: bool,
 }
 
 /// What the loop and the paint thread share: the work handed to the thread,
@@ -266,12 +264,11 @@ impl Renderer {
 
     /// Puts the host modes in their slot, replacing a value not yet written.
     /// Does nothing once closed.
-    pub(crate) fn host_modes(&self, mouse: bool, focus_events: bool, motion: bool) {
+    pub(crate) fn host_modes(&self, mouse: MouseReport, focus_events: bool) {
         self.put(|slots| {
             slots.host_modes = Some(HostModes {
                 mouse,
                 focus_events,
-                motion,
             });
         });
     }
@@ -503,7 +500,7 @@ fn serve<W: Write>(
                     osc52(&text, buf);
                 }
                 if let Some(modes) = host_modes {
-                    painter.set_host_modes(buf, modes.mouse, modes.focus_events, modes.motion)?;
+                    painter.set_host_modes(buf, modes.mouse, modes.focus_events)?;
                 }
                 if let Some(title) = title {
                     painter.set_title(buf, &title)?;
@@ -854,7 +851,9 @@ mod tests {
     use super::test_terminal::{Probe, TestTerminal};
     use super::*;
     use crate::AttachOutcome;
-    use flummux_protocol::{Cell, CellRun, Cursor, CursorStyle, FrameUpdate, Size, TermModes};
+    use flummux_protocol::{
+        Cell, CellRun, Cursor, CursorStyle, FrameUpdate, MouseReport, Size, TermModes,
+    };
     use std::io;
     use std::time::Duration;
 
@@ -960,7 +959,7 @@ mod tests {
         let failure = r.take_failure();
         assert_eq!(failure.kind(), kind, "{failure}");
         r.frame(full_frame("a"));
-        r.host_modes(true, true, false);
+        r.host_modes(MouseReport::Drag, true);
         r.ended().await;
         drop(r);
         assert!(probe.writer_dropped());
@@ -1012,7 +1011,7 @@ mod tests {
     async fn a_mode_switch_between_two_frames_is_written_once_and_both_are_painted() {
         let (mut r, mut probe) = blocked().await;
         r.frame(full_frame("a"));
-        r.host_modes(true, false, false);
+        r.host_modes(MouseReport::Drag, false);
         r.frame(delta(0, 1, "b"));
         release_one_wake(&mut probe).await;
         let out = closed(&mut r, &mut probe, None).await;
@@ -1028,13 +1027,18 @@ mod tests {
     #[tokio::test]
     async fn many_host_mode_changes_while_blocked_leave_one_pending_value() {
         let (mut r, mut probe) = blocked().await;
-        for i in 0..1001 {
-            r.host_modes(i % 2 == 0, i % 3 == 0, i % 5 == 0);
+        let levels = [
+            MouseReport::Off,
+            MouseReport::Click,
+            MouseReport::Drag,
+            MouseReport::Motion,
+        ];
+        for (i, mouse) in levels.into_iter().cycle().take(1004).enumerate() {
+            r.host_modes(mouse, i % 3 == 0);
         }
         let last = HostModes {
-            mouse: true,
+            mouse: MouseReport::Motion,
             focus_events: false,
-            motion: true,
         };
         assert_eq!(r.pending_host_modes(), Some(last));
         let modes = format!("{MOUSE_ON}\x1b[?1003h");
@@ -1080,12 +1084,12 @@ mod tests {
     #[tokio::test]
     async fn mouse_reporting_is_off_after_close_whatever_was_pending() {
         let (mut r, mut probe) = blocked().await;
-        r.host_modes(true, true, false);
+        r.host_modes(MouseReport::Drag, true);
         let pending = closed(&mut r, &mut probe, Some(&detached())).await;
         assert!(!pending.contains("\x1b[?1000h"), "{pending:?}");
 
         let (mut r, mut probe) = spawn(TestTerminal::gated_at(1));
-        r.host_modes(true, true, false);
+        r.host_modes(MouseReport::Drag, true);
         probe.blocked().await;
         let being_written = closed(&mut r, &mut probe, Some(&detached())).await;
         let on = being_written.find("\x1b[?1000h").expect("mouse on written");
@@ -1146,7 +1150,7 @@ mod tests {
     #[tokio::test]
     async fn a_panic_while_painting_still_restores_the_terminal() {
         let (mut r, mut probe) = spawn(TestTerminal::panicking_at(2));
-        r.host_modes(true, true, false);
+        r.host_modes(MouseReport::Drag, true);
         probe.written(2).await;
         r.frame(full_frame("a"));
         r.ended().await;

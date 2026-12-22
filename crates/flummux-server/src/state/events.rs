@@ -112,11 +112,10 @@ impl State {
     /// its outbox is full they are owed, and offered again on every render
     /// pass until they fit.
     pub(crate) fn send_host_modes(&mut self, client: ClientId) {
-        let motion = self.wants_host_motion(client);
+        let mouse = self.host_mouse(client);
         let msg = ServerMessage::HostModes {
-            mouse: self.config.keys.mouse(),
+            mouse,
             focus_events: self.config.keys.focus_events(),
-            motion,
         };
         let Some(entry) = self.clients.get_mut(&client) else {
             tracing::debug!(%client, "host modes for an unknown client dropped");
@@ -128,7 +127,7 @@ impl State {
             }
             HostModesSent::Owed
         } else {
-            HostModesSent::Current { motion }
+            HostModesSent::Current { mouse }
         };
     }
 

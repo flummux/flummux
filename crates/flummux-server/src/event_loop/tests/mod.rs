@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use flummux_protocol::{CellRun, DetachReason, FrameUpdate, NewSession, ServerMessage};
+use flummux_protocol::{
+    CellRun, DetachReason, FrameUpdate, MouseReport, NewSession, ServerMessage,
+};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -378,7 +380,7 @@ fn waiting_frame(told: &[ServerMessage]) -> (&FrameUpdate, &[ServerMessage]) {
 async fn first_frame(rx: &mut OutboxReceiver) -> FrameUpdate {
     let name = "w".to_owned();
     assert_eq!(recv(rx).await, ServerMessage::Attached { name });
-    assert_eq!(recv(rx).await, host_modes(false));
+    assert_eq!(recv(rx).await, host_modes(MouseReport::Off));
     let first = frame(rx).await;
     assert!(first.full, "the first frame after attaching is full");
     first
@@ -480,11 +482,10 @@ async fn recv(rx: &mut OutboxReceiver) -> ServerMessage {
 }
 
 /// What the server tells a client's terminal to report.
-fn host_modes(mouse: bool) -> ServerMessage {
+fn host_modes(mouse: MouseReport) -> ServerMessage {
     ServerMessage::HostModes {
         mouse,
         focus_events: false,
-        motion: false,
     }
 }
 

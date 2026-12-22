@@ -8,6 +8,7 @@
 //! whoever took its press: the program, or copy mode.
 
 mod bar;
+mod host;
 mod select;
 
 use std::ops::Range;
@@ -213,27 +214,6 @@ impl State {
         let rows = entry.size.rows.saturating_sub(bar);
         let top = placement.offset.1;
         ClientView::Current(placement, top..top.saturating_add(rows))
-    }
-
-    /// Whether `client`'s terminal should report all pointer motion: the
-    /// mouse option is on and a program on show in its session's active
-    /// window asked for all motion (1003).
-    pub(crate) fn wants_host_motion(&self, client: ClientId) -> bool {
-        if !self.config.keys.mouse() {
-            return false;
-        }
-        let Some(window) = self
-            .focus(client)
-            .and_then(|focus| self.focused_window(focus))
-        else {
-            return false;
-        };
-        window.visible_rects().into_iter().any(|(id, _)| {
-            window
-                .panes
-                .get(&id)
-                .is_some_and(|pane| pane.screen.pane_modes().mouse == MouseReport::Motion)
-        })
     }
 
     /// The window `focus` names.
@@ -602,11 +582,10 @@ impl State {
 mod select_tests;
 #[cfg(test)]
 mod tests {
-    use crate::outbox::OutboxReceiver;
-    use flummux_protocol::{ServerMessage, Size};
+    use flummux_protocol::Size;
 
     use super::super::harness::{
-        Harness, P0, P1, PaneRequest, WindowId, human, panned, respawn_restarted, side_by_side,
+        Harness, P0, P1, PaneRequest, human, panned, respawn_restarted, side_by_side,
         viewed_by_largest,
     };
     use super::*;
@@ -639,11 +618,6 @@ mod tests {
     impl Harness {
         fn mouse(&mut self, kind: MouseKind, col: u16, row: u16) {
             self.state.mouse(CLIENT, event(kind, col, row));
-        }
-
-        fn zoom(&mut self) {
-            let window = WindowId(0);
-            self.run(human(1), Command::ZoomPane { window }).unwrap();
         }
 
         fn wants_mouse(&mut self, pane: PaneId) {
@@ -840,65 +814,6 @@ mod tests {
         h.wants_mouse(P1);
         let report = b"\x1b[<35;10;6M";
         assert_reaches_only_a_program_that_asked(&mut h, MOVE, b"\x1b[?1003h", report);
-    }
-
-    /// The `HostModes` messages waiting in `rx`; every other message is
-    /// dropped.
-    fn host_modes(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
-        std::iter::from_fn(|| rx.try_recv().ok())
-            .filter(|msg| matches!(msg, ServerMessage::HostModes { .. }))
-            .collect()
-    }
-
-    /// The `HostModes` the client is sent with the mouse option on.
-    fn mouse_on(motion: bool) -> Vec<ServerMessage> {
-        vec![ServerMessage::HostModes {
-            mouse: true,
-            focus_events: false,
-            motion,
-        }]
-    }
-
-    /// [`side_by_side`] with `%1` asking for all motion, once the client has been told to report it.
-    fn showing_a_pane_that_wants_motion() -> (Harness, OutboxReceiver) {
-        let (mut h, mut rx) = side_by_side();
-        host_modes(&mut rx);
-        h.state.pane_output(P1, b"\x1b[?1003h");
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), mouse_on(true));
-        (h, rx)
-    }
-
-    #[test]
-    fn host_motion_follows_the_panes_on_show() {
-        let (mut h, mut rx) = showing_a_pane_that_wants_motion();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), [], "sent only when it changes");
-        h.zoom();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), mouse_on(false), "%1 is hidden");
-        h.zoom();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), mouse_on(true), "%1 is back");
-
-        let (mut h, mut rx) = Harness::viewing_pair();
-        host_modes(&mut rx);
-        h.state.pane_output(P1, b"\x1b[?1003h");
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), [], "the mouse option is off");
-        assert!(!h.state.wants_host_motion(CLIENT));
-    }
-
-    #[test]
-    fn a_detached_client_is_not_sent_host_modes_for_motion() {
-        let (mut h, mut rx) = showing_a_pane_that_wants_motion();
-        let detach = Command::DetachClient {
-            client: CLIENT,
-            from: None,
-        };
-        h.run(human(1), detach).unwrap();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), []);
     }
 
     fn scrolled(h: &Harness, pane: u32) -> usize {

@@ -646,6 +646,12 @@ impl Harness {
         assert_eq!(self.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
     }
 
+    /// Client 1's human zooms `@0`, or unzooms it.
+    pub(super) fn zoom(&mut self) {
+        let window = WindowId(0);
+        self.run(human(1), Command::ZoomPane { window }).unwrap();
+    }
+
     /// Asserts that `%0` has no room to be split left/right.
     pub(super) fn assert_too_small_to_split(&mut self) {
         assert!(matches!(

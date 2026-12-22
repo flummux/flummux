@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use flummux_config::{Config, ConfigSource, Options};
 use flummux_protocol::{
-    Cell, CellWidth, ClientMessage, FrameUpdate, NewSession, ServerMessage, Size, SocketPaths,
-    client_handshake, read_message, resolve, write_message,
+    Cell, CellWidth, ClientMessage, FrameUpdate, MouseReport, NewSession, ServerMessage, Size,
+    SocketPaths, client_handshake, read_message, resolve, write_message,
 };
 use flummux_server::{
     ServeError, ServeOptions, ServeOutcome, ServerConfig, load_server_config, serve,
@@ -279,9 +279,8 @@ impl TestClient {
         self.expect(ServerMessage::Attached { name: "0".into() })
             .await;
         self.expect(ServerMessage::HostModes {
-            mouse: false,
+            mouse: MouseReport::Off,
             focus_events: false,
-            motion: false,
         })
         .await;
     }

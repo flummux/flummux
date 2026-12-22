@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
-use crate::screen::FEED_BUDGET;
+use crate::screen::{FEED_BUDGET, MouseReport};
 use crate::settings::ServerConfig;
 
 /// The limits a test may shrink.
@@ -465,7 +465,9 @@ impl State {
                 size: Size::new(size.cols, size.rows),
                 attached: None,
                 needs_full: true,
-                host_modes: HostModesSent::Current { motion: false },
+                host_modes: HostModesSent::Current {
+                    mouse: MouseReport::Off,
+                },
                 last_frame: None,
                 offsets: FrameOffsets::default(),
                 title: None,
