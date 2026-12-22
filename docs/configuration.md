@@ -17,7 +17,7 @@ read [config-for-agents.md](config-for-agents.md).
 3. `~/.config/flummux/config.toml` (on macOS too), if `$XDG_CONFIG_HOME` is
    not an absolute path.
 
-Exactly one of these is used, and files are never combined. With an absolute
+At most one of these is used, and files are never combined. With an absolute
 `$XDG_CONFIG_HOME`, `~/.config` is not looked at, even if there is no file under
 `$XDG_CONFIG_HOME`.
 
