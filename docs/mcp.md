@@ -348,8 +348,14 @@ or `"any"`. `pane.input` is not in the lists: naming it there is an error.
 governs the agent, so it is never allowed outright. It can be put in
 `request` and then needs your `y` each time, and the prompt shows the
 full path of every file it may read. Without `path` it reloads the server's own
-config file: the one `-f` named, else the first default location that has one. The call returns once the file has been read and applied,
-or with why it was not, so the agent's next call runs under the new policy.
+config file: the one `-f` named, else
+[the default file](configuration.md#where-the-file-is). The call returns once
+the file has been read and applied, or with why it was not, so the agent's next
+call runs under the new policy. If the default file does not exist, the call
+succeeds and every setting, `[agents]` included, goes back to its default. The
+agent is not told that no file was found; the person who confirmed the reload
+is.
+
 This is refused when the config loads:
 
 ```toml-invalid
