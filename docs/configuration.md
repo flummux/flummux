@@ -36,7 +36,8 @@ flummux: /home/me/.config/flummux/config.toml: [actions.split-window] horizontal
 ```
 
 The server also refuses to start on a bad file. If a reload fails, the running
-configuration is unchanged and the error is logged (to the server's log file).
+configuration is unchanged, and the error is shown to whoever asked for the
+reload and logged (to the server's log file).
 
 ## The defaults
 
@@ -47,7 +48,7 @@ An empty file is equivalent to:
 prefix = "C-b"
 prefix2 = "none"
 repeat-time = 500                    # ms; 0 turns repeat off
-escape-time = 10                     # ms a lone Escape is held; 0 never waits
+escape-time = 10                     # ms a lone Escape is held, at least 1 even at 0
 mouse = false                        # click to focus, drag borders, pass the mouse to apps
 focus-events = false                 # tell panes that ask when focus moves
 history-limit = 2000                 # lines of scrollback in each new pane
@@ -470,7 +471,7 @@ a command line:
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the pane's own directory (see below); one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` (absolute) sets the working directory; if it cannot be used the command fails with an error that names it, and a program still running in the pane is left running, even with `-k`. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`, while a ripple moves from its edge, inward across the pane's cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so (see `highlight-ripple-depth`). A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or text, and prints nothing from the command line. A pane in a window other than its session's active one also flags that window (`window_highlight_flag`, `^` in `window_flags`) until a client shows it; the flag stays with the window when the highlight ends or the pane moves to another window. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Unbound by default |
-| `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
+| `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the status bar's row (the bottom row with the bar off), in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. A bracketed paste begun at them also takes them down, and is swallowed; one begun before they came up goes on to the pane and leaves them up. From the command line it shows on the client used most recently of those attached to the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If the file warns (see [Agent policy](#agent-policy)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key. From the command line each warning goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
@@ -525,7 +526,7 @@ split-window`.
 
 When a bound key's command fails (`select-window -t 9` with no window 9,
 `last-pane` with no last pane, a split of a pane too small to split,
-including the branch an `if-pane-command` runs), the error shows on the bottom
+including the branch an `if-pane-command` runs), the error shows on the message
 row of the client that pressed the key, as `display-message` would, for
 `display-time`, as in tmux. An error too wide for the row shows in a box over
 the panes instead, for `display-time` or until a key, and that key does
@@ -1228,12 +1229,13 @@ the start of one until nothing more arrives. flummux holds it for `escape-time`
 milliseconds (default 10, at most 10000), then treats it as the `Escape` key:
 it runs the binding on `Escape` after the prefix, or, in repeat mode, reaches
 the pane. Bytes that arrive in the same read are always one sequence.
-`escape-time = 0` decides at once.
+`escape-time = 0` holds it for 1 ms, the least it is ever held.
 
 A key sequence that stopped part way (the start of a mouse report, say) is
 always held for at least 1 ms, even when `escape-time` is 0. While input is
 decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or any box,
-the pane numbers or a dead pane that a key closes), a held lone Escape is too.
+the pane numbers or a dead pane that a key closes), a lone Escape typed
+without the prefix is held in the same way.
 This is so that a key or report split across two reads, as
 happens over SSH, is still one.
 
@@ -1344,8 +1346,8 @@ for at least 1 ms, as with `mouse`.
 | `escape-time` | See above |
 | `mouse` | See above |
 | `focus-events` | See above |
-| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line, but a program that scrolls part of the screen (a region with a top margin) can then move it. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
-| `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not. A message too wide for the row shows in a box over the panes instead, for as long or until a key, and that key does nothing else: the prefix alone leaves the box up, and the key after it closes the box without running its binding |
+| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
+| `display-time` | Milliseconds a message stays on a client's screen, on the status bar's row (the bottom row with the bar off), unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not. A message too wide for the row shows in a box over the panes instead, for as long or until a key, and that key does nothing else: the prefix alone leaves the box up, and the key after it closes the box without running its binding |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh`. With an empty `default-command` a new pane runs it as a login shell, as tmux does: its argv[0] is `-` and the shell's file name (`-zsh`), so it reads your login files (`.zprofile`, `.bash_profile`, `.profile`) and gets the `PATH` a new terminal window gets. `ps` shows `-zsh`; window names and `#{pane_current_command}` still say `zsh`. A pane started with a command of its own is not a login shell |
@@ -1368,7 +1370,7 @@ for at least 1 ms, as with `mouse`.
 | `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), since with `automatic-rename` on `#{window_name}` follows the active pane's command |
 | `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). It keeps its session alive and counts against its agent's `pane-limit`. Typing or pasting into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run, and a paste from the terminal is typing), and `paste-buffer`, which is not a key, does not. `respawn-pane` starts a program in it again (one that cannot start leaves it dead, with why on its last row); `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
 | `bell-action` | Which windows' bells reach the session's clients: `any` (default) every window's, `none` no window's, `current` only the active window's, `other` every window's but the active one. However many bells ring, each client is alerted at most once per frame; bells in a session no client is attached to are dropped |
-| `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` on its bottom row for `display-time` instead, `both` does both |
+| `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` as a message for `display-time` instead, `both` does both |
 | `pane-base-index` | Number of the first pane of each window, in layout order (at most 2147483647; default 0): what `pane_index` and `display-panes` show |
 | `display-panes-time` | Milliseconds `display-panes` keeps the numbers up unless the client types a key first (default 1000); `0` keeps them until a key |
 | `display-panes-colour`, `display-panes-active-colour` | Colours of the numbers `display-panes` draws over the other panes (default `blue`) and the active pane (default `red`); a colour as in [Styles](#styles). A pane at least 5 rows tall and wide enough shows its number in big digits painted in the colour, a smaller one in plain digits |
@@ -2072,7 +2074,8 @@ windows keep their indices, and agents keep the panes they own. The options a
 session was given with `set-option` are state of the session, not
 configuration, so a reload leaves them (see
 [A session's own options](#a-sessions-own-options)). If the file is
-bad, nothing changes and the error is logged.
+bad, nothing changes, and the error is shown to whoever asked for the reload
+and logged.
 
 ## The command line
 
@@ -2120,7 +2123,7 @@ race get one session. Without `-s` it is the most recently used session.
 `COMMAND` is ignored for an existing session. With `-d` an existing session is
 left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
 stdout with `-d`, for a session found by `-A` too; without `-d` on the client,
-as `display-message` shows it (on the bottom row, or in a box when too wide),
+as `display-message` shows it (on the message row, or in a box when too wide),
 for a created session only, unless a warning is there. The line of a created
 session is made once its first process has started, so `#{pane_pid}` has a
 value, as in tmux; without `-d` the client attaches at once and the line shows

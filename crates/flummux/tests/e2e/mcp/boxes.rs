@@ -1,6 +1,6 @@
 //! Boxes an agent puts on a person's screen, end to end: the prompt that
 //! asks the person before an action in `[agents] request`, or typing under
-//! `input = "confirm"`, and a message too long for the bottom row.
+//! `input = "confirm"`, and a message too long for the message row.
 
 use std::time::Duration;
 

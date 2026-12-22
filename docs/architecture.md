@@ -214,7 +214,7 @@ The client keeps no session name.
 |---|---|
 | `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
-| `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
+| `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
@@ -871,9 +871,9 @@ and the client's `FramePainter` exist only for them, take and give only bytes
 and protocol types, and reach no server or client state.
 
 The client paints on a dedicated thread that is the only writer to the host
-terminal. The loop that forwards input hands it three slots: the unpainted
-frame, into which newer frames are folded so it never holds more than one
-screen of cells, the latest host modes and the latest clipboard text. A terminal that stops reading
+terminal. The loop that forwards input hands it work in slots (`Slots` in
+the client's `renderer.rs`), never a queue: each slot keeps only the latest
+value, and newer frames are folded into the unpainted one. A terminal that stops reading
 never holds up input or a detach, and the client's pending output stays
 bounded however long the stall lasts. One path is left as it is: after a stop
 signal or the end of the input, if the terminal never reads again, the paint thread stays blocked in

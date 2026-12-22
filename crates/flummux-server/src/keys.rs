@@ -128,7 +128,7 @@ pub(crate) enum InputAction {
         /// Whether they hold the paste's start bracket.
         starts: bool,
     },
-    /// A key that is bound in `table`.
+    /// A key typed for `table`, which may not bind it.
     Key {
         /// The key.
         key: Key,

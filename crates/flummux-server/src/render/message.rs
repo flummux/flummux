@@ -1,4 +1,5 @@
-//! The message row: text drawn over the bottom row of a client's frame.
+//! The message row: text drawn over the status bar's row of a client's
+//! frame, or over its bottom row without a bar.
 
 use flummux_protocol::{Attrs, Cell, CellWidth, Color, Size};
 

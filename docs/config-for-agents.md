@@ -81,7 +81,7 @@ TOML. Names are exact.
 | `mouse` | boolean | `false` | click focuses a pane, clicking a window in the status bar selects it and the wheel over one steps windows, left-drag on a border resizes, apps that ask get mouse events (the sideways wheel and buttons 8 to 11 included, which do nothing else), otherwise the wheel scrolls history (arrow keys on the alternate screen unless the app turns mode 1007 off), drag selects and copies on release (entering copy mode), double/triple click copy a word/line |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs; each line costs about 90 bytes plus 24 per column up to its last non-blank cell, and a cell with combining marks another 16 bytes plus 4 per mark (1000000 full lines at 200 columns without marks: about 4.9 GB per pane) |
-| `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless the client types any key, the prefix and Escape included (focus reports and mouse events do not count); `0` keeps it until then; a message too long for the row shows in a box over the panes instead, for as long or until a key other than the prefix alone, and that key does nothing else |
+| `display-time` | integer | `750` | milliseconds a message stays on a client's status bar row (the bottom row with the bar off) unless the client types any key, the prefix and Escape included (focus reports and mouse events do not count); `0` keeps it until then; a message too long for the row shows in a box over the panes instead, for as long or until a key other than the prefix alone, and that key does nothing else |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
@@ -106,7 +106,7 @@ TOML. Names are exact.
 | `set-titles-string` | string | `"#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""` | a format with pane scope, checked at every load; `#{pane_current_command}` is refused, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), because `#{window_name}` already follows the active pane's command |
 | `remain-on-exit` | string | `"off"` | `off`, `on`, `failed`, `key`, `failed-key`; whether a pane whose program exits stays, dead (`failed`: only when it did not exit with status 0; `key`, `failed-key`: a person's typing then closes it) |
 | `bell-action` | string | `"any"` | `any`, `none`, `current`, `other`; which windows' bells alert the session's clients (`current`: only the active window's; `other`: all but it) |
-| `visual-bell` | string | `"off"` | `off` (ring the terminal), `on` (show `Bell in ...` on the bottom row instead), `both` |
+| `visual-bell` | string | `"off"` | `off` (ring the terminal), `on` (show `Bell in ...` as a message instead), `both` |
 | `pane-base-index` | integer | `0` | an integer from 0 to 2147483647; the number of a window's first pane |
 | `display-panes-time` | integer | `1000` | milliseconds `display-panes` shows the pane numbers; `0` keeps them until a key |
 | `display-panes-colour` | string | `"blue"` | a colour; the numbers of panes other than the active one |
