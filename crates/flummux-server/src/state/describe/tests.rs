@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use flummux_config::ConfigSource;
 use flummux_protocol::Size;
 
 use super::*;
@@ -1172,20 +1173,30 @@ fn a_panes_command_stays_on_one_line() {
     );
 }
 
+/// A reload of the server's own configuration.
+const RELOAD: Command = Command::SourceFile {
+    path: None,
+    requester: None,
+};
+
 #[test]
 fn a_reload_without_a_path_shows_the_servers_own_file() {
     let mut h = setup();
-    h.state.reload.source = Some(flummux_config::ConfigSource {
-        path: "/home/me/flummux.toml".into(),
-        required: true,
-    });
-    let cmd = Command::SourceFile {
-        path: None,
-        requester: None,
-    };
+    h.state.reload.source = Some(ConfigSource::Explicit("/home/me/flummux.toml".into()));
     assert_eq!(
-        described(&h, &cmd, &[]),
+        described(&h, &RELOAD, &[]),
         "source-file \"/home/me/flummux.toml\""
+    );
+}
+
+#[test]
+fn a_reload_shows_every_file_it_may_read() {
+    let mut h = setup();
+    let locations = vec!["/a.toml".into(), "/b.toml".into()];
+    h.state.reload.source = Some(ConfigSource::Search(locations));
+    assert_eq!(
+        described(&h, &RELOAD, &[]),
+        "source-file \"/a.toml\" or \"/b.toml\""
     );
 }
 

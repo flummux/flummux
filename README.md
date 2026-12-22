@@ -84,10 +84,16 @@ and no client is attached.
 
 ## Configuration
 
-flummux reads one TOML file, `~/.config/flummux/config.toml` (or under
-`$XDG_CONFIG_HOME`, or the file given with `-f`). `-f` applies only when the
-command starts a server; a server that is already running keeps the
-configuration it has. It does not read `.tmux.conf`. Start with the
+flummux reads one TOML file, the first of these that exists:
+
+1. `~/.config/flummux/config.toml`
+2. `~/.config/flummux/flummux.toml`
+3. `~/.flummux.toml`
+
+If `$XDG_CONFIG_HOME` is an absolute path, it takes the place of `~/.config`.
+`-f FILE` reads that file instead. `-f` applies only when the command starts a
+server; a server that is already running keeps the configuration it has. flummux
+does not read `.tmux.conf`. Start with the
 [configuration guide](docs/config-guide.md), which is organised by task and
 translates common `.tmux.conf` lines. The [reference](docs/configuration.md)
 lists every option. If you want an AI agent to edit your config, point it at

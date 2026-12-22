@@ -423,8 +423,9 @@ pub enum Command {
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.
     SourceFile {
-        /// The file; the one the server started with when `None`. A leading
-        /// `~/` is the server's home directory.
+        /// The file, where a leading `~/` is the server's home directory;
+        /// `None` means the server's own config file: the one `-f` named,
+        /// else the first default location that has one.
         path: Option<PathBuf>,
         /// Who is told how the reload went; `None` when nobody is waiting
         /// for the result.

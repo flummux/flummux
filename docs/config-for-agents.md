@@ -38,11 +38,16 @@ in [mcp.md](mcp.md).
 | Order | Location |
 |---|---|
 | 1 | The path after `-f` on the command line. Must exist. |
-| 2 | `$XDG_CONFIG_HOME/flummux/config.toml`, only if `$XDG_CONFIG_HOME` is absolute |
-| 3 | `~/.config/flummux/config.toml` (also on macOS) |
+| 2 | `~/.config/flummux/config.toml` (also on macOS) |
+| 3 | `~/.config/flummux/flummux.toml` |
+| 4 | `~/.flummux.toml` |
 
-A missing file in 2 or 3 means the defaults. Only regular files up to 1 MiB are
-read. The server reads the file at start and on `source-file`. `-f` is ignored
+Only the first file that exists is read, so before creating one, check that none
+stands above it. If `$XDG_CONFIG_HOME` is absolute, it takes the place of
+`~/.config` in rows 2 and 3. No file in 2 to 4 means the defaults; a reload that
+finds none restores the defaults, `[agents]` included, and tells the user `PATH
+not found: using the defaults`, with every path it tried. Only regular files up
+to 1 MiB are read. The server reads the file at start and on `source-file`. `-f` is ignored
 when a server is already running.
 
 ## The merge rules

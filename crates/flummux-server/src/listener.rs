@@ -52,8 +52,8 @@ pub struct ServeOptions {
     pub paths: SocketPaths,
     /// The resolved configuration.
     pub config: ServerConfig,
-    /// The file `config` came from, which `source-file` without a path
-    /// reads again; `None` when it did not come from a file.
+    /// Where `config` was looked for, which `source-file` without a path
+    /// searches again; `None` when there was nowhere to look.
     pub config_source: Option<ConfigSource>,
     /// The home directory, which `~/` in a `source-file` path stands for and
     /// where a pane starts whose directory cannot be used.

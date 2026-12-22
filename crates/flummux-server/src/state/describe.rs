@@ -1,5 +1,6 @@
 //! A command in a person's words, for the confirmation prompt.
 
+use std::path::Path;
 use std::time::Duration;
 
 use super::State;
@@ -281,18 +282,17 @@ impl State {
         }
     }
 
-    /// ` "{path}"`, the file a reload of `path` would read, in full. A path
+    /// ` "{path}"`, the file a reload of `path` would read, in full; every
+    /// file it may read, joined by ` or `, when it searches for one. A path
     /// that names no file is shown as given.
-    fn reload_path(&self, path: Option<&std::path::Path>) -> String {
-        let read = self
-            .reload
-            .resolve(path)
-            .map(|source| source.path)
-            .ok()
-            .or_else(|| path.map(std::path::Path::to_path_buf));
-        read.map_or_else(String::new, |read| {
-            format!(" {}", quoted(&read.to_string_lossy()))
-        })
+    fn reload_path(&self, path: Option<&Path>) -> String {
+        let shown = |path: &Path| quoted(&path.to_string_lossy());
+        let read: Vec<String> = match (self.reload.resolve(path), path) {
+            (Ok(source), _) => source.paths().iter().map(|path| shown(path)).collect(),
+            (Err(_), Some(path)) => vec![shown(path)],
+            (Err(_), None) => return String::new(),
+        };
+        format!(" {}", read.join(" or "))
     }
 }
 
@@ -625,7 +625,7 @@ fn named(target: CommandTarget, name: Option<&str>) -> String {
 
 /// `: runs "{arg}" "{arg}"…` for a spawn's `argv`, each argument quoted on
 /// its own so their bounds show, then ` in "{cwd}"` when it was given.
-fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
+fn spawn(argv: Option<&[String]>, cwd: Option<&Path>) -> String {
     let mut line = String::new();
     if let Some(argv) = argv {
         line.push_str(": runs");
@@ -643,7 +643,7 @@ fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
 
 /// What a respawn runs, where, and whether it stops a running program
 /// first.
-fn respawned(stops: bool, argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
+fn respawned(stops: bool, argv: Option<&[String]>, cwd: Option<&Path>) -> String {
     let mut line = match argv {
         Some(argv) => spawn(Some(argv), cwd),
         None => format!(": runs its last command again{}", spawn(None, cwd)),

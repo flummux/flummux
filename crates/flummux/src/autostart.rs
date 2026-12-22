@@ -25,11 +25,11 @@ const RESTART_EVERY: Duration = Duration::from_millis(100);
 
 /// Connects to the server called `name`, starting one if none is running.
 ///
-/// Before starting one it checks the config file `config` names, printing
-/// what the file warns about to stderr, and the socket directory. A running
-/// server is used as it is and `config` is ignored. While a server that is
-/// stopping still holds the name, the one started here cannot have it, and is
-/// started again until it can.
+/// Before starting one it checks the config file `config` leads to,
+/// printing what the file warns about to stderr, and the socket directory. A
+/// running server is used as it is and `config` is ignored. While a server
+/// that is stopping still holds the name, the one started here cannot have
+/// it, and is started again until it can.
 ///
 /// # Errors
 ///
@@ -128,7 +128,7 @@ fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
         return Ok(());
     };
     let loaded = load_server_config(source, shell_env().as_deref()).map_err(anyhow::Error::new)?;
-    for warning in loaded.warnings() {
+    for warning in loaded.config.warnings() {
         crate::command::print_warning(&warning);
     }
     Ok(())

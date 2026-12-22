@@ -16,7 +16,7 @@ use crate::model::PaneId;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::Grid;
-use crate::settings::{LoadError, ServerConfig, SettingsError};
+use crate::settings::{LoadError, LoadedConfig, ServerConfig, SettingsError};
 use crate::state::{Limits, ReloadEnv, State};
 
 /// Every spawn the fake was asked for, in order.
@@ -284,6 +284,14 @@ pub(crate) fn fake_state_controlled(
 pub(crate) fn config_from(toml: &str) -> ServerConfig {
     let config = flummux_config::parse(toml).expect("valid test configuration");
     ServerConfig::resolve(&config, Some("/bin/sh")).expect("resolvable test configuration")
+}
+
+/// `config` as if read from `/path/config.toml`.
+pub(crate) fn loaded_config(config: ServerConfig) -> LoadedConfig {
+    LoadedConfig {
+        config,
+        file: Some("/path/config.toml".into()),
+    }
 }
 
 /// A reload failure for the file at `path`.

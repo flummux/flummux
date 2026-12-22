@@ -12,12 +12,19 @@ read [config-for-agents.md](config-for-agents.md).
 
 1. `flummux -f FILE ...`. A relative path is taken against the directory you
    ran `flummux` in. The file must exist.
-2. Otherwise `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is
-   an absolute path.
-3. Otherwise `~/.config/flummux/config.toml` (on macOS too).
+2. Otherwise the first of these that exists, on macOS too:
+   1. `~/.config/flummux/config.toml`
+   2. `~/.config/flummux/flummux.toml`
+   3. `~/.flummux.toml`
 
-A missing default file means the defaults. Only regular files up to 1 MiB are
-read; a directory, a FIFO or a device is an error.
+If `$XDG_CONFIG_HOME` is an absolute path, it takes the place of `~/.config`,
+which is then not looked at, even if there is no file under `$XDG_CONFIG_HOME`.
+`~/.flummux.toml` stays where it is.
+
+At most one file is used, and files are never combined. If none of the default
+files exists, flummux uses the defaults. One that cannot be read or is invalid is
+an error, and the files after it are not tried. Only regular files up to 1 MiB
+are read; a directory, a FIFO or a device is an error.
 
 `-f` only matters when your command starts the server. If a server is already
 running, `-f` is ignored, as in tmux.
@@ -25,7 +32,9 @@ running, `-f` is ignored, as in tmux.
 ## When it is read
 
 The server reads the file when it starts, and again on `source-file` (bind it
-under `[actions]` or `[bindings]`; it is unbound by default).
+under `[actions]` or `[bindings]`; it is unbound by default). Each
+`source-file` without a path looks for the file again, so it finds a file
+created since the server started.
 
 A bad file is refused. Before starting a server, `flummux` checks the file and
 prints the error to your terminal, then exits without starting one. The error
@@ -483,7 +492,7 @@ a command line:
 | `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the status bar's row (the bottom row with the bar off), in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. A bracketed paste begun at them also takes them down, and is swallowed; one begun before they came up goes on to the pane and leaves them up. From the command line it shows on the client used most recently of those attached to the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
-| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If the file warns (see [Agent policy](#agent-policy)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key. From the command line each warning goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
+| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, PATH being the file that was read, or the error, on the client that pressed it. If no file was found it shows `PATH not found: using the defaults` instead, and that message stays until a key. If the file warns (see [Agent policy](#agent-policy)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key. From the command line each warning, and that no file was found, goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. If it was the current window, the one used before it takes over, or with none the one with the nearest lower index, else the nearest higher. The session closes with its last window |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client's exit line names the session's name at the time it detaches, so after a rename it shows the new name. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
@@ -1881,8 +1890,8 @@ command line: see
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
   unconfirmed. Listing it in `allow` is an error. In `request` it is
-  confirmed by the user each time, and the prompt shows the file's full
-  path. Listing it in `deny` is accepted. It never produces a warning.
+  confirmed by the user each time, and the prompt shows the full
+  path of every file it may read. Listing it in `deny` is accepted. It never produces a warning.
 - `pane-limit` (default 32) is the most panes one agent may have created and
   still open at once. At the limit `session.new`, `window.new` and
   `pane.split` are denied with `agents may not own more panes at once than
@@ -2085,11 +2094,18 @@ with the socket in its environment. See also
 
 ## Reloading
 
-`source-file` re-reads the file the server started with; `source-file PATH`
-reads another (`~/` is expanded, and the path must be absolute). The file is
-read off the server's main loop, so a slow disk does not stall it. What the
+`source-file` reads the server's own config file: the one `-f` named, else
+[the default file](#where-the-file-is), which it looks for again each time.
+`source-file PATH` reads another (`~/` is expanded, and the path must be
+absolute). The file is read off the server's main loop, so a slow disk does not stall it. What the
 new file warns about is shown to whoever reloaded it, or for an agent's reload to the person who
 confirmed it (see [Agent policy](#agent-policy)).
+
+If no default file exists, every setting goes back to its
+default, `[agents]` included, and flummux says so: `PATH not found: using the
+defaults`, with every path it tried. On screen that stays until you type a key. From the command line it
+is a warning on stderr, and the exit status is 0. A missing `-f` file, or a
+missing PATH, is an error instead, and changes nothing.
 
 Reload is declarative: afterwards the configuration is that file over the
 defaults, not the old configuration plus the file (tmux accumulates). Every

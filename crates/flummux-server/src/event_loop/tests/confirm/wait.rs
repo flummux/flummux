@@ -135,7 +135,9 @@ fn waiting_on_both() -> Scene {
 fn reload(s: &mut Scene, agents: &str) {
     s.wire.state.handle(StateMsg::ConfigLoaded {
         seq: 0,
-        result: Box::new(Ok(config_from(&format!("[agents]\n{agents}\n")))),
+        result: Box::new(Ok(loaded_config(config_from(&format!(
+            "[agents]\n{agents}\n"
+        ))))),
     });
 }
 

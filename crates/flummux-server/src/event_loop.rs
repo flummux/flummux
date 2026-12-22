@@ -17,7 +17,7 @@ use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
 use crate::render::TICK_MS;
-use crate::settings::{LoadError, ServerConfig};
+use crate::settings::{LoadError, LoadedConfig};
 use crate::state::{State, StatusReport, WaitReport};
 
 /// How many messages may queue for the state task. Pane output takes at most
@@ -86,12 +86,12 @@ pub(crate) enum StateMsg {
     /// A pane with a backlog is due a turn. Made by [`run_state`] itself
     /// when its inbox is empty; never sent.
     Turn,
-    /// A configuration file was read and resolved, or could not be.
+    /// A configuration was loaded, or could not be.
     ConfigLoaded {
         /// The request it answers.
         seq: u64,
-        /// The configuration, or why there is none.
-        result: Box<Result<ServerConfig, LoadError>>,
+        /// The configuration and its file, or why there is none.
+        result: Box<Result<LoadedConfig, LoadError>>,
     },
     /// A pane's process started, or could not be.
     PaneStarted {
