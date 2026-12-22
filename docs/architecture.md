@@ -760,6 +760,14 @@ on that client, or the agent, through the policy, so a tree never lends an
 agent a person's authority. Keys after the key that closes the tree act on
 what is there then.
 
+**The server's own text.** The status bar, messages, boxes and trees are laid
+out as cells by `render/text.rs`, with no emulator: text is not a program's
+output, and a control character in it shows as a space. `clusters` alone says
+which characters share a cell and how many columns they take (a character and
+the combining marks after it, by the emulator's `char_width`, which `screen`
+passes on). Measuring, laying out, wrapping and cutting all go through it, so
+they cannot disagree, and a test compares the cells with those a pane shows.
+
 **The status bar.** The bar is cells in the frames the server already sends,
 so it needs no change to the wire protocol and the client stays thin. Each
 session's bar is expanded once into a `StatusLine` (the left, each window's
@@ -781,7 +789,7 @@ expansions share a budget of 65,536 steps (16 times less than a listing's) and
 262,144 bytes, so
 a session with thousands of windows or a costly format cannot hold the state
 task for long. With the defaults and 10 windows one expansion takes about
-4 µs and laying the line out at 80 columns about 6 µs; a bar that spends the
+4 µs and laying the line out at 80 columns about 3 µs; a bar that spends the
 whole budget, about 0.9 ms (Apple M2, release build, best of ten, without
 session options). A tick
 every `status-interval` seconds, while the bar is on and a client is attached,
