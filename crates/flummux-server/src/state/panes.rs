@@ -1,7 +1,7 @@
 //! Typing into panes, splitting them, and closing them when they exit.
 
 use super::spawn::Launch;
-use super::{State, move_focus};
+use super::{State, leave_focus, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
 use crate::model::{ClientId, Pane, PaneId, Window};
@@ -173,29 +173,19 @@ pub(super) fn layout_error(err: LayoutError) -> CommandError {
 
 /// Gives `pane` focus in `window`, remembering the pane it moved from.
 pub(super) fn set_active(window: &mut Window, pane: PaneId) {
-    move_focus(&mut window.active, &mut window.last_active, pane);
+    move_focus(&mut window.active, &mut window.last_panes, pane);
 }
 
 /// Moves focus off `dead`, which was at its place in `order` (the
-/// window's panes in tree order before it was removed): to the last active
-/// pane, otherwise the pane before it, otherwise the pane after it.
+/// window's panes in tree order before it was removed): to the pane active
+/// most recently that is still in the window, otherwise the pane before it,
+/// otherwise the pane after it.
 fn refocus(window: &mut Window, dead: PaneId, order: &[PaneId]) {
-    if window.last_active == Some(dead) {
-        window.last_active = None;
-    }
-    if window.active != dead {
-        return;
-    }
     let at = order.iter().position(|id| *id == dead);
     let before = at.and_then(|i| i.checked_sub(1)).and_then(|i| order.get(i));
     let after = at.and_then(|i| order.get(i + 1));
-    if let Some(next) = window
-        .last_active
-        .take()
-        .or_else(|| before.or(after).copied())
-    {
-        window.active = next;
-    }
+    let nearest = before.or(after).copied();
+    leave_focus(&mut window.active, &mut window.last_panes, dead, nearest);
 }
 
 #[cfg(test)]
@@ -427,7 +417,7 @@ mod tests {
         let (mut h, _rx) =
             Harness::viewing_split(&[(0, Axis::LeftRight, true), (1, Axis::TopBottom, true)]);
         set_active(h.window_of_mut(0), P0);
-        assert_eq!(h.window_of(0).last_active, Some(P2));
+        assert_eq!(h.window_of(0).last_panes.previous(), Some(P2));
         for pane in 0..3 {
             h.requests(pane);
         }
@@ -471,6 +461,42 @@ mod tests {
         assert_eq!(h.focus_of(1), (P1, None));
         h.state.pane_exited(P1);
         assert_eq!(h.window_of(2).active, P2);
+    }
+
+    #[test]
+    fn closing_the_active_pane_leaves_the_one_used_before_it_as_last() {
+        let (mut h, _rx) = Harness::viewing_three_panes();
+        h.run(human(1), kill(2)).unwrap();
+        assert_eq!(h.focus_of(0), (P1, Some(P0)));
+        let last = Command::SelectPane {
+            window: h.window_of(0).id,
+            origin: None,
+            target: PaneTarget::Last,
+        };
+        h.assert_selects(&[(last, Outcome::PaneSelected { pane: P0 })]);
+    }
+
+    #[test]
+    fn closing_pane_after_pane_goes_back_by_use_not_by_place() {
+        let (mut h, _rx) = Harness::viewing_split(&[
+            (0, Axis::LeftRight, false),
+            (1, Axis::LeftRight, false),
+            (2, Axis::LeftRight, false),
+        ]);
+        for pane in [3, 1, 2] {
+            h.human_selects(pane);
+        }
+        for (closed, focus) in [(P2, (P1, Some(P3))), (P1, (P3, Some(P0))), (P3, (P0, None))] {
+            h.state.pane_exited(closed);
+            assert_eq!(h.focus_of(0), focus);
+        }
+    }
+
+    #[test]
+    fn closing_the_last_pane_makes_the_one_used_before_it_the_last() {
+        let (mut h, _rx) = Harness::viewing_three_panes();
+        h.state.pane_exited(P1);
+        assert_eq!(h.focus_of(0), (P2, Some(P0)));
     }
 
     #[test]

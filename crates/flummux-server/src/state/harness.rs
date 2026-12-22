@@ -270,6 +270,21 @@ impl Harness {
         (h, rx)
     }
 
+    /// Client 1 viewing session `$0` split into `%0 | %1 | %2`, each active
+    /// in that order.
+    pub(super) fn viewing_three_panes() -> (Harness, OutboxReceiver) {
+        Harness::viewing_split(&[(0, Axis::LeftRight, true), (1, Axis::LeftRight, true)])
+    }
+
+    /// Client 1 viewing session `$0` with windows `@0`, `@1` and `@2`, each
+    /// active in that order.
+    pub(super) fn viewing_three_windows() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, true);
+        h.new_window(0, true);
+        (h, rx)
+    }
+
     /// Under the options `edit` sets, clients 1 and 2, of `sizes`, attached
     /// in that order to session `a` (`$0`), with nothing fitted yet.
     pub(super) fn viewed_by(
@@ -544,7 +559,13 @@ impl Harness {
     /// The active and last active pane of the window `%pane` is in.
     pub(super) fn focus_of(&self, pane: u32) -> (PaneId, Option<PaneId>) {
         let window = self.window_of(pane);
-        (window.active, window.last_active)
+        (window.active, window.last_panes.previous())
+    }
+
+    /// The active and the last window of session `$n`.
+    pub(super) fn window_focus(&self, n: u32) -> (WindowId, Option<WindowId>) {
+        let session = self.session(n);
+        (session.active, session.last_windows.previous())
     }
 
     /// The window `%pane` is in, for changing.

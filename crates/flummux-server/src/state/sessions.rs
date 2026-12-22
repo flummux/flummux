@@ -8,7 +8,7 @@ use flummux_protocol::{DetachReason, Size};
 use super::State;
 use crate::bindings::SessionRef;
 use crate::command::{Actor, CommandError, Outcome};
-use crate::model::{ClientId, Session, SessionId, Window, is_hidden};
+use crate::model::{ClientId, History, Session, SessionId, Window, is_hidden};
 use crate::session_options::SessionOptions;
 
 /// The longest session or window name a person may give, in bytes.
@@ -60,7 +60,7 @@ impl State {
             .into(),
             first_pane: pane_id,
             active: window,
-            last_window: None,
+            last_windows: History::new(),
             size,
             cwd,
             options: SessionOptions::default(),
@@ -224,9 +224,9 @@ mod tests {
         let window = session.active_window().unwrap();
         assert_eq!((window.id, window.index), (WindowId(0), 0));
         assert_eq!(window.active, PaneId(0));
-        assert_eq!(window.last_active, None);
+        assert_eq!(window.last_panes.previous(), None);
         assert!(!window.zoomed);
-        assert_eq!(session.last_window, None);
+        assert_eq!(session.last_windows.previous(), None);
         assert_eq!(h.pane(0).size, Size::new(80, 24));
         assert_eq!(session.cwd.as_deref(), Some(Path::new(CWD)));
         h.create(None);

@@ -13,8 +13,8 @@ use crate::floating::Floats;
 use crate::format::UserValues;
 use crate::keys::PrefixDecoder;
 use crate::model::{
-    ClientEntry, ClientId, FrameOffsets, HostModesSent, Pane, PaneId, Session, SessionId, Window,
-    WindowId,
+    ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
+    Window, WindowId,
 };
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
@@ -680,9 +680,29 @@ impl State {
 }
 
 /// Moves focus to `to`, remembering where it was if it actually moved.
-fn move_focus<T: Copy + PartialEq>(active: &mut T, last: &mut Option<T>, to: T) {
+fn move_focus<T: Copy + PartialEq>(active: &mut T, history: &mut History<T>, to: T) {
     if *active != to {
-        *last = Some(*active);
+        history.forget(to);
+        history.visit(*active);
         *active = to;
+    }
+}
+
+/// Forgets `gone`, which has closed or left. If it had focus, focus goes to
+/// the most recent one in `history`, or with none to `nearest`; with neither
+/// it stays.
+fn leave_focus<T: Copy + PartialEq>(
+    active: &mut T,
+    history: &mut History<T>,
+    gone: T,
+    nearest: Option<T>,
+) {
+    history.forget(gone);
+    if *active != gone {
+        return;
+    }
+    if let Some(next) = history.previous().or(nearest) {
+        history.forget(next);
+        *active = next;
     }
 }

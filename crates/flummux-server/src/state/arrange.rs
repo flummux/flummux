@@ -71,7 +71,7 @@ fn resolve_pane(
         PaneTarget::Towards(direction) => Ok(layout.neighbour(from, direction).unwrap_or(active)),
         PaneTarget::Next => Ok(layout.next(from).unwrap_or(active)),
         PaneTarget::Previous => Ok(layout.previous(from).unwrap_or(active)),
-        PaneTarget::Last => window.last_active.ok_or(CommandError::NoLastPane),
+        PaneTarget::Last => window.last_panes.previous().ok_or(CommandError::NoLastPane),
     }
 }
 
@@ -336,7 +336,7 @@ mod tests {
         h.settle();
         h.requests(1);
         assert!(!h.state.pane_exited(P2));
-        assert_eq!(h.focus_of(0), (P1, None));
+        assert_eq!(h.focus_of(0), (P1, Some(P0)));
         h.settle();
         assert_unzoomed(&h, 39, 24);
     }
