@@ -44,6 +44,14 @@ const SECOND: Duration = Duration::from_secs(1);
 /// or of the default `display-panes-time`, is up.
 const LONG_ESCAPE: &str = "[options]\nescape-time = 2000\n";
 
+/// Alt-[ at the root puts the pane numbers up, under an `escape-time` that
+/// outlasts them.
+const LONG_ESCAPE_TO_NUMBERS: &str =
+    "[options]\nescape-time = 2000\n[root-bindings]\n\"M-[\" = \"display-panes\"\n";
+
+/// The `escape-time` of [`LONG_ESCAPE_TO_NUMBERS`].
+const LONG_WAIT: Duration = Duration::from_secs(2);
+
 /// `t` opens a tree whose choice puts the pane numbers up.
 const TREE_OF_NUMBERS: &str = "[bindings]\nt = \"choose-tree display-panes\"\n";
 
@@ -566,6 +574,27 @@ fn a_key_cut_off_by_a_timeout_is_swallowed_however_a_read_is_split() {
             expect: gone_then_x,
         },
     ]);
+}
+
+/// The digit may carry on the start bracket that Alt-[ began, so it is still
+/// held when the numbers go, and until `escape-time` if nothing follows it.
+#[test]
+fn a_digit_held_when_the_numbers_time_out_is_swallowed_however_a_read_is_split() {
+    for until_x in [SECOND, LONG_WAIT] {
+        check(&[Case {
+            name: "a digit held when the numbers time out",
+            config: LONG_ESCAPE_TO_NUMBERS,
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b["),
+                Event::Wait(LONG_WAIT),
+                Event::Keys(b"2"),
+                Event::Wait(until_x),
+                Event::Keys(b"x"),
+            ],
+            expect: gone_then_x,
+        }]);
+    }
 }
 
 /// The pane is given a paste whole, its start bracket included.

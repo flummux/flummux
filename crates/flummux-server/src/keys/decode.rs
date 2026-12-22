@@ -139,9 +139,9 @@ pub(crate) struct PrefixDecoder {
     /// yet. It lasts while the bytes after it carry the bracket on.
     start_held: bool,
     /// Where in the bracket the bytes held with `start_held` begin, when
-    /// those before them ended as a key or went to what covered the pane:
-    /// the bytes from there are decoded as if typed then if the bracket does
-    /// not complete.
+    /// those before them ended as a key, went to what covered the pane or
+    /// were forgotten with it: the bytes from there are decoded as if typed
+    /// then if the bracket does not complete.
     owed_from: Option<usize>,
     /// The bytes of a key typed in repeat mode or without the prefix, kept so
     /// that a key that is not a binding can still reach the pane as it was
@@ -344,9 +344,14 @@ impl PrefixDecoder {
     /// so is the rest of a chord typed there. A chord typed under a tree,
     /// which lets chords pass, goes on, and so does one pressed after the
     /// action that ended a box, which [`PrefixDecoder::hand_on`] gave to
-    /// what came after. A repeat window and a paste are left alone.
+    /// what came after. The held rest of a start bracket that something on
+    /// the client's screen is owed is forgotten with it, unless the bracket
+    /// completes. A repeat window and a paste are left alone.
     pub(crate) fn set_taker(&mut self, taker: Taker) {
-        self.taker = taker;
+        let before = std::mem::replace(&mut self.taker, taker);
+        if before.covers_pane() && before != taker {
+            self.forget_owed();
+        }
         let begun = std::mem::take(&mut self.begun);
         if !begun.covers_pane() || begun == taker {
             self.begun = begun;
@@ -749,6 +754,15 @@ impl PrefixDecoder {
     fn forget_keyed_start(&mut self, state: &State) {
         if matches!(state, State::Normal) && self.reads_start() && self.base != TableId::ROOT {
             self.paste_start = Bracket::default();
+        }
+    }
+
+    /// Forgets the bytes held of a start bracket that would be given back if
+    /// it did not complete. The bracket stays held, so that it is still a
+    /// paste if it does, and bytes that carry it on from here are owed.
+    fn forget_owed(&mut self) {
+        if let Some(from) = &mut self.owed_from {
+            *from = self.paste_start.seen();
         }
     }
 
