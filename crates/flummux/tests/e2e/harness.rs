@@ -187,7 +187,17 @@ impl Harness {
     /// wrote if it exits before the master side is read, which happens under
     /// load; a pipe keeps it until read.
     pub(crate) async fn run_to_end(&self, args: &[&str]) -> (ExitStatus, String) {
-        self.output_of(self.command_line(args), &[]).await
+        self.run_to_end_with(args, &[]).await
+    }
+
+    /// Like [`Harness::run_to_end`], with `extra` variables added to the
+    /// environment.
+    pub(crate) async fn run_to_end_with(
+        &self,
+        args: &[&str],
+        extra: &[(&str, &str)],
+    ) -> (ExitStatus, String) {
+        self.output_of(self.command_line(args), extra).await
     }
 
     /// Runs `flummux <args>` as a program in a pane would: no `-L`, the

@@ -220,10 +220,12 @@ fn non_empty(command: Vec<String>) -> Option<Vec<String>> {
     (!command.is_empty()).then_some(command)
 }
 
-/// The server role: detach from the starting terminal, log to the file, serve.
+/// The server role: log to the file, panics included, detach from the starting
+/// terminal, serve.
 fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Result<ExitCode> {
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     logging::init_file_logging(&paths.log, "info").context("cannot open the log file")?;
+    logging::log_panics();
     // Without its own session the server would die with the terminal that
     // happened to start it. A process that already leads one gets `EPERM`.
     match rustix::process::setsid() {

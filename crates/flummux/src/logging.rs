@@ -3,11 +3,14 @@
 //! Never stdout, and never stderr while a client is attached: the terminal
 //! belongs to the screen, and in `flummux mcp` stdout is the protocol wire.
 
+use std::backtrace::Backtrace;
 use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
+use std::panic;
 use std::path::Path;
 use std::sync::Mutex;
+use std::thread;
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
@@ -41,6 +44,27 @@ pub(crate) fn init_stderr_logging(default_level: &str) -> io::Result<()> {
     init_logging(io::stderr, default_level)
 }
 
+/// Records every panic of this process from now on in its log, as an error
+/// with the thread's name, the location, the message and a backtrace, which
+/// does not need `$RUST_BACKTRACE`. The panic hook installed before still
+/// runs, after the record is written.
+///
+/// The event's target must stay `flummux_server`: a `$FLUMMUX_LOG` that names
+/// only the server, set to find out why it crashes, must keep the record.
+pub(crate) fn log_panics() {
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("<unnamed>");
+        let backtrace = Backtrace::force_capture();
+        tracing::error!(
+            target: "flummux_server",
+            "thread '{name}' {info}\nstack backtrace:\n{backtrace}"
+        );
+        previous(info);
+    }));
+}
+
 fn init_logging<W>(writer: W, default_level: &str) -> io::Result<()>
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
@@ -52,4 +76,33 @@ where
         .with_env_filter(filter)
         .try_init()
         .map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::NamedTempFile;
+
+    use super::*;
+
+    #[test]
+    fn a_panic_off_the_main_thread_is_logged_under_the_threads_name() {
+        log_panics();
+        let log = NamedTempFile::new().expect("create a log file");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Mutex::new(log.reopen().expect("open the log file")))
+            .finish();
+        let doomed = thread::Builder::new()
+            .name("doomed".to_owned())
+            .spawn(move || {
+                tracing::subscriber::with_default(subscriber, || panic!("boom {}", 7));
+            })
+            .expect("start a thread");
+        assert!(doomed.join().is_err(), "the panic still ends the thread");
+        let logged = std::fs::read_to_string(log.path()).expect("read the log file");
+        let first =
+            "ERROR flummux_server: thread 'doomed' panicked at crates/flummux/src/logging.rs:";
+        assert!(logged.contains(first), "{logged}");
+        assert!(logged.contains(":\nboom 7\nstack backtrace:\n"), "{logged}");
+    }
 }
