@@ -91,8 +91,11 @@ pub enum Outcome {
     },
     /// A pane was moved beside another.
     PaneJoined,
-    /// A pane's new process was queued to start: at once for a pane whose
-    /// process had exited, else once the hung-up process has exited.
+    /// A respawn of a pane was accepted. The new process starts at once in a
+    /// pane whose process had exited, else once the old one has. The old one
+    /// is hung up for it at once, or, when a directory was named, only once
+    /// that proved usable: if it is not, the respawn is given up and the old
+    /// process runs on.
     PaneRespawned {
         /// The pane.
         pane: PaneId,
