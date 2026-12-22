@@ -14,14 +14,16 @@ read [config-for-agents.md](config-for-agents.md).
    ran `flummux` in. The file must exist.
 2. Otherwise `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is
    an absolute path.
-3. Otherwise `~/.config/flummux/config.toml` (on macOS too).
+3. `~/.config/flummux/config.toml` (on macOS too), if `$XDG_CONFIG_HOME` is
+   not an absolute path.
 
-The first file found is used, and files are never combined. Only a missing file
-is skipped: one that cannot be read or is invalid is an error, even if a later
-place has a good one.
+Exactly one of these is used, and files are never combined. With an absolute
+`$XDG_CONFIG_HOME`, `~/.config` is not looked at, even if there is no file under
+`$XDG_CONFIG_HOME`.
 
-A missing default file means the defaults. Only regular files up to 1 MiB are
-read; a directory, a FIFO or a device is an error.
+A missing default file means the defaults. One that cannot be read or is invalid
+is an error. Only regular files up to 1 MiB are read; a directory, a FIFO or a
+device is an error.
 
 `-f` only matters when your command starts the server. If a server is already
 running, `-f` is ignored, as in tmux.
@@ -30,8 +32,8 @@ running, `-f` is ignored, as in tmux.
 
 The server reads the file when it starts, and again on `source-file` (bind it
 under `[actions]` or `[bindings]`; it is unbound by default). Each
-`source-file` without a path looks in the places above again, so it finds a
-file created since the server started.
+`source-file` without a path looks for the file again, so it finds a file
+created since the server started.
 
 A bad file is refused. Before starting a server, `flummux` checks the file and
 prints the error to your terminal, then exits without starting one. The error
@@ -2064,15 +2066,14 @@ with the socket in its environment. See also
 
 ## Reloading
 
-`source-file` reads the server's own config file: the one `-f` named, else the
-first one found in [the default places](#where-the-file-is), where it looks
-again each time. `source-file PATH`
-reads another (`~/` is expanded, and the path must be absolute). The file is
-read off the server's main loop, so a slow disk does not stall it. What the
+`source-file` reads the server's own config file: the one `-f` named, else
+[the default file](#where-the-file-is), which it looks for again each time.
+`source-file PATH` reads another (`~/` is expanded, and the path must be
+absolute). The file is read off the server's main loop, so a slow disk does not stall it. What the
 new file warns about is shown to whoever reloaded it, or for an agent's reload to the person who
 confirmed it (see [Agent policy](#agent-policy)).
 
-If none of the default places has a file, every setting goes back to its
+If the default file does not exist, every setting goes back to its
 default, `[agents]` included, and flummux says so: `PATH not found: using the
 defaults`. On screen that stays until you type a key. From the command line it
 is a warning on stderr, and the exit status is 0. A missing `-f` file, or a
