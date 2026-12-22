@@ -696,6 +696,17 @@ fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
     }
 }
 
+/// ED 1 from the middle of the top row leaves the rest of that row, so the
+/// newest line of history still continues onto it, as in tmux.
+#[test]
+fn x36_clearing_part_of_the_top_row_leaves_the_history_joined() {
+    let bytes = b"abcdefghijKLM\r\nx\r\ny\x1b[1;2H\x1b[1J\x1b[1;1Hnew\x1b[3;1Hend";
+    let mut t = term(10, 3, bytes);
+    assert_eq!(t.scroll_position(), (0, 1));
+    t.resize(Size::new(20, 3));
+    assert_eq!(rows(&t), ["abcdefghijnew", "x", "end"]);
+}
+
 /// X36: ED 2 moves the rows in use into history and clears what is left, so
 /// a line that wrapped onto blanks ends there.
 #[test]
@@ -752,6 +763,7 @@ fn x36_a_row_not_cleared_whole_still_continues_the_line_above() {
         "\x1b[4C\x1b[1K",
         "\x1b[4C\x1b[1K\x1b[K",
         "\x1b[9P",
+        "\x1b[4C\x1b[99P",
         "\x1b[99@",
     ] {
         let mut t = x36_replaced(edit);
