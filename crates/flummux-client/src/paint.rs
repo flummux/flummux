@@ -4,7 +4,7 @@ use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
-use flummux_protocol::{Attrs, CellRun, CellWidth, Color, FrameUpdate, Style, TermModes};
+use flummux_protocol::{Attrs, Cell, CellRun, CellWidth, Color, FrameUpdate, Style, TermModes};
 use std::io::{self, Write};
 
 /// Writes a colour as raw SGR; `layer` is 38 for foreground, 48 for
@@ -40,6 +40,21 @@ fn drawn(ch: char) -> char {
     if ch.is_control() { ' ' } else { ch }
 }
 
+/// Whether every host terminal is sure to draw `cell` as wide as the server
+/// counts it. Only plain ASCII without marks is.
+fn width_is_certain(cell: &Cell) -> bool {
+    drawn(cell.ch).is_ascii() && cell.zerowidth.is_empty()
+}
+
+/// Whether `cell` holds a regional indicator, two of which make a flag.
+fn is_regional_indicator(cell: &Cell) -> bool {
+    ('\u{1f1e6}'..='\u{1f1ff}').contains(&cell.ch)
+}
+
+/// Draws the cells of `run`. Terminals disagree on the width of anything but
+/// plain ASCII, so after such a cell the cursor is put in place again before
+/// the next one is printed. The two halves of a flag are printed in one piece,
+/// because some terminals may join only what is printed without a break.
 fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     queue!(
         out,
@@ -47,12 +62,20 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
         MoveTo(run.col, run.row)
     )?;
     let mut current = Style::DEFAULT;
-    for cell in &run.cells {
+    let mut astray = false;
+    let mut half_flag = false;
+    for (col, cell) in (run.col..u16::MAX).zip(&run.cells) {
         // Neither the server nor `fold` splits a wide character across runs,
         // so skipping the spacer cannot leave the cursor misplaced.
         if cell.width == CellWidth::WideSpacer {
             continue;
         }
+        let ends_flag = half_flag && is_regional_indicator(cell);
+        if astray && !ends_flag {
+            queue!(out, MoveTo(col, run.row))?;
+        }
+        astray = !width_is_certain(cell);
+        half_flag = !ends_flag && is_regional_indicator(cell) && cell.zerowidth.is_empty();
         let style = Style::of(cell);
         if style != current {
             queue!(out, SetAttribute(Attribute::Reset))?;
@@ -248,7 +271,7 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flummux_protocol::{Cell, CellRun, Cursor, Size};
+    use flummux_protocol::{Cursor, Size};
 
     fn cell(ch: char) -> Cell {
         Cell {
@@ -296,6 +319,23 @@ mod tests {
         paint_all(&mut Painter::new(), f)
     }
 
+    /// What painting `chars` in one run, all of them red, writes.
+    fn render_red(chars: &str) -> String {
+        let red = |ch| styled(ch, Color::Indexed(1), Attrs::EMPTY);
+        render(&frame(
+            false,
+            vec![(0, 0, chars.chars().map(red).collect())],
+        ))
+    }
+
+    /// What painting one run of unstyled cells writes, less the resets around it.
+    fn row_bytes(row: u16, col: u16, cells: Vec<Cell>) -> String {
+        let out = render(&frame(false, vec![(row, col, cells)]));
+        let (_, rest) = out.split_once("\x1b[?25l\x1b[0m").expect("the run starts");
+        let (run, _) = rest.split_once("\x1b[0m").expect("the run ends");
+        run.to_owned()
+    }
+
     #[test]
     fn full_frame_clears_first() {
         let out = render(&frame(true, vec![(0, 0, text("hi"))]));
@@ -312,11 +352,7 @@ mod tests {
 
     #[test]
     fn style_emitted_once_per_change() {
-        let red = |ch| styled(ch, Color::Indexed(1), Attrs::EMPTY);
-        let out = render(&frame(
-            false,
-            vec![(0, 0, vec![red('a'), red('b'), red('c')])],
-        ));
+        let out = render_red("abc");
         assert_eq!(out.matches("\x1b[38;5;1m").count(), 1, "{out:?}");
         assert!(out.contains("abc"));
     }
@@ -463,7 +499,41 @@ mod tests {
             ..cell(' ')
         };
         let out = render(&frame(false, vec![(0, 0, vec![wide, spacer, cell('x')])]));
-        assert!(out.contains("界x"), "{out:?}");
+        assert!(out.contains("界\x1b[1;3Hx"), "{out:?}");
+    }
+
+    #[test]
+    fn a_flag_is_printed_in_one_piece() {
+        assert_eq!(
+            row_bytes(1, 4, text("🇩🇪🇫🇷🇩x")),
+            "\x1b[2;5H🇩🇪\x1b[2;7H🇫🇷\x1b[2;9H🇩\x1b[2;10Hx"
+        );
+    }
+
+    #[test]
+    fn a_regional_indicator_with_a_mark_does_not_start_a_flag() {
+        let mut cells = text("🇩🇪");
+        cells[0].zerowidth = vec!['\u{301}'].into();
+        assert_eq!(row_bytes(0, 0, cells), "\x1b[1;1H🇩\u{301}\x1b[1;2H🇪");
+    }
+
+    #[test]
+    fn ascii_is_printed_without_moving_the_cursor() {
+        assert_eq!(row_bytes(2, 5, text("a\tb ~")), "\x1b[3;6Ha b ~");
+    }
+
+    #[test]
+    fn cells_past_the_last_column_there_can_be_are_not_drawn() {
+        assert_eq!(row_bytes(0, u16::MAX - 1, text("éé")), "\x1b[1;65535Hé");
+    }
+
+    #[test]
+    fn moving_the_cursor_keeps_the_style() {
+        let out = render_red("é│x");
+        assert!(
+            out.contains("\x1b[38;5;1mé\x1b[1;2H│\x1b[1;3Hx\x1b[0m"),
+            "{out:?}"
+        );
     }
 
     #[test]
