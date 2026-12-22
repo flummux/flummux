@@ -25,11 +25,11 @@ const RESTART_EVERY: Duration = Duration::from_millis(100);
 
 /// Connects to the server called `name`, starting one if none is running.
 ///
-/// Before starting one it checks the config file `config` names, printing
-/// what the file warns about to stderr, and the socket directory. A running
-/// server is used as it is and `config` is ignored. While a server that is
-/// stopping still holds the name, the one started here cannot have it, and is
-/// started again until it can.
+/// Before starting one it checks the config file `config` leads to,
+/// printing what the file warns about to stderr, and the socket directory. A
+/// running server is used as it is and `config` is ignored. While a server
+/// that is stopping still holds the name, the one started here cannot have
+/// it, and is started again until it can.
 ///
 /// # Errors
 ///
