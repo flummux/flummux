@@ -313,12 +313,12 @@ impl Emulator {
         }
     }
 
-    /// The cursor's style once the terminal starts afresh: its shape, not
-    /// blinking (X40).
+    /// The cursor's style once the terminal starts afresh: the shape the
+    /// program chose, not blinking (X40), or the terminal's own cursor.
     fn style_after_reset(&self) -> CursorStyle {
-        CursorStyle {
-            blinking: false,
-            ..self.cursor_style
+        match self.cursor_style {
+            CursorStyle::Shaped { .. } => self.cursor_style.with_blinking(false),
+            CursorStyle::Default | CursorStyle::DefaultShape { .. } => CursorStyle::Default,
         }
     }
 

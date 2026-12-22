@@ -230,7 +230,7 @@ mod tests {
                 row: 2,
                 col: 7,
                 visible: true,
-                style: CursorStyle {
+                style: CursorStyle::Shaped {
                     shape: CursorShape::Bar,
                     blinking: true,
                 },

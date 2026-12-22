@@ -2,13 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The shape of the cursor. The order of the variants is the wire format:
-/// postcard encodes the index.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A shape a program can give the cursor. The order of the variants is the
+/// wire format: postcard encodes the index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CursorShape {
-    /// The shape the terminal is configured with.
-    #[default]
-    Default,
     /// The whole cell.
     Block,
     /// A line under the character.
@@ -17,14 +14,28 @@ pub enum CursorShape {
     Bar,
 }
 
-/// The shape of the cursor and whether it blinks. The default shape can blink
-/// too: mode 12 turns the blink on and off and leaves the shape.
+/// How the cursor is drawn. The order of the variants is the wire format:
+/// postcard encodes the index.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CursorStyle {
-    /// The cursor's shape.
-    pub shape: CursorShape,
-    /// Whether the cursor blinks.
-    pub blinking: bool,
+pub enum CursorStyle {
+    /// The terminal's own cursor, whose shape and blink are the person's
+    /// choice.
+    #[default]
+    Default,
+    /// The terminal's own shape, with the blink turned on or off by mode 12.
+    /// Steady is not the same as [`CursorStyle::Default`], which blinks where
+    /// the terminal's own cursor does.
+    DefaultShape {
+        /// Whether the cursor blinks.
+        blinking: bool,
+    },
+    /// A shape of the program's choice.
+    Shaped {
+        /// The cursor's shape.
+        shape: CursorShape,
+        /// Whether the cursor blinks.
+        blinking: bool,
+    },
 }
 
 impl CursorStyle {
@@ -32,7 +43,7 @@ impl CursorStyle {
     /// for a number it does not know.
     pub fn from_decscusr(ps: u16) -> Option<CursorStyle> {
         let (shape, blinking) = match ps {
-            0 => (CursorShape::Default, false),
+            0 => return Some(CursorStyle::Default),
             1 => (CursorShape::Block, true),
             2 => (CursorShape::Block, false),
             3 => (CursorShape::Underline, true),
@@ -41,20 +52,45 @@ impl CursorStyle {
             6 => (CursorShape::Bar, false),
             _ => return None,
         };
-        Some(CursorStyle { shape, blinking })
+        Some(CursorStyle::Shaped { shape, blinking })
     }
 
-    /// The number DECSCUSR sets this style with. The default shape is 0
-    /// whether or not it blinks, as no number says that it does.
+    /// The number DECSCUSR sets this style with. The terminal's own shape is
+    /// 0 whether or not it blinks, as no number says that it does.
     pub fn decscusr(self) -> u16 {
-        match (self.shape, self.blinking) {
-            (CursorShape::Default, _) => 0,
+        let CursorStyle::Shaped { shape, blinking } = self else {
+            return 0;
+        };
+        match (shape, blinking) {
             (CursorShape::Block, true) => 1,
             (CursorShape::Block, false) => 2,
             (CursorShape::Underline, true) => 3,
             (CursorShape::Underline, false) => 4,
             (CursorShape::Bar, true) => 5,
             (CursorShape::Bar, false) => 6,
+        }
+    }
+
+    /// Whether a program asked for a cursor that blinks. The terminal's own
+    /// may blink without that.
+    pub fn is_blinking(self) -> bool {
+        match self {
+            CursorStyle::Default => false,
+            CursorStyle::DefaultShape { blinking } | CursorStyle::Shaped { blinking, .. } => {
+                blinking
+            }
+        }
+    }
+
+    /// This style with its blink turned on or off and its shape kept, as mode
+    /// 12 does.
+    #[must_use]
+    pub fn with_blinking(self, blinking: bool) -> CursorStyle {
+        match self {
+            CursorStyle::Default | CursorStyle::DefaultShape { .. } => {
+                CursorStyle::DefaultShape { blinking }
+            }
+            CursorStyle::Shaped { shape, .. } => CursorStyle::Shaped { shape, blinking },
         }
     }
 }
@@ -65,9 +101,9 @@ mod tests {
 
     #[test]
     fn every_decscusr_number_names_a_style_and_comes_back() {
-        let style = |shape, blinking| Some(CursorStyle { shape, blinking });
+        let style = |shape, blinking| Some(CursorStyle::Shaped { shape, blinking });
         let expected = [
-            style(CursorShape::Default, false),
+            Some(CursorStyle::Default),
             style(CursorShape::Block, true),
             style(CursorShape::Block, false),
             style(CursorShape::Underline, true),
@@ -85,11 +121,13 @@ mod tests {
     }
 
     #[test]
-    fn the_default_shape_blinking_is_still_number_0() {
-        let style = CursorStyle {
-            blinking: true,
-            ..CursorStyle::default()
-        };
-        assert_eq!(style.decscusr(), 0);
+    fn a_blink_of_the_default_shape_is_a_style_of_its_own() {
+        for blinking in [true, false] {
+            let style = CursorStyle::Default.with_blinking(blinking);
+            assert_eq!(style, CursorStyle::DefaultShape { blinking });
+            assert_eq!(style.is_blinking(), blinking);
+            assert_eq!(style.decscusr(), 0);
+        }
+        assert!(!CursorStyle::Default.is_blinking());
     }
 }

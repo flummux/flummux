@@ -143,7 +143,7 @@ fn private(emu: &mut Emulator, mode: u16, on: bool) {
             cursor::goto_origin(emu, 0, 0);
         }
         WRAP => emu.dec.wrap = on,
-        BLINK => emu.cursor_style.blinking = on,
+        BLINK => emu.cursor_style = emu.cursor_style.with_blinking(on),
         SHOW_CURSOR => emu.show_cursor = on,
         ALT_SCREEN => switch_screen(emu, on, Switch::Plain),
         ALT_SCREEN_CLEARING => switch_screen(emu, on, Switch::ClearOnLeave),
@@ -187,8 +187,8 @@ fn mouse(emu: &mut Emulator, mode: MouseMode, on: bool) {
     }
 }
 
-/// DECSCUSR: sets the cursor's shape and blink, and 0 returns to the default
-/// shape, steady. A number it does not know changes nothing.
+/// DECSCUSR: sets the cursor's shape and blink, and 0 returns to the
+/// terminal's own cursor. A number it does not know changes nothing.
 pub(crate) fn cursor_style(emu: &mut Emulator, ps: u16) {
     if let Some(style) = CursorStyle::from_decscusr(ps) {
         emu.cursor_style = style;
@@ -218,7 +218,7 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
         COLUMN => emu.dec.column.into(),
         ORIGIN => emu.dec.origin.into(),
         WRAP => emu.dec.wrap.into(),
-        BLINK => emu.cursor_style.blinking.into(),
+        BLINK => emu.cursor_style.is_blinking().into(),
         SHOW_CURSOR => emu.show_cursor.into(),
         ALT_SCREEN | ALT_SCREEN_CLEARING | ALT_SCREEN_SAVING => modes.alt_screen.into(),
         MOUSE_CLICK => (modes.mouse == MouseMode::Click).into(),
@@ -441,14 +441,14 @@ mod tests {
     }
 
     fn steady(shape: CursorShape) -> CursorStyle {
-        CursorStyle {
+        CursorStyle::Shaped {
             shape,
             blinking: false,
         }
     }
 
     fn blinking(shape: CursorShape) -> CursorStyle {
-        CursorStyle {
+        CursorStyle::Shaped {
             shape,
             blinking: true,
         }
@@ -462,7 +462,7 @@ mod tests {
         assert_eq!(style(b"\x1b[4 q"), steady(CursorShape::Underline));
         assert_eq!(style(b"\x1b[5 q"), blinking(CursorShape::Bar));
         assert_eq!(style(b"\x1b[6 q"), steady(CursorShape::Bar));
-        assert_eq!(style(b"\x1b[6 q\x1b[ q"), steady(CursorShape::Default));
+        assert_eq!(style(b"\x1b[6 q\x1b[ q"), CursorStyle::Default);
         assert_eq!(style(b"\x1b[6 q\x1b[7 q"), steady(CursorShape::Bar));
     }
 
@@ -470,8 +470,10 @@ mod tests {
     fn mode_12_changes_the_blink_alone() {
         assert_eq!(style(b"\x1b[6 q\x1b[?12h"), blinking(CursorShape::Bar));
         assert_eq!(style(b"\x1b[5 q\x1b[?12l"), steady(CursorShape::Bar));
-        assert_eq!(style(b"\x1b[?12h"), blinking(CursorShape::Default));
-        assert_eq!(style(b"\x1b[?12h\x1b[0 q"), steady(CursorShape::Default));
+        for (input, blinking) in [(b"\x1b[?12h", true), (b"\x1b[?12l", false)] {
+            assert_eq!(style(input), CursorStyle::DefaultShape { blinking });
+        }
+        assert_eq!(style(b"\x1b[?12h\x1b[0 q"), CursorStyle::Default);
     }
 
     #[test]
@@ -491,7 +493,7 @@ mod tests {
     #[test]
     fn x40_a_reset_keeps_the_cursors_shape_and_ends_its_blink() {
         assert_eq!(style(b"\x1b[5 q\x1bc"), steady(CursorShape::Bar));
-        assert_eq!(style(b"\x1b[?12h\x1bc"), steady(CursorShape::Default));
+        assert_eq!(style(b"\x1b[?12h\x1bc"), CursorStyle::Default);
     }
 
     #[test]

@@ -818,12 +818,14 @@ not written.
 **The cursor's style.** The shape and the blink a program asks for (DECSCUSR,
 and mode 12 for the blink) are part of the cursor in every frame (protocol
 19), so a client shows the active pane's. A pane in copy mode and a box that
-takes text show the terminal's default cursor. The client remembers the last
-style it wrote and writes only a change; if it wrote any, it writes
-`CSI 0 SP q` as it leaves. That is what tmux falls back to for a terminal
-whose terminfo entry has no `Se`; flummux reads no terminfo. A full reset
-(RIS) and a respawn of the pane keep the shape and end the blink, as in tmux.
-The shape is all that a respawn takes from the old screen to the new.
+takes text show the terminal's default cursor. That one may blink, so a blink
+turned off is a style of its own, distinct from asking for nothing. The client
+remembers the last style it wrote and writes only a change. It writes
+`CSI 0 SP q` to go back to the default, and as it leaves if it wrote any style.
+That is what tmux falls back to for a terminal whose terminfo entry has no
+`Se`; flummux reads no terminfo. A full reset (RIS) and a respawn of the pane
+keep the shape and end the blink, as in tmux. The shape is all that a respawn
+takes from the old screen to the new.
 
 **Skipping unchanged rows: measured 2026-12-05, not needed yet.** The
 profile was taken on a release build on an Apple M2 (8 cores) under macOS,

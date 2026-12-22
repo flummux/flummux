@@ -219,7 +219,7 @@ fn plain_text_lands_in_grid() {
 #[test]
 fn a_snapshot_carries_the_cursors_style() {
     let (s, _) = screen(10, 3, b"\x1b[5 q");
-    let blinking_bar = CursorStyle {
+    let blinking_bar = CursorStyle::Shaped {
         shape: CursorShape::Bar,
         blinking: true,
     };

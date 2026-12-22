@@ -309,11 +309,42 @@ fn the_cursor_style_reaches_the_host() {
         Act::Output(b"\x1b[2 q"),
         Act::Output(b"\x1b[5 q\x1bc"),
         Act::Output(b"\x1b[ q"),
+        Act::Output(b"\x1b[?12l"),
+        Act::Output(b"\x1b[0 q"),
     ];
     round_trip("cursor style", (10, 4), &acts, 0..acts.len());
     let mut pane = LonePane::new(Size::new(10, 4), HISTORY);
     pane.feed(b"\x1b[6 q");
     assert_eq!(pane.frame().cursor.style.decscusr(), 6);
+}
+
+/// The host's own cursor may blink, so a program that asks for a steady one
+/// must not look like a program that asked for nothing.
+#[test]
+fn a_blink_turned_off_reaches_the_host_and_is_undone_with_the_style() {
+    let mut pane = LonePane::new(Size::new(10, 4), HISTORY);
+    let mut painter = FramePainter::new();
+    let steps: [(&[u8], &str); 5] = [
+        (b"a", ""),
+        (b"\x1b[?12l", "\x1b[?12l"),
+        (b"\x1b[0 q", "\x1b[0 q"),
+        (b"\x1b[?12h", "\x1b[?12h"),
+        (b"\x1b[0 q", "\x1b[?12l\x1b[0 q"),
+    ];
+    for (output, expected) in steps {
+        pane.feed(output);
+        let frame = pane.frame();
+        let place = format!("\x1b[1;{}H", frame.cursor.col + 1);
+        let mut bytes = Vec::new();
+        painter
+            .paint(&mut bytes, &frame)
+            .expect("writing to a Vec cannot fail");
+        let written = String::from_utf8(bytes).expect("the painter writes UTF-8");
+        assert!(
+            written.ends_with(&format!("{place}{expected}\x1b[?25h\x1b[?2026l")),
+            "{output:?}: {written:?}"
+        );
+    }
 }
 
 #[test]

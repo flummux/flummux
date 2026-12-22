@@ -1048,7 +1048,7 @@ mod tests {
         assert_eq!(backgrounds(&g, 0..2, 0..4), [Color::Default; 8]);
     }
 
-    const STEADY_BAR: CursorStyle = CursorStyle {
+    const STEADY_BAR: CursorStyle = CursorStyle::Shaped {
         shape: CursorShape::Bar,
         blinking: false,
     };

@@ -443,7 +443,10 @@ mod tests {
         let content = Content::new("Rename window", "vim", None).with_caret();
         let panel = lay_out(&content, size).unwrap();
         let mut pane = snapshot(size, &[]);
-        pane.cursor.style.shape = CursorShape::Bar;
+        pane.cursor.style = CursorStyle::Shaped {
+            shape: CursorShape::Bar,
+            blinking: false,
+        };
         let mut g = compose(size, &View::single(pane), &Look::default());
         overlay_float(&mut g, &panel, &Look::default());
         assert!(g.cursor.visible);
