@@ -859,12 +859,9 @@ mod tests {
         }]
     }
 
-    /// `side_by_side` with the mouse option on and `%1` asking for all
-    /// motion, once the client has been told to report it.
+    /// [`side_by_side`] with `%1` asking for all motion, once the client has been told to report it.
     fn showing_a_pane_that_wants_motion() -> (Harness, OutboxReceiver) {
         let (mut h, mut rx) = side_by_side();
-        h.state
-            .apply_config(config_from("[options]\nmouse = true\n"));
         host_modes(&mut rx);
         h.state.pane_output(P1, b"\x1b[?1003h");
         h.state.render_dirty();
@@ -884,7 +881,8 @@ mod tests {
         h.state.render_dirty();
         assert_eq!(host_modes(&mut rx), mouse_on(true), "%1 is back");
 
-        let (mut h, mut rx) = side_by_side();
+        let (mut h, mut rx) = Harness::viewing_pair();
+        host_modes(&mut rx);
         h.state.pane_output(P1, b"\x1b[?1003h");
         h.state.render_dirty();
         assert_eq!(host_modes(&mut rx), [], "the mouse option is off");
@@ -966,13 +964,10 @@ mod tests {
         assert_eq!(scrolled(&h, 1), 0, "the app scrolls, not flummux");
     }
 
-    /// `side_by_side` with the mouse option on and `%1`'s program having
-    /// written `asks`, and what that program is told when client 1's
-    /// terminal sends each of `reports`.
+    /// What `%1`'s program, having written `asks`, is told when client 1's
+    /// terminal sends each of `reports` to [`side_by_side`].
     fn told_of(asks: &[u8], reports: &[&[u8]]) -> Vec<Vec<u8>> {
         let (mut h, _rx) = side_by_side();
-        h.state
-            .apply_config(config_from("[options]\nmouse = true\n"));
         h.state.pane_output(P1, asks);
         for report in reports {
             h.input(1, report);
@@ -1122,7 +1117,9 @@ mod tests {
 
     #[test]
     fn a_border_between_stacked_panes_drags_vertically() {
-        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::TopBottom, false)]);
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.mouse = true);
+        h.splits(&[(0, Axis::TopBottom, false)]);
+        h.settle();
         let height = |h: &Harness| h.window_of(0).layout.rect_of(P0).unwrap().rows;
         assert_eq!(height(&h), 12);
         h.mouse(PRESS, 7, 12);
@@ -1132,8 +1129,9 @@ mod tests {
 
     #[test]
     fn an_inner_border_moves_instead_of_the_outer_one() {
-        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        h.split(0, Axis::LeftRight, false);
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.mouse = true);
+        h.splits(&[(0, Axis::LeftRight, false), (0, Axis::LeftRight, false)]);
+        h.settle();
         let rects = h.window_of(0).layout.rects();
         let width = |h: &Harness, pane: PaneId| h.window_of(0).layout.rect_of(pane).unwrap().cols;
         assert_eq!(rects.len(), 3);

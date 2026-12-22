@@ -860,8 +860,8 @@ pub(super) fn failure(result: Result<Outcome, CommandError>) -> String {
     }
 }
 
-/// Under `window-size = "largest"`, clients 1 (80x24) and 2 (40x24) viewing
-/// `%0` (columns 0 to 39) and the active `%1` (columns 41 to 79), with a
+/// With the mouse on, under `window-size = "largest"`, clients 1 (80x24) and
+/// 2 (40x24) viewing `%0` (columns 0 to 39) and the active `%1` (columns 41 to 79), with a
 /// border on column 40: `%1`'s cursor is past the middle of the window, so
 /// client 2 is shown it from column 40.
 pub(super) fn panned() -> (Harness, [OutboxReceiver; 2]) {
@@ -872,17 +872,23 @@ pub(super) fn panned() -> (Harness, [OutboxReceiver; 2]) {
     (h, outboxes)
 }
 
-/// Under `window-size = "largest"`, clients 1 and 2, of `sizes`, viewing
-/// session `a`.
+/// With the mouse on, under `window-size = "largest"`, clients 1 and 2, of
+/// `sizes`, viewing session `a`.
 pub(super) fn viewed_by_largest(sizes: [Size; 2]) -> (Harness, [OutboxReceiver; 2]) {
-    let largest = |o: &mut Options| o.window_size = WindowSize::Largest;
+    let largest = |o: &mut Options| {
+        o.mouse = true;
+        o.window_size = WindowSize::Largest;
+    };
     Harness::viewed_by(largest, sizes)
 }
 
-/// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
-/// to 79) with a border on column 40, and every request so far drained.
+/// With the mouse on, client 1 looking at `%0` (columns 0 to 39, active) and
+/// `%1` (columns 41 to 79) with a border on column 40, and every request so
+/// far drained.
 pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
-    let (h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+    let (mut h, rx) = Harness::viewing_with_options(|o| o.mouse = true);
+    h.splits(&[(0, Axis::LeftRight, false)]);
+    h.settle();
     h.requests(0);
     h.requests(1);
     (h, rx)
@@ -902,10 +908,10 @@ pub(super) fn respawn_restarted(h: &mut Harness, pane: PaneId) {
     h.state.start_queued_panes();
 }
 
-/// Client 1 viewing `%0` at 80x24, whose history of 14,000 full lines
-/// holds more than a buffer may. The receiver is client 1's outbox.
+/// With the mouse on, client 1 viewing `%0` at 80x24, whose history of
+/// 14,000 full lines holds more than a buffer may. The receiver is client 1's outbox.
 pub(super) fn past_the_buffer_limit() -> (Harness, OutboxReceiver) {
-    let config = config_from("[options]\nhistory-limit = 20000\n");
+    let config = config_from("[options]\nmouse = true\nhistory-limit = 20000\n");
     let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
     let line = format!("{}\r\n", "x".repeat(79));
     for _ in 0..14 {

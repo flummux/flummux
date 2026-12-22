@@ -144,8 +144,13 @@ const VI: &str = "[options]\nmode-keys = \"vi\"\n";
 /// Client 1 viewing `%0` after it printed `output`, with vi keys, put in
 /// copy mode by its keys and moved to the top.
 fn vi_at_top(output: &[u8]) -> (Harness, OutboxReceiver) {
+    at_top_under(VI, output)
+}
+
+/// Like [`vi_at_top`], run by the configuration `toml`.
+fn at_top_under(toml: &str, output: &[u8]) -> (Harness, OutboxReceiver) {
     let (mut h, rx) =
-        Harness::viewing_configured(config_from(VI), INPUT_BACKLOG, Size::new(80, 24));
+        Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, Size::new(80, 24));
     h.state.pane_output(P0, output);
     h.input(1, b"\x02[");
     acts(&mut h, P0, &["history-top"]);
@@ -312,7 +317,7 @@ fn a_mouse_selection_is_drawn_over_the_matches() {
 
 #[test]
 fn a_drag_while_the_search_prompt_is_open_selects_and_enter_searches_after_it() {
-    let (mut h, _rx) = vi_at_top(b"one two one");
+    let (mut h, _rx) = at_top_under(&format!("{VI}mouse = true\n"), b"one two one");
     h.input(1, b"/");
     let press = |kind, col| MouseEvent {
         kind,

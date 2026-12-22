@@ -149,9 +149,9 @@ fn a_drag_enters_copy_mode_and_the_release_copies_and_leaves_it() {
 
 #[test]
 fn under_vi_keys_the_cell_under_the_pointer_is_selected() {
-    let vi = dragged_to_column_4("[options]\nmode-keys = \"vi\"\n");
+    let vi = dragged_to_column_4("[options]\nmouse = true\nmode-keys = \"vi\"\n");
     assert_eq!(vi.as_deref(), Some("hello"));
-    let emacs = dragged_to_column_4("[options]\nmode-keys = \"emacs\"\n");
+    let emacs = dragged_to_column_4("[options]\nmouse = true\nmode-keys = \"emacs\"\n");
     assert_eq!(emacs.as_deref(), Some("hell"));
 }
 
@@ -408,7 +408,7 @@ fn pasting_a_triple_clicked_line_types_no_enter() {
 fn a_triple_click_under_vi_keys_keeps_the_newline() {
     let mut h = two_lines();
     h.state
-        .apply_config(config_from("[options]\nmode-keys = \"vi\"\n"));
+        .apply_config(config_from("[options]\nmouse = true\nmode-keys = \"vi\"\n"));
     triple_click(&mut h, 0);
     assert_eq!(newest(&h).as_deref(), Some("hello world\n"));
 }

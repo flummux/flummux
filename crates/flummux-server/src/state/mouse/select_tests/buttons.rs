@@ -9,6 +9,7 @@ use super::{
 use crate::keys::{Button, MouseKind};
 use crate::outbox::OutboxReceiver;
 use crate::state::harness::{Harness, INPUT_BACKLOG, P0, P1, human};
+use crate::testing::config_from;
 use flummux_protocol::Size;
 
 const RIGHT_PRESS: MouseKind = MouseKind::Press(Button::Right);
@@ -235,7 +236,8 @@ fn a_drag_of_another_button_after_a_left_press_does_not_select() {
 /// What the program of a 300-column pane, asking for X10 reports, hears of
 /// client 1's mouse `events`, each on row 5.
 fn heard_in_x10_past_column_222(events: &[(MouseKind, u16)]) -> Vec<Vec<u8>> {
-    let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(300, 24));
+    let config = config_from("[options]\nmouse = true\n");
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(300, 24));
     h.state.pane_output(P0, b"\x1b[?1000h");
     for &(kind, col) in events {
         mouse(&mut h, kind, col, 5);

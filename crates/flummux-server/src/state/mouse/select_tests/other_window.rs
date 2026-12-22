@@ -9,13 +9,13 @@ use crate::model::{Clicks, ClientId, Grab, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::state::harness::{Harness, P0, P1, P2, P3, drain, select_window};
 
-/// Clients 1 and 2 (80x24) on session `a`, whose window `@0` holds `%0`
+/// With the mouse on, clients 1 and 2 (80x24) on session `a`, whose window `@0` holds `%0`
 /// (columns 0 to 39, active) and `%1` (41 to 79) and whose window `@1`,
 /// not on show, holds `%2` (active) and `%3` the same way. Client 1's
 /// outbox keeps only the latest frame, and its first frame is still
 /// waiting there.
 fn two_windows() -> (Harness, [OutboxReceiver; 2]) {
-    let mut h = Harness::safe();
+    let mut h = Harness::with_options(|o| o.mouse = true);
     let outboxes = h.attach_two_clients();
     h.split(0, Axis::LeftRight, false);
     h.new_window(0, false);
