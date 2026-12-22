@@ -8,6 +8,17 @@ use super::*;
 use crate::command::{Actor, Command};
 use crate::model::AgentId;
 
+/// `[agents]` lines, the pane agent 0 types into under them (`%1` its own,
+/// `%0` a person's), and the output cursor its reply carries there: the
+/// pane's, only where the agent may read the pane outright.
+pub(super) const CURSOR_ROWS: [(&str, u32, Option<u64>); 5] = [
+    ("", 1, Some(0)),
+    ("deny = [\"pane.read\"]", 1, None),
+    ("request = [\"pane.read\"]", 1, None),
+    ("input = \"any\"", 0, None),
+    ("input = \"any\"\nallow = [\"pane.read\"]", 0, Some(0)),
+];
+
 /// What a person gets for a hello from a connection that is attached.
 const ATTACHED: &str = "a client attached to a session cannot become an agent";
 /// What an agent gets for a request meant for a person.

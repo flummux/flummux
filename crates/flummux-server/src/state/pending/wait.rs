@@ -15,7 +15,25 @@
 //! left the foreground, each check also asks whether it still exists, with
 //! one `kill` call that sends no signal, so a command suspended or sent to
 //! the background is not taken for one that exited. A command that starts
-//! and ends between two checks is not seen.
+//! and ends between two checks is not seen. A pane has no process to ask
+//! once it is dead but not yet said to be, its last read still being fed,
+//! or while a kill respawn waits for its old process: a check then cannot
+//! find an exit, and the wait ends when the pane settles its process's. An
+//! exit that a check found before then still ends the wait, as below.
+//!
+//! Output the pane has read may still wait to be fed. Neither an exit nor
+//! quiet ends a wait before it: an exit ends the wait once the output read
+//! when a check found it is fed, but does not wait for what is read later,
+//! which another program may print without end, and a pane with output of
+//! the wait's still to be fed is not quiet. The timeout waits for nothing.
+//!
+//! A wait's text starts at an output cursor: the pane's cursor at the call,
+//! or the `after` it was given. One from a cursor before the call starts by
+//! stripping all the output the pane keeps, from the stripper's state at the
+//! oldest kept byte (at most 64 KiB, about 0.3 ms at
+//! the 4.5 ns a byte measured below), the bytes before its cursor only to
+//! keep the stripper's place in an escape sequence, and `begin` hands the
+//! text from its cursor on to its matcher when the wait is held.
 //!
 //! The state task's work per wait per turn is in proportion to the bytes
 //! the turn fed: it never runs a pattern. With 32 waits on one pane, each
@@ -32,22 +50,22 @@
 //! has ended the wait is too late, and the reply says what ended it.
 
 mod matcher;
-mod plain;
 mod seen;
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use flummux_protocol::{AgentReply, WaitEnd};
 
 use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, ExitWatch, Outcome, WaitFor};
-use crate::model::PaneId;
+use crate::model::{PaneId, Since};
+use crate::plain::Plain;
 use crate::policy::Denied;
 use crate::pty::ProcessProbe;
 use crate::state::{Effect, State};
 use matcher::{Feed, Found, MatcherId};
 pub(crate) use matcher::{Matcher, WaitReport};
-use plain::Plain;
 use seen::Kept;
 
 /// Why a running wait is ended by a reload whose policy would ask the user
@@ -72,19 +90,23 @@ pub(crate) struct Wait {
     /// The group of the next command to take the foreground, once one has,
     /// when the wait began with the pane's own process in the foreground.
     next_command: Option<u32>,
-    /// How many bytes of the pane's output, read before the call, are yet to
-    /// be fed when the wait begins. They were printed before the call, so the
-    /// wait strips them only to keep its place in an escape sequence.
-    before_call: usize,
+    /// The end of the output the pane had read and not yet fed when a check
+    /// found the command watched had exited, once one has.
+    exited_at: Option<u64>,
+    /// The output cursor its text starts at: the pane's cursor at the call,
+    /// or its `after`. Bytes before it are stripped only to keep the
+    /// stripper's place in an escape sequence.
+    from: u64,
     /// Strips the pane's output to plain text.
     plain: Plain,
-    /// The text since the call.
+    /// The text from `from` on.
     kept: Kept,
     /// Where the text goes to be searched, when the wait has a pattern.
     feed: Feed,
     /// When the wait began.
     started: Instant,
-    /// When the pane last printed, or when the wait began.
+    /// When the pane last printed or was last found to have output of the
+    /// wait's still to be fed, or when the wait began.
     last_output: Instant,
     /// When the foreground is next checked for an exit.
     next_check: Option<Instant>,
@@ -104,9 +126,18 @@ impl Wait {
 
     /// What ends the wait at `now`, if anything is due: an exit, which
     /// reads `pane`'s foreground if a check is due, before quiet, before the
-    /// timeout.
-    fn due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> Option<WaitEnd> {
-        if self.exit_due(now, pane) {
+    /// timeout. `unfed` is the output the pane read and has not yet fed: an
+    /// exit and quiet wait for it.
+    fn due(
+        &mut self,
+        now: Instant,
+        pane: Option<&dyn ProcessProbe>,
+        unfed: &Range<u64>,
+    ) -> Option<WaitEnd> {
+        if self.from < unfed.end {
+            self.last_output = now;
+        }
+        if self.exit_due(now, pane, unfed) {
             Some(WaitEnd::Exited)
         } else if self.quiet_at().is_some_and(|at| at <= now) {
             Some(WaitEnd::Quiet)
@@ -116,19 +147,29 @@ impl Wait {
     }
 
     /// Whether the check of the foreground due by `now`, if one is, finds
-    /// the command watched has left it. Reads the group from `pane` once,
-    /// and schedules the next check if not.
-    fn exit_due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> bool {
+    /// the command watched has exited, and the output in `unfed` when a check
+    /// first found so is fed. Reads the group from `pane` once, unless an
+    /// earlier check found the exit, and schedules the next check. A pane
+    /// with no process to ask tells nothing of the command: unless an earlier
+    /// check found the exit, its process's exit, which
+    /// [`State::end_waits_on_exit`] acts on, ends the wait instead.
+    fn exit_due(
+        &mut self,
+        now: Instant,
+        pane: Option<&dyn ProcessProbe>,
+        unfed: &Range<u64>,
+    ) -> bool {
         if self.next_check.is_none_or(|at| at > now) {
             return false;
         }
-        let group = pane.and_then(ProcessProbe::group);
-        let exists = |group| pane.is_some_and(|pane| pane.group_exists(group));
-        if self.exited(group, exists) {
-            return true;
-        }
         self.next_check = Some(now + EXIT_CHECK);
-        false
+        if self.exited_at.is_none()
+            && pane.is_some_and(|pane| self.exited(pane.group(), |group| pane.group_exists(group)))
+        {
+            self.exited_at = Some(unfed.end);
+        }
+        self.exited_at
+            .is_some_and(|end| unfed.is_empty() || end <= unfed.start)
     }
 
     /// Whether `group`, now in the foreground, means the command watched has
@@ -152,12 +193,12 @@ impl Wait {
         group != Some(watched) && !exists(watched)
     }
 
-    /// Takes `bytes`, which one turn fed the pane at `now`, and returns the
-    /// plain text of those printed since the call, or `None` when it printed
-    /// none of them.
-    fn saw(&mut self, bytes: &[u8], now: Instant) -> Option<String> {
-        let (earlier, since) = bytes.split_at(self.before_call.min(bytes.len()));
-        self.before_call -= earlier.len();
+    /// Takes `bytes`, which one turn fed the pane at `now`, the first at
+    /// cursor `at`, and returns the plain text of those from `from` on, or
+    /// `None` when none of them are.
+    fn saw(&mut self, at: u64, bytes: &[u8], now: Instant) -> Option<String> {
+        let skip = usize::try_from(self.from.saturating_sub(at)).unwrap_or(usize::MAX);
+        let (earlier, since) = bytes.split_at(skip.min(bytes.len()));
         let mut text = String::new();
         self.plain.push(earlier, &mut text);
         if since.is_empty() {
@@ -170,8 +211,28 @@ impl Wait {
         Some(text)
     }
 
+    /// Hands `text` to the matcher, when the wait has a pattern and `text`
+    /// is not empty. The first text starts the matcher, numbered from
+    /// `started`, and returns it for the event loop to run.
+    fn search(&mut self, text: String, started: &mut u64) -> Option<Matcher> {
+        let pattern = self.until.pattern.as_ref().filter(|_| !text.is_empty())?;
+        self.feed.send(text, |rx| {
+            *started += 1;
+            Matcher::new(MatcherId(*started), pattern.clone(), rx)
+        })
+    }
+
+    /// Marks the wait cut when its text starts in `dropped`, output read
+    /// and never to be fed: none of what it would have read from its start
+    /// ever is.
+    fn lose(&mut self, dropped: &Range<u64>) {
+        if dropped.contains(&self.from) {
+            self.kept.mark_cut();
+        }
+    }
+
     /// Answers `ticket` that `ended` ended the wait, with the text since the
-    /// call.
+    /// call, or from `after`.
     fn answer(self: Box<Self>, state: &mut State, ticket: Ticket, ended: WaitEnd) {
         let (text, cut) = self.kept.into_parts();
         state.reply_to_agent(ticket, Ok(AgentReply::Waited { ended, text, cut }));
@@ -190,18 +251,41 @@ impl Awaiting for Wait {
             .min()
     }
 
-    /// A closed pane answers with the text so far, unless the server is
+    /// Hands the text the wait caught up on, from before the call, to its
+    /// matcher, so that a match in it ends the wait even if the pane prints
+    /// nothing more: the text of each program that printed it on its own.
+    fn begin(&mut self, state: &mut State) {
+        if self.kept.text().is_empty() {
+            return;
+        }
+        for (n, piece) in self.kept.pieces().into_iter().enumerate() {
+            if n > 0 {
+                self.feed.restart();
+            }
+            let started = self.search(piece, &mut state.matchers_started);
+            state.effects.extend(started.map(Effect::Match));
+        }
+    }
+
+    /// A closed pane answers with the text so far, cut where its start lay
+    /// in the output the pane read and never fed, unless the server is
     /// stopping: then, as for every wait left, the server exited.
     fn end(mut self: Box<Self>, state: &mut State, ticket: Ticket, why: End) {
         match why {
             End::PaneClosed(_) if state.is_stopping() => {
                 state.reply_to_agent(ticket, Err(End::Stopping.to_string()));
             }
-            End::PaneClosed(_) => self.answer(state, ticket, WaitEnd::PaneClosed),
-            End::Due => match self.due(state.now(), state.probe(self.pane)) {
-                Some(ended) => self.answer(state, ticket, ended),
-                None => state.pending.hold(ticket, self),
-            },
+            End::PaneClosed(pane) => {
+                self.lose(&state.unfed_cursors(pane));
+                self.answer(state, ticket, WaitEnd::PaneClosed);
+            }
+            End::Due => {
+                let unfed = state.unfed_cursors(self.pane);
+                match self.due(state.now(), state.probe(self.pane), &unfed) {
+                    Some(ended) => self.answer(state, ticket, ended),
+                    None => state.pending.hold(ticket, self),
+                }
+            }
             End::Cancelled | End::Stopping => state.reply_to_agent(ticket, Err(why.to_string())),
             End::Gone => {}
         }
@@ -217,8 +301,11 @@ impl State {
         pane: PaneId,
         until: WaitFor,
     ) -> Result<Outcome, CommandError> {
-        if self.locate(pane).is_none() {
+        let Some(at) = self.output_cursor(pane) else {
             return Err(CommandError::PaneNotFound(pane));
+        };
+        if let Some(after) = until.after.filter(|&after| after > at) {
+            return Err(CommandError::CursorAhead { pane, after, at });
         }
         let exit = until
             .until_exit
@@ -240,7 +327,9 @@ impl State {
     }
 
     /// The entry of `actor`'s wait on `pane` for what `until` asks, begun
-    /// now, watching `exit` if it ends on an exit.
+    /// now, watching `exit` if it ends on an exit. A wait with `after`
+    /// already holds the plain text of the output the pane keeps from that
+    /// cursor on (see [`catch_up`]).
     pub(crate) fn wait_entry(
         &self,
         actor: &Actor,
@@ -249,15 +338,25 @@ impl State {
         exit: Option<ExitWatch>,
     ) -> Box<dyn Awaiting> {
         let now = self.clock.now();
+        let from = until
+            .after
+            .or_else(|| self.output_cursor(pane))
+            .unwrap_or(0);
+        let mut plain = Plain::default();
+        let mut kept = Kept::default();
+        if let (Some(_), Some(found)) = (until.after, self.pane(pane)) {
+            catch_up(found.output.since(from), &mut plain, &mut kept);
+        }
         Box::new(Wait {
             actor: *actor,
             pane,
             until,
             exit,
             next_command: None,
-            before_call: self.unfed(pane),
-            plain: Plain::default(),
-            kept: Kept::default(),
+            exited_at: None,
+            from,
+            plain,
+            kept,
             feed: Feed::default(),
             started: now,
             last_output: now,
@@ -265,11 +364,12 @@ impl State {
         })
     }
 
-    /// Tells every wait on `pane` that one turn fed it `bytes`. Each keeps
-    /// the plain text of those printed since its call and, if it has a
-    /// pattern, hands the text to its matcher without waiting, starting the
-    /// matcher with the first text.
-    pub(in crate::state) fn waits_saw(&mut self, pane: PaneId, bytes: &[u8]) {
+    /// Tells every wait on `pane` that one turn fed it `bytes`, the first at
+    /// output cursor `at`. Each keeps the plain text of those from where it
+    /// starts (its call, or its `after`) and, if it has a pattern, hands the
+    /// text to its matcher without waiting, starting the matcher with the
+    /// first text.
+    pub(in crate::state) fn waits_saw(&mut self, pane: PaneId, at: u64, bytes: &[u8]) {
         if self.pending.is_empty() || bytes.is_empty() {
             return;
         }
@@ -278,17 +378,39 @@ impl State {
             if wait.pane != pane {
                 continue;
             }
-            let Some(text) = wait.saw(bytes, now) else {
+            let Some(text) = wait.saw(at, bytes, now) else {
                 continue;
             };
-            let Some(pattern) = wait.until.pattern.as_ref().filter(|_| !text.is_empty()) else {
-                continue;
-            };
-            let started = wait.feed.send(text, |rx| {
-                self.matchers_started += 1;
-                Matcher::new(MatcherId(self.matchers_started), pattern.clone(), rx)
-            });
+            let started = wait.search(text, &mut self.matchers_started);
             self.effects.extend(started.map(Effect::Match));
+        }
+    }
+
+    /// Strips what the program a respawn starts in `pane` prints afresh for
+    /// every wait on it, as its new screen reads it, so that no escape
+    /// sequence the old program left open swallows the new one's output,
+    /// and searches it without the old program's text, so that no match
+    /// joins the two. Each wait keeps the text it has.
+    pub(in crate::state) fn waits_restarted(&mut self, pane: PaneId) {
+        for wait in self.pending.each_mut::<Wait>() {
+            if wait.pane == pane {
+                wait.plain = Plain::default();
+                wait.kept.restart();
+                wait.feed.restart();
+            }
+        }
+    }
+
+    /// Marks cut every wait on `pane` whose text starts in the output read
+    /// and not yet fed, which the respawn about to start in `pane` drops
+    /// unfed: none of what it would have read from its start is ever fed,
+    /// as for a wait from the same cursor begun after the respawn.
+    pub(in crate::state) fn waits_lose_unfed(&mut self, pane: PaneId) {
+        let dropped = self.unfed_cursors(pane);
+        for wait in self.pending.each_mut::<Wait>() {
+            if wait.pane == pane {
+                wait.lose(&dropped);
+            }
         }
     }
 
@@ -356,7 +478,7 @@ impl State {
             }
             Found::CaughtUp => {
                 if let Some(wait) = self.pending.each_mut::<Wait>().find(|wait| mine(wait)) {
-                    wait.feed.afresh(wait.kept.text());
+                    wait.feed.afresh(&wait.kept);
                 }
             }
         }
@@ -374,5 +496,26 @@ impl State {
             }
         }
         taken
+    }
+}
+
+/// Strips the kept bytes `since` gives into `plain`, from the stripper's
+/// state at the first byte it strips: those before the cursor only to keep
+/// its place in an escape sequence, those from it on into `kept`, which is
+/// marked cut when the cursor is older than them. The output of a program a
+/// respawn started after the cursor is stripped afresh, as its new screen
+/// read it, and searched apart from the text before it.
+fn catch_up(since: Since<'_>, plain: &mut Plain, kept: &mut Kept) {
+    let cut = since.cut;
+    let (text, program);
+    (*plain, text, program) = since.read();
+    let (old, new) = text.split_at(program.unwrap_or(text.len()));
+    kept.add(old);
+    if program.is_some() {
+        kept.restart();
+    }
+    kept.add(new);
+    if cut {
+        kept.mark_cut();
     }
 }

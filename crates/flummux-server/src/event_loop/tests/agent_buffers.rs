@@ -4,7 +4,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, BufferInfo};
 
-use super::agent::split;
+use super::agent::{CURSOR_ROWS, split};
 use super::wire::Wire;
 use super::*;
 
@@ -106,7 +106,10 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
         c.set(Some("mine"), "echo hi\n", false),
         Ok(written("mine", false))
     );
-    let typed = Ok(AgentReply::Pasted { typed: true });
+    let typed = Ok(AgentReply::Pasted {
+        typed: true,
+        output_at: Some(0),
+    });
     assert_eq!(c.ask(paste(Some(1), "mine")), typed);
     assert_eq!(c.typed(1), b"echo hi\r");
     let separated = AgentRequest::PasteBuffer {
@@ -120,6 +123,44 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
     assert_eq!(c.typed(1), b"echo hi;");
     let probe = Err(READ_DENIED.to_owned());
     assert_eq!(c.ask(paste(Some(1), "mine")), probe);
+}
+
+#[test]
+fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
+    for (agents, pane, output_at) in CURSOR_ROWS {
+        let mut c = Clerk::new(agents, false);
+        c.typed(pane);
+        let nothing = AgentRequest::PasteBuffer {
+            pane: Some(pane),
+            name: None,
+            delete: false,
+            bracket: true,
+            separator: None,
+        };
+        assert_eq!(
+            c.ask(nothing),
+            Ok(AgentReply::Pasted {
+                typed: false,
+                output_at,
+            }),
+            "{agents}"
+        );
+        assert_eq!(c.typed(pane), b"", "{agents}");
+        assert_eq!(
+            c.set(Some("mine"), "echo hi\n", false),
+            Ok(written("mine", false)),
+            "{agents}"
+        );
+        assert_eq!(
+            c.ask(paste(Some(pane), "mine")),
+            Ok(AgentReply::Pasted {
+                typed: true,
+                output_at,
+            }),
+            "{agents}"
+        );
+        assert_eq!(c.typed(pane), b"echo hi\r", "{agents}");
+    }
 }
 
 #[test]

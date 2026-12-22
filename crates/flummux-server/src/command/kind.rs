@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn wait_is_pane_read() {
-        let until = WaitFor::from_wire(None, None, true, 1_000).expect("in bounds");
+        let until = WaitFor::from_wire(None, None, true, 1_000, None).expect("in bounds");
         let wait = Command::WaitPane {
             pane: PaneId(0),
             until,

@@ -17,7 +17,7 @@ pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
-use crate::pty::{PaneStart, SpawnSpec};
+use crate::pty::{NextRead, PaneStart, SpawnSpec};
 use crate::render::{BorderStyle, Pulse};
 use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
@@ -473,6 +473,14 @@ impl Harness {
             .collect()
     }
 
+    /// Asserts that `bytes` alone were typed into `%n` since the last look,
+    /// and that `%n` keeps none of its output: no agent was handed a cursor
+    /// on it.
+    pub(super) fn assert_typed_unkept(&self, n: u32, bytes: &[u8]) {
+        assert_eq!(self.typed(n), [bytes.to_vec()]);
+        assert!(!self.pane(n).output.is_kept());
+    }
+
     /// Checks that `%0` exiting frees whatever writes it had queued.
     pub(super) fn assert_exit_frees_queued_writes(&mut self) {
         let mut pane = self.receivers.lock().unwrap().remove(&P0).unwrap();
@@ -566,12 +574,24 @@ impl Harness {
     /// Holds agent request 9 of client `n`, a new 80x24 client, waiting up
     /// to 30 s on `pane`'s output. The receiver is client `n`'s outbox.
     pub(super) fn agent_waiting_on(&mut self, pane: PaneId, n: u64) -> OutboxReceiver {
+        self.agent_waiting_after(pane, n, None)
+    }
+
+    /// As [`Harness::agent_waiting_on`], from output cursor `after` when
+    /// given.
+    pub(super) fn agent_waiting_after(
+        &mut self,
+        pane: PaneId,
+        n: u64,
+        after: Option<u64>,
+    ) -> OutboxReceiver {
         let rx = self.client(n, 80, 24);
         let until = WaitFor {
             pattern: None,
             quiet: None,
             until_exit: false,
             timeout: Duration::from_secs(30),
+            after,
         };
         let entry = self.state.wait_entry(&agent(1), pane, until, None);
         self.state
@@ -744,6 +764,51 @@ pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxRec
     Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
 }
 
+/// `%0` under `remain-on-exit = "off"`, fed one step of output a turn, its
+/// output kept when `kept`, having read output of which only the first
+/// step, `o`, is fed: the rest waits as its backlog.
+pub(super) fn with_a_backlog(kept: bool) -> Harness {
+    with_a_backlog_under("off", kept, b"o\x1b[2b\x1b[3b")
+}
+
+/// `%0` under `remain-on-exit = "{remain}"`, fed one step of output a
+/// turn, its output kept when `kept`, having read `read`, of which only the
+/// first step is fed: the rest waits as its backlog.
+pub(super) fn with_a_backlog_under(remain: &str, kept: bool, read: &[u8]) -> Harness {
+    let (h, _rx) = viewing_remaining(remain, "");
+    let mut h = h.with_limits(Limits {
+        feed_budget: 1,
+        ..Limits::default()
+    });
+    if kept {
+        h.state.pane_mut(P0).unwrap().output.keep();
+    }
+    h.state.pane_read(P0, read.to_vec(), NextRead::new().0);
+    assert!(h.state.has_backlog(), "fed one step per turn");
+    h
+}
+
+/// Asserts that `close`, which drops the backlog of `%0` from
+/// [`with_a_backlog`] and ends its waits as `ended`, marks cut only a wait
+/// whose start lies in that backlog: one from before it keeps what was fed
+/// (`o`), and one from after it lost nothing.
+pub(super) fn assert_unfed_start_cut(
+    mut h: Harness,
+    ended: WaitEnd,
+    close: impl FnOnce(&mut Harness),
+) {
+    let fed = h.pane(0).output.end();
+    let read = h.state.output_cursor(P0).unwrap();
+    assert!(fed < read, "some of the read is left unfed");
+    let mut before = h.agent_waiting_after(P0, 2, Some(0));
+    let mut within = h.agent_waiting_after(P0, 3, Some(fed));
+    let mut past = h.agent_waiting_after(P0, 4, Some(read));
+    close(&mut h);
+    assert_eq!(drain(&mut before), [wait_ended(ended, "o", false)]);
+    assert_eq!(drain(&mut within), [wait_ended(ended, "", true)]);
+    assert_eq!(drain(&mut past), [wait_ended(ended, "", false)]);
+}
+
 /// `%1`, split off `%0` and kept dead under `remain-on-exit = "{mode}"`,
 /// with client 1 viewing them. The receiver is client 1's outbox.
 pub(super) fn dead_split(mode: &str) -> (Harness, OutboxReceiver) {
@@ -868,10 +933,16 @@ pub(super) fn row_message(h: &Harness) -> Option<String> {
 
 /// The reply to agent request 9 for a wait that ended `exited` with `text`.
 pub(super) fn wait_exited(text: &str) -> ServerMessage {
+    wait_ended(WaitEnd::Exited, text, false)
+}
+
+/// The reply to agent request 9 for a wait that `ended` with `text`, `cut`
+/// saying whether its start was dropped.
+pub(super) fn wait_ended(ended: WaitEnd, text: &str, cut: bool) -> ServerMessage {
     let waited = AgentReply::Waited {
-        ended: WaitEnd::Exited,
+        ended,
         text: text.to_owned(),
-        cut: false,
+        cut,
     };
     ServerMessage::AgentReply {
         id: 9,
@@ -937,9 +1008,25 @@ pub(super) fn set_option(session: u32, name: &str, value: Option<&str>) -> Comma
 
 /// Types `x` into `%pane`.
 pub(super) fn type_into(pane: u32) -> Command {
+    type_bytes_into(pane, b"x")
+}
+
+/// The default policy with `pane.read` in `[agents] deny`: agents may still
+/// type into their own panes, but not read them.
+pub(super) fn denying_pane_read() -> Policy {
+    config_from("[agents]\ndeny = [\"pane.read\"]\n").policy
+}
+
+/// Typing `bytes` into `%0`, as a person types (`typed`).
+pub(super) fn type_bytes(bytes: &[u8]) -> Command {
+    type_bytes_into(0, bytes)
+}
+
+/// Typing `bytes` into `%pane`, as a person types (`typed`).
+fn type_bytes_into(pane: u32, bytes: &[u8]) -> Command {
     Command::SendInput {
         pane: PaneId(pane),
-        bytes: b"x".to_vec(),
+        bytes: bytes.to_vec(),
         typed: true,
     }
 }

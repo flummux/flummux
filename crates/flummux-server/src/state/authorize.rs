@@ -5,7 +5,8 @@
 use super::{Grant, State};
 use crate::buffers::Buffer;
 use crate::command::{
-    Actor, Ask, BufferPin, Command, CommandError, CommandKind, CommandTarget, Outcome, Requester,
+    Actor, Ask, BufferPin, CaptureRange, Command, CommandError, CommandKind, CommandTarget,
+    Outcome, Requester,
 };
 use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId};
 use crate::policy::{self, Denied, PaneOwner, Verdict};
@@ -248,6 +249,19 @@ impl State {
             } if self.held_text(name.as_deref()) != shown => Err(changed(cmd.kind())),
             _ => Ok(()),
         }
+    }
+
+    /// Whether `actor` may read `pane` outright, judged by
+    /// [`Self::authorize`] as a capture of it, so that `authorize` stays the
+    /// only place that asks the policy. A check that would ask the user
+    /// counts as no, and nothing is asked. True for a person.
+    pub(super) fn may_read(&self, actor: &Actor, pane: PaneId) -> bool {
+        let capture = Command::CapturePane {
+            pane,
+            range: CaptureRange::default(),
+            escapes: false,
+        };
+        matches!(self.authorize(actor, &capture), Ok(asks) if asks.is_empty())
     }
 
     /// Asks the policy about `cmd` for `actor`: its own kind on the panes or

@@ -12,7 +12,7 @@ use super::{Effect, State};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{
     ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId,
-    SessionId, visible_label,
+    RecentOutput, SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::PULSE_TICKS;
@@ -146,6 +146,7 @@ impl State {
             copy: None,
             copy_run: CopyRun::default(),
             last_search: None,
+            output: RecentOutput::default(),
         })
     }
 
@@ -251,13 +252,13 @@ impl State {
     /// start is answered with success first: the exit can arrive before the
     /// start's result, and only a process that started can exit. A pane
     /// whose process `respawn-pane` hung up neither closes nor stays dead:
-    /// its new process starts, and the reply owed for the respawn waits for
-    /// that start. Returns whether its session ended.
+    /// its waits end, cut where the output the respawn drops unfed holds
+    /// their start, its new process starts, and the reply owed for the
+    /// respawn waits for that start. Returns whether its session ended.
     pub(crate) fn process_exited(&mut self, pane: PaneId, exit: PaneExit) -> bool {
         tracing::debug!(%pane, ?exit, "pane's process exited");
         if let Some(launch) = self.respawn_due(pane) {
-            self.end_waits_on_exit(pane);
-            self.start_respawn(pane, launch);
+            self.respawn_exited(pane, launch);
             return false;
         }
         self.answer_start(pane, &Ok(()));
@@ -514,7 +515,10 @@ mod tests {
                 bytes: bytes.to_vec(),
                 typed: true,
             };
-            assert_eq!(h.run(human(1), typed).ok(), Some(Outcome::InputSent));
+            assert_eq!(
+                h.run(human(1), typed).ok(),
+                Some(Outcome::InputSent { output_at: Some(0) })
+            );
         }
         assert!(!h.start(P1));
         assert_eq!(h.typed(1), [b"a".to_vec(), b"b".to_vec()]);

@@ -401,7 +401,7 @@ mod tests {
             (
                 Command::WaitPane {
                     pane: PaneId(2),
-                    until: WaitFor::from_wire(None, None, true, 1_000).expect("in bounds"),
+                    until: WaitFor::from_wire(None, None, true, 1_000, None).expect("in bounds"),
                 },
                 Some("%2"),
             ),

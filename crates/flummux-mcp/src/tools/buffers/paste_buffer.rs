@@ -51,11 +51,15 @@ target_tool!(
         "Reading the buffer is kind buffer.read, and deleting it after (delete) kind \
             buffer.write: both allowed on buffers this agent wrote, denied on others by default. \
             The paste is typed whole or not at all: a pane whose input is backed up is busy and \
-            nothing is typed. Returns {\"typed\": true} once the paste is queued for the pane, \
-            and {\"typed\": false} when there was no buffer to paste, or nothing was left of its \
-            text once its linefeeds were replaced and, in a bracketed paste, its paste markers \
-            removed: nothing was typed, no bracket markers either, and the buffer is kept even \
-            with delete.",
+            nothing is typed. Returns {\"typed\": true, \"output_at\": N} once the paste is \
+            queued for the pane, and {\"typed\": false, \"output_at\": N} when there was no \
+            buffer to paste, or nothing was left of its text once its linefeeds were replaced \
+            and, in a bracketed paste, its paste markers removed: nothing was typed, no bracket \
+            markers either, and the buffer is kept even with delete. output_at is the pane's \
+            output cursor when the paste was queued, or at the call when nothing was typed, \
+            and null when you may not read the pane (kind pane.read): \
+            pass it to wait-for-output as after to read what the paste made the pane print, \
+            even before the wait started, from the latest 64 KiB the server keeps.",
     ),
     reply: ReplyKind::Pasted,
     hints: Hints::DESTROYS,
@@ -118,14 +122,26 @@ mod tests {
 
     #[test]
     fn pasting_says_whether_anything_was_typed() {
-        for typed in [true, false] {
+        for (typed, output_at, json_at) in [
+            (true, Some(7), json!(7)),
+            (false, Some(7), json!(7)),
+            (true, None, json!(null)),
+            (false, None, json!(null)),
+        ] {
             assert_eq!(
-                finished::<PasteBuffer>(&json!({}), AgentReply::Pasted { typed }),
-                Ok(json!({ "typed": typed }))
+                finished::<PasteBuffer>(&json!({}), AgentReply::Pasted { typed, output_at }),
+                Ok(json!({ "typed": typed, "output_at": json_at }))
             );
         }
         let description = PasteBuffer::DESCRIPTION;
-        for part in ["own-panes", "buffer.read", "bracketed paste"] {
+        for part in [
+            "own-panes",
+            "buffer.read",
+            "bracketed paste",
+            "\"output_at\": N",
+            "wait-for-output as after",
+            "null when you may not read the pane",
+        ] {
             assert!(description.contains(part), "{description}");
         }
     }

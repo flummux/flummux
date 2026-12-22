@@ -512,7 +512,7 @@ pub enum Command {
     WaitPane {
         /// The pane to watch.
         pane: PaneId,
-        /// What ends the wait.
+        /// What ends the wait, and where the text it reads starts.
         until: WaitFor,
     },
 

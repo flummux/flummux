@@ -5,7 +5,7 @@
 use flummux_config::InputMode;
 
 use super::super::harness::{
-    Harness, INPUT_BACKLOG, Policy, agent, asked, denied_kind, drain, human,
+    Harness, INPUT_BACKLOG, Policy, agent, asked, denied_kind, denying_pane_read, drain, human,
 };
 use super::tests::{
     agent_pane_under, bracketed, clipboards, copied, list, names, paste, requesting_buffer_read,
@@ -70,7 +70,13 @@ fn agent_may_set_and_paste_its_own_named_buffer() {
     };
     assert_eq!(set_mine.ok(), Some(expected));
     let pasted = h.run(agent(1), bracketed(1, Some("mine")));
-    assert_eq!(pasted.ok(), Some(Outcome::Pasted { typed: true }));
+    assert_eq!(
+        pasted.ok(),
+        Some(Outcome::Pasted {
+            typed: true,
+            output_at: Some(0)
+        })
+    );
     assert_eq!(h.typed(1).concat(), b"ls\r");
 }
 
@@ -202,8 +208,36 @@ fn agent_delete_of_a_missing_buffer_is_denied_by_policy() {
 fn agent_paste_without_any_buffer_needs_only_input() {
     let mut h = with_agent_pane();
     let pasted = h.run(agent(1), paste(1, None, true));
-    assert_eq!(pasted.ok(), Some(Outcome::Pasted { typed: false }));
+    assert_eq!(
+        pasted.ok(),
+        Some(Outcome::Pasted {
+            typed: false,
+            output_at: Some(0)
+        })
+    );
     assert_eq!(h.typed(1), [] as [Vec<u8>; 0]);
+    assert!(h.pane(1).output.is_kept());
+}
+
+#[test]
+fn an_agents_paste_gets_no_cursor_where_reading_is_denied() {
+    let mut h = agent_pane_under(denying_pane_read());
+    assert_eq!(
+        h.run(agent(1), paste(1, None, true)).ok(),
+        Some(Outcome::Pasted {
+            typed: false,
+            output_at: None
+        })
+    );
+    h.run(agent(1), set(Some("mine"), "x")).unwrap();
+    assert_eq!(
+        h.run(agent(1), paste(1, Some("mine"), false)).ok(),
+        Some(Outcome::Pasted {
+            typed: true,
+            output_at: None
+        })
+    );
+    h.assert_typed_unkept(1, b"x");
 }
 
 #[test]
@@ -217,7 +251,13 @@ fn agent_paste_into_a_persons_pane_follows_input() {
     assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
     h.state.config.policy = Policy::with_dangerous([], InputMode::Any);
     let pasted = h.run(agent(1), paste(0, Some("mine"), false));
-    assert_eq!(pasted.ok(), Some(Outcome::Pasted { typed: true }));
+    assert_eq!(
+        pasted.ok(),
+        Some(Outcome::Pasted {
+            typed: true,
+            output_at: None
+        })
+    );
     assert_eq!(h.typed(0).concat(), b"x");
 }
 

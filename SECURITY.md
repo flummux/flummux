@@ -74,7 +74,7 @@ By default:
   each wait asks you first, and it starts only after your `y`. A wait reads the
   pane, so it is judged as `pane.read`, like a capture. It reads everything the
   pane prints for up to ten minutes. Its reply holds at most the latest 64 KiB
-  of what the pane printed after the call, as plain text. Its pattern is at most
+  of what the pane printed after the call, or from its cursor, as plain text. Its pattern is at most
   1,024 bytes, compiled once within a bounded size, and searched on background
   threads, one search at a time for each wait. A costly pattern never holds up
   the state task, but its searches use CPU: each takes up to about a second,
@@ -87,7 +87,22 @@ By default:
   running wait only if the new policy allows it outright. One the new policy
   refuses is ended with the denial a new wait would get. One it would ask you
   about is ended without asking, and the agent is told to call again to be
-  asked. Either way what the wait had read is discarded.
+  asked. Either way what the wait had read is discarded. A wait may start
+  from an output cursor (`after`), and then also reads what the pane printed
+  before the call: the latest 64 KiB of raw output, kept for a pane once an
+  agent's `send-keys` or `paste-buffer` has returned a cursor for it (from
+  when the call runs, even if its reply never reaches the agent; up to
+  64 KiB a pane, never more, about 2 MiB for one agent's 32 panes by default).
+  It can hold what a full-screen program showed or a `clear` erased, which
+  `capture-pane` cannot read. It is read only under `pane.read`, and panes no
+  agent was handed a cursor for keep none. Under `request = ["pane.read"]`
+  a wait with `after` asks you as any wait does, its prompt naming the
+  cursor (`from byte N of its output`), and your `y` lets it read that kept
+  output too.
+  `send-keys` and `paste-buffer` return the cursor, and start keeping, only
+  where the agent may also read the pane outright (`pane.read` allowed without
+  asking): an agent that may only type into a pane learns neither what it
+  printed nor how much.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, read, change or close a pane, kill or rename a
   session or window holding one, or set an option of a session holding one, they did not create, show messages on a

@@ -210,7 +210,10 @@ impl State {
                 tracing::warn!(%client, id, "an answered agent request would wait");
                 self.answer_agent(client, id, Err(NO_REPLY.to_owned()));
             }
-            Reply::Later(entry) => self.pending.hold(Ticket::agent(client, id), entry),
+            Reply::Later(mut entry) => {
+                entry.begin(self);
+                self.pending.hold(Ticket::agent(client, id), entry);
+            }
             Reply::Confirm(confirming) => self.confirm_reply(client, id, confirming, answered),
         }
     }

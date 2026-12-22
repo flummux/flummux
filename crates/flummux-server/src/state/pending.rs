@@ -118,6 +118,12 @@ pub(crate) trait Awaiting: Any + Send + fmt::Debug {
         None
     }
 
+    /// Called once, by `State::deliver_agent_reply` just before it holds an
+    /// agent's `Reply::Later` entry: an entry that has work to start with
+    /// `state` starts it here. Entries held elsewhere, and an entry held
+    /// again, are not begun.
+    fn begin(&mut self, _state: &mut State) {}
+
     /// Answers this entry's request, already taken from the registry, because
     /// of `why`. For [`End::Gone`] the connection is already removed: it
     /// answers nothing and only lets go of what it keeps elsewhere.

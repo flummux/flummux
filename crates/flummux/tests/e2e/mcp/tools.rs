@@ -111,7 +111,7 @@ async fn an_agent_types_into_a_session_it_made_and_reads_the_answer() {
     let typing = r#"{"target":"%0","keys":[{"text":"echo hi"},{"key":"Enter"}]}"#;
     let typed = bridge.call("send-keys", typing).await;
     assert_ok(&typed);
-    assert!(typed.contains(DONE), "{typed}");
+    assert!(typed.contains(r#""output_at":"#), "{typed}");
 
     let reading = async {
         loop {

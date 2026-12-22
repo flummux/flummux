@@ -134,6 +134,14 @@ a session the agent has just created.
 `text` is typed exactly as given. `key` is one key by its tmux name, such as
 `Enter`, `C-c` or `Up`. The list is typed whole or not at all.
 
+`send-keys` returns `{"output_at": N}`: the pane's output cursor (a count of
+the bytes it has printed since it was created) when the keys were queued.
+Pass it to `wait-for-output` as `after` to read what the keys made the pane
+print, even before the wait started, from the latest 64 KiB the server keeps.
+It is `null` where the agent may not read the pane outright (`pane.read` is
+denied there, or asks you first), so an agent allowed only to type into a pane
+is not told how much it printed, and its typing starts no keeping.
+
 ### Paste buffers
 
 | Tool | Kind | Takes | By default |
@@ -157,7 +165,11 @@ bracketed paste when the pane's program asked for one. It returns whether
 anything was typed (`typed`): `false` when there was no buffer to paste, or
 nothing was left of the text once its linefeeds were replaced and, in a
 bracketed paste, its paste markers removed. Then nothing is typed, no
-bracket markers either, and the buffer is kept even with `delete`. A listing's samples
+bracket markers either, and the buffer is kept even with `delete`. It also
+returns `output_at`, the pane's output cursor when the paste was queued (at
+the call when nothing was typed), to pass to `wait-for-output` as `after`
+(`null` where the agent may not read the pane, as for `send-keys`). A
+listing's samples
 show each control, bidirectional formatting and zero-width character as
 U+FFFD.
 
@@ -166,7 +178,7 @@ U+FFFD.
 | Tool | Kind | Takes | By default |
 |---|---|---|---|
 | `capture-pane` | `pane.read` | `target`, `start`, `end`, `styles` | Allowed on panes the agent created |
-| `wait-for-output` | `pane.read` | `target`, `pattern`, `quiet`, `until_exit`, `timeout` | Allowed on panes the agent created |
+| `wait-for-output` | `pane.read` | `target`, `pattern`, `quiet`, `until_exit`, `timeout`, `after` | Allowed on panes the agent created |
 | `list-sessions` | `server.list` | none | Allowed |
 | `list-windows` | `server.list` | `target` (a session), `all` | Allowed |
 | `list-panes` | `server.list` | `target` (a window or session), `all` | Allowed |
@@ -385,10 +397,46 @@ sent to the background has not exited, so `until_exit` waits on. It returns
 and `pane-closed`, and a timeout is an answer, not an error. A wait on a pane
 whose program exits while `remain-on-exit` keeps the pane ends `exit`,
 whatever it waited for; if the pane closes instead, it ends `pane-closed`.
-`text` is what the program printed after the call, at most 64 KiB, and `cut`
+`text` is what the program printed after the call, or from `after`, at most 64 KiB, and `cut`
 says the start was dropped. Under
 `request = ["pane.read"]` a wait asks first and starts after your `y`. A
 reload keeps a running wait only if the new policy allows it outright.
+
+`after` is an output cursor, the `output_at` that `send-keys` or
+`paste-buffer` returned. The wait then reads what the pane printed from that
+cursor on, including what it printed before the call. The server keeps the
+latest 64 KiB of a pane's output once `send-keys` or `paste-buffer` has
+returned a cursor for it to an agent (from when the call runs, whether or not
+its reply reaches the agent), so a cursor older than that starts at the
+oldest byte kept, with `cut` set. A
+cursor ahead of the pane's output is refused. `quiet`, `until_exit` and
+`timeout` still count from the call. So an agent that types and then waits
+sees the output whatever order and timing its host uses: `send-keys` returns
+`{"output_at": N}`, then `wait-for-output` with `after: N` reads everything the
+command printed. A cursor taken before the command was typed can also match
+output from before the command. A match never spans a `respawn-pane`: what
+each program printed is searched on its own. A `respawn-pane` with `kill`
+drops the old program's output the server has read but not yet shown, so a
+wait whose start lies in it ends `exit` with `cut` set. Closing the pane drops
+that output too: such a wait ends `pane-closed` with `cut` set.
+A wait on a pane that `remain-on-exit` keeps ends `exit` only once the server
+has shown all the output it read; a `respawn-pane` before then drops the rest,
+with `cut` set as above. An `until_exit` wait whose command was found gone
+earlier can end sooner, as below.
+`quiet` ends a wait only once the output the server has read from the wait's
+start on is shown, so the reply holds it. `until_exit` ends one only once the
+output the server had read when it found the command gone is shown; output read
+after that may be left out. The timeout waits for neither.
+The kept output is at most that of the pane's current program and of the last
+program before it that printed anything, however little that was: a respawn
+drops what was printed before the program it replaces if that program printed
+anything, and drops all of it when the old program's output was not all shown.
+A wait from an older cursor has `cut` set.
+Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
+cursor, so a wait there without `after` reads from its call. One given an
+`after` all the same (one taken before a reload, or a number the agent chose)
+reads the kept output from it once you confirm, which can hold output no longer
+on screen: its prompt names the cursor (`from byte N of its output`).
 
 If the server goes away while a call waits, the agent is told `the flummux
 server went away before answering: the call may or may not have taken effect`.
@@ -441,6 +489,27 @@ the socket. See
   blocking pool with pane starts and config loads, so many costly patterns can
   delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
+- `until_exit` can end before the last output of the command, if the server had
+  not yet read it from the terminal when it found the command gone. A second
+  wait from the same cursor reads what has arrived since, but one whose
+  `pattern` also matches earlier output, or whose `quiet` is too short, can end
+  too early again. When the command's output ends in something distinctive, wait
+  for that with `pattern`, without `until_exit`.
+- Output is kept only for panes an agent's `send-keys` or `paste-buffer` has
+  returned a cursor for: at most the latest 64 KiB, of the pane's current
+  program and the last one before it that printed. A wait from an older cursor
+  reads with `cut`.
+- With `after`, `until_exit` still watches the foreground at the call, so a
+  command that finished before the wait is missed: pair it with `pattern` or
+  `quiet`.
+- Under `request = ["pane.read"]`, `send-keys` and `paste-buffer` return no
+  cursor (`output_at` is `null`), so a wait there reads from its call and can
+  miss a fast command's output: wait first, as before.
+- A wait from a cursor strips the kept output as the pane's whole output
+  before it would, except where keeping began on the pane: there it starts
+  afresh, as a wait without `after` does at its call, so the rest of an
+  escape sequence the pane was inside then is read as text. (A respawn starts
+  it afresh too, as the new program's screen does.)
 - A prompt is asked on one client and is not moved when that client leaves.
 - A prompt waiting behind a message box that stays until a key
   (`display-time = 0`) is not timed until the message closes, so a capture

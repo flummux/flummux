@@ -33,7 +33,7 @@ pub(super) fn output<'u>(
         | Outcome::Attached { .. }
         | Outcome::Detached
         | Outcome::Resized
-        | Outcome::InputSent
+        | Outcome::InputSent { .. }
         | Outcome::PaneCreated { .. }
         | Outcome::WindowCreated { .. }
         | Outcome::WindowSelected { .. }
@@ -138,7 +138,7 @@ mod tests {
             },
             Outcome::Detached,
             Outcome::Resized,
-            Outcome::InputSent,
+            Outcome::InputSent { output_at: Some(0) },
             Outcome::PaneCreated { pane },
             Outcome::WindowCreated { window, pane },
             Outcome::WindowSelected { window },

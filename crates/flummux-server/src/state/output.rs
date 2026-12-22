@@ -6,8 +6,11 @@
 //! its other work between two turns. The pane's reader reads again only
 //! once all of its read is fed, so a backlog holds at most one read.
 
+use std::ops::Range;
+
 use super::State;
-use crate::model::PaneId;
+use crate::command::{Actor, CommandError};
+use crate::model::{Dead, PaneId};
 use crate::pty::NextRead;
 use crate::pty::input::Refused;
 
@@ -18,12 +21,25 @@ pub(super) struct Backlog {
     pane: PaneId,
     /// The output read and not yet all fed.
     bytes: Vec<u8>,
+    /// The output cursor of the first of `bytes`.
+    start: u64,
     /// How many bytes at the start of `bytes` are fed.
     fed: usize,
     /// One for each read appended to `bytes`, all dropped together when the
     /// backlog empties or its pane is gone. More than one only when a
     /// reader read again before its last read was fed.
     next: Vec<NextRead>,
+    /// How the pane is kept dead once all of `bytes` is fed, when its
+    /// process exited before they were (see [`State::keep_dead`]).
+    dead: Option<Dead>,
+}
+
+/// How many bytes one turn fed a pane, and the output cursor of the first.
+struct Fed {
+    /// The output cursor of the first byte fed.
+    at: u64,
+    /// How many bytes were fed.
+    consumed: usize,
 }
 
 impl State {
@@ -37,11 +53,14 @@ impl State {
             backlog.next.push(next);
             return;
         }
+        let start = self.pane(pane).map_or(0, |found| found.output.end());
         let backlog = Backlog {
             pane,
             bytes,
+            start,
             fed: 0,
             next: vec![next],
+            dead: None,
         };
         self.feed_backlog(backlog);
     }
@@ -55,18 +74,86 @@ impl State {
         }
     }
 
-    /// How many bytes of `pane`'s output are read and not yet fed.
-    pub(super) fn unfed(&self, pane: PaneId) -> usize {
+    /// The output cursors of `pane`'s output read and not yet fed, empty
+    /// when there is none. A backlog outlives its pane until its turn, so
+    /// this still holds for a pane just closed.
+    pub(super) fn unfed_cursors(&self, pane: PaneId) -> Range<u64> {
+        let cursor =
+            |b: &Backlog, n: usize| b.start.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
         self.backlogs
             .iter()
             .find(|b| b.pane == pane)
-            .map_or(0, |b| b.bytes.len() - b.fed)
+            .map_or(0..0, |b| cursor(b, b.fed)..cursor(b, b.bytes.len()))
+    }
+
+    /// Has `pane`, whose process exited, kept dead as `dead` once the
+    /// output it read and has not yet fed is all fed. Returns `false`,
+    /// changing nothing, when there is no such output.
+    pub(super) fn die_once_fed(&mut self, pane: PaneId, dead: Dead) -> bool {
+        let Some(backlog) = self.backlogs.iter_mut().find(|b| b.pane == pane) else {
+            return false;
+        };
+        backlog.dead = Some(dead);
+        true
+    }
+
+    /// Whether `pane` is kept dead only once the output it read is all fed
+    /// (see [`State::die_once_fed`]).
+    pub(super) fn dies_once_fed(&self, pane: PaneId) -> bool {
+        self.backlogs
+            .iter()
+            .any(|b| b.pane == pane && b.dead.is_some())
     }
 
     /// Drops the output of `pane` read and not yet fed, letting its reader
-    /// read again.
+    /// read again, and marks where the output of the program a respawn
+    /// starts in it begins. The dropped bytes stay counted in the pane's
+    /// output cursor, and the pane's kept output, which would no longer run
+    /// on to what comes next, is cleared if there were any (see
+    /// [`RecentOutput::restart`](crate::model::RecentOutput::restart)).
     pub(super) fn drop_backlog(&mut self, pane: PaneId) {
+        let dropped = self.unfed_cursors(pane);
         self.backlogs.retain(|backlog| backlog.pane != pane);
+        if let Some(target) = self.pane_mut(pane) {
+            target.output.restart(dropped.end - dropped.start);
+        }
+    }
+
+    /// `pane`'s output cursor: the bytes of output read from its PTY since
+    /// it was created, fed or not. `None` for an unknown pane.
+    pub(crate) fn output_cursor(&self, pane: PaneId) -> Option<u64> {
+        let unfed = self.unfed_cursors(pane);
+        self.pane(pane)
+            .map(|found| found.output.end().saturating_add(unfed.end - unfed.start))
+    }
+
+    /// `pane`'s output cursor, handed to `actor` where it may read the pane
+    /// outright (see [`State::may_read`]); `None` for an agent that may not.
+    /// A cursor handed to an agent starts keeping the pane's latest output,
+    /// so that a wait from it can read what the pane printed before the
+    /// wait began; an agent handed none starts no keeping.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] for an unknown pane.
+    pub(super) fn hand_cursor(
+        &mut self,
+        actor: &Actor,
+        pane: PaneId,
+    ) -> Result<Option<u64>, CommandError> {
+        let agent = matches!(actor, Actor::Agent { .. });
+        if self.pane(pane).is_some() && agent && !self.may_read(actor, pane) {
+            return Ok(None);
+        }
+        let target = self
+            .pane_mut(pane)
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        if agent {
+            target.output.keep();
+        }
+        self.output_cursor(pane)
+            .map(Some)
+            .ok_or(CommandError::PaneNotFound(pane))
     }
 
     /// Whether any pane has output waiting for a turn.
@@ -75,32 +162,36 @@ impl State {
     }
 
     /// Feeds one turn of `backlog`, tells the waits on its pane what the turn
-    /// fed, and queues it for another turn if it has output left.
+    /// fed, and queues it for another turn if it has output left. Once all
+    /// of it is fed, a pane whose process exited first is kept dead.
     fn feed_backlog(&mut self, mut backlog: Backlog) {
-        let Some(consumed) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
+        let Some(turn) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
             // Output can race the pane's removal; there is nothing to draw.
             tracing::debug!(pane = %backlog.pane, "output from an unknown pane dropped");
             return;
         };
-        let fed = backlog.fed + consumed;
-        self.waits_saw(backlog.pane, &backlog.bytes[backlog.fed..fed]);
+        let fed = backlog.fed + turn.consumed;
+        self.waits_saw(backlog.pane, turn.at, &backlog.bytes[backlog.fed..fed]);
         backlog.fed = fed;
         if backlog.fed < backlog.bytes.len() {
             self.backlogs.push_back(backlog);
+        } else if let Some(dead) = backlog.dead {
+            self.keep_dead(backlog.pane, dead);
         }
     }
 
     /// Feeds `bytes` to `pane`'s screen within the feed budget, writes the
     /// terminal's replies (such as cursor position reports) back to the
-    /// pane, and takes what the pane's program put on the clipboard. Returns
-    /// how many bytes were fed, or `None` if the pane is gone.
+    /// pane, takes what the pane's program put on the clipboard, and counts
+    /// them in the pane's output cursor. Returns how many bytes were fed and
+    /// the output cursor of the first, or `None` if the pane is gone.
     ///
     /// Only output in a session's active window changes what its clients
     /// see. A held update is drawn as it stood when it began, and has
     /// [`SYNC_TIMEOUT`](super::events::SYNC_TIMEOUT) from then; one
     /// beginning in the turn that ended another starts afresh. An update
     /// that spans turns is held across them as across reads.
-    fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<usize> {
+    fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<Fed> {
         let loc = self.locate(pane)?;
         let budget = self.feed_budget;
         let session = self.sessions.get_mut(&loc.session)?;
@@ -112,6 +203,7 @@ impl State {
         let epoch = target.screen.sync_epoch();
         let bells = target.screen.bells();
         let fed = target.screen.feed_within(bytes, budget);
+        let at = target.output.push(&bytes[..fed.consumed]);
         let clipboard = target.screen.take_clipboard();
         let named = target.screen.take_window_name();
         let rang = target.screen.bells() != bells;
@@ -152,7 +244,10 @@ impl State {
         if rang {
             self.rang(loc);
         }
-        Some(fed.consumed)
+        Some(Fed {
+            at,
+            consumed: fed.consumed,
+        })
     }
 
     /// Feeds all of `bytes` as one read of `pane`'s output, taking turns
@@ -384,6 +479,37 @@ mod tests {
             replies.chunks(CPR.len()).all(|r| r == CPR),
             "only whole replies are queued"
         );
+    }
+
+    #[test]
+    fn the_output_cursor_counts_what_was_read_fed_or_not() {
+        let mut h = one_cell();
+        assert_eq!(h.state.output_cursor(P0), Some(0));
+        let read_len = R.len() as u64;
+        read(&mut h, P0, R);
+        assert!(h.state.has_backlog());
+        assert_eq!(h.state.output_cursor(P0), Some(read_len));
+        finish(&mut h);
+        assert_eq!(h.state.output_cursor(P0), Some(read_len));
+        h.state.pane_output(P0, b"xy");
+        assert_eq!(h.state.output_cursor(P0), Some(read_len + 2));
+        assert_eq!(h.state.output_cursor(PaneId(9)), None);
+    }
+
+    #[test]
+    fn a_respawn_that_drops_unfed_output_counts_it_and_clears_the_kept_output() {
+        let mut h = one_cell();
+        h.state.pane_mut(P0).unwrap().output.keep();
+        h.state.pane_output(P0, b"kept");
+        read(&mut h, P0, R);
+        assert!(h.state.has_backlog());
+        let cursor = h.state.output_cursor(P0).unwrap();
+        h.state.drop_backlog(P0);
+        assert_eq!(h.state.output_cursor(P0), Some(cursor));
+        assert_eq!(h.pane(0).output.end(), cursor);
+        let since = h.pane(0).output.since(4);
+        assert!(since.cut);
+        assert_eq!(since.from.concat(), b"");
     }
 
     #[test]

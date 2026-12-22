@@ -24,6 +24,7 @@ fn wait_ok(pane: u32) -> AgentRequest {
         quiet_ms: None,
         until_exit: false,
         timeout_ms: WAIT_MS,
+        after: None,
     }
 }
 

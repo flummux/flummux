@@ -9,7 +9,9 @@
 //! it, so `^` and `\b` are judged in their true context while that text is
 //! kept. Once older text is dropped, or the matcher is handed the kept text
 //! afresh, the search treats where the kept text begins as the start: `^`
-//! matches there and `\b` is judged at the cut.
+//! matches there and `\b` is judged at the cut. A match never joins the
+//! output of two programs: where a respawn started a program, the search
+//! starts afresh, as it does at the start of the kept text.
 
 use flummux_protocol::MAX_WAIT_TEXT;
 
@@ -28,6 +30,9 @@ pub(super) struct Kept {
     text: String,
     /// Whether text was dropped.
     dropped: bool,
+    /// Where in `text` the text of each program a respawn started begins,
+    /// in order, for those after its first byte.
+    programs: Vec<usize>,
 }
 
 impl Kept {
@@ -44,6 +49,34 @@ impl Kept {
     /// boundary on.
     pub(super) fn text(&self) -> &str {
         &self.text[self.start()..]
+    }
+
+    /// Records that what is added next is the output of a program a
+    /// respawn started, never searched together with the text before it.
+    pub(super) fn restart(&mut self) {
+        let at = self.text.len();
+        if at > 0 && self.programs.last() != Some(&at) {
+            self.programs.push(at);
+        }
+    }
+
+    /// The latest at most [`MAX_WAIT_TEXT`] bytes, as [`Kept::text`] gives
+    /// them, in one piece for each program that printed them, the last
+    /// program's even when it has printed nothing yet.
+    pub(super) fn pieces(&self) -> Vec<String> {
+        let start = self.start();
+        let later = self.programs.iter().copied().filter(|&at| at > start);
+        let ends = later.clone().chain([self.text.len()]);
+        std::iter::once(start)
+            .chain(later)
+            .zip(ends)
+            .map(|(from, to)| self.text[from..to].to_owned())
+            .collect()
+    }
+
+    /// Records that earlier text was left out.
+    pub(super) fn mark_cut(&mut self) {
+        self.dropped = true;
     }
 
     /// The text and whether earlier text was left out.
@@ -63,6 +96,10 @@ impl Kept {
         if start > 0 {
             self.text.drain(..start);
             self.dropped = true;
+            self.programs.retain_mut(|at| {
+                *at = at.saturating_sub(start);
+                *at > 0
+            });
         }
     }
 }
@@ -128,6 +165,43 @@ mod tests {
     /// `source` compiled.
     fn pattern(source: &str) -> WaitPattern {
         WaitPattern::new(source).expect("compiles")
+    }
+
+    #[test]
+    fn the_kept_text_comes_in_one_piece_for_each_program() {
+        let mut kept = Kept::default();
+        kept.restart();
+        kept.add("one");
+        kept.restart();
+        kept.restart();
+        kept.add("two");
+        kept.restart();
+        assert_eq!(kept.pieces(), ["one", "two", ""]);
+        assert_eq!(kept.text(), "onetwo");
+    }
+
+    #[test]
+    fn a_program_whose_text_was_dropped_leaves_no_piece() {
+        let mut kept = Kept::default();
+        kept.add("old");
+        kept.restart();
+        kept.add(&"x".repeat(MAX_WAIT_TEXT));
+        kept.restart();
+        kept.add(&"y".repeat(MAX_WAIT_TEXT + 1));
+        let pieces = kept.pieces();
+        assert_eq!(pieces.len(), 1, "only the y's are left");
+        assert_eq!(pieces[0].len(), MAX_WAIT_TEXT);
+        kept.restart();
+        kept.add("z");
+        assert_eq!(kept.pieces()[1], "z", "the mark moved with the text");
+    }
+
+    #[test]
+    fn a_kept_text_marked_cut_says_so() {
+        let mut kept = Kept::default();
+        kept.add("x");
+        kept.mark_cut();
+        assert_eq!(kept.into_parts(), ("x".into(), true));
     }
 
     #[test]

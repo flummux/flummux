@@ -51,7 +51,11 @@ struct Watch {
 impl Watch {
     /// Sets the scene under the `[agents]` lines `agents`, within `limits`.
     fn new(agents: &str, limits: Limits) -> Watch {
-        let mut wire = Wire::with_agents(agents, INPUT_BACKLOG, 3).within(limits);
+        Watch::on(Wire::with_agents(agents, INPUT_BACKLOG, 3).within(limits))
+    }
+
+    /// Sets the scene on `wire`, which connects three clients.
+    fn on(mut wire: Wire) -> Watch {
         wire.request(PERSON, new_session(false));
         wire.state.start_queued_panes();
         wire.queued(PERSON);
@@ -104,6 +108,25 @@ impl Watch {
     /// Has `pane` print `bytes`, fed in full, before any matcher has run.
     fn print_unsearched(&mut self, pane: u32, bytes: &[u8]) {
         self.wire.state.pane_output(PaneId(pane), bytes);
+    }
+
+    /// Has `pane` read `bytes` as one read, fed in turns, then feeds every
+    /// turn as [`Watch::feed_turns`] does.
+    fn read_in_turns(&mut self, pane: u32, bytes: &[u8]) {
+        let next = NextRead::new().0;
+        self.wire
+            .state
+            .pane_read(PaneId(pane), bytes.to_vec(), next);
+        self.feed_turns();
+    }
+
+    /// Feeds every pane's backlog turn by turn until none is left, then lets
+    /// the waits' matchers search what was fed.
+    fn feed_turns(&mut self) {
+        while self.wire.state.has_backlog() {
+            self.wire.state.take_turn();
+        }
+        self.wire.search();
     }
 
     /// Moves the clock on `ms` milliseconds and lets the state act on what
@@ -162,6 +185,24 @@ impl Watch {
         self.wire.settled();
     }
 
+    /// Moves the clock on to the timeout, [`LONG`], of wait 1, the last one
+    /// held, and asserts that it ends the wait with no text.
+    fn times_out_empty(&mut self) {
+        self.due(LONG.into());
+        self.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
+    }
+
+    /// Asserts that agent 0 was told each of `told` once, in any order, and
+    /// nothing else, and that no reply is held any more.
+    fn ends_in_any_order(&mut self, told: &[ServerMessage]) {
+        let queued = self.wire.queued(AGENT);
+        for answer in told {
+            assert!(queued.contains(answer), "{answer:?} in {queued:?}");
+        }
+        assert_eq!(queued.len(), told.len(), "each once: {queued:?}");
+        self.wire.settled();
+    }
+
     /// Has `pane` print `ok`, and asserts that it ends wait `id`, the last
     /// one held.
     fn ok_ends(&mut self, pane: u32, id: u64) {
@@ -215,6 +256,7 @@ fn wait(
         quiet_ms,
         until_exit,
         timeout_ms,
+        after: None,
     };
     ClientMessage::AgentRequest { id, request }
 }
@@ -408,25 +450,15 @@ fn waiting_behind_a_read() -> Watch {
 #[test]
 fn output_read_before_the_call_is_not_what_a_wait_sees() {
     let mut w = waiting_behind_a_read();
-    while w.wire.state.has_backlog() {
-        w.wire.state.take_turn();
-    }
-    w.wire.search();
+    w.feed_turns();
     w.still_held("the ok was printed before the call");
-    w.due(LONG.into());
-    w.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
+    w.times_out_empty();
 }
 
 #[test]
 fn output_read_after_the_call_behind_a_backlog_is_seen() {
     let mut w = waiting_behind_a_read();
-    w.wire
-        .state
-        .pane_read(PaneId(P1), b"\x1b[1mok".to_vec(), NextRead::new().0);
-    while w.wire.state.has_backlog() {
-        w.wire.state.take_turn();
-    }
-    w.wire.search();
+    w.read_in_turns(P1, b"\x1b[1mok");
     w.ends(&[waited(1, WaitEnd::Pattern, "ok", false)]);
 }
 
@@ -545,13 +577,10 @@ fn two_waits_on_one_pane_are_both_answered() {
     w.hold(wait_ok(1, P1));
     w.hold(wait_ok(2, P1));
     w.print(P1, b"ok");
-    let told = w.wire.queued(AGENT);
-    for id in [1, 2] {
-        let answer = waited(id, WaitEnd::Pattern, "ok", false);
-        assert!(told.contains(&answer), "wait {id} is answered: {told:?}");
-    }
-    assert_eq!(told.len(), 2, "each once: {told:?}");
-    w.wire.settled();
+    w.ends_in_any_order(&[
+        waited(1, WaitEnd::Pattern, "ok", false),
+        waited(2, WaitEnd::Pattern, "ok", false),
+    ]);
 }
 
 #[test]
@@ -844,3 +873,5 @@ fn a_reload_that_keeps_pane_read_keeps_every_wait() {
     w.print(P1, b"ok");
     w.ends(&[waited(2, WaitEnd::Pattern, "mine\nok", false)]);
 }
+
+mod after;

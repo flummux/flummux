@@ -959,7 +959,55 @@ an agent gets holds search text it did not supply.
   task. Quiet and the timeout are deadlines on the server's clock, and a wait
   that ends on an exit reads its pane's foreground process group every 100 ms on
   the same clock, never per turn of output. A command that starts and ends
-  between two checks is missed.
+  between two checks is missed. A wait's text starts at an output cursor:
+  each pane counts the bytes read from its PTY since it was created (the
+  bytes fed, counted in the pane's `RecentOutput` in the state, plus its
+  backlog), and `send-keys` and `paste-buffer` answer an agent with the
+  cursor once its keys are queued (protocol 18), where it may read the pane
+  outright. A wait given that cursor as
+  `after` reads from it, including what the pane printed before the call:
+  once an agent has been handed a cursor on a pane, `RecentOutput` keeps the
+  latest 64 KiB of the bytes fed to it, and never more. Only then, so that a
+  person's untouched panes keep nothing an agent with `pane.read` could read
+  back, such as what a full-screen program showed or `clear` erased; and
+  every cursor an agent holds has its output kept. It keeps fed bytes, since
+  the backlog already holds the rest.
+  Each byte that leaves the kept bytes is stripped as it leaves, so the
+  oldest kept byte carries the stripper's state and a wait from any kept
+  cursor strips as it would have from where keeping began or a respawn
+  started the program (the same per-byte work a wait does, for kept panes
+  only; where keeping began nothing earlier is known, so the stripper starts
+  afresh there). A wait running when a respawn starts a program strips the
+  new program's output afresh too. No match joins two programs' output: at
+  a respawn a wait's matcher starts afresh, and the text it is handed afresh
+  or caught up on comes in one piece per program, each searched on its own.
+  A kill respawn drops the old program's backlog unfed and ends the waits on
+  the pane first, each marked cut whose cursor lies in that backlog.
+  Closing a pane drops its backlog too, at its next turn, and a wait ended
+  by the closing is marked cut the same way.
+  A process can exit before its last read is fed, when a write to its pane
+  fails. A pane `remain-on-exit` keeps is then dead at once, but shows its
+  dead line and ends its waits only once that read is fed, so each wait reads
+  all of it; a respawn before then drops it and ends the waits as a kill
+  respawn does.
+  Until then, as while a kill respawn waits for the old process, the pane has
+  no process to ask, so the 100 ms check cannot find that a command exited.
+  On a live pane a check that finds the command gone ends the wait only once
+  the backlog it found is fed, not what is read later, which another program
+  may print without end. An exit so found ends the wait then even if the
+  pane has no process to ask by that time. A pane whose backlog holds output of
+  the wait's is not quiet. So neither ends a wait before the start it asked for
+  is fed; the timeout may.
+  At a respawn `RecentOutput` drops what precedes the old program's output, if
+  that program printed, so it marks one boundary between programs and keeps two
+  programs' output at most, even when more would fit in 64 KiB. A respawn that
+  drops a backlog clears it, as the bytes would no longer run on.
+  A wait given `after` strips all the kept bytes, from the state above, on
+  the state task when it starts (at most 64 KiB, about 0.3 ms), those before
+  its cursor only to keep the stripper's place in an escape sequence, and
+  `Awaiting::begin` hands the text from its cursor on to its matcher just before
+  the wait is held, so a match in it ends the wait though the pane prints
+  nothing more.
 - Pane input. What is typed into a pane (keys, pastes, `send-keys`, an agent's
   input) waits in the pane's input queue for its writer task, up to 16 MiB
   (`INPUT_BACKLOG`, the largest message); a write that would not fit is refused
@@ -1490,6 +1538,11 @@ This is a separate permission, `input` in `[agents]`:
 - `"own-panes"`: only into panes the agent created itself (the default)
 - `"confirm"`: own panes, and others after the user confirms at the prompt
 - `"any"`: unrestricted (produces the warning)
+
+Typing tells an agent nothing of what the pane printed: `send-keys` and
+`paste-buffer` return its output cursor only where the agent may also read the
+pane outright, asked of `State::authorize` as a capture of it, and `null`
+otherwise; the check never refuses the typing or prompts for it.
 
 flummux does **not** try to filter the *shell commands* an agent types.
 Aliases, scripts, `eval` or typing one character at a time defeat any such

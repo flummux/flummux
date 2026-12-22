@@ -3,7 +3,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
 
-use super::agent::split;
+use super::agent::{CURSOR_ROWS, split};
 use super::wire::Wire;
 use super::*;
 use crate::testing::PaneRequest;
@@ -125,8 +125,26 @@ fn text_and_keys_are_typed_in_order_as_one_write() {
         text("ls -la"),
         key("Up"),
     ];
-    assert_eq!(d.send(Some(1), keys), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), keys),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
     assert_eq!(d.typed(1), [b"EnterC-c\x03\rls -la\x1b[A".to_vec()]);
+}
+
+#[test]
+fn the_reply_carries_the_cursor_when_the_keys_were_queued() {
+    let mut d = desk();
+    d.output(1, b"$ ");
+    assert_eq!(
+        d.send(Some(1), vec![text("ls")]),
+        Ok(AgentReply::Typed { output_at: Some(2) })
+    );
+    d.output(1, b"ls\r\n");
+    assert_eq!(
+        d.send(Some(1), vec![text("ls")]),
+        Ok(AgentReply::Typed { output_at: Some(6) })
+    );
 }
 
 #[test]
@@ -136,7 +154,9 @@ fn control_bytes_and_escapes_are_typed_as_given_whatever_the_modes() {
     let raw = "\x03\x1b[201~\x1b]0;title\x07\x00\u{9b}";
     assert_eq!(
         d.send(Some(1), vec![text(raw), key("Up")]),
-        Ok(AgentReply::Done)
+        Ok(AgentReply::Typed {
+            output_at: Some(13)
+        })
     );
     let mut want = raw.as_bytes().to_vec();
     want.extend(b"\x1bOA"); // no paste brackets; the key follows the pane's modes
@@ -175,7 +195,10 @@ fn empty_input_is_refused_and_does_not_pulse() {
 fn typing_pulses_the_pane() {
     let mut d = Desk::new("input = \"any\"", INPUT_BACKLOG, Some(0));
     assert!(!d.pulsing());
-    assert_eq!(d.send(Some(0), vec![text("x")]), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(0), vec![text("x")]),
+        Ok(AgentReply::Typed { output_at: None })
+    );
     assert!(d.pulsing());
 }
 
@@ -190,7 +213,10 @@ fn too_many_items_are_refused() {
         ))
     );
     assert_eq!(d.typed(1), [] as [Vec<u8>; 0]);
-    assert_eq!(d.send(Some(1), items(MAX_ITEMS)), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), items(MAX_ITEMS)),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
     assert_eq!(d.typed(1), [vec![b'x'; MAX_ITEMS]]);
 }
 
@@ -203,26 +229,38 @@ fn more_than_a_pane_holds_is_too_long() {
     );
     assert_eq!(d.typed(1), [] as [Vec<u8>; 0]);
     let fits = vec![text("1234567"), key("Enter")];
-    assert_eq!(d.send(Some(1), fits), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), fits),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
 }
 
 #[test]
 fn a_full_backlog_is_busy_and_nothing_is_written() {
     let mut d = Desk::new("", 8, Some(0));
-    assert_eq!(d.send(Some(1), vec![text("12345")]), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), vec![text("12345")]),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
     assert_eq!(
         d.send(Some(1), vec![text("67"), text("89")]),
         Err("pane %1 is busy".into())
     );
     // Exactly at the bound.
-    assert_eq!(d.send(Some(1), vec![text("678")]), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), vec![text("678")]),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
     assert_eq!(d.typed(1), [b"12345".to_vec(), b"678".to_vec()]);
 }
 
 #[test]
 fn own_panes_types_into_the_agents_pane_and_refuses_any_other() {
     let mut d = desk();
-    assert_eq!(d.send(Some(1), vec![text("a")]), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), vec![text("a")]),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
     // A person's, the origin `%0`, and one that never was.
     for pane in [Some(0), None, Some(99)] {
         assert_eq!(
@@ -237,7 +275,10 @@ fn own_panes_types_into_the_agents_pane_and_refuses_any_other() {
 #[test]
 fn any_types_into_every_pane() {
     let mut d = Desk::new("input = \"any\"", INPUT_BACKLOG, Some(0));
-    assert_eq!(d.send(Some(0), vec![text("a")]), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(0), vec![text("a")]),
+        Ok(AgentReply::Typed { output_at: None })
+    );
     assert_eq!(d.typed(0), [b"a".to_vec()]);
     assert_eq!(
         d.send(Some(99), vec![text("a")]),
@@ -246,9 +287,25 @@ fn any_types_into_every_pane() {
 }
 
 #[test]
+fn the_cursor_is_returned_only_where_the_agent_may_read_the_pane() {
+    for (agents, pane, output_at) in CURSOR_ROWS {
+        let mut d = Desk::new(agents, INPUT_BACKLOG, Some(0));
+        assert_eq!(
+            d.send(Some(pane), vec![text("a")]),
+            Ok(AgentReply::Typed { output_at }),
+            "{agents}"
+        );
+        assert_eq!(d.typed(pane), [b"a".to_vec()], "{agents}");
+    }
+}
+
+#[test]
 fn confirm_with_no_client_to_ask_types_into_own_panes_and_refuses_others() {
     let mut d = Desk::new("input = \"confirm\"", INPUT_BACKLOG, Some(0));
-    assert_eq!(d.send(Some(1), vec![text("a")]), Ok(AgentReply::Done));
+    assert_eq!(
+        d.send(Some(1), vec![text("a")]),
+        Ok(AgentReply::Typed { output_at: Some(0) })
+    );
     assert_eq!(d.send(Some(0), vec![text("a")]), Err(CONFIRM.into()));
     assert_eq!(d.typed(0), [] as [Vec<u8>; 0]);
 }

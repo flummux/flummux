@@ -73,10 +73,12 @@ impl PartialEq for WaitPattern {
 impl Eq for WaitPattern {}
 
 /// What ends a wait: the first of its pattern matching, the pane going
-/// quiet, the foreground command exiting and its timeout.
+/// quiet, the foreground command exiting and its timeout; and where its text
+/// starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitFor {
-    /// Ends the wait once what the pane printed since the call matches.
+    /// Ends the wait once what the pane printed since the call, or from
+    /// `after`, matches.
     pub pattern: Option<WaitPattern>,
     /// Ends the wait once the pane has printed nothing for this long.
     pub quiet: Option<Duration>,
@@ -85,11 +87,15 @@ pub struct WaitFor {
     pub until_exit: bool,
     /// Ends the wait after this long, whatever happened.
     pub timeout: Duration,
+    /// The output cursor the wait's text starts at, which may be before the
+    /// call; `None` is the pane's cursor at the call.
+    pub after: Option<u64>,
 }
 
 impl WaitFor {
     /// What an agent's wait asks for, from the wire's values: the pattern
-    /// compiled, the times in milliseconds.
+    /// compiled, the times in milliseconds, and the output cursor its text
+    /// starts at.
     ///
     /// # Errors
     ///
@@ -100,6 +106,7 @@ impl WaitFor {
         quiet_ms: Option<u32>,
         until_exit: bool,
         timeout_ms: u32,
+        after: Option<u64>,
     ) -> Result<WaitFor, CommandError> {
         let timeout = within_range("timeout", timeout_ms)?;
         let quiet = quiet_ms.map(|ms| within_range("quiet", ms)).transpose()?;
@@ -111,6 +118,7 @@ impl WaitFor {
             quiet,
             until_exit,
             timeout,
+            after,
         })
     }
 }
@@ -147,29 +155,30 @@ mod tests {
 
     #[test]
     fn bounds_are_refused_not_clamped() {
-        assert!(WaitFor::from_wire(None, None, true, 600_000).is_ok());
+        assert!(WaitFor::from_wire(None, None, true, 600_000, None).is_ok());
         assert_eq!(
-            err(WaitFor::from_wire(None, None, true, 0)),
+            err(WaitFor::from_wire(None, None, true, 0, None)),
             "timeout must be 1 to 600000 ms, not 0"
         );
         assert_eq!(
-            err(WaitFor::from_wire(None, None, true, 600_001)),
+            err(WaitFor::from_wire(None, None, true, 600_001, None)),
             "timeout must be 1 to 600000 ms, not 600001"
         );
         assert_eq!(
-            err(WaitFor::from_wire(None, Some(0), false, 1)),
+            err(WaitFor::from_wire(None, Some(0), false, 1, None)),
             "quiet must be 1 to 600000 ms, not 0"
         );
     }
 
     #[test]
     fn the_wire_values_become_durations_and_a_compiled_pattern() {
-        let until = WaitFor::from_wire(Some("ok".into()), Some(250), true, 1_000);
+        let until = WaitFor::from_wire(Some("ok".into()), Some(250), true, 1_000, Some(7));
         let expected = WaitFor {
             pattern: Some(WaitPattern::new("ok").expect("compiles")),
             quiet: Some(Duration::from_millis(250)),
             until_exit: true,
             timeout: Duration::from_secs(1),
+            after: Some(7),
         };
         assert_eq!(until.expect("in bounds"), expected);
     }

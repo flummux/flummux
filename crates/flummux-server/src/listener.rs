@@ -667,6 +667,7 @@ mod tests {
             quiet_ms: None,
             until_exit: false,
             timeout_ms: 1000,
+            after: None,
         };
         let cancel = AgentRequest::Cancel { id: 1 };
         let requests = [agent(1, split), agent(2, wait), agent(3, cancel)];

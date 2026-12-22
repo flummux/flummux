@@ -44,8 +44,13 @@ pub enum Outcome {
     Detached,
     /// A client's size was recorded.
     Resized,
-    /// Input was queued for the pane.
-    InputSent,
+    /// Input was queued for the pane; `output_at` is its output cursor then,
+    /// where the actor may read the pane.
+    InputSent {
+        /// The pane's output cursor once the input was queued; `None` when
+        /// the actor, an agent, may not read the pane outright.
+        output_at: Option<u64>,
+    },
     /// A pane was split.
     PaneCreated {
         /// The new pane.
@@ -184,6 +189,10 @@ pub enum Outcome {
         /// markers removed. Then nothing was queued, no bracket markers
         /// either, and the buffer was kept, even with `-d`.
         typed: bool,
+        /// The pane's output cursor when the paste was queued, or at the
+        /// call when nothing was typed; `None` when the actor, an agent, may
+        /// not read the pane outright.
+        output_at: Option<u64>,
     },
     /// A pane went into copy mode, or paged up in it.
     CopyModeEntered,
@@ -410,6 +419,17 @@ pub enum CommandError {
     /// failed.
     #[error("can't tell what runs in {0}'s foreground")]
     ForegroundUnknown(PaneId),
+    /// A wait's `after` is ahead of its pane's output cursor: it was never
+    /// one of the pane's cursors, which only grow.
+    #[error("after {after} is ahead of {pane}'s output, which is at {at}")]
+    CursorAhead {
+        /// The pane waited on.
+        pane: PaneId,
+        /// The cursor the wait asked to read from.
+        after: u64,
+        /// The pane's output cursor at the call.
+        at: u64,
+    },
     /// A format could not be expanded.
     #[error(transparent)]
     Format(#[from] ExpandError),
