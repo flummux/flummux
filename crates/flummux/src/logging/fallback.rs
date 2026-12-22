@@ -59,17 +59,25 @@ impl Fallback {
     /// that the output refuses, or that finds the queue full, is dropped.
     pub(super) fn write(&self, record: &[u8]) {
         self.used.store(true, Ordering::Release);
+        let Some(written) = self.enqueue(record) else {
+            return;
+        };
+        if written.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) {
+            self.stuck.store(true, Ordering::Release);
+        }
+    }
+
+    /// Queues `record` and returns what tells that it is written, or nothing
+    /// if it is not to be waited for: it found the queue full, or an earlier
+    /// record is stuck.
+    fn enqueue(&self, record: &[u8]) -> Option<Receiver<()>> {
         let (done, written) = channel();
         let queued = Queued {
             record: record.to_vec(),
             done,
         };
-        if self.queue.try_send(queued).is_err() || self.stuck.load(Ordering::Acquire) {
-            return;
-        }
-        if written.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) {
-            self.stuck.store(true, Ordering::Release);
-        }
+        let waits = self.queue.try_send(queued).is_ok() && !self.stuck.load(Ordering::Acquire);
+        waits.then_some(written)
     }
 
     /// Whether a record was ever handed to [`Fallback::write`].
@@ -90,7 +98,6 @@ fn write_records(mut out: impl Write, records: &Receiver<Queued>, stuck: &Atomic
 #[cfg(test)]
 mod tests {
     use std::io::Read;
-    use std::time::Instant;
 
     use super::*;
 
@@ -102,11 +109,10 @@ mod tests {
         fallback.write(&more_than_a_pipe_holds);
         let mut got = vec![0; more_than_a_pipe_holds.len() + QUEUE * b"queued".len()];
         reader.read_exact(&mut got[..1]).expect("the write began");
-        let start = Instant::now();
         for _ in 0..2 * QUEUE {
-            fallback.write(b"queued");
+            let waited_for = fallback.enqueue(b"queued");
+            assert!(waited_for.is_none(), "only the first record waits");
         }
-        assert!(start.elapsed() < PATIENCE, "only the first record waits");
         reader.read_exact(&mut got[1..]).expect("read the records");
         assert!(got.ends_with(b"queued"));
         fallback.write(b"after");
