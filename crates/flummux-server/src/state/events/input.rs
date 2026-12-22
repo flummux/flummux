@@ -162,23 +162,18 @@ impl State {
     }
 
     /// Whether a box on `client`'s screen took `action`, ending the box if it
-    /// should. A paste is judged by where it began instead, as
-    /// [`State::paste_swallowed`] does. A key of a `read` that held a paste
-    /// never answers or closes a box, which swallows it: pasted
-    /// text can hold its own end and start brackets around a `y`. Typed
-    /// bytes that the read follows with part of a key do not answer one
-    /// either: they were not typed alone. A key that ends a box does nothing
-    /// else; the keys after it act on what is there then, a prefix the
-    /// decoder holds after it among them.
+    /// should. A key of a `read` that held a paste never answers or closes a
+    /// box, which swallows it: pasted text can hold its own end and start
+    /// brackets around a `y`. Typed bytes that the read follows with part of
+    /// a key do not answer one either: they were not typed alone. A key that
+    /// ends a box does nothing else; the keys after it act on what is there
+    /// then, a prefix the decoder holds after it among them.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
         read: ReadSoFar,
     ) -> bool {
-        if let InputAction::Paste { starts, .. } = action {
-            return self.paste_swallowed(client, *starts);
-        }
         let modes = self
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
@@ -250,17 +245,23 @@ impl State {
 
     /// Whether bytes of `client`'s paste are swallowed: all of a paste that
     /// began, at the bytes that hold its start bracket (`starts`), while a
-    /// box was on the client's screen, even once the box has gone; none of
-    /// one that began without a box, even once one is up. A paste never
-    /// answers or closes a box.
-    fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
-        let Some(entry) = self.clients.get_mut(&client) else {
-            return false;
-        };
+    /// box or the pane numbers were on the client's screen, even once they
+    /// have gone; none of one that began without them, even once they are
+    /// up. A paste never answers or closes a box, and one that begins at the
+    /// numbers takes them down.
+    pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
         if starts {
-            entry.swallow_paste = entry.floats.shown().is_some();
+            let taker = self.taker(client);
+            if let Taker::Numbers { .. } = taker {
+                self.close_picker(client);
+            }
+            if let Some(entry) = self.clients.get_mut(&client) {
+                entry.swallow_paste = taker.covers_pane();
+            }
         }
-        entry.swallow_paste
+        self.clients
+            .get(&client)
+            .is_some_and(|entry| entry.swallow_paste)
     }
 
     /// Shows the message `text` to `client`, as [`State::display_message`]

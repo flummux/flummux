@@ -855,8 +855,8 @@ pub(crate) struct ClientEntry {
     pub(crate) waiting_copy: Option<WaitingCopy>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
-    /// Whether the paste in progress began while a floating box was on its
-    /// screen, or closed its pane numbers, so that all of it is swallowed.
+    /// Whether the paste in progress began while a floating box or the pane
+    /// numbers were on its screen, so that all of it is swallowed.
     pub(crate) swallow_paste: bool,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.

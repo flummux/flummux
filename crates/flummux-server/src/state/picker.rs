@@ -42,21 +42,19 @@ impl State {
     }
 
     /// What `client`'s pane numbers made of `action`, if they took it, which
-    /// every action but a mouse or focus report does while they show, taking
-    /// them down; the rest of a paste they took is swallowed too. A single
-    /// digit picks the pane of the numbered window with that number, if
-    /// there is one.
+    /// every action but a mouse or focus report or a paste does while they
+    /// show, taking them down. A paste passes because
+    /// [`State::paste_swallowed`] judges it first. A single digit picks the
+    /// pane of the numbered window with that number, if there is one.
     pub(crate) fn picker_takes(&mut self, client: ClientId, action: &InputAction) -> Option<Pick> {
-        if matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)) {
+        if matches!(
+            action,
+            InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. }
+        ) {
             return None;
         }
         let picker = self.picker_on_show(client)?;
-        let entry = self.clients.get_mut(&client)?;
-        entry.picker = None;
-        if let InputAction::Paste { .. } = action {
-            entry.swallow_paste = true;
-        }
-        self.redraw_client(client);
+        self.close_picker(client);
         let selection = self.picked(client, picker, action);
         Some(selection.map_or(Pick::Closed, Pick::Pane))
     }
@@ -100,11 +98,17 @@ impl State {
     pub(crate) fn expire_pickers(&mut self) {
         let now = self.clock.now();
         for client in self.clients_due(now, |entry| entry.picker?.until) {
-            if let Some(entry) = self.clients.get_mut(&client) {
-                entry.picker = None;
-            }
-            self.redraw_client(client);
+            self.close_picker(client);
         }
+    }
+
+    /// Takes `client`'s pane numbers down, and has its screen redrawn
+    /// without them.
+    pub(in crate::state) fn close_picker(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.picker = None;
+        }
+        self.redraw_client(client);
     }
 }
 

@@ -11,7 +11,7 @@ use crate::floating::ANSWER_GUARD;
 use crate::floating::Renaming;
 use crate::floating::tests::{Y, float};
 use crate::model::{ClientId, PaneExit, PaneId, WindowId};
-use crate::state::harness::{Harness, INPUT_BACKLOG, P0, P1};
+use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, human};
 use crate::testing::config_from;
 
 /// Something that happens to client 1.
@@ -23,6 +23,8 @@ enum Event {
     Resize(Size),
     /// This much time passes, and what is due by then is done.
     Wait(Duration),
+    /// Another client, a script say, runs `display-panes` for this one.
+    Numbers,
 }
 
 /// The default `escape-time`.
@@ -136,6 +138,12 @@ fn happen(h: &mut Harness, event: Event) {
             h.clock.advance(by);
             h.state.on_deadline();
             h.state.start_queued_panes();
+        }
+        Event::Numbers => {
+            let numbers = Command::DisplayPanes {
+                client: ClientId(1),
+            };
+            h.run(human(2), numbers).expect("client 1 is connected");
         }
     }
 }
@@ -591,6 +599,81 @@ fn a_paste_begun_before_a_resize_closed_the_prompt_is_whole_however_a_read_is_sp
                 Event::Keys(b"0~hi\x1b[201~"),
             ],
             expect: a_whole_paste,
+        },
+    ]);
+}
+
+#[test]
+fn a_paste_is_judged_by_where_it_began_when_the_numbers_come_up() {
+    check(&[
+        Case {
+            name: "numbers put up during a paste",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~ab"),
+                Event::Numbers,
+                Event::Keys(b"1d\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.numbers = true;
+                seen.typed = vec![(0, b"\x1b[200~ab1d\x1b[201~".to_vec())];
+            },
+        },
+        Case {
+            name: "the keys after a paste that left the numbers up",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~ab"),
+                Event::Numbers,
+                Event::Keys(b"cd\x1b[201~1x"),
+            ],
+            expect: |seen| {
+                seen.active = 1;
+                seen.typed = vec![(0, b"\x1b[200~abcd\x1b[201~".to_vec()), (1, b"x".to_vec())];
+            },
+        },
+        Case {
+            name: "numbers whose time runs out during a paste begun before them",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~ab"),
+                Event::Numbers,
+                Event::Keys(b"c"),
+                Event::Wait(SECOND),
+                Event::Keys(b"d\x1b[201~"),
+            ],
+            expect: |seen| seen.typed = vec![(0, b"\x1b[200~abcd\x1b[201~".to_vec())],
+        },
+        Case {
+            name: "a paste begun at the numbers",
+            config: "",
+            before: numbered,
+            events: &[Event::Keys(b"\x1b[200~1\x1b[201~x")],
+            expect: gone_then_x,
+        },
+        Case {
+            name: "numbers put up again during a paste begun at them",
+            config: "",
+            before: numbered,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Numbers,
+                Event::Keys(b"b\x1b[201~"),
+            ],
+            expect: |_| {},
+        },
+        Case {
+            name: "a paste begun under a box over the numbers",
+            config: "",
+            before: |h| {
+                numbered(h);
+                h.state.open_float(ClientId(1), float("q", &[], None));
+            },
+            events: &[Event::Keys(b"\x1b[200~1\x1b[201~")],
+            expect: |_| {},
         },
     ]);
 }
