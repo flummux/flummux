@@ -181,8 +181,8 @@ table its sequence began in. A key begun in the old base ends there. A start
 bracket begun under the root table, whose bytes were forwarded as they came,
 keeps the root table until it completes, when the pane has it whole (typed,
 then pasted), or a byte breaks it off; that byte is the first read in the new
-base. A bracket held because its `ESC`, or its `ESC [`, was a key has reached
-nothing, so it
+base. A bracket held because its `ESC`, or its `ESC [`, was a key, or because
+its first part was swallowed, has reached nothing, so it
 goes whole to the pane as a paste or, once given back, is decoded as if typed
 then, in the base in force and in the state each byte leaves, and can no
 longer complete. A bracket whose bytes

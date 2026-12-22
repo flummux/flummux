@@ -232,16 +232,18 @@ terminal hearing about it. A paste cancels a prefix pressed just before it. The
 start bracket is recognised even when it arrives in pieces further apart than
 `escape-time`. The part that came before `escape-time` ran out is then read as
 typed keys, as it would be without a paste, but nothing inside the paste is,
-except in two cases: a binding that ran on that part repeats or switches the
-key table, or copy mode read `ESC [ 2` or more of the bracket as a key that
-stopped part way. If the end bracket never comes, the paste is over once no
-input has arrived for 5 seconds, and keys work again. A bracketed paste begun
-while a box or the pane numbers are up is swallowed whole instead; one begun at
-the numbers, with no box over them, also takes them down. One begun before they
-came up still reaches the pane whole, and leaves them up, where tmux drops the
-rest of a paste when `display-panes` runs during it. A box turns bracketed
-paste on itself, but the numbers do not: over a pane that did not ask for it, a
-paste arrives as typed keys, and the numbers take the first.
+except in three cases: a binding that ran on that part repeats or switches the
+key table; copy mode read `ESC [ 2` or more of the bracket as a key that
+stopped part way; or that part did not reach the pane (it ran a binding, was
+swallowed or went to a tree, say) and the rest of the bracket then stops part
+way for `escape-time` too. If the end bracket never comes, the paste is over
+once no input has arrived for 5 seconds, and keys work again. A bracketed paste
+begun while a box or the pane numbers are up is swallowed whole instead; one
+begun at the numbers, with no box over them, also takes them down. One begun
+before they came up still reaches the pane whole, and leaves them up, where
+tmux drops the rest of a paste when `display-panes` runs during it. A box turns
+bracketed paste on itself, but the numbers do not: over a pane that did not ask
+for it, a paste arrives as typed keys, and the numbers take the first.
 
 ### Precedence
 

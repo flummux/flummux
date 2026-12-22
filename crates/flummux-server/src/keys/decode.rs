@@ -577,7 +577,9 @@ impl PrefixDecoder {
     /// is forwarded as typed if it is a root or repeat key, as
     /// [`PrefixDecoder::give_back`] allows, and swallowed if it was typed
     /// after the prefix or its taker has gone. If the pane was given none of
-    /// a start bracket the key began, the rest of the bracket is held.
+    /// a start bracket the key began, the rest of the bracket is held, unless
+    /// a copy-mode base dropped a sequence cut off past its `ESC [` while
+    /// nothing covered the pane: its bytes were read as keys there.
     fn give_up(&mut self, state: &State, out: &mut Output<'_>) {
         let unforwarded = if let Some(key) = state.key_alone() {
             self.emit(key, out);
