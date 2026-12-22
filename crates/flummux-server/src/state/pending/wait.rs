@@ -408,21 +408,6 @@ impl State {
         }
     }
 
-    /// Strips what the program a respawn starts in `pane` prints afresh for
-    /// every wait on it, as its new screen reads it, so that no escape
-    /// sequence the old program left open swallows the new one's output,
-    /// and searches it without the old program's text, so that no match
-    /// joins the two. Each wait keeps the text it has.
-    pub(in crate::state) fn waits_restarted(&mut self, pane: PaneId) {
-        for wait in self.pending.each_mut::<Wait>() {
-            if wait.pane == pane {
-                wait.plain = Plain::default();
-                wait.kept.restart();
-                wait.feed.restart();
-            }
-        }
-    }
-
     /// Marks cut every wait on `pane` whose text starts in the output read
     /// and not yet fed, which the respawn about to start in `pane` drops
     /// unfed: none of what it would have read from its start is ever fed,

@@ -90,16 +90,15 @@ impl State {
         self.start_respawn(pane, launch);
     }
 
-    /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
-    /// at the pane's size, out of copy mode, with a new handle. Output of the old process not
-    /// yet fed is dropped, so none of it reaches the new screen, every wait
-    /// on the pane strips the new program's output afresh, and every
-    /// gesture in the pane ends, so the new program hears no drag or
-    /// release of a press it never had, even the release the old program
-    /// was owed, and its first click is a single one.
+    /// Starts `launch` in `pane`, whose process is gone and on which no wait
+    /// is held any more: on a fresh screen at the pane's size, out of copy
+    /// mode, with a new handle. Output of the old process not yet fed is
+    /// dropped, so none of it reaches the new screen, and every gesture in
+    /// the pane ends, so the new program hears no drag or release of a press
+    /// it never had, even the release the old program was owed, and its
+    /// first click is a single one.
     pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
         self.drop_backlog(pane);
-        self.waits_restarted(pane);
         let mut in_pane: Vec<ClientId> = self
             .clients
             .iter()
