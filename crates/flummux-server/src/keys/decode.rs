@@ -104,24 +104,21 @@ pub(crate) struct PrefixDecoder {
     /// [`PrefixDecoder::reads_start`]). Until then every byte is read in the
     /// table the sequence began in, so the pane never gets part of one.
     next_base: Option<TableId>,
-    /// When a root or repeat key that stopped part way is given up on and
-    /// forwarded, or a paste that went quiet is over.
+    /// When a key that stopped part way is given up on, the held rest of a
+    /// start bracket that is owed is given back, or a paste that went quiet
+    /// is over.
     partial_due: Option<Instant>,
     /// When the latest bytes decoded arrived, which is when whatever the
     /// decoder holds of them was typed.
     fed_at: Option<Instant>,
-    /// When the key left part way would be given up on if it were
-    /// swallowed: noted for a key typed after the prefix too, which waits
-    /// without a deadline while what it was typed into is there.
-    given_up_at: Option<Instant>,
     /// How much of a paste's start bracket the latest input bytes spell,
     /// whether they were decoded, forwarded or flushed.
     paste_start: Bracket,
     /// Whether the part of a start bracket seen so far was held as a key
-    /// typed after the prefix that a reset then forgot, as a key swallowed
-    /// because what took the keys when it began went away, or from the byte
-    /// `owed_from` names, so the pane has not had it yet. It lasts while the
-    /// bytes after it carry the bracket on.
+    /// typed after the prefix that a reset then forgot or that was given up
+    /// on, as a key swallowed because what took the keys when it began went
+    /// away, or from the byte `owed_from` names, so the pane has not had it
+    /// yet. It lasts while the bytes after it carry the bracket on.
     start_held: bool,
     /// Where in the bracket the bytes held with `start_held` begin, when
     /// those before them ended as a key or went to what covered the pane:
@@ -193,7 +190,6 @@ impl Default for PrefixDecoder {
             next_base: None,
             partial_due: None,
             fed_at: None,
-            given_up_at: None,
             paste_start: Bracket::default(),
             start_held: false,
             owed_from: None,
@@ -352,9 +348,6 @@ impl PrefixDecoder {
             {
                 self.typed = None;
                 self.pending = Some(Pending::Swallowed);
-                if let Some(due) = self.given_up_at {
-                    self.partial_due = Some(due);
-                }
             }
             _ => {}
         }
@@ -406,41 +399,25 @@ impl PrefixDecoder {
         self.activity.used |= actions.iter().any(InputAction::is_use);
     }
 
-    /// What to do with a key left part way at the end of a read. A root key,
-    /// or a key typed in the repeat window, whose bytes reach the pane unless
-    /// it is a binding, is given `escape-time`, as in tmux: forwarding the
-    /// start of an escape sequence at once would let the rest of it, in the
-    /// next read, be decoded as keys of its own and fire a binding. A key
-    /// typed straight after the prefix waits as long as it takes: it never
-    /// reaches the pane: when it would be given up on is only noted, for
-    /// [`PrefixDecoder::set_taker`] to use should it swallow the key. A key
-    /// whose rest is swallowed is given `escape-time` whatever table it
-    /// began in, since the base table may have changed since. A paste is
-    /// given [`PASTE_IDLE`] from its latest read, and the held rest of a
-    /// start bracket that is owed is given `escape-time` too.
+    /// Sets when what a read left part way is given up on. A key is given
+    /// `escape-time`, as in tmux, whatever table it is looked up in. The
+    /// bytes of a root key, or of one typed in the repeat window, reach the
+    /// pane unless it is a binding: forwarding the start of an escape
+    /// sequence at once would let the rest of it, in the next read, be
+    /// decoded as keys of its own and fire a binding. A key typed after the
+    /// prefix is swallowed then, so that it does not take what is typed next
+    /// for the rest of it. A paste is given [`PASTE_IDLE`] from its latest
+    /// read, and the held rest of a start bracket that is owed is given
+    /// `escape-time` too.
     fn settle(&mut self, out: &mut Output<'_>) {
-        self.partial_due = None;
-        self.given_up_at = None;
-        if let State::Paste { .. } = self.state {
-            self.partial_due = Some(out.now + PASTE_IDLE);
-            return;
-        }
         let due = out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD);
-        if self.owed_from.is_some() {
-            self.partial_due = Some(due);
-            return;
-        }
-        if !matches!(
-            self.state,
-            State::Csi { .. } | State::Ss3 { .. } | State::Utf8 { .. } | State::Skip { .. }
-        ) {
-            return;
-        }
-        self.given_up_at = Some(due);
-        let swallowed = matches!(self.pending, Some(Pending::Swallowed));
-        if self.table == self.base || self.typed.is_some() || swallowed {
-            self.partial_due = Some(due);
-        }
+        self.partial_due = match self.state {
+            State::Paste { .. } => Some(out.now + PASTE_IDLE),
+            State::Csi { .. } | State::Ss3 { .. } | State::Utf8 { .. } | State::Skip { .. } => {
+                Some(due)
+            }
+            _ => self.owed_from.map(|_| due),
+        };
     }
 
     /// Makes `base` the table keys typed without the prefix are looked up
@@ -531,9 +508,8 @@ impl PrefixDecoder {
     }
 
     /// When a held Escape becomes a key of its own, a key that stopped part
-    /// way (a root key, or one typed in the repeat window) is forwarded, the
-    /// held rest of a start bracket is decoded as typed, or a paste that
-    /// went quiet is over, if any of them is waiting.
+    /// way is given up on, the held rest of a start bracket is decoded as
+    /// typed, or a paste that went quiet is over, if any of them is waiting.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         match self.state {
             State::Esc { due, .. } => Some(due),
@@ -556,18 +532,15 @@ impl PrefixDecoder {
 
     /// Ends a held Escape that nothing followed by the time of `out`, adding
     /// the key it was to `out`, or the bytes it was typed as in repeat mode.
-    /// A root or repeat key left part way that long is forwarded as typed,
-    /// and the held rest of a start bracket that is owed is given back to be
-    /// decoded as if typed then. A key swallowed part way through a start
-    /// bracket holds the rest of the bracket, which the pane has not had. A
-    /// paste that went quiet that long is over, and input after it is
-    /// decoded again.
+    /// Any other key left part way that long is given up on (see
+    /// [`PrefixDecoder::give_up`]), and the held rest of a start bracket that
+    /// is owed is given back to be decoded as if typed then. A paste that
+    /// went quiet that long is over, and input after it is decoded again.
     fn expire_into(&mut self, out: &mut Output<'_>) {
         if self.deadline().is_none_or(|due| out.now < due) {
             return;
         }
         self.partial_due = None;
-        self.given_up_at = None;
         match std::mem::take(&mut self.state) {
             State::Esc { meta, .. } => {
                 self.emit(with_meta(KeyCode::Escape, Mods::default(), meta), out);
@@ -580,14 +553,21 @@ impl PrefixDecoder {
                 );
             }
             State::Normal => self.release_owed(),
-            _ => {
-                let swallowed = matches!(self.pending, Some(Pending::Swallowed));
-                self.dropped(out);
-                self.hold_rest_of_start(swallowed);
-            }
+            _ => self.give_up(out),
         }
         out.flush();
         self.take_next_base();
+    }
+
+    /// Ends a key left part way that nothing carried on in time. A root or
+    /// repeat key is forwarded as typed, as [`PrefixDecoder::give_back`]
+    /// allows. One typed after the prefix, or whose taker has gone, is
+    /// swallowed, and if it began a start bracket, the rest of the bracket is
+    /// held, since the pane has had none of it.
+    fn give_up(&mut self, out: &mut Output<'_>) {
+        let swallowed = self.typed.is_none();
+        self.dropped(out);
+        self.hold_rest_of_start(swallowed);
     }
 
     /// Holds the rest of the start bracket begun by a key just given up on,

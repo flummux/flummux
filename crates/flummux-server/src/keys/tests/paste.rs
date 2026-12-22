@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::keys::paste::PASTE_IDLE;
+use crate::keys::paste::{PASTE_IDLE, PASTE_START};
 use crate::testing::key_table;
 
 /// A paste holding the prefix and a key it binds.
@@ -322,6 +322,27 @@ fn the_held_rest_of_a_start_bracket_is_typed_text_after_escape_time() {
     assert_eq!(forwarded(&d.expire(due, &keys)), b"[");
     assert_eq!(d.deadline(), None);
     assert_eq!(forwarded(&d.feed(b"a", due, &keys)), b"a");
+}
+
+#[test]
+fn a_start_bracket_given_up_on_after_the_prefix_still_reaches_the_pane_whole() {
+    for_every_mode(|keys, mode| {
+        for split in 2..PASTE_START.len() {
+            let mut d = PrefixDecoder::default();
+            let first = [b"\x02", &PASTE[..split]].concat();
+            assert_eq!(
+                d.feed(&first, ms(0), keys),
+                [],
+                "mode {mode}, split {split}"
+            );
+            assert_eq!(d.expire(ms(10), keys), [], "mode {mode}, split {split}");
+            assert_eq!(
+                d.feed(&PASTE[split..], ms(20), keys),
+                [pasted(PASTE)],
+                "mode {mode}, split {split}"
+            );
+        }
+    });
 }
 
 #[test]

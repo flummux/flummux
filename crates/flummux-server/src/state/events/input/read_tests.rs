@@ -790,3 +790,18 @@ fn a_large_read_of_text_is_one_write() {
     h.input(1, &text);
     assert_eq!(h.typed(0), [text]);
 }
+
+#[test]
+fn alt_bracket_and_alt_o_are_keys_however_a_read_is_split() {
+    check(&[Case {
+        name: "typing after a prefix and an unbound Alt-[",
+        config: "",
+        before: |_| {},
+        events: &[
+            Event::Keys(b"\x02\x1b["),
+            Event::Wait(ESCAPE),
+            Event::Keys(b"123 ls"),
+        ],
+        expect: |seen| seen.typed = vec![(0, b"123 ls".to_vec())],
+    }]);
+}
