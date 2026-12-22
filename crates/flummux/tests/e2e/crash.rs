@@ -2,7 +2,7 @@
 
 use crate::harness::Harness;
 
-/// Makes tokio panic as the server builds its runtime, once it logs.
+/// Makes tokio panic as the process builds its runtime, once its log is open.
 const CRASH: (&str, &str) = ("TOKIO_WORKER_THREADS", "0");
 const MESSAGE: &str = "\"TOKIO_WORKER_THREADS\" cannot be set to 0";
 
