@@ -1,6 +1,7 @@
 //! Mouse events: which pane or border a pointer is over, border drags,
 //! forwarding to programs that asked for the mouse, and selecting in copy
-//! mode.
+//! mode; and what each client's terminal is asked to report. With the mouse
+//! option off only the forwarding is left.
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
 //! is. Only the button being held and the last clicks are remembered here,
@@ -9,6 +10,7 @@
 
 mod bar;
 mod host;
+mod pass;
 mod select;
 
 use std::ops::Range;
@@ -106,6 +108,13 @@ fn on_window(placement: &Placement, at: (u16, u16)) -> (u16, u16) {
     (col.saturating_add(left), row.saturating_add(top))
 }
 
+/// `event`, on a terminal shown a frame laid out by `placement`, moved to
+/// the window cell under it (see [`on_window`]).
+fn placed(placement: &Placement, event: MouseEvent) -> MouseEvent {
+    let (col, row) = on_window(placement, (event.col, event.row));
+    MouseEvent { col, row, ..event }
+}
+
 /// The rows of `rect` among the window rows `seen`, or `None` when the two
 /// share no row.
 fn seen_rows(rect: Rect, seen: &Range<u16>) -> Option<Range<u16>> {
@@ -156,8 +165,10 @@ impl State {
     /// was last, unless it is the release of a button the client's grab
     /// belongs to: that ends the grab as usual, a program's release placed
     /// inside its pane, as one off the pane is.
-    /// A press or the wheel on the bar's row acts on the window entries of
-    /// that same frame. A failure is logged, as a pointer that misses has no one to tell, except a failed
+    /// While the mouse option is off, an event that is placed is only told
+    /// to programs that asked for the mouse: see [`Self::pass_mouse`].
+    /// With it on, a press or the wheel on the bar's row acts on the window
+    /// entries of that same frame. A failure is logged, as a pointer that misses has no one to tell, except a failed
     /// copy, which is shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
     /// went into copy mode meanwhile, as long as its pane is still on show to
@@ -182,11 +193,14 @@ impl State {
                 return;
             }
         };
+        if !self.config.keys.mouse() {
+            self.pass_mouse(client, focus, event, &placement);
+            return;
+        }
         if self.on_bar(client, focus, event, &placement) {
             return;
         }
-        let (col, row) = on_window(&placement, pointer);
-        let event = MouseEvent { col, row, ..event };
+        let event = placed(&placement, event);
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button, pointer),
             MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button, pointer),
@@ -280,6 +294,13 @@ impl State {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = grab;
         }
+    }
+
+    /// Leaves `client` the grab a press of `button` that made `pressed`
+    /// does, given the grab it holds: see [`joined`].
+    fn join_grab(&mut self, client: ClientId, pressed: Option<Grab>, button: Button) {
+        let held = self.clients.get(&client).and_then(|c| c.grab);
+        self.set_grab(client, joined(held, pressed, button));
     }
 
     /// `client`'s grab, if `button` is one of the buttons it belongs to:
@@ -379,8 +400,7 @@ impl State {
                 } else {
                     None
                 };
-                let held = self.clients.get(&client).and_then(|c| c.grab);
-                self.set_grab(client, joined(held, grab, button));
+                self.join_grab(client, grab, button);
             }
             Hit::Border(pane, axis) if button == Button::Left => {
                 self.set_grab(client, Some(Grab::Border { pane, axis }));
@@ -450,8 +470,9 @@ impl State {
     }
 
     /// Tells the program under the pointer that it moved, if it asked for all
-    /// motion, or that the wheel turned sideways, if it asked for the mouse.
-    /// Neither selects a pane nor touches a grab.
+    /// motion, or that the wheel turned, if it asked for the mouse: sideways,
+    /// or either way while the mouse option is off. Neither selects a pane
+    /// nor touches a grab.
     fn tell_under_pointer(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
         if let Hit::Pane(pane, _) = self.hit(focus, &event) {
             self.forward_mouse(client, focus, pane, event);

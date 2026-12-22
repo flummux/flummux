@@ -872,10 +872,16 @@ pub(super) fn failure(result: Result<Outcome, CommandError>) -> String {
 /// client 2 is shown it from column 40.
 pub(super) fn panned() -> (Harness, [OutboxReceiver; 2]) {
     let (mut h, outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 24)]);
+    split_and_shown(&mut h);
+    (h, outboxes)
+}
+
+/// Splits `%0` into `%0 | %1`, `%1` active, fits the panes and renders, so
+/// that every client's mouse is placed with a frame that shows both.
+pub(super) fn split_and_shown(h: &mut Harness) {
     h.split(0, Axis::LeftRight, true);
     h.settle();
     h.state.render_dirty();
-    (h, outboxes)
 }
 
 /// With the mouse on, under `window-size = "largest"`, clients 1 and 2, of
