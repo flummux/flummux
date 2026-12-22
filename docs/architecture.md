@@ -1230,9 +1230,10 @@ an agent gets holds search text it did not supply.
   and not at all while an earlier record is stuck. Up to 64 records are kept
   for a stuck stderr, and the rest are dropped. Once the fallback has been
   used, a panic is no longer also printed by Rust's own hook, which would wait
-  for stderr without a limit. The server writes to its log file without a lock,
-  so the panic hook, which logs, cannot wait for one. A client has no fallback:
-  its terminal belongs to the screen.
+  for stderr without a limit. The fallback prints the message instead if
+  `FLUMMUX_LOG` filters the record out. The server writes to its log file
+  without a lock, so the panic hook, which logs, cannot wait for one. A client
+  has no fallback: its terminal belongs to the screen.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
   changes, a selecting mouse drag scrolling at the top or bottom row of the

@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use tracing::Level;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -23,6 +24,10 @@ use fallback::Fallback;
 
 /// Environment variable holding the log filter, in `RUST_LOG` syntax.
 const LOG_VAR: &str = "FLUMMUX_LOG";
+
+/// The target of a panic's record. A `$FLUMMUX_LOG` that names only the
+/// server, set to find out why it crashes, must keep the record.
+const PANIC_TARGET: &str = "flummux_server";
 
 /// Sends the server's logs, its panics included, to `path`, and to stderr what
 /// the file refuses. They are filtered by `$FLUMMUX_LOG` or else by
@@ -106,10 +111,8 @@ impl Write for &ServerLog {
 /// The panic hook installed before still runs, after the record is written,
 /// unless `fallback` has been used. That hook writes to stderr with no limit
 /// on how long it blocks, so a stderr that the fallback has filled would keep
-/// a crashing server from exiting.
-///
-/// The event's target must stay `flummux_server`: a `$FLUMMUX_LOG` that names
-/// only the server, set to find out why it crashes, must keep the record.
+/// a crashing server from exiting. The fallback then takes over from it for a
+/// panic that `$FLUMMUX_LOG` keeps out of the log: it gets the message alone.
 fn log_panics(fallback: Arc<Fallback>) {
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -117,11 +120,13 @@ fn log_panics(fallback: Arc<Fallback>) {
         let name = thread.name().unwrap_or("<unnamed>");
         let backtrace = Backtrace::force_capture();
         tracing::error!(
-            target: "flummux_server",
+            target: PANIC_TARGET,
             "thread '{name}' {info}\nstack backtrace:\n{backtrace}"
         );
         if !fallback.used() {
             previous(info);
+        } else if !tracing::event_enabled!(target: PANIC_TARGET, Level::ERROR, message) {
+            fallback.write(format!("thread '{name}' {info}\n").as_bytes());
         }
     }));
 }
