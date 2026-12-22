@@ -189,6 +189,19 @@ mod tests {
         let many = "\u{301}".repeat(MAX_ZEROWIDTH + 3);
         let capped = styled_cells(&[span(MESSAGE_STYLE, "e"), span(RED, &many)], 4);
         assert_eq!(capped[0].zerowidth.len(), MAX_ZEROWIDTH);
+        let graves = "\u{300}".repeat(10);
+        let acutes = "\u{301}".repeat(10);
+        let both = [
+            span(MESSAGE_STYLE, &format!("e{graves}")),
+            span(RED, &acutes),
+        ];
+        let kept: String = styled_cells(&both, 4)[0]
+            .zerowidth
+            .as_slice()
+            .iter()
+            .collect();
+        assert_eq!(kept.chars().count(), MAX_ZEROWIDTH);
+        assert!(format!("{graves}{acutes}").starts_with(&kept), "{kept:?}");
         let at_the_edge = styled_cells(&[span(MESSAGE_STYLE, "中"), span(RED, "\u{301}")], 2);
         assert_eq!(at_the_edge.len(), 2);
         assert_eq!(at_the_edge[0].zerowidth.as_slice(), ['\u{301}']);

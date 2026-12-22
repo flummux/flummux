@@ -170,5 +170,6 @@ mod tests {
             assert_eq!(wrap("世\u{301}世", 1, how), ["\u{FFFD}", "\u{FFFD}"]);
         }
         assert_eq!(wrap("ab \u{301}cd", 4, Wrap::Words), ["ab \u{301}c", "d"]);
+        assert_eq!(wrap("abcd \u{301}e", 4, Wrap::Words), ["abcd", " \u{301}e"]);
     }
 }
