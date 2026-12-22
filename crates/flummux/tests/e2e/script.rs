@@ -91,8 +91,7 @@ async fn a_reader_that_closes_early_is_not_an_error() {
     assert!(status.success(), "{status}: {err}");
     assert_eq!(err, "");
 
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 #[tokio::test]

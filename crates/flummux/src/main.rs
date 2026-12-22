@@ -224,8 +224,7 @@ fn non_empty(command: Vec<String>) -> Option<Vec<String>> {
 /// terminal, serve.
 fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Result<ExitCode> {
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
-    logging::init_file_logging(&paths.log, "info").context("cannot open the log file")?;
-    logging::log_panics();
+    logging::init_server_logging(&paths.log, "info").context("cannot set up the log")?;
     // Without its own session the server would die with the terminal that
     // happened to start it. A process that already leads one gets `EPERM`.
     match rustix::process::setsid() {

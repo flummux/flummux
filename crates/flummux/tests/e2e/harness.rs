@@ -2,12 +2,14 @@
 //! server, the `flummux` processes it starts, and the hang guard.
 
 use std::ffi::OsString;
+use std::io::{PipeReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 use flummux_protocol::ensure_private_dir;
 use flummux_pty::{PtyCommand, PtyReader, PtySize, PtyWriter, spawn};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::process::{Pid, Signal, getuid, kill_process};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -247,10 +249,7 @@ impl Harness {
         extra: &[(&str, &str)],
     ) -> (ExitStatus, String) {
         let output = self.piped(&invocation, extra).await;
-        (
-            output.status,
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
+        status_and_stderr(&output)
     }
 
     /// Runs `flummux -L <socket> <args>` to completion as a script would,
@@ -302,24 +301,22 @@ impl Harness {
                 Stdio::piped(),
             )
             .await;
-        (
-            output.status,
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
+        status_and_stderr(&output)
     }
 
     /// Runs `flummux -L <socket> <args>` to completion where every write to a
-    /// file fails, as on a full disk, and so does every write to stderr, a
-    /// pipe whose reader has closed. Returns how it exited.
-    pub(crate) async fn run_unable_to_write(
+    /// file fails, as on a full disk, with `stderr` as its stderr. Returns how
+    /// it exited and what it wrote to stderr, which is empty unless `stderr` is
+    /// [`Stdio::piped`].
+    pub(crate) async fn run_unable_to_log(
         &self,
         args: &[&str],
         extra: &[(&str, &str)],
-    ) -> ExitStatus {
+        stderr: Stdio,
+    ) -> (ExitStatus, String) {
         let shell = self.under_shell("trap '' XFSZ; ulimit -f 0; exec \"$@\"", args);
-        self.finished(&shell, extra, Stdio::null(), closed_reader())
-            .await
-            .status
+        let output = self.finished(&shell, extra, Stdio::null(), stderr).await;
+        status_and_stderr(&output)
     }
 
     /// Creates the detached session `name`, whose one pane runs the shell
@@ -346,6 +343,11 @@ impl Harness {
             .script_ok(&["list-sessions", "-F", "#{session_name}"])
             .await;
         assert_eq!(sessions, format!("{name}\n"));
+        self.stop_server().await;
+    }
+
+    /// Stops the server and waits for it to exit.
+    pub(crate) async fn stop_server(&self) {
         self.script_ok(&["kill-server"]).await;
         self.server_exits().await;
     }
@@ -432,11 +434,28 @@ impl Drop for Harness {
     }
 }
 
+/// How a process exited and what it wrote to stderr.
+fn status_and_stderr(output: &Output) -> (ExitStatus, String) {
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    (output.status, stderr)
+}
+
 /// The writing end of a pipe whose reader has already closed.
-fn closed_reader() -> Stdio {
+pub(crate) fn closed_reader() -> Stdio {
     let (reader, writer) = std::io::pipe().expect("create a pipe");
     drop(reader);
     writer.into()
+}
+
+/// A pipe with no room left: its reading end, for the caller to keep and not
+/// read, and its writing end, where a write blocks.
+pub(crate) fn full_pipe() -> (PipeReader, Stdio) {
+    let (reader, mut writer) = std::io::pipe().expect("create a pipe");
+    let flags = fcntl_getfl(&writer).expect("read the pipe's flags");
+    fcntl_setfl(&writer, flags | OFlags::NONBLOCK).expect("make writes fail when full");
+    while writer.write(&[0; 512]).is_ok() {}
+    fcntl_setfl(&writer, flags).expect("make writes block again");
+    (reader, writer.into())
 }
 
 /// `vars` as the borrowed pairs [`Harness::process`] takes.
