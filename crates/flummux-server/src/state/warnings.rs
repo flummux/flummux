@@ -22,6 +22,14 @@ pub(super) fn notice(lead: Option<&str>, warnings: &[String]) -> String {
     parts.collect::<Vec<_>>().join("; ")
 }
 
+/// Logs that `client` did not see `what`, if `shown`, the attempt to show it,
+/// failed.
+pub(super) fn log_unshown(client: ClientId, what: &str, shown: Result<Outcome, CommandError>) {
+    if let Err(err) = shown {
+        tracing::debug!(%client, "{what} not shown: {err}");
+    }
+}
+
 /// How a reload of `source` that applied went: it read `file`, or found none
 /// of the files it looked for.
 pub(super) fn reload_text(source: &ConfigSource, file: Option<&Path>) -> String {
@@ -68,9 +76,8 @@ impl State {
         if warnings.is_empty() {
             return;
         }
-        if let Err(err) = self.display_lasting(client, notice(None, &warnings)) {
-            tracing::debug!(%client, "start warnings not shown: {err}");
-        }
+        let shown = self.display_lasting(client, notice(None, &warnings));
+        log_unshown(client, "start warnings", shown);
     }
 
     /// Tells `requester` that the reload of `source` succeeded, which `file`
@@ -90,9 +97,8 @@ impl State {
         match requester {
             Some(Requester::Attached(client)) if file.is_none() || !warnings.is_empty() => {
                 let text = notice(Some(&done), &warnings);
-                if let Err(err) = self.display_lasting(client, text) {
-                    tracing::debug!(%client, "reload result not shown: {err}");
-                }
+                let shown = self.display_lasting(client, text);
+                log_unshown(client, "reload result", shown);
             }
             Some(Requester::Cli(client)) => {
                 let not_found = file.is_none().then(|| done.clone());
@@ -172,6 +178,19 @@ mod tests {
 
     fn sent(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// All a command-line client is sent for a reload that succeeded with
+    /// `warnings`.
+    fn success_with(warnings: &[&str]) -> Vec<ServerMessage> {
+        let warned = warnings.iter().map(|&text| ServerMessage::Warning {
+            message: text.to_owned(),
+        });
+        let result = ServerMessage::CommandResult {
+            error: None,
+            output: String::new(),
+        };
+        warned.chain([result]).collect()
     }
 
     fn row(h: &Harness, n: u64) -> Option<(String, Option<Instant>)> {
@@ -263,36 +282,28 @@ mod tests {
         let (mut h, _rx) = reloading(Size::new(80, 24));
         let mut cli = h.client(2, 80, 24);
         reload_from(&mut h, Requester::Cli(ClientId(2)), GRANT);
-        assert_eq!(
-            sent(&mut cli),
-            [
-                ServerMessage::Warning {
-                    message: W.to_owned()
-                },
-                ServerMessage::CommandResult {
-                    error: None,
-                    output: String::new()
-                },
-            ]
-        );
+        assert_eq!(sent(&mut cli), success_with(&[W]));
+    }
+
+    /// What client 1 is shown when its reload of [`two_locations`] finds
+    /// `file`, which sets nothing.
+    fn row_after_finding(file: Option<&str>) -> (String, Option<Instant>) {
+        let (mut h, _rx) = reloading(Size::new(300, 24));
+        let person = Requester::Attached(ClientId(1));
+        reload_finding(&mut h, person, two_locations(), file, "");
+        row(&h, 1).unwrap()
     }
 
     #[test]
     fn a_reload_names_the_file_it_read() {
-        let (mut h, _rx) = reloading(Size::new(300, 24));
-        let person = Requester::Attached(ClientId(1));
-        reload_finding(&mut h, person, two_locations(), Some("/b.toml"), "");
-        let (text, expiry) = row(&h, 1).unwrap();
+        let (text, expiry) = row_after_finding(Some("/b.toml"));
         assert_eq!(text, "Reloaded /b.toml");
         assert!(expiry.is_some(), "display-time applies");
     }
 
     #[test]
     fn a_reload_from_a_key_that_finds_no_file_says_so_until_a_key() {
-        let (mut h, _rx) = reloading(Size::new(300, 24));
-        let person = Requester::Attached(ClientId(1));
-        reload_finding(&mut h, person, two_locations(), None, "");
-        assert_eq!(row(&h, 1), Some((NOT_FOUND.to_owned(), None)));
+        assert_eq!(row_after_finding(None), (NOT_FOUND.to_owned(), None));
     }
 
     /// What a command-line client is sent when its reload of
@@ -307,28 +318,14 @@ mod tests {
 
     #[test]
     fn a_command_line_reload_that_finds_no_file_is_warned() {
-        assert_eq!(
-            sent_for_a_reload_finding(None),
-            [
-                ServerMessage::Warning {
-                    message: NOT_FOUND.to_owned()
-                },
-                ServerMessage::CommandResult {
-                    error: None,
-                    output: String::new()
-                },
-            ]
-        );
+        assert_eq!(sent_for_a_reload_finding(None), success_with(&[NOT_FOUND]));
     }
 
     #[test]
     fn a_command_line_reload_that_reads_a_file_is_quiet() {
         assert_eq!(
             sent_for_a_reload_finding(Some("/b.toml")),
-            [ServerMessage::CommandResult {
-                error: None,
-                output: String::new()
-            }]
+            success_with(&[])
         );
     }
 

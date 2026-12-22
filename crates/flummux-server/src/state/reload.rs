@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
 
-use super::warnings::reload_text;
+use super::warnings::{log_unshown, reload_text};
 use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
 use crate::keys::InputAction;
@@ -114,9 +114,8 @@ impl State {
         match requester {
             Some(Requester::Attached(client)) => {
                 let (Ok(text) | Err(text)) = result;
-                if let Err(err) = self.display_message(client, text) {
-                    tracing::debug!(%client, "reload result not shown: {err}");
-                }
+                let shown = self.display_message(client, text);
+                log_unshown(client, "reload result", shown);
             }
             Some(Requester::Cli(client)) => {
                 let error = result.err();
