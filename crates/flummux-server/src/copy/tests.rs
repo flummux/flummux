@@ -365,7 +365,7 @@ fn copy_and_cancel_returns_the_text_and_what_follows() {
     assert_eq!(
         c.act(line, 1, &vi, MAX),
         Acted::Copied {
-            text: "abcdef\n".to_owned(),
+            text: "abcdef".to_owned(),
             append: false,
             then: AfterCopy::Clear
         }
