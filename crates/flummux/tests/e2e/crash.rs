@@ -34,6 +34,14 @@ async fn a_log_filter_for_the_server_keeps_the_panic() {
 }
 
 #[tokio::test]
+async fn a_crash_that_nothing_can_record_still_ends_the_server() {
+    let h = Harness::new("cr4");
+    let status = h.run_unable_to_write(&["server"], &[CRASH]).await;
+    assert_eq!(h.server_log(), "", "writes to the log fail");
+    assert_eq!(status.code(), Some(101), "{status}");
+}
+
+#[tokio::test]
 async fn a_crashing_client_leaves_the_servers_log_alone() {
     let h = Harness::new("cr3");
     let (status, stderr) = h.run_to_end_with(&["new", "-d"], &[CRASH]).await;

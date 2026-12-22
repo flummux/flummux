@@ -65,6 +65,10 @@ pub(crate) fn log_panics() {
     }));
 }
 
+/// Sends this process's logs to `writer`. A log that cannot be written stays
+/// silent: the subscriber would report it on stderr while it holds the
+/// writer's lock, and a panic there, with stderr gone too, would leave the
+/// hook of [`log_panics`] waiting for that lock for ever.
 fn init_logging<W>(writer: W, default_level: &str) -> io::Result<()>
 where
     W: for<'a> MakeWriter<'a> + Send + Sync + 'static,
@@ -74,6 +78,7 @@ where
         .with_writer(writer)
         .with_ansi(false)
         .with_env_filter(filter)
+        .log_internal_errors(false)
         .try_init()
         .map_err(io::Error::other)
 }

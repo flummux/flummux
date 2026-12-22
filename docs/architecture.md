@@ -1221,9 +1221,11 @@ an agent gets holds search text it did not supply.
   `/dev/null` as its stderr. Only the record is added: a panic in the state
   task still ends the server, and one in another task ends that task. The hook
   belongs to the process, so the `flummux` binary installs it, for the server
-  role only. Unless `FLUMMUX_LOG` filters the record out, a log with no such
-  record means the server did not panic. A kill, or a crash no hook sees,
-  such as a stack overflow, leaves none.
+  role only. The log never reports its own write errors: that would write to
+  stderr under the log's lock, and a panic there would wait for the lock for
+  ever. Unless `FLUMMUX_LOG` filters the record out or the log cannot be
+  written, a log with no such record means the server did not panic. A kill,
+  or a crash no hook sees, such as a stack overflow, leaves none.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
   changes, a selecting mouse drag scrolling at the top or bottom row of the
