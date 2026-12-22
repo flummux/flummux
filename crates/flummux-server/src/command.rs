@@ -398,7 +398,7 @@ pub enum Command {
         /// live output.
         lines: i32,
     },
-    /// Show a message on a client's bottom row, or in a box over its panes
+    /// Show a message on a client's message row, or in a box over its panes
     /// when too wide, until `display-time` passes or the client types a key.
     DisplayMessage {
         /// The client that shows it.

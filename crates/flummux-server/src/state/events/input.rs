@@ -1,5 +1,5 @@
 //! A client's input: decoding its keys one action at a time under what takes
-//! them, what they are bound to, the bottom-row message a key takes down,
+//! them, what they are bound to, the message a key takes down,
 //! and the keys a floating box takes before anything else sees them: any
 //! key, or the key after the prefix, closes a box that only shows, and a box
 //! that asks swallows every key but its answer.
@@ -292,7 +292,7 @@ impl State {
         self.display_spans(client, spans, self.config.display_time)
     }
 
-    /// Shows `text` to `client`: on its bottom row, as
+    /// Shows `text` to `client`: on its message row, as
     /// [`State::show_on_row`] does, when the text fits the row or the client
     /// is attached to nothing; otherwise in a box over its panes, which lasts
     /// `display-time` from when it is shown, or until a key when that is
@@ -334,7 +334,7 @@ impl State {
         Ok(Outcome::MessageShown)
     }
 
-    /// Shows `text` on `client`'s bottom row for `display-time`, or until
+    /// Shows `text` on `client`'s message row for `display-time`, or until
     /// the client types a key when that is zero, replacing any message
     /// already there.
     pub(in crate::state) fn show_on_row(
@@ -345,7 +345,7 @@ impl State {
         self.show_spans_on_row(client, plain(text), self.config.display_time)
     }
 
-    /// Shows `spans` on `client`'s bottom row, as [`State::show_on_row`]
+    /// Shows `spans` on `client`'s message row, as [`State::show_on_row`]
     /// shows a text, but for `lasts` from now, or until a key when that is
     /// `None`.
     pub(in crate::state) fn show_spans_on_row(
@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(err.to_string(), "can't find client: client 7");
     }
 
-    /// Shows `text` on client 1's bottom row.
+    /// Shows `text` on client 1's message row.
     fn show_message(h: &mut Harness, text: &str) {
         let cmd = Command::DisplayMessage {
             client: ClientId(1),

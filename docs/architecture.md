@@ -181,10 +181,13 @@ table its sequence began in. A key begun in the old base ends there. A start
 bracket begun under the root table, whose bytes were forwarded as they came,
 keeps the root table until it completes, when the pane has it whole (typed,
 then pasted), or a byte breaks it off; that byte is the first read in the new
-base. A bracket held because its `ESC` was a key has reached nothing, so it
+base. A bracket held because its `ESC`, or its `ESC [`, was a key, or because
+its first part was swallowed, has reached nothing, so it
 goes whole to the pane as a paste or, once given back, is decoded as if typed
 then, in the base in force and in the state each byte leaves, and can no
-longer complete. A bracket whose bytes
+longer complete. If a box or the pane numbers go away while such bytes are held,
+the bytes held by then are not given back, since they were not typed for what
+comes after. A bracket whose bytes
 were read as keys of a copy table is over when that key ends. The cost: copy
 mode entered from the command line while the client's latest
 input is the forwarded start of a bracket, most often a lone Escape, leaves
@@ -214,7 +217,7 @@ The client keeps no session name.
 |---|---|
 | `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
-| `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
+| `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
@@ -871,9 +874,9 @@ and the client's `FramePainter` exist only for them, take and give only bytes
 and protocol types, and reach no server or client state.
 
 The client paints on a dedicated thread that is the only writer to the host
-terminal. The loop that forwards input hands it three slots: the unpainted
-frame, into which newer frames are folded so it never holds more than one
-screen of cells, the latest host modes and the latest clipboard text. A terminal that stops reading
+terminal. The loop that forwards input hands it work in slots (`Slots` in
+the client's `renderer.rs`), never a queue: each slot keeps only the latest
+value, and newer frames are folded into the unpainted one. A terminal that stops reading
 never holds up input or a detach, and the client's pending output stays
 bounded however long the stall lasts. One path is left as it is: after a stop
 signal or the end of the input, if the terminal never reads again, the paint thread stays blocked in

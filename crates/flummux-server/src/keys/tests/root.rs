@@ -190,7 +190,7 @@ fn late_input_does_not_join_a_partial_sequence() {
     assert_eq!(d.deadline(), Some(ms(10)));
     assert_eq!(
         d.feed(b"A", ms(1000), &keys),
-        [forward(b"\x1bO"), forward(b"A")]
+        [root_key("M-O"), forward(b"A")]
     );
 }
 
@@ -216,4 +216,35 @@ fn reset_returns_the_bytes_of_a_half_typed_root_key() {
     assert_eq!(d.reset(), [forward(b"\x1b[1;")]);
     assert_eq!(d.deadline(), None);
     assert_eq!(d.reset(), []);
+}
+
+#[test]
+fn an_introducer_alone_fires_its_root_binding_after_escape_time() {
+    let root = [("M-[", "select-pane -L"), ("M-O", "select-pane -R")];
+    for (typed, name) in INTRODUCERS {
+        let (mut d, keys) = holding(&root, typed);
+        assert_eq!(d.deadline(), Some(ms(10)), "{name}");
+        assert_eq!(d.expire(ms(10), &keys), [root_key(name)], "{name}");
+        assert_eq!(d.feed(b"x", ms(20), &keys), [forward(b"x")], "{name}");
+        let arrow = [typed, b"A"].concat();
+        assert_eq!(d.feed(&arrow, ms(30), &keys), [forward(&arrow)], "{name}");
+    }
+}
+
+#[test]
+fn an_unbound_introducer_alone_is_forwarded_after_escape_time() {
+    for (typed, name) in INTRODUCERS {
+        let (mut d, keys) = holding(&[("M-h", "select-pane -L")], typed);
+        assert_eq!(d.expire(ms(10), &keys), [forward(typed)], "{name}");
+    }
+}
+
+#[test]
+fn escape_then_an_introducer_is_not_its_key() {
+    let root = [("M-[", "select-pane -L"), ("M-O", "select-pane -R")];
+    for (typed, name) in INTRODUCERS {
+        let twice = [b"\x1b", typed].concat();
+        let (mut d, keys) = holding(&root, &twice);
+        assert_eq!(d.expire(ms(10), &keys), [forward(&twice)], "{name}");
+    }
 }

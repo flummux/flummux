@@ -547,7 +547,8 @@ pub(crate) struct Session {
     /// The windows that were active before it, for `last-window` and for
     /// when the active one closes.
     pub(crate) last_windows: History<WindowId>,
-    /// The size its windows are laid out at: the smallest attached client.
+    /// The size its windows are laid out at, which its attached clients give
+    /// it under `window-size`; kept while none is attached and under `manual`.
     pub(crate) size: Size,
     /// Where new panes start while it can be used; in the home directory
     /// when it cannot, or when `None`.
@@ -843,7 +844,8 @@ pub(crate) struct ClientEntry {
     pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
-    /// The message on its bottom row.
+    /// The message on its message row: the status bar's row, or the bottom
+    /// row without a bar.
     pub(crate) message: Option<Message>,
     /// The floating boxes shown over its panes, and those waiting.
     pub(crate) floats: Floats,
@@ -900,7 +902,7 @@ pub(crate) struct AgentSeat {
     pub(crate) label: String,
 }
 
-/// A message on a client's bottom row, laid out once for the width it is
+/// A message on a client's message row, laid out once for the width it is
 /// shown at rather than on every frame.
 #[derive(Debug, Clone)]
 pub(crate) struct Message {

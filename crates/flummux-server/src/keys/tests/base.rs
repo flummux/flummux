@@ -568,3 +568,16 @@ fn a_key_of_a_base_replaced_while_it_was_typed_opens_no_repeat_window() {
     let mut d = up_typed_as_copy_mode_ends(&keys);
     assert_eq!(d.feed(b"\x1b[A", ms(2), &keys), [forward(b"\x1b[A")]);
 }
+
+#[test]
+fn an_introducer_alone_is_a_key_of_the_base_and_may_begin_a_paste() {
+    let binding = (Table::CopyModeVi, "M-[", "send -X cursor-up", false);
+    let keys = key_table("C-b", "none", 10, &[binding]);
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b[", t0(), &keys), []);
+    assert_eq!(d.expire(ms(10), &keys), [key_in("M-[", VI)]);
+    assert_eq!(
+        d.feed(b"200~hi\x1b[201~", ms(20), &keys),
+        [pasted(b"\x1b[200~hi\x1b[201~")]
+    );
+}

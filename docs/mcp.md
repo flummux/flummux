@@ -214,8 +214,9 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
 
-`display-message` shows on the bottom row of every client attached to the
-session, or in a box over the panes when the text is too long for the row.
+`display-message` shows on the status bar's row (the bottom row with the bar
+off) of every client attached to the session, or in a box over the panes when
+the text is too long for the row.
 It shows its text exactly as written: no format is expanded and no style
 applied, so `#{session_name}` shows as `#{session_name}`. Control characters
 show as spaces, and bidirectional formatting and zero-width characters as

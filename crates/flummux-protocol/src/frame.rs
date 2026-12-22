@@ -370,7 +370,8 @@ pub struct Cursor {
     pub visible: bool,
 }
 
-/// Terminal modes the client needs to translate input correctly.
+/// Terminal modes the client sets on its host terminal, which encodes the
+/// keys and pastes it sends by them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TermModes {
     /// Application cursor keys.
