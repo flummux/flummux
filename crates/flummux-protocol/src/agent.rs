@@ -196,7 +196,9 @@ pub enum AgentRequest {
     /// [`AgentReply::Waited`] with what it printed since the call, or from
     /// `after`. Ends at the first condition met; with no condition it ends at
     /// its timeout. Not answered in turn: the agent may send other requests,
-    /// [`Cancel`] among them, meanwhile.
+    /// [`Cancel`] among them, meanwhile. A wait on a pane whose program has
+    /// already exited is answered [`WaitEnd::Exited`] at once, or once the
+    /// program's last output is shown.
     ///
     /// [`Cancel`]: AgentRequest::Cancel
     WaitPane {
@@ -439,7 +441,8 @@ pub enum WaitEnd {
     Pattern,
     /// The pane was quiet for the quiet time.
     Quiet,
-    /// The foreground command exited.
+    /// The foreground command exited, or the pane's program did while the
+    /// pane stayed.
     Exited,
     /// The timeout came first.
     Timeout,

@@ -18,10 +18,11 @@
 //! text, but text that was printed and left the kept text while the feed
 //! was behind may never be searched.
 //!
-//! When a respawn starts a program in the pane, the feed tells the matcher
-//! to search what follows without the text before it, and the kept text it
-//! hands afresh comes in one piece per program, each searched on its own,
-//! so that no match joins the output of two programs.
+//! The text a wait caught up on when it began can come from before and
+//! after a respawn. The feed then tells the matcher, between the text of the
+//! two programs, to search what follows without the text before it, and the
+//! kept text it hands afresh comes in one piece per program, each searched
+//! on its own, so that no match joins the output of two programs.
 //!
 //! [`MATCH_OVERLAP`]: super::seen::MATCH_OVERLAP
 
@@ -44,8 +45,8 @@ pub(crate) struct MatcherId(pub(super) u64);
 pub(crate) enum Chunk {
     /// What a turn added to the kept text.
     Text(String),
-    /// A respawn started a program: what follows is searched without the
-    /// text before it.
+    /// What follows in the text the wait caught up on was printed by the
+    /// program a respawn started: it is searched without the text before it.
     Restart,
     /// The feed is behind: it sends nothing more until told it was reached.
     Behind,
@@ -200,10 +201,10 @@ impl Feed {
         }
     }
 
-    /// Tells the matcher that a respawn started a program, so that it
-    /// searches what follows without the text before it. A feed that is
-    /// behind sends nothing: the kept text it hands afresh is split where
-    /// the program started.
+    /// Tells the matcher that what follows in the text the wait caught up on
+    /// was printed by the program a respawn started, so that it searches it
+    /// without the text before it. A feed that is behind sends nothing: the
+    /// kept text it hands afresh is split where the program started.
     pub(super) fn restart(&mut self) {
         self.hand(Chunk::Restart);
     }

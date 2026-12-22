@@ -175,3 +175,17 @@ fn a_reload_that_asks_about_something_else_keeps_a_wait_on_the_agents_own_pane()
     assert_eq!(s.replies(AGENT), [waited(3, WaitEnd::Pattern, "mine\nok")]);
     s.assert_no_prompt();
 }
+
+#[test]
+fn a_wait_confirmed_after_its_pane_died_ends_exit_at_once() {
+    let mut s = Scene::configured(&format!(
+        "[options]\nremain-on-exit = \"on\"\n[agents]\n{REQUEST_READ}\n"
+    ));
+    s.send(AGENT, 1, wait_ok(0));
+    assert_eq!(s.prompts(PERSON).len(), 1, "asked");
+    s.wire.state.handle(process_exit(PaneId(0)));
+    assert_eq!(s.replies(AGENT), [], "still asked");
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [waited(1, WaitEnd::Exited, "")]);
+    s.assert_no_prompt();
+}

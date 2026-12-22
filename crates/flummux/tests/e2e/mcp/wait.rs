@@ -1,5 +1,6 @@
 //! `wait-for-output` end to end: a wait ends when its pattern prints, when
-//! its pane goes quiet and when its pane closes, a wait from the cursor
+//! its pane goes quiet and when its pane closes, a wait on a pane whose
+//! program has already exited ends at once, a wait from the cursor
 //! `send-keys` returned sees what the keys printed before it began, and a
 //! wait the agent host cancels is gone from the server.
 
@@ -124,6 +125,22 @@ async fn a_wait_whose_pane_is_killed_ends_pane_closed() {
     h.logged(&WAIT_STARTED, 1).await;
     h.script_ok(&["kill-pane", "-t", "%1"]).await;
     assert_ended(&bridge.response(wait).await, "pane-closed");
+}
+
+#[tokio::test]
+async fn a_wait_on_a_pane_that_already_exited_ends_exit() {
+    let h = Harness::new("mcp-wait-dead");
+    h.write_default_config("[options]\nremain-on-exit = \"on\"\n");
+    start_session(&h).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let exiting = r#"{"target":"%0","command":["/bin/sh","-c","exit 3"]}"#;
+    assert_made(&bridge.split(exiting).await, "%1");
+    let waiting = r#"{"target":"%1","pattern":"never-printed","timeout":10}"#;
+    assert_ended(&bridge.call("wait-for-output", waiting).await, "exit");
+    for waiting in [waiting, r#"{"target":"%1","until_exit":true,"timeout":10}"#] {
+        assert_ended(&bridge.call("wait-for-output", waiting).await, "exit");
+    }
 }
 
 #[tokio::test]

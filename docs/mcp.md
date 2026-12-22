@@ -397,6 +397,10 @@ sent to the background has not exited, so `until_exit` waits on. It returns
 and `pane-closed`, and a timeout is an answer, not an error. A wait on a pane
 whose program exits while `remain-on-exit` keeps the pane ends `exit`,
 whatever it waited for; if the pane closes instead, it ends `pane-closed`.
+The same holds for a pane that is already dead when the wait begins: the wait
+ends `exit` at once, whatever it waits for. Its `text` is empty, or with
+`after` what the program printed from there, and it ends `exit` even when
+`pattern` matches that text.
 `text` is what the program printed after the call, or from `after`, at most 64 KiB, and `cut`
 says the start was dropped. Under
 `request = ["pane.read"]` a wait asks first and starts after your `y`. A
@@ -501,7 +505,10 @@ the socket. See
   reads with `cut`.
 - With `after`, `until_exit` still watches the foreground at the call, so a
   command that finished before the wait is missed: pair it with `pattern` or
-  `quiet`.
+  `quiet`. On a pane that is dead by then it ends `exit` at once.
+- A wait cannot be started on a dead pane ahead of a `respawn-pane`: it ends
+  `exit` at once. Respawn first, then wait; what the new program prints in
+  between is read only from a cursor (`after`).
 - Under `request = ["pane.read"]`, `send-keys` and `paste-buffer` return no
   cursor (`output_at` is `null`), so a wait there reads from its call and can
   miss a fast command's output: wait first, as before.
