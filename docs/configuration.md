@@ -2014,9 +2014,12 @@ run is decided by the agent's own permission system. If you rely on
 process running as you that can reach the socket can send it commands without
 the `flummux` binary. Only isolation that keeps the agent's shell away from
 the socket, such as a sandbox, closes that.
-The socket is `DIR/NAME`: `NAME` is `default` unless you gave `-L`, and `DIR` is
-`$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
-`/tmp/flummux-UID`.
+A server's socket is `DIR/NAME`: `NAME` is `default` unless you started it with
+`-L`, and `DIR` is `$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
+`/tmp/flummux-UID` (an empty variable counts as unset). In a pane, `$FLUMMUX` is
+the path of that pane's server's socket, a comma and the server's process id.
+Without `-L`, `flummux <command>` and `flummux mcp` use the socket it names, and
+the `default` one only when it names none.
 Isolating the agent's shell does
 not cover a program the agent starts in a pane: the server starts it, as you,
 with the socket in its environment. See also
