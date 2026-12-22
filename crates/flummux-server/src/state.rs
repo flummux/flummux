@@ -113,12 +113,12 @@ pub(crate) use tree::{Choice, TreeTake};
 /// waits: not on the disk, not on a process starting, and not on a search.
 #[derive(Debug)]
 pub(crate) enum Effect {
-    /// Read and resolve this file on a blocking task, then report back with
+    /// Load the configuration on a blocking task, then report back with
     /// `StateMsg::ConfigLoaded` carrying the same `seq`.
     LoadConfig {
         /// Which request this is: only the latest one's result is used.
         seq: u64,
-        /// The file to read.
+        /// Where to look for it.
         source: ConfigSource,
     },
     /// Start this pane's process on a blocking task, then report back with

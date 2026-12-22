@@ -15,8 +15,9 @@ pub(crate) struct SourceFile;
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Params {
-    /// The absolute path of the configuration file. Defaults to the file the
-    /// server started with.
+    /// The absolute path of the configuration file. Defaults to the server's
+    /// own config file: the one -f named, else the first default location
+    /// that has one.
     path: Option<PathBuf>,
 }
 

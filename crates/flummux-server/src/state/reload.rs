@@ -40,8 +40,9 @@ pub(super) const SERVER_EXITED: &str = "server exited";
 /// What the server knows about its own configuration file and environment.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ReloadEnv {
-    /// The file the server started with, which `source-file` without a path
-    /// reads again.
+    /// Where the server's own config file is looked for: the file `-f`
+    /// named, else the default locations. `source-file` without a path
+    /// searches it again; `None` when there is nowhere to look.
     pub(crate) source: Option<ConfigSource>,
     /// The home directory, for `~/` in paths and for a pane whose own
     /// directory cannot be used to start in.

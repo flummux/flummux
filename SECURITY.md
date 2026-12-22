@@ -163,7 +163,7 @@ By default:
 - `config.reload` (the `source-file` command) can never be allowed
   unconfirmed, because a reload can change the policy. Listing it in `allow`
   is a config error. In `request` it is confirmed each time, and the prompt
-  shows the file's full path.
+  shows the full path of every file it may read.
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,

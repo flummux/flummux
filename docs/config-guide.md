@@ -16,7 +16,8 @@ change.
 1. The file named by `-f`: `flummux -f ~/work/flummux.toml`. It must exist.
 2. `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is an
    absolute path.
-3. `~/.config/flummux/config.toml`, on macOS too.
+3. `~/.config/flummux/config.toml`, on macOS too, if `$XDG_CONFIG_HOME` is not
+   an absolute path.
 
 If the default file does not exist, flummux uses the defaults. That is not an
 error. A missing `-f` file is.
@@ -49,7 +50,9 @@ and prints the problem. It does not start a server with a bad config. See
 [A reload key](#a-reload-key)) and press it to re-read the file. A reload
 replaces the whole configuration: afterwards the config is your file over the
 defaults, not the old config plus your file. If the new file is bad, nothing
-changes and the error goes to the server's log file. New options apply to
+changes and the error goes to the server's log file. If your default file is
+gone, every setting goes back to its default and flummux says `PATH not found:
+using the defaults`. New options apply to
 windows and panes you create afterwards.
 
 ## Two ways to bind keys
@@ -566,7 +569,7 @@ r = "source-file"
 | `bind B break-pane -d` | `B = "break-pane -d"` |
 | `bind q killp` | `q = "killp"` |
 | `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |
-| `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. In flummux `\;` is a literal semicolon, not a separator, so tmux's `\;` chaining does not carry over (here `source-file` would be given extra arguments and fail). There is no need for it, because a reload reports itself: it shows `Reloaded PATH`, or the error |
+| `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. In flummux `\;` is a literal semicolon, not a separator, so tmux's `\;` chaining does not carry over (here `source-file` would be given extra arguments and fail). There is no need for it, because a reload reports itself: it shows `Reloaded PATH`, that no file was found, or the error |
 | the `tpm` plugin lines (commented out) | Nothing. flummux has no plugins |
 | `status-*` and `window-status-*` lines | The option of the same name in `[options]`: `set -g status-style 'bg=blue'` is `status-style = "bg=blue"`, `set -g status off` is `status = "off"`. A `#rrggbb` inside a format's `#[…]` is written `##rrggbb`, and a `%` that is not a time conversion `%%`. `status-justify`, the `*-style` options but `status-style`, and `status` `2` to `5` are not supported yet (see [the status bar](configuration.md#status-bar)) |
 | `setw -g mode-keys vi`, `bind -T copy-mode-vi y send -X copy-selection-and-cancel` | `mode-keys = "vi"` in `[options]`, and `y = "send-keys -X copy-selection-and-cancel"` under `[key-tables.copy-mode-vi]` |
@@ -674,8 +677,8 @@ answer, or could not be asked.
 Reloading can change the policy. An agent that could edit a file and reload it
 could grant itself anything. So agents may never run `config.reload` (the
 `source-file` command) unconfirmed. It is denied by default. You can move it
-to `request`, which asks you each time, and the prompt shows the end of the
-file's path. Listing it in `allow` is an error. Listing it in `deny`
+to `request`, which asks you each time, and the prompt shows the full
+path of every file it may read. Listing it in `allow` is an error. Listing it in `deny`
 is accepted. This holds for the agent interface: a shell in a pane can still
 run `flummux source-file`.
 

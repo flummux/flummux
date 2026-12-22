@@ -41,7 +41,10 @@ in [mcp.md](mcp.md).
 | 2 | `$XDG_CONFIG_HOME/flummux/config.toml`, only if `$XDG_CONFIG_HOME` is absolute |
 | 3 | `~/.config/flummux/config.toml` (also on macOS) |
 
-A missing file in 2 or 3 means the defaults. Only regular files up to 1 MiB are
+Row 3 applies only when row 2 does not: with an absolute `$XDG_CONFIG_HOME`,
+`~/.config` is not looked at. A missing file in 2 or 3 means the defaults; a
+reload that finds none restores the defaults, `[agents]` included, and tells
+the user `PATH not found: using the defaults`. Only regular files up to 1 MiB are
 read. The server reads the file at start and on `source-file`. `-f` is ignored
 when a server is already running.
 

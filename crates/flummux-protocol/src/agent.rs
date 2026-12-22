@@ -152,7 +152,8 @@ pub enum AgentRequest {
     KillServer,
     /// Reloads the configuration from a file, as `source-file` does.
     SourceFile {
-        /// An absolute path; the file the server started with when `None`.
+        /// An absolute path; `None` means the server's own config file: the
+        /// one `-f` named, else the first default location that has one.
         path: Option<PathBuf>,
     },
     /// Types into a pane. Answered [`AgentReply::Typed`], with the pane's

@@ -346,8 +346,9 @@ or `"any"`. `pane.input` is not in the lists: naming it there is an error.
 
 `source-file` reloads the config, which can change the very policy that
 governs the agent, so it is never allowed outright. It can be put in
-`request` and then needs your `y` each time, and the prompt shows the file's
-full path. The call returns once the file has been read and applied,
+`request` and then needs your `y` each time, and the prompt shows the
+full path of every file it may read. Without `path` it reloads the server's own
+config file: the one `-f` named, else the first default location that has one. The call returns once the file has been read and applied,
 or with why it was not, so the agent's next call runs under the new policy.
 This is refused when the config loads:
 
