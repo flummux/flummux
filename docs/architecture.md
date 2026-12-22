@@ -661,7 +661,12 @@ the dispatch, and any key takes them down and does nothing else.
 They take one key, whole, the prefix included, so a chord typed at them closes
 them with its prefix and its second key is typed.
 Numbers put up again count as new ones: the rest of a key begun at the old
-numbers is swallowed, as it is when a box takes another's place.
+numbers is swallowed, as it is when a box takes another's place. A paste is
+judged as for a box, by where it began, and in the same place
+(`State::paste_swallowed`): one begun at the numbers takes them down and is
+swallowed to its end bracket, and one begun before them reaches the pane whole
+and leaves them up. tmux drops the rest of such a paste, its end bracket
+included, which leaves the program inside an open paste.
 
 `choose-tree`'s tree is a fourth kind of box, and the one box whose opening is
 a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the
