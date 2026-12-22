@@ -405,7 +405,7 @@ fn taker(flags: u8) -> (Taker, bool) {
         1 => (shown(BoxKind::Tree), false),
         2 => (Taker::ClosingPane, false),
         3 => (Taker::Numbers { nth: 1 }, false),
-        4 => (shown(BoxKind::Every), false),
+        4 => (shown(BoxKind::Line), false),
         5 => (shown(BoxKind::Asks), false),
         6 => (Taker::Notice { nth: 1 }, true),
         _ => (Taker::Numbers { nth: 1 }, true),

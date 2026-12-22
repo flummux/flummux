@@ -438,7 +438,7 @@ impl Floats {
         let kind = if shown.float.tree.is_some() {
             BoxKind::Tree
         } else if shown.float.keys.is_empty() {
-            BoxKind::Every
+            BoxKind::Line
         } else {
             BoxKind::Asks
         };

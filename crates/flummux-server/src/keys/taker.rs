@@ -22,8 +22,8 @@ pub(crate) enum Taker {
         /// How it takes keys.
         kind: BoxKind,
     },
-    /// A message box that takes input. It takes keys as a box of
-    /// [`BoxKind::Every`] does, and any of them closes it.
+    /// A message box that takes input. It takes every key, chords included,
+    /// and any of them closes it.
     Notice {
         /// Which message box: the `nth` shown to the client.
         nth: u64,
@@ -33,8 +33,8 @@ pub(crate) enum Taker {
 /// How a floating box takes keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxKind {
-    /// Every key: it takes a line of text.
-    Every,
+    /// Every key, chords included: it takes a line of text.
+    Line,
     /// Only its own keys, and only typed alone: it asks.
     Asks,
     /// Every key typed without the prefix: a tree.
@@ -90,7 +90,7 @@ impl Taker {
             Self::Numbers { .. }
                 | Self::Notice { .. }
                 | Self::Box {
-                    kind: BoxKind::Every | BoxKind::Asks,
+                    kind: BoxKind::Line | BoxKind::Asks,
                     ..
                 }
         )

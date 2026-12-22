@@ -249,7 +249,7 @@ fn reset_keeps_a_paste_in_progress() {
 fn a_taker_that_goes_keeps_a_paste_begun_under_it_in_progress() {
     let prompt = Taker::Box {
         nth: 1,
-        kind: BoxKind::Every,
+        kind: BoxKind::Line,
     };
     assert_a_paste_outlasts(prompt, |d| {
         d.set_taker(Taker::Pane);
