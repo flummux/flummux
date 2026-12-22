@@ -159,12 +159,10 @@ impl Row {
         blanked
     }
 
-    /// Whether the row shows nothing: no cell carries an end, and every
-    /// cell is a space or tab with no marks, in the default colours, with
-    /// no attribute that draws on a blank. Bold, dim, italic and hidden do
-    /// not.
+    /// Whether the row shows nothing: no cell of it does. The row's ends do
+    /// not count: a wrap or padding mark shows nothing (X38).
     fn is_blank(&self) -> bool {
-        self.ends.is_empty() && self.cells.iter().all(shows_nothing)
+        self.cells.iter().all(draws_nothing)
     }
 }
 
@@ -180,17 +178,22 @@ pub(crate) fn orphan_at(cells: &[Cell], col: usize) -> bool {
     }
 }
 
-/// Whether `cell` shows nothing: a space or tab with no marks, in the
-/// default colours, with no attribute that draws on a blank. Bold, dim,
-/// italic and hidden do not.
-pub(crate) fn shows_nothing(cell: &Cell) -> bool {
+/// Whether nothing of `cell` can be seen: a space or tab with no marks, on
+/// the default background, with no attribute that draws on a blank. Its text
+/// colour does not matter, and neither do bold, dim, italic and hidden.
+fn draws_nothing(cell: &Cell) -> bool {
     let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
     matches!(cell.ch, ' ' | '\t')
         && cell.zerowidth.is_empty()
-        && cell.width == CellWidth::Normal
-        && cell.fg == Color::Default
         && cell.bg == Color::Default
         && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
+}
+
+/// Whether reflow may drop `cell` from the end of a line: nothing of it can
+/// be seen, it is no half of a wide character, and its text colour is the
+/// default.
+pub(crate) fn shows_nothing(cell: &Cell) -> bool {
+    draws_nothing(cell) && cell.width == CellWidth::Normal && cell.fg == Color::Default
 }
 
 /// The live screen. Rows are shared so a copy of the screen costs a pointer
@@ -746,28 +749,39 @@ mod tests {
         assert_eq!(rows(&t), ["a", "b", ""]);
     }
 
+    /// X38: alacritty adds a blank line to an empty history, and counts a row
+    /// of spaces that wrapped, or that were printed in a colour.
     #[test]
-    fn ed_2_on_a_blank_screen_with_no_history_makes_one_blank_line() {
-        let t = with_history(100, b"\x1b[2J");
-        assert_eq!(t.scroll_position(), (0, 1));
-        let t = with_history(100, b"\x1b[2J\x1b[2J");
-        assert_eq!(t.scroll_position(), (0, 1));
+    fn x38_a_clear_moves_only_the_rows_down_to_the_last_that_shows_something() {
+        for (bytes, lines) in [
+            ("", 0),
+            ("             ", 0),
+            ("\x1b[3;1H\x1b[1;2;3;8m ", 0),
+            ("\x1b[2;1H\x1b[32m ", 0),
+            ("\x1b[3;1H\t", 0),
+            ("             \r\nx", 3),
+            ("\x1b[3;1H\x1b[4m ", 3),
+            ("\x1b[3;1H\x1b[7m ", 3),
+            ("\x1b[2;1H\x1b[9m ", 2),
+            ("\x1b[2;1H\x1b[41m ", 2),
+            ("\x1b[2;1H \u{301}", 2),
+        ] {
+            for clear in ["\x1b[2J", "\x1bc"] {
+                let t = with_history(100, format!("{bytes}{clear}").as_bytes());
+                assert_eq!(t.scroll_position(), (0, lines), "{bytes:?} {clear:?}");
+            }
+        }
     }
 
     #[test]
-    fn ed_2_counts_styled_blanks_as_text() {
-        for (bytes, lines) in [
-            (&b"\x1b[3;1H\x1b[4m \x1b[2J"[..], 3),
-            (b"\x1b[3;1H\x1b[1;2;3;8m \x1b[2J", 1),
-            (b"\x1b[2;1H\x1b[41m \x1b[2J", 2),
-            (b"\x1b[2;1H\x1b[32m \x1b[2J", 2),
-            (b"\x1b[3;1H\t\x1b[2J", 1),
-            ("\x1b[2;1H \u{301}\x1b[2J".as_bytes(), 2),
-            (b"          a\x1b[2;1H\x1b[2K\x1b[2J", 1),
-            (b"\x1b[2;1H          a\x1b[3;1H\x1b[2K\x1b[2J", 1),
-        ] {
-            let t = with_history(100, bytes);
-            assert_eq!(t.scroll_position(), (0, lines), "{bytes:?}");
+    fn x38_rows_that_show_nothing_never_push_lines_out_of_a_full_history() {
+        for spaces in ["", " ", "             ", "\x1b[32m             "] {
+            for clear in ["\x1b[2J", "\x1bc"] {
+                let bytes = format!("old\r\n\r\n\r\n\x1b[H{spaces}{clear}");
+                let mut t = with_history(1, bytes.as_bytes());
+                t.scroll(1);
+                assert_eq!(rows(&t), ["old", "", ""], "{spaces:?} {clear:?}");
+            }
         }
     }
 

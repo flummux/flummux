@@ -8,7 +8,8 @@
 //! final answer, so none of them is read here. X36 (a cleared row ending the
 //! line that wrapped onto it) is read only as ED 2 on the primary screen:
 //! otherwise it shows only when the columns change, which composed resizes
-//! never do.
+//! never do. X38 (ED 2 leaving out rows that show nothing) is read as that
+//! ED 2 too, the one input that reaches it.
 
 use flummux_term::char_width;
 
@@ -129,8 +130,8 @@ impl Csi {
             b'b' => Some("REP (X1)"),
             b'J' if self.first() == 1 => Some("ED 1 (X7)"),
             b'J' if self.first() == 2 && !alt => Some(
-                "ED 2 on the primary screen, which counts a wrap marker the oracle \
-                 keeps on a row whose continuation is gone or cleared (X17, X36)",
+                "ED 2 on the primary screen, where the oracle counts rows that show \
+                 nothing (X17, X36, X38)",
             ),
             b'J' if self.first() == 3 && self.end < len => {
                 Some("bytes after ED 3 in the same feed")
@@ -215,8 +216,9 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 24] = [
+        let cases: [(&[u8], &str); 25] = [
             (b"\x1b[2J", "X17"),
+            (b"\x1b[2J", "X38"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
             ("中".as_bytes(), "X9"),
             ("😀".as_bytes(), "X9"),

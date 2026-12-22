@@ -261,38 +261,21 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
             erase_cells(emu, row, 0, col + 1);
         }
         2 if emu.modes.alt_screen => reset_rows(emu, 0, rows),
-        2 => retire_rows(emu, in_use(emu)),
+        2 => retire_screen(emu),
         3 if !emu.modes.alt_screen => emu.history.clear(),
         _ => {}
     }
 }
 
-/// Moves the top `lines` rows of the primary screen, which must be on show,
-/// into history and blanks the screen, which ends the line that wrapped
-/// onto its top row (X36). It is charged one screen of cell writes.
-fn retire_rows(emu: &mut Emulator, lines: u16) {
-    let rows = emu.grid.rows();
-    lift(emu, 0, rows, lines);
-    reset_rows(emu, 0, rows);
-}
-
-/// RIS's part on the primary screen, which must be on show: moves the rows
-/// in use into history and blanks the screen. Unlike ED 2, a blank screen
-/// adds no line to an empty history (X37).
+/// What RIS, and ED 2 on the primary screen, do to that screen, which must
+/// be on show. The rows from the top down to the last that shows something
+/// move into history, so blank rows never push older lines out of it (X38).
+/// The screen is then blanked, which ends the line that wrapped onto its top
+/// row (X36). It is charged one screen of cell writes.
 pub(crate) fn retire_screen(emu: &mut Emulator) {
-    retire_rows(emu, emu.grid.rows_in_use());
-}
-
-/// The rows ED 2 moves into history on the primary screen: those from the
-/// top down to the last that is not blank. With no history yet, at least
-/// the top row goes, even when the whole screen is blank.
-fn in_use(emu: &Emulator) -> u16 {
-    let rows = emu.grid.rows_in_use();
-    if emu.history.len() == 0 {
-        rows.max(1)
-    } else {
-        rows
-    }
+    let rows = emu.grid.rows();
+    lift(emu, 0, rows, emu.grid.rows_in_use());
+    reset_rows(emu, 0, rows);
 }
 
 /// Blanks columns `from..to` of row `row`, cut at the end of the row.

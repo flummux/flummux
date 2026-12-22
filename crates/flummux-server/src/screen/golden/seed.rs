@@ -100,9 +100,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   column changes.
 /// - X17 a wrapped line's continuation removed: a row shrink can still cut
 ///   one off, leaving the oracle a wrap marker on the last row. Rows-only
-///   resizes never rejoin it, but ED 2 on the primary screen counts it when
-///   deciding which rows go to history. No feed sends ED 2 there: only a
-///   feed that has itself switched to the alternate screen may.
+///   resizes never rejoin it, but the oracle's ED 2 on the primary screen
+///   counts it when deciding which rows go to history. No feed sends ED 2
+///   there: only a feed that has itself switched to the alternate screen may.
 /// - X19 characters after a UTF-8 character split across reads: it
 ///   depends on where reads split, not on the bytes, so no feed is kept
 ///   out for it. Each composed stream's golden file was written at its own
@@ -128,9 +128,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// X36, clearing a whole row ending the line that wrapped onto it, is
 /// reached: composed feeds send EL, ECH, ED 0 and DECCOLM. It shows only
 /// when the columns change, and resizes here change only the rows, or when
-/// ED 2 on the primary screen counts the rows in use, and no feed sends ED 2
-/// there (X17). So it costs no stream its golden file, and no feed is kept
-/// out for reaching it.
+/// the oracle's ED 2 on the primary screen counts the wrap mark, and no feed
+/// sends ED 2 there (X17). So it costs no stream its golden file, and no
+/// feed is kept out for reaching it.
 ///
 /// X21, CBT with no stop left of the cursor, is one of three divergences
 /// that cost a composed stream its golden file (X23 and X24 are the
@@ -155,6 +155,10 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// the oracle's RIS left. Other bytes after either in the same feed are kept
 /// out because the oracle re-anchors a scrolled-back view once per read, not
 /// per sequence, which is no divergence.
+///
+/// X38, a clear leaving out the bottom rows that show nothing, is not
+/// reached: no feed sends ED 2 on the primary screen (X17), and a RIS is
+/// followed by ED 3, which drops whatever it moved.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

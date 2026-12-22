@@ -29,6 +29,8 @@
 //! checked.
 //! The two cases that clear the row a line wrapped onto and then show where
 //! that line ends (X36) lost their files the same way.
+//! So did the two cases that send ED 2 where the last rows show nothing
+//! (X38).
 //! The corpus follows a reset with ED 3 wherever the history shows, since
 //! the oracle's reset dropped it (X37), so those files stay the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
@@ -348,10 +350,17 @@ const X36: &[&str] = &[
     "ed 2 after the row a blank row wrapped onto is erased",
 ];
 
-/// Whether `case` has no golden file because X20, X23, X27, X32, X33 or X36
-/// changes its answer.
+/// Cases whose answer X38 changes: ED 2 moves only the rows down to the
+/// last that shows something into history, where the oracle counted a space
+/// in a text colour or with a wrap mark, and moved one row of a blank screen
+/// into an empty history. They still run, with the invariants checked, but
+/// have no golden file.
+const X38: &[&str] = &["ed 2 on a blank screen", "ed 2 counts styled blanks"];
+
+/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36 or
+/// X38 changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    [X20, X23, X27, X32, X33, X36]
+    [X20, X23, X27, X32, X33, X36, X38]
         .iter()
         .any(|cases| cases.contains(&case.name))
 }
