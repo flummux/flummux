@@ -32,3 +32,13 @@ async fn a_log_filter_for_the_server_keeps_the_panic() {
     let log = h.server_log();
     assert!(log.contains(MESSAGE), "{log}");
 }
+
+#[tokio::test]
+async fn a_crashing_client_leaves_the_servers_log_alone() {
+    let h = Harness::new("cr3");
+    let (status, stderr) = h.run_to_end_with(&["new", "-d"], &[CRASH]).await;
+    assert_eq!(status.code(), Some(101), "{status}");
+    assert!(stderr.contains(MESSAGE), "{stderr}");
+    let log = h.server_log();
+    assert!(!log.contains(MESSAGE), "{log}");
+}
