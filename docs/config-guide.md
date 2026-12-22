@@ -578,6 +578,8 @@ r = "source-file"
 | `bind -T copy-mode-vi y send -X copy-pipe-and-cancel "pbcopy"` | Not supported: `copy-pipe` runs no command. A copy already reaches your terminal's clipboard unless `set-clipboard = "off"`, so `copy-selection-and-cancel` does the job |
 
 The `[root-bindings]` line turns on key decoding for as long as it is there.
+A program that asks for the mouse turns it on too, for the client it is shown
+to, until that client detaches.
 With `mouse` and `focus-events` on, which also need decoding, an Escape is held
 for at least 1 ms so that reports split across two reads stay whole.
 
