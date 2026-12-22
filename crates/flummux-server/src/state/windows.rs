@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::join::take_out;
 use super::spawn::Launch;
-use super::{PaneLoc, State, move_focus};
+use super::{PaneLoc, State, leave_focus, move_focus};
 use crate::command::{Actor, CommandError, Outcome, WindowTarget};
 use crate::layout::cycle;
 use crate::model::{PaneId, Session, SessionId, Window, WindowId};
@@ -84,9 +84,10 @@ impl State {
 
     /// Removes the window at `loc`, whose last pane exited or which was
     /// killed, dropping its panes. If it was active, the session falls back
-    /// to its last window, otherwise the nearest lower index, otherwise the
-    /// nearest higher one; with no windows left the session ends. With `renumber-windows` the rest are
-    /// then renumbered from `base-index`. Returns whether it ended.
+    /// to the window used most recently that is still open, otherwise the
+    /// nearest lower index, otherwise the nearest higher one; with no windows
+    /// left the session ends. With `renumber-windows` the rest are then
+    /// renumbered from `base-index`. Returns whether it ended.
     pub(super) fn remove_window(&mut self, loc: PaneLoc) -> bool {
         let options = self.config.windows;
         let Some(session) = self.sessions.get_mut(&loc.session) else {
@@ -101,18 +102,13 @@ impl State {
             self.end_session(loc.session);
             return true;
         }
-        if session.last_window == Some(removed.id) {
-            session.last_window = None;
-        }
-        if session.active == removed.id {
-            let next = session
-                .last_window
-                .take()
-                .or_else(|| nearest_index(session, removed.index));
-            if let Some(next) = next {
-                session.active = next;
-            }
-        }
+        let nearest = nearest_index(session, removed.index);
+        leave_focus(
+            &mut session.active,
+            &mut session.last_windows,
+            removed.id,
+            nearest,
+        );
         if options.renumber {
             renumber(session, options.base_index);
         }
@@ -181,14 +177,17 @@ fn resolve_window(session: &Session, target: WindowTarget) -> Result<WindowId, C
             .ok_or(CommandError::WindowIndexNotFound(index)),
         WindowTarget::Next => Ok(step(true)),
         WindowTarget::Previous => Ok(step(false)),
-        WindowTarget::Last => session.last_window.ok_or(CommandError::NoLastWindow),
+        WindowTarget::Last => session
+            .last_windows
+            .previous()
+            .ok_or(CommandError::NoLastWindow),
     }
 }
 
 /// Makes `window` the active window of `session`, remembering the one it
 /// moved from.
 pub(super) fn select(session: &mut Session, window: WindowId) {
-    move_focus(&mut session.active, &mut session.last_window, window);
+    move_focus(&mut session.active, &mut session.last_windows, window);
 }
 
 #[cfg(test)]
@@ -222,7 +221,7 @@ mod tests {
         let (window, pane) = h.new_window(0, false);
         assert_eq!((window, pane), (WindowId(3), P3));
         assert_eq!(h.window_of(3).index, 1);
-        assert_eq!(h.session(0).last_window, None);
+        assert_eq!(h.session(0).last_windows.previous(), None);
         (h, rx)
     }
 
@@ -253,7 +252,10 @@ mod tests {
         let (window, pane) = h.new_window(0, true);
         assert_eq!(h.window_of(pane.0).index, 1);
         let session = h.session(0);
-        assert_eq!((session.active, session.last_window), (window, Some(W0)));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (window, Some(W0))
+        );
         assert!(session.dirty);
         let (id, spec, size) = h.last_spawn();
         assert_eq!(id, pane);
@@ -268,7 +270,10 @@ mod tests {
         assert_eq!((window, pane), (WindowId(1), P1));
         assert_eq!(h.window_of(1).index, 1);
         let session = h.session(0);
-        assert_eq!((session.active, session.last_window), (W0, None));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (W0, None)
+        );
         assert_eq!(session.windows.len(), 2);
     }
 
@@ -327,9 +332,9 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, false);
         h.new_window(0, true);
-        assert_eq!(h.session(0).last_window, Some(W0));
+        assert_eq!(h.session(0).last_windows.previous(), Some(W0));
         assert_eq!(h.active_after_exit(P2), W0);
-        assert_eq!(h.session(0).last_window, None);
+        assert_eq!(h.session(0).last_windows.previous(), None);
         assert_eq!(h.session(0).windows.len(), 2);
         assert!(h.session(0).dirty);
     }
@@ -353,7 +358,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, _) = h.new_window(0, true);
         assert_eq!(h.active_after_exit(P0), window);
-        assert_eq!(h.session(0).last_window, None);
+        assert_eq!(h.session(0).last_windows.previous(), None);
     }
 
     #[test]
@@ -372,9 +377,12 @@ mod tests {
         let (window, _) = h.new_window(0, false);
         let session = session_mut(&mut h);
         select(session, W0);
-        assert_eq!(session.last_window, None);
+        assert_eq!(session.last_windows.previous(), None);
         select(session, window);
-        assert_eq!((session.active, session.last_window), (window, Some(W0)));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (window, Some(W0))
+        );
     }
 
     /// Selects `target` in session `$0`.
@@ -400,7 +408,7 @@ mod tests {
         h.new_window(0, true);
         session_mut(&mut h).dirty = false;
         h.assert_selects(&[to(WindowTarget::Next, W0)]);
-        assert_eq!(h.session(0).last_window, Some(W2));
+        assert_eq!(h.session(0).last_windows.previous(), Some(W2));
         assert!(h.session(0).dirty);
         let last = WindowTarget::Last;
         h.assert_selects(&[
@@ -411,7 +419,7 @@ mod tests {
             to(WindowTarget::Next, W2),
             to(WindowTarget::Index(0), W0),
         ]);
-        assert_eq!(h.session(0).last_window, Some(W2));
+        assert_eq!(h.session(0).last_windows.previous(), Some(W2));
     }
 
     #[test]
@@ -446,7 +454,10 @@ mod tests {
         };
         assert_eq!(error(unknown), "can't find session: $9");
         let session = h.session(0);
-        assert_eq!((session.active, session.last_window), (W0, None));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (W0, None)
+        );
     }
 
     #[test]
@@ -471,7 +482,7 @@ mod tests {
         session_mut(&mut h).dirty = false;
         h.assert_selects(&[to(WindowTarget::Index(1), W1)]);
         let session = h.session(0);
-        assert_eq!(session.last_window, Some(W0));
+        assert_eq!(session.last_windows.previous(), Some(W0));
         assert!(!session.dirty);
     }
 
@@ -532,10 +543,62 @@ mod tests {
             .unwrap();
         h.state.pane_exited(P0);
         assert_eq!(indices(&h), [(W1, 1), (WindowId(2), 2)]);
-        assert_eq!(h.session(0).last_window, Some(WindowId(2)));
+        assert_eq!(h.session(0).last_windows.previous(), Some(WindowId(2)));
         h.run(human(0), select_in_session(WindowTarget::Last))
             .unwrap();
         assert_eq!(h.session(0).active, WindowId(2));
+    }
+
+    #[test]
+    fn closing_the_active_window_leaves_the_one_used_before_it_as_last() {
+        let (mut h, _rx) = Harness::viewing_three_windows();
+        h.run(human(1), Command::KillWindow { window: W2 }).unwrap();
+        assert_eq!(h.window_focus(0), (W1, Some(W0)));
+        h.assert_selects(&[to(WindowTarget::Last, W0), to(WindowTarget::Last, W1)]);
+    }
+
+    #[test]
+    fn closing_window_after_window_goes_back_by_use_not_by_index() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        for _ in 0..3 {
+            h.new_window(0, false);
+        }
+        h.assert_selects(&[W3, W1, W2].map(|window| to(WindowTarget::Id(window), window)));
+        assert_eq!(h.active_after_exit(P2), W1);
+        assert_eq!(h.window_focus(0), (W1, Some(W3)));
+        assert_eq!(h.active_after_exit(P1), W3);
+        assert_eq!(h.active_after_exit(P3), W0);
+        assert_eq!(h.window_focus(0), (W0, None));
+    }
+
+    #[test]
+    fn closing_the_last_window_makes_the_one_used_before_it_the_last() {
+        let (mut h, _rx) = Harness::viewing_three_windows();
+        assert_eq!(h.active_after_exit(P1), W2);
+        assert_eq!(h.window_focus(0), (W2, Some(W0)));
+    }
+
+    #[test]
+    fn a_window_used_twice_is_remembered_once() {
+        let (mut h, _rx) = Harness::viewing_three_windows();
+        let last = WindowTarget::Last;
+        h.assert_selects(&[to(last, W1), to(last, W2), to(last, W1), to(last, W2)]);
+        assert_eq!(h.active_after_exit(P1), W2);
+        assert_eq!(h.window_focus(0), (W2, Some(W0)));
+        assert_eq!(h.active_after_exit(P2), W0);
+        assert_eq!(h.window_focus(0), (W0, None));
+    }
+
+    #[test]
+    fn renumbering_keeps_the_older_windows() {
+        let mut h = three_from_one(|o| o.renumber_windows = true);
+        for index in [3, 2] {
+            h.run(human(0), select_in_session(WindowTarget::Index(index)))
+                .unwrap();
+        }
+        h.state.pane_exited(P1);
+        assert_eq!(indices(&h), [(W0, 1), (W2, 2)]);
+        assert_eq!(h.window_focus(0), (W2, Some(W0)));
     }
 
     #[test]
@@ -656,7 +719,10 @@ mod tests {
     fn break_pane_moves_it_to_new_window_and_focuses() {
         let (mut h, _rx) = broken_second_pane(true);
         let session = h.session(0);
-        assert_eq!((session.active, session.last_window), (W1, Some(W0)));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (W1, Some(W0))
+        );
         assert_eq!(session.windows[&W1].index, 1);
         assert_eq!(h.window_of(1).layout.panes(), [P1]);
         assert_eq!(h.window_of(0).layout.panes(), [P0]);
@@ -693,10 +759,21 @@ mod tests {
     }
 
     #[test]
+    fn breaking_out_the_active_pane_leaves_the_older_one_as_last() {
+        let (mut h, _rx) = Harness::viewing_three_panes();
+        h.run(human(1), break_pane(2, true)).unwrap();
+        assert_eq!(h.focus_of(0), (P1, Some(P0)));
+        assert_eq!(h.window_focus(0), (W1, Some(W0)));
+    }
+
+    #[test]
     fn break_pane_d_keeps_focus() {
         let (h, _rx) = broken_second_pane(false);
         let session = h.session(0);
-        assert_eq!((session.active, session.last_window), (W0, None));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (W0, None)
+        );
         assert_eq!(h.window_of(1).layout.panes(), [P1]);
     }
 

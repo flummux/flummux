@@ -226,7 +226,7 @@ mod tests {
         joins(&mut h, 1, 0, Axis::LeftRight, false);
         assert!(!h.session(0).windows.contains_key(&W1));
         assert_eq!(h.session(0).active, W0);
-        assert_eq!(h.session(0).last_window, None);
+        assert_eq!(h.session(0).last_windows.previous(), None);
         assert_panes(&h, 0, [P0, P1]);
     }
 
@@ -278,6 +278,33 @@ mod tests {
         assert_eq!(h.focus_of(1), (P2, Some(P1)));
         joins(&mut h, 2, 0, Axis::LeftRight, false);
         assert_eq!(h.focus_of(1), (P1, None));
+    }
+
+    #[test]
+    fn joining_away_the_active_pane_leaves_the_older_one_as_last() {
+        let (mut h, _rx) = Harness::viewing_three_panes();
+        h.new_window(0, false);
+        joins(&mut h, 2, 3, Axis::LeftRight, false);
+        assert_eq!(h.focus_of(0), (P1, Some(P0)));
+        assert_eq!(h.focus_of(3), (P3, None));
+    }
+
+    #[test]
+    fn a_pane_that_left_and_came_back_is_not_the_last_one() {
+        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
+        h.new_window(0, false);
+        joins(&mut h, 0, 2, Axis::LeftRight, false);
+        joins(&mut h, 0, 1, Axis::LeftRight, false);
+        assert_eq!(h.focus_of(1), (P1, None));
+    }
+
+    #[test]
+    fn joining_away_a_windows_only_pane_goes_back_by_use() {
+        for (focus, expected) in [(false, (W1, Some(W0))), (true, (W0, Some(W1)))] {
+            let (mut h, _rx) = Harness::viewing_three_windows();
+            joins(&mut h, 2, 0, Axis::LeftRight, focus);
+            assert_eq!(h.window_focus(0), expected, "focus: {focus}");
+        }
     }
 
     #[test]

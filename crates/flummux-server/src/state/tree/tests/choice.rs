@@ -78,7 +78,7 @@ fn choosing_where_the_client_is_changes_nothing() {
     h.human_selects(1);
     h.human_selects(0);
     let before = (
-        h.session(0).last_window,
+        h.window_focus(0),
         h.focus_of(0),
         h.requests(0),
         h.state.clients[&ClientId(1)].attached,
@@ -87,7 +87,7 @@ fn choosing_where_the_client_is_changes_nothing() {
     h.input(1, b"\r");
     assert_eq!(trees(&h), 0);
     let after = (
-        h.session(0).last_window,
+        h.window_focus(0),
         h.focus_of(0),
         h.requests(0),
         h.state.clients[&ClientId(1)].attached,

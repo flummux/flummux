@@ -22,8 +22,10 @@ use crate::render::{Grid, styled_cells};
 use crate::screen::Screen;
 use crate::session_options::SessionOptions;
 
+mod history;
 mod recent;
 
+pub(crate) use history::History;
 pub(crate) use recent::{RecentOutput, Since};
 
 /// The most characters [`visible_label`] keeps.
@@ -416,8 +418,9 @@ pub(crate) struct Window {
     pub(crate) panes: BTreeMap<PaneId, Pane>,
     /// The pane that has focus.
     pub(crate) active: PaneId,
-    /// The pane that had focus before it.
-    pub(crate) last_active: Option<PaneId>,
+    /// The panes that had focus before it, for `last-pane` and for when the
+    /// active one closes.
+    pub(crate) last_panes: History<PaneId>,
     /// Whether the active pane fills the whole window.
     pub(crate) zoomed: bool,
     /// The window's name: the program of its first pane until
@@ -451,7 +454,7 @@ impl Window {
             layout: Layout::new(active, pane.size),
             panes: BTreeMap::from([(active, pane)]),
             active,
-            last_active: None,
+            last_panes: History::new(),
             zoomed: false,
             name,
             automatic: true,
@@ -524,8 +527,9 @@ pub(crate) struct Session {
     pub(crate) first_pane: PaneId,
     /// The window clients see.
     pub(crate) active: WindowId,
-    /// The window that was active before it.
-    pub(crate) last_window: Option<WindowId>,
+    /// The windows that were active before it, for `last-window` and for
+    /// when the active one closes.
+    pub(crate) last_windows: History<WindowId>,
     /// The size its windows are laid out at: the smallest attached client.
     pub(crate) size: Size,
     /// Where new panes start.

@@ -54,7 +54,7 @@ fn assert_click_selects(position: StatusPosition, row: u16) {
     press(&mut h, LEFT, 10, row);
     press(&mut h, RELEASE, 10, row);
     assert_eq!(active(&h), one);
-    assert_eq!(h.session(0).last_window, Some(first));
+    assert_eq!(h.session(0).last_windows.previous(), Some(first));
     assert!(h.frame_row(1, row).starts_with("[a] 0:w 1:w* 2:w"));
     assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
 }
@@ -79,7 +79,7 @@ fn a_click_on_the_bar_outside_every_entry_changes_nothing() {
         }
     }
     assert_eq!(active(&h), first);
-    assert_eq!(h.session(0).last_window, None);
+    assert_eq!(h.session(0).last_windows.previous(), None);
     assert_eq!(h.focus_of(0), (P0, None));
     assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
 }
@@ -88,7 +88,7 @@ fn a_click_on_the_bar_outside_every_entry_changes_nothing() {
 fn a_click_on_the_current_window_or_with_another_button_selects_nothing() {
     let (mut h, _rx, [first, ..]) = three_windows(StatusPosition::Bottom);
     press(&mut h, LEFT, 5, 23);
-    assert_eq!(h.session(0).last_window, None);
+    assert_eq!(h.session(0).last_windows.previous(), None);
     press(&mut h, MouseKind::Press(Button::Right), 10, 23);
     press(&mut h, MouseKind::Press(Button::Middle), 10, 23);
     assert_eq!(active(&h), first);

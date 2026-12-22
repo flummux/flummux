@@ -323,7 +323,7 @@ pub(in crate::state) fn window_row(
         index: window.index,
         name: window.name.clone(),
         active: session.active == window.id,
-        last: session.last_window == Some(window.id),
+        last: session.last_windows.previous() == Some(window.id),
         zoomed: window.zoomed,
         highlighted: window.highlighted && session.active != window.id,
         panes: window.panes.len(),
@@ -506,6 +506,18 @@ mod tests {
             .map(|r| (r.session.name.as_str(), r.index))
             .collect();
         assert_eq!(shown, [("0", 0), ("a", 0), ("a", 1)]);
+    }
+
+    #[test]
+    fn the_last_flag_moves_to_an_older_window_when_the_last_one_closes() {
+        let mut h = Harness::safe();
+        h.create(Some("a"));
+        h.new_window(0, true);
+        let (third, _) = h.new_window(0, true);
+        h.state.pane_exited(PaneId(1));
+        let rows = windows(&mut h, WindowScope::Session(SessionId(0)));
+        let last: Vec<_> = rows.iter().map(|r| (r.id, r.last)).collect();
+        assert_eq!(last, [(WindowId(0), true), (third, false)]);
     }
 
     /// `h` with session `a` of one window whose panes lie across it in the

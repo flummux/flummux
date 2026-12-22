@@ -100,11 +100,14 @@ mod tests {
     fn kill_window_falls_back_like_an_exit_and_its_last_window_ends_the_session() {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, _) = h.new_window(0, true);
-        assert_eq!(h.session(0).last_window, Some(WindowId(0)));
+        assert_eq!(h.session(0).last_windows.previous(), Some(WindowId(0)));
         let killed = h.run(human(1), kill_window(window));
         assert_eq!(killed.ok(), Some(Outcome::WindowKilled));
         let session = h.session(0);
-        assert_eq!((session.active, session.last_window), (WindowId(0), None));
+        assert_eq!(
+            (session.active, session.last_windows.previous()),
+            (WindowId(0), None)
+        );
         assert_eq!(session.windows.len(), 1);
         assert!(!drain(&mut rx).contains(&EXITED));
 
