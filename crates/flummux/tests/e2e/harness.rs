@@ -120,6 +120,13 @@ impl Harness {
         self.run_under_shell("\"$@\"; status=$?", args, extra)
     }
 
+    /// Like [`Harness::run_held`], with the shell redirection `redirect`, such
+    /// as `<typed`, applied to `flummux` alone. Files are relative to the
+    /// harness's directory.
+    pub(crate) fn run_held_redirected(&self, redirect: &str, args: &[&str]) -> Terminal {
+        self.run_under_shell(&format!("\"$@\" {redirect}; status=$?"), args, &[])
+    }
+
     /// Like [`Harness::run_held`], but `flummux` runs beside the shell, not
     /// in its place in the foreground, and the shell first prints its
     /// process id, then [`BESIDE`]: [`Terminal::beside_pid`] reads it, so a

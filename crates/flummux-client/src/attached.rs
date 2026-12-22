@@ -81,6 +81,9 @@ pub enum ClientError {
     /// The server refused the request.
     #[error("{0}")]
     Server(String),
+    /// Stdin or stdout is not a terminal, so there is nothing to attach.
+    #[error("open terminal failed: not a terminal")]
+    NotATerminal,
 }
 
 /// Capacity of the queue between the socket reader task and the loop.
@@ -101,7 +104,9 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 }
 
 /// Attaches the host terminal to a session over `stream`, whose handshake
-/// must already be done, and runs until the attachment ends.
+/// must already be done, and runs until the attachment ends. The caller has
+/// checked the terminal with [`require_terminal`](crate::require_terminal):
+/// by the time there is a `stream`, a server is running.
 ///
 /// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
 /// and [`AttachOutcome::LostTty`] rather than killing the process. Raw mode

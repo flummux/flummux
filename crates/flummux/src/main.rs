@@ -185,7 +185,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             run_server(paths, config)
         }
         Command::AttachSession { target } => {
-            refuse_nesting()?;
+            refuse_unattachable()?;
             let action = Action::Attach(AttachTarget::Existing { target });
             run_client(&setup()?, action)
         }
@@ -193,11 +193,19 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             run_client(&setup()?, Action::CreateDetached(new))
         }
         Command::NewSession(new) => {
-            refuse_nesting()?;
+            refuse_unattachable()?;
             let target = AttachTarget::New(new.into_request());
             run_client(&setup()?, Action::Attach(target))
         }
     }
+}
+
+/// Refuses to attach where that cannot work. The terminal comes first: as in
+/// tmux, input that is not a terminal is reported as that even inside a pane,
+/// where advice on nesting would not help.
+fn refuse_unattachable() -> anyhow::Result<()> {
+    flummux_client::require_terminal()?;
+    refuse_nesting()
 }
 
 /// Attaching from inside a pane would draw a session inside itself.
