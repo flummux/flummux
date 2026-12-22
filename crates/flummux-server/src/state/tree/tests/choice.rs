@@ -75,24 +75,21 @@ fn enter_on_another_session_switches_to_it() {
 #[test]
 fn choosing_where_the_client_is_changes_nothing() {
     let (mut h, _rx) = two_sessions(test_config());
+    let observed = |h: &Harness| {
+        (
+            h.window_focus(0),
+            h.focus_of(0),
+            h.requests(0),
+            h.state.clients[&ClientId(1)].attached,
+        )
+    };
     h.human_selects(1);
     h.human_selects(0);
-    let before = (
-        h.window_focus(0),
-        h.focus_of(0),
-        h.requests(0),
-        h.state.clients[&ClientId(1)].attached,
-    );
+    let before = observed(&h);
     open(&mut h, human(1), None);
     h.input(1, b"\r");
     assert_eq!(trees(&h), 0);
-    let after = (
-        h.window_focus(0),
-        h.focus_of(0),
-        h.requests(0),
-        h.state.clients[&ClientId(1)].attached,
-    );
-    assert_eq!(after, before);
+    assert_eq!(observed(&h), before);
     assert_eq!(row_message(&h), None);
 }
 
