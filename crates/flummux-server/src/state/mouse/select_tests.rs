@@ -554,15 +554,22 @@ fn back_to_last_window(h: &mut Harness) {
 }
 
 /// Under `window-size = "largest"`, client 2 (80x10) viewing the 80x24
-/// `%0` after `lines` lines of output, its frame taken; client 2's mouse
-/// then presses on its row `from` and drags to its row `to`. Returns
-/// client 2's outbox and `%0`'s copy-mode cursor row in its view.
-fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, OutboxReceiver, usize) {
+/// `%0` after `lines` lines of output, its frame taken. The receiver is
+/// client 2's outbox.
+fn panned_down(lines: usize) -> (Harness, OutboxReceiver) {
     let (mut h, [_one, mut two]) = viewed_by_largest([Size::new(80, 24), Size::new(80, 10)]);
     h.settle();
     h.print_lines(0, lines);
     h.state.render_dirty();
     drain(&mut two);
+    (h, two)
+}
+
+/// [`panned_down`], then client 2's mouse presses on its row `from` and
+/// drags to its row `to`. Returns client 2's outbox and `%0`'s copy-mode
+/// cursor row in its view.
+fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, OutboxReceiver, usize) {
+    let (mut h, two) = panned_down(lines);
     h.state.mouse(ClientId(2), at(PRESS, 0, from));
     h.state.mouse(ClientId(2), at(DRAG, 0, to));
     let row = cursor_row(&h);
@@ -669,5 +676,6 @@ fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
 }
 
 mod buttons;
+mod edge_row;
 mod endings;
 mod other_window;

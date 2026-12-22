@@ -150,10 +150,11 @@ impl State {
     /// client's events are placed with no offset and no bar. An event placed
     /// with a frame that shows another window than the session's active one
     /// (another client switched it while the client's frame of the new one
-    /// waited) is dropped, ends the client's run of clicks and stops the
-    /// edge scroll of its selecting drag, unless it is the release of a
-    /// button the client's grab belongs to: that ends the grab as usual, a
-    /// program's release placed inside its pane, as one off the pane is.
+    /// waited) is dropped, ends the client's run of clicks, stops the edge
+    /// scroll of its selecting drag and updates where that drag's pointer
+    /// was last, unless it is the release of a button the client's grab
+    /// belongs to: that ends the grab as usual, a program's release placed
+    /// inside its pane, as one off the pane is.
     /// A press or the wheel on the bar's row acts on the window entries of
     /// that same frame. A failure is logged, as a pointer that misses has no one to tell, except a failed
     /// copy, which is shown on the client's message row as a failed key's is.
@@ -167,6 +168,7 @@ impl State {
         let Some(focus) = self.focus(client) else {
             return;
         };
+        let pointer = (event.col, event.row);
         let placement = match self.client_view(client, focus.window) {
             ClientView::Current(placement, _) => placement,
             ClientView::Stale(placement) if self.completes_grab(client, event) => placement,
@@ -175,18 +177,17 @@ impl State {
                 if let Some(entry) = self.clients.get_mut(&client) {
                     entry.clicks = None;
                 }
-                self.stop_edge_scroll(client);
+                self.miss_drag(client, pointer);
                 return;
             }
         };
         if self.on_bar(client, focus, event, &placement) {
             return;
         }
-        let pointer = (event.col, event.row);
         let (col, row) = on_window(&placement, pointer);
         let event = MouseEvent { col, row, ..event };
         match event.kind {
-            MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
+            MouseKind::Press(button) => self.mouse_press(client, focus, event, button, pointer),
             MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button, pointer),
             MouseKind::Release(button) => self.mouse_release(client, focus, event, button),
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
@@ -358,8 +359,17 @@ impl State {
     /// Starts the gesture a press of `button` makes where it lands, unless
     /// a border drag or a selecting drag ignores it. The grab it replaces
     /// is over, unless the program that holds it heard this press too: then
-    /// the press's button joins its grab.
-    fn mouse_press(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
+    /// the press's button joins its grab. `pointer` is the cell of the
+    /// client's terminal the press is on, which `event` places on the
+    /// window.
+    fn mouse_press(
+        &mut self,
+        client: ClientId,
+        focus: Focus,
+        event: MouseEvent,
+        button: Button,
+        pointer: (u16, u16),
+    ) {
         if self.ignores_press(client, button) {
             return;
         }
@@ -379,7 +389,14 @@ impl State {
                     };
                     self.mouse_command(client, select);
                 }
-                let grab = self.press_grab(client, focus, pane, rect, event, button);
+                let grab = if self.program_takes_mouse(pane) {
+                    self.program_grab(client, focus, pane, event, button)
+                } else if button == Button::Left {
+                    within(rect, (event.col, event.row))
+                        .and_then(|from| self.select_grab(client, pane, from, pointer))
+                } else {
+                    None
+                };
                 let held = self.clients.get(&client).and_then(|c| c.grab);
                 self.set_grab(client, joined(held, grab, button));
             }

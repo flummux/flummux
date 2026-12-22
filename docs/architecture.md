@@ -476,10 +476,11 @@ one motion report rather than hear a stale position, and a selection or a
 border does not move. Nor does a selecting drag's edge scroll go on: an
 event dropped this way, or a step of its timer that finds the frame taken
 last showing another window, stops it, as the saved pointer cannot be
-placed, and only a drag report placed with a frame of the window on show
-starts it again. The release of such a button completes the grab as
-usual, since it picks no target by where it lands: a program whose pane is
-still on show (a `break-pane` that follows focus moved it to the new
+placed, and only a drag report that comes to the top or bottom row of the
+part of the pane on show, or is beyond it, placed with a frame of the
+window on show, starts it again. The release of such a button completes the
+grab as usual, since it picks no target by where it lands: a program whose
+pane is still on show (a `break-pane` that follows focus moved it to the new
 window, say) hears it placed inside its pane as a release off the pane is,
 a selecting drag copies the selection its earlier drags made, and a border
 drag ends where it was. A grab whose pane the switch hid was already ended
@@ -554,16 +555,26 @@ its place or dropped. A viewer moving the selection's ends does not end it:
 that is the same selection, as a key's copy would see it. A waiting copy is
 made by the client's next press that is not the third of its click, or when
 its time comes, whichever is first. A pane closed or no longer on show is
-checked at every step. A drag resting on the top or bottom row of the
-part of the pane the client shows scrolls a line at a time, each line
-putting the cursor in the pointer's column as far as that line allows.
+checked at every step. A drag that comes to the top or bottom row of the
+part of the pane the client shows from another row, or goes beyond it (the
+status bar's row included), scrolls a line at a time, each line putting the
+cursor in the pointer's column as far as that line allows. A sideways move
+on that row stops the scrolling, so text on it can be selected; beyond the
+row it does not. A repeated report of the cell the pointer is on changes
+nothing, unless it is the drag's first, on the cell pressed, which scrolls.
+tmux compares the column of its copy cursor, not of the pointer, so there a
+sideways move scrolls once it passes the end of the line; and under vi keys,
+after a drag has come to the row, each sideways report scrolls a line and a
+resting pointer none. flummux does neither, under either `mode-keys`.
 When the client shows no row of the pane, because another viewer panned
 its view away, the pane's own top and bottom rows are the edges: a pan
-does not hide the pane, so it does not end the drag. The scrolling keeps
-only the pointer's cell in the client's terminal: each step finds the edge
-afresh from it and the client's current view, as a drag report does, so a
-view that changes until the pointer is at no edge stops the scrolling and
-leaves the drag and its selection as they are. A
+does not hide the pane, so it does not end the drag. The drag keeps the
+pointer's last cell in the client's terminal, not in the pane, where it is
+clamped, nor in the window, over which a small client's view moves. An event
+dropped for its frame updates it too. Each step finds the edge afresh from
+it and the client's current view, as a drag report does, so a view that
+changes until the pointer is at no edge stops the scrolling and leaves the
+drag and its selection as they are. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
 output that scrolls the pane in between moves the anchor with it, in sight
@@ -1169,10 +1180,10 @@ an agent gets holds search text it did not supply.
   requirement on how `serve` is driven, not one the code checks.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
-  changes, a selecting mouse drag held on the top or bottom row of the part
-  of the pane the client shows, every 50 ms, and a double or triple
-  click's copy, 300 ms after it) are checked before each step of a batch
-  (a turn and a message), ahead of the 16 ms frame gap. A due one is acted
+  changes, a selecting mouse drag scrolling at the top or bottom row of the
+  part of the pane the client shows, or beyond it, every 50 ms, and a double
+  or triple click's copy, 300 ms after it) are checked before each step of a
+  batch (a turn and a message), ahead of the 16 ms frame gap. A due one is acted
   on there, and the batch ends and renders. So a timer is acted on at most
   one step late: the turn and the message under way when it came due (a
   turn is at most about 1.5 ms at 500×200, as measured above), or a render

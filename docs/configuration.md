@@ -1260,12 +1260,19 @@ show asks for it (mode 1003)) and the server acts on it:
   300 ms of the one before in the same pane. The selection is copied 300 ms
   after the last click, or at once when you press again before then, unless
   that press is the third click of a triple.
-- A drag held on the top or bottom row of the part of the pane your terminal
-  shows, or beyond it, scrolls: a line at once, then a line every 50 ms
-  until the pointer leaves that row, the button comes up or the copy has no
-  more lines that way. When your terminal shows none of the pane, because
-  another client moved the part it shows, the pane's own top and bottom rows
-  count.
+- A drag along the top or bottom row of the part of the pane your terminal
+  shows selects from that row and scrolls nothing, even past the end of its
+  text. A drag that comes to one of those rows from another row, or goes beyond
+  it, scrolls: a line at once, then a line every 50 ms until the pointer moves
+  along the row or leaves it for the rows between, the button comes up or the
+  copy has no more lines that way. So does a drag that begins on such a row if
+  your terminal first reports it on the cell you pressed. Above or below the
+  row (over another pane, a border or the status bar) moving sideways does not
+  stop the scrolling. Unlike here, a drag along the row in tmux scrolls once it
+  passes the end of the text and, under vi keys, at each sideways move after it
+  came to the row from another. When your terminal shows none of the pane,
+  because another client moved the part it shows, the pane's own top and bottom
+  rows count.
 - A gesture belongs to whoever took its press: the program that heard a press
   hears its release, even if its pane entered copy mode meanwhile, unless the
   pane was hidden (even if it is shown again before the release), closed or
@@ -1281,10 +1288,10 @@ show asks for it (mode 1003)) and the server acts on it:
 - A mouse event that arrives while your terminal still shows the window
   another client has just switched away from is dropped: it focuses nothing,
   reaches no program and moves no selection or border, and a selection
-  scrolling at a pane's edge stops until you drag again. The release that ends
-  a drag in progress still ends it, and a program still on show that heard
-  the press hears it. The next event, once your terminal shows the new
-  window, acts as usual.
+  scrolling at a pane's edge stops until a later drag starts it again. The
+  release that ends a drag in progress still ends it, and a program still on
+  show that heard the press hears it. The next event, once your terminal shows
+  the new window, acts as usual.
 
 Turning `mouse` on makes the server decode input into keys, and an Escape is
 held for `escape-time` as for root bindings. With `mouse = false` every byte
