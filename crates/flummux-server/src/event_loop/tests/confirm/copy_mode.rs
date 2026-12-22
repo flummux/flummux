@@ -50,7 +50,7 @@ fn n_and_escape_over_copy_mode_deny_and_leave_copy_mode_as_it_was() {
 fn a_key_closes_a_message_box_over_copy_mode() {
     for (keys, table) in MODE_KEYS {
         let toml = format!(
-            "[options]\nmode-keys = \"{keys}\"\ndisplay-time = 0\n[agents]\nallow = \
+            "[options]\nmode-keys = \"{keys}\"\n[options.message]\ndisplay-time = 0\n[agents]\nallow = \
              [\"client.message\"]\n"
         );
         let mut s = Scene::configured(&toml);

@@ -199,7 +199,7 @@ async fn a_message_wider_than_the_client_shows_in_a_box_a_key_closes() {
         printf READY; exec cat";
     let h = Harness::new("mcp-long-message");
     h.write_default_config(
-        "[agents]\nallow = [\"client.message\"]\nwarning = false\n[options]\ndisplay-time = 0\n",
+        "[agents]\nallow = [\"client.message\"]\nwarning = false\n[options.message]\ndisplay-time = 0\n",
     );
     h.new_detached_session("work", FILLED).await;
     let mut term = h.run(&["attach"], &[]);

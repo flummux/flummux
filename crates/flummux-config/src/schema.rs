@@ -53,9 +53,6 @@ pub struct Options {
     pub focus_events: bool,
     /// Lines of scrollback each new pane keeps. At most 1000000.
     pub history_limit: u32,
-    /// Milliseconds a `display-message` stays on screen unless a key is
-    /// typed first; 0 keeps it until a key is typed.
-    pub display_time: u32,
     /// Index of the first window.
     pub base_index: u32,
     /// Renumber windows when one closes.
@@ -172,6 +169,8 @@ pub struct Options {
     pub copy_mode_match_style: String,
     /// Style of the search match that holds the copy-mode cursor.
     pub copy_mode_current_match_style: String,
+    /// The `[options.message]` table.
+    pub message: MessageOptions,
     /// The `[options.prompt]` table.
     pub prompt: PromptOptions,
 }
@@ -186,7 +185,6 @@ impl Default for Options {
             mouse: false,
             focus_events: false,
             history_limit: 2000,
-            display_time: 750,
             base_index: 0,
             renumber_windows: false,
             default_shell: String::new(),
@@ -241,6 +239,7 @@ impl Default for Options {
             wrap_search: true,
             copy_mode_match_style: "bg=cyan,fg=black".into(),
             copy_mode_current_match_style: "bg=magenta,fg=black".into(),
+            message: MessageOptions::default(),
             prompt: PromptOptions::default(),
         }
     }
@@ -248,6 +247,41 @@ impl Default for Options {
 
 const WINDOW_STATUS_FORMAT: &str =
     "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
+
+/// The `[options.message]` table: how messages are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct MessageOptions {
+    /// What a message is shown as, named `type` in the file.
+    #[serde(rename = "type")]
+    pub kind: MessageType,
+    /// Where a message's box goes. Valid but unused when `kind` is
+    /// [`MessageType::Line`].
+    pub position: BoxPosition,
+    /// Milliseconds a message stays on screen unless a key is typed first; 0
+    /// keeps it until a key is typed.
+    pub display_time: u32,
+}
+
+impl Default for MessageOptions {
+    fn default() -> Self {
+        Self {
+            kind: MessageType::Box,
+            position: BoxPosition::TopRight,
+            display_time: 750,
+        }
+    }
+}
+
+/// What a message is shown as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageType {
+    /// A box over the panes.
+    Box,
+    /// The client's bottom row, as in tmux.
+    Line,
+}
 
 /// The `[options.prompt]` table: how the boxes that ask the person something
 /// are shown.

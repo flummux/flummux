@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::load::read_regular_file;
 use crate::{
     Agents, BindingSpec, BorderLines, BoxPosition, Config, ConfigError, ConfigFile, ConfigSource,
-    FileError, InputMode, ModeKeys, Options, PulseEffect, RemainOnExit, RippleDirection,
-    SetClipboard, Status, StatusPosition, Table, load, parse,
+    FileError, InputMode, MessageOptions, MessageType, ModeKeys, Options, PulseEffect,
+    RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition, Table, load, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -16,7 +16,6 @@ fn empty_file_is_the_defaults() {
     assert_eq!(config.options.repeat_time, 500);
     assert_eq!(config.options.escape_time, 10);
     assert_eq!(config.options.history_limit, 2000);
-    assert_eq!(config.options.display_time, 750);
     assert_eq!(config.options.pane_active_border_style, "fg=green");
     assert_eq!(config.options.pane_border_lines, BorderLines::Single);
     assert_eq!(
@@ -149,23 +148,57 @@ fn bell_options_parse_their_words() {
     assert_parses_words("visual-bell", &visuals, |options| options.visual_bell);
 }
 
+const POSITIONS: [(&str, BoxPosition); 7] = [
+    ("top-left", BoxPosition::TopLeft),
+    ("top", BoxPosition::Top),
+    ("top-right", BoxPosition::TopRight),
+    ("center", BoxPosition::Center),
+    ("bottom-left", BoxPosition::BottomLeft),
+    ("bottom", BoxPosition::Bottom),
+    ("bottom-right", BoxPosition::BottomRight),
+];
+
 #[test]
 fn prompt_position_defaults_to_the_center_and_takes_seven_names() {
     assert_eq!(Options::default().prompt.position, BoxPosition::Center);
     let empty = parse("[options.prompt]").expect("parses").options;
     assert_eq!(empty.prompt.position, BoxPosition::Center);
-    let positions = [
-        ("top-left", BoxPosition::TopLeft),
-        ("top", BoxPosition::Top),
-        ("top-right", BoxPosition::TopRight),
-        ("center", BoxPosition::Center),
-        ("bottom-left", BoxPosition::BottomLeft),
-        ("bottom", BoxPosition::Bottom),
-        ("bottom-right", BoxPosition::BottomRight),
-    ];
-    assert_parses_words("prompt.position", &positions, |options| {
+    assert_parses_words("prompt.position", &POSITIONS, |options| {
         options.prompt.position
     });
+}
+
+#[test]
+fn message_options_default_to_a_top_right_box_for_750_ms() {
+    let defaults = MessageOptions {
+        kind: MessageType::Box,
+        position: BoxPosition::TopRight,
+        display_time: 750,
+    };
+    assert_eq!(Options::default().message, defaults);
+    let empty = parse("[options.message]").expect("parses").options;
+    assert_eq!(empty.message, defaults);
+}
+
+#[test]
+fn message_options_parse() {
+    let types = [("box", MessageType::Box), ("line", MessageType::Line)];
+    assert_parses_words("message.type", &types, |options| options.message.kind);
+    assert_parses_words("message.position", &POSITIONS, |options| {
+        options.message.position
+    });
+    let set = parse("[options.message]\ndisplay-time = 0").expect("parses");
+    assert_eq!(set.options.message.display_time, 0);
+}
+
+#[test]
+fn display_time_outside_the_message_table_is_refused_by_name() {
+    let err = parse("[options]\ndisplay-time = 750").expect_err("rejected");
+    let message = err.to_string();
+    assert!(
+        message.contains("unknown field `display-time`"),
+        "{message}"
+    );
 }
 
 #[test]

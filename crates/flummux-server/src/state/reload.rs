@@ -529,7 +529,8 @@ mod tests {
 
     #[test]
     fn reload_clears_a_message_when_it_forwards_a_half_typed_key() {
-        let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+        let text =
+            "[options.message]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
         let resolved =
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
         let (mut h, _rx) = Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24));

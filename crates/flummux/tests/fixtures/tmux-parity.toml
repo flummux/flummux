@@ -3,9 +3,12 @@ prefix = "C-a"
 prefix2 = "C-w"
 escape-time = 0
 history-limit = 50000
-display-time = 2000
 focus-events = true
 mouse = true
+
+[options.message]
+type = "line"
+display-time = 2000
 
 [bindings]
 "C-w" = "send-prefix -2"

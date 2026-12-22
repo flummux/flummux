@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{
-    BellAction, Config, ConfigError, ConfigFile, ConfigSource, FileError, ModeKeys, PromptOptions,
-    RemainOnExit, SetClipboard, VisualBell,
+    BellAction, BoxPosition, Config, ConfigError, ConfigFile, ConfigSource, FileError,
+    MessageOptions, MessageType, ModeKeys, PromptOptions, RemainOnExit, SetClipboard, VisualBell,
 };
 use flummux_protocol::Color;
 
@@ -135,6 +135,18 @@ pub(crate) struct Bells {
     pub(crate) visual: VisualBell,
 }
 
+/// How messages are shown on a client's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MessageSettings {
+    /// What a message is shown as.
+    pub(crate) kind: MessageType,
+    /// Where a message's box goes.
+    pub(crate) position: BoxPosition,
+    /// How long a message stays; `None` keeps it until the client types a
+    /// key.
+    pub(crate) lasts: Option<Duration>,
+}
+
 /// How `display-panes` shows the pane numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PickerOptions {
@@ -161,9 +173,8 @@ pub struct ServerConfig {
     pub(crate) panes: PaneDefaults,
     /// The size of the main pane of the `main-*` layouts.
     pub(crate) main_pane: MainPane,
-    /// How long a message stays on a client's screen; `None` keeps it
-    /// until the client types a key.
-    pub(crate) display_time: Option<Duration>,
+    /// How messages are shown.
+    pub(crate) message: MessageSettings,
     /// How the boxes that ask the person something are shown.
     pub(crate) prompt: PromptOptions,
     /// The user options formats read.
@@ -242,7 +253,7 @@ impl ServerConfig {
             },
             panes: pane_defaults(options, shell_env)?,
             main_pane: main_pane(options)?,
-            display_time: lasting(options.display_time),
+            message: message_settings(options.message),
             prompt: options.prompt,
             buffers: buffer_options(options)?,
             naming: naming_options(options, &user_options)?,
@@ -417,6 +428,15 @@ fn naming_options(
 /// a key, for 0.
 fn lasting(millis: u32) -> Option<Duration> {
     (millis > 0).then(|| Duration::from_millis(u64::from(millis)))
+}
+
+/// How messages are shown.
+fn message_settings(options: MessageOptions) -> MessageSettings {
+    MessageSettings {
+        kind: options.kind,
+        position: options.position,
+        lasts: lasting(options.display_time),
+    }
 }
 
 /// How `display-panes` shows the pane numbers.
@@ -891,13 +911,31 @@ mod tests {
     }
 
     #[test]
-    fn display_time_is_in_milliseconds() {
-        let default = resolve_with(|_| {}).unwrap();
-        assert_eq!(default.display_time, Some(Duration::from_millis(750)));
-        let set = resolve_with(|o| o.display_time = 2000).unwrap();
-        assert_eq!(set.display_time, Some(Duration::from_millis(2000)));
-        let until_key = resolve_with(|o| o.display_time = 0).unwrap();
-        assert_eq!(until_key.display_time, None);
+    fn message_options_reach_the_server() {
+        let default = resolve_with(|_| {}).unwrap().message;
+        let expected = MessageSettings {
+            kind: MessageType::Box,
+            position: BoxPosition::TopRight,
+            lasts: Some(Duration::from_millis(750)),
+        };
+        assert_eq!(default, expected);
+        let until_key = resolve_with(|o| o.message.display_time = 0).unwrap();
+        assert_eq!(until_key.message.lasts, None);
+    }
+
+    #[test]
+    fn a_line_message_with_a_position_loads_without_a_warning() {
+        let (_, loaded) = load_text(
+            "[options.message]\ntype = \"line\"\nposition = \"bottom-left\"\ndisplay-time = 2000\n",
+        );
+        let config = loaded.unwrap().config;
+        let expected = MessageSettings {
+            kind: MessageType::Line,
+            position: BoxPosition::BottomLeft,
+            lasts: Some(Duration::from_millis(2000)),
+        };
+        assert_eq!(config.message, expected);
+        assert_eq!(config.warnings(), [""; 0]);
     }
 
     #[test]

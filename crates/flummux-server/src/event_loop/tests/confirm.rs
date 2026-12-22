@@ -308,7 +308,7 @@ fn the_timeout_denies_and_takes_the_prompt_down() {
 #[test]
 fn a_prompt_behind_a_message_box_gets_its_full_time_once_shown() {
     let toml = format!(
-        "[options]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
+        "[options.message]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
     );
     let mut s = Scene::configured(&toml);
     let text = "a message too wide for one row ".repeat(4);

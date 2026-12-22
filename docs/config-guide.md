@@ -527,9 +527,12 @@ prefix = "C-a"
 prefix2 = "C-w"
 escape-time = 0
 history-limit = 50000
-display-time = 2000
 focus-events = true
 mouse = true
+
+[options.message]
+type = "line"
+display-time = 2000
 
 [bindings]
 "C-w" = "send-prefix -2"
@@ -560,7 +563,7 @@ r = "source-file"
 | `set -g mouse on` | `mouse = true` |
 | `set -s escape-time 0` | `escape-time = 0` (flummux's default is 10) |
 | `set -g history-limit 50000` | `history-limit = 50000` |
-| `set -g display-time 2000` | `display-time = 2000` |
+| `set -g display-time 2000` | `display-time = 2000` under `[options.message]` |
 | `set -g focus-events on` | `focus-events = true` |
 | `set -g @name value` | `name = "value"` under `[user-options]`. `set -t SESSION @name value` works as it is, from a shell or a key |
 | `is_vim` and `bind h/j/k/l if-shell "$is_vim" ...` | `if-pane-command` matches the pane's foreground process name with a regular expression, with no shell and no `ps`. The pattern is the `grep` pattern minus the `ps` state prefix. The match is case-sensitive, where the `grep` was `-i`: a stopped Vim is not the foreground process, so no state check is needed |

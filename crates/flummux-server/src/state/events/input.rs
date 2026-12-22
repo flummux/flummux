@@ -288,7 +288,7 @@ impl State {
                 format.expand_styled(&ctx, MESSAGE_STYLE)?
             }
         };
-        self.display_spans(client, spans, self.config.display_time)
+        self.display_spans(client, spans, self.config.message.lasts)
     }
 
     /// Shows `text` to `client`: on its message row, as
@@ -301,7 +301,7 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        self.display_spans(client, plain(text), self.config.display_time)
+        self.display_spans(client, plain(text), self.config.message.lasts)
     }
 
     /// Shows `spans` to `client`, as [`State::display_message`] shows a
@@ -341,7 +341,7 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        self.show_spans_on_row(client, plain(text), self.config.display_time)
+        self.show_spans_on_row(client, plain(text), self.config.message.lasts)
     }
 
     /// Shows `spans` on `client`'s message row, as [`State::show_on_row`]
@@ -783,7 +783,7 @@ mod tests {
     /// client 1, which stays until a key because `display-time` is 0.
     fn harness_with_lasting_message(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
         showing_message(Harness::with_options(|o| {
-            o.display_time = 0;
+            o.message.display_time = 0;
             edit(o);
         }))
     }
@@ -825,7 +825,7 @@ mod tests {
     /// Options for a lasting message, with `M-h` bound at the root so that an
     /// Escape typed without the prefix is held for `escape-time`.
     const ROOT_BOUND: &str =
-        "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+        "[options.message]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
 
     #[test]
     fn the_prefix_alone_clears_the_message() {
@@ -846,7 +846,7 @@ mod tests {
 
     #[test]
     fn a_repeat_window_partial_resolved_by_the_deadline_clears_the_message() {
-        let options = "[options]\ndisplay-time = 0\n";
+        let options = "[options.message]\ndisplay-time = 0\n";
         assert_deadline_clears_the_message(options, b"\x02\x1b[1;5A", b"\x1b[");
     }
 
@@ -1064,7 +1064,7 @@ mod tests {
         assert_eq!(content.body, long);
         assert_eq!(content.title, MESSAGE_TITLE);
         assert_eq!(content.footer.as_deref(), Some(MESSAGE_FOOTER));
-        assert_eq!(s.float.lasts, h.state.config.display_time);
+        assert_eq!(s.float.lasts, h.state.config.message.lasts);
         assert_eq!(s.due, Some(s.since + Duration::from_millis(750)));
         assert_eq!(s.float.opener, Opener::Message);
         assert!(!s.float.asks());

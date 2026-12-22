@@ -61,7 +61,6 @@ escape-time = 10                     # ms a lone Escape is held, at least 1 even
 mouse = false                        # click to focus, drag borders, pass the mouse to apps
 focus-events = false                 # tell panes that ask when focus moves
 history-limit = 2000                 # lines of scrollback in each new pane
-display-time = 750                   # ms a message stays on screen; 0 keeps it until any key
 base-index = 0
 renumber-windows = false
 default-shell = ""                   # "" means $SHELL, else /bin/sh
@@ -111,6 +110,9 @@ window-status-separator = " "
 wrap-search = true                   # a copy-mode search goes on from the other end
 copy-mode-match-style = "bg=cyan,fg=black"            # search matches in copy mode
 copy-mode-current-match-style = "bg=magenta,fg=black" # the match at the cursor
+
+[options.message]
+display-time = 750                   # ms a message stays on screen; 0 keeps it until any key
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -1368,7 +1370,7 @@ for at least 1 ms, as with `mouse`.
 | `mouse` | See above |
 | `focus-events` | See above |
 | `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
-| `display-time` | Milliseconds a message stays on a client's screen, on the status bar's row (the bottom row with the bar off), unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not. A message too wide for the row shows in a box over the panes instead, for as long or until a key, and that key does nothing else: the prefix alone leaves the box up, and the key after it closes the box without running its binding |
+| `message.display-time` | `display-time` under `[options.message]`: milliseconds a message stays on a client's screen, on the status bar's row (the bottom row with the bar off), unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not. A message too wide for the row shows in a box over the panes instead, for as long or until a key, and that key does nothing else: the prefix alone leaves the box up, and the key after it closes the box without running its binding |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh`. With an empty `default-command` a new pane runs it as a login shell, as tmux does: its argv[0] is `-` and the shell's file name (`-zsh`), so it reads your login files (`.zprofile`, `.bash_profile`, `.profile`) and gets the `PATH` a new terminal window gets. `ps` shows `-zsh`; window names and `#{pane_current_command}` still say `zsh`. A pane started with a command of its own is not a login shell |

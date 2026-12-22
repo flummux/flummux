@@ -3,6 +3,7 @@ use flummux_protocol::Attrs;
 use super::keys::{assert_no_write, cell_at};
 use super::message::{BOTTOM, drained, latest, redrawn_at_display_time, shows_a_message};
 use super::*;
+use crate::settings::MessageSettings;
 
 /// A message too wide for a row of [`SIZE`]: its box is 18 columns wide and
 /// 4 rows tall, at column 1 of row 0.
@@ -76,7 +77,10 @@ fn assert_redrawn_blank(shown: &FrameUpdate, gone: &FrameUpdate) {
 async fn the_key_that_closes_a_box_never_reaches_the_pane() {
     let rig = Rig::start_configured(ServerConfig {
         keys: long_message_keys(),
-        display_time: None,
+        message: MessageSettings {
+            lasts: None,
+            ..test_config().message
+        },
         ..test_config()
     });
     let (mut rx, mut pane) = rig.create_with_pane().await;
