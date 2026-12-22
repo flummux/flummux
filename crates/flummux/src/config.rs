@@ -22,5 +22,8 @@ pub(crate) fn shell_env() -> Option<String> {
 
 /// The path to hand to a server we start, if the user named one.
 pub(crate) fn explicit_arg(source: Option<&ConfigSource>) -> Option<&PathBuf> {
-    source.filter(|s| s.required).map(|s| &s.path)
+    match source {
+        Some(ConfigSource::Explicit(path)) => Some(path),
+        Some(ConfigSource::Search(_)) | None => None,
+    }
 }

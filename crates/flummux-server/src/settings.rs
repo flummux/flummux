@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{
-    BellAction, Config, ConfigError, ConfigSource, ModeKeys, RemainOnExit, SetClipboard, VisualBell,
+    BellAction, Config, ConfigError, ConfigFile, ConfigSource, FileError, ModeKeys, RemainOnExit,
+    SetClipboard, VisualBell,
 };
 use flummux_protocol::Color;
 
@@ -303,8 +304,9 @@ pub enum LoadError {
     Task(#[from] tokio::task::JoinError),
 }
 
-/// Reads the file `source` names and resolves it, as the server does at start
-/// and on `source-file`. `shell_env` is `$SHELL`.
+/// Reads the file `source` leads to and resolves it, as the server does at
+/// start and on `source-file`; the built-in configuration when none of the
+/// files it lists exists. `shell_env` is `$SHELL`.
 ///
 /// # Errors
 ///
@@ -314,14 +316,12 @@ pub fn load_server_config(
     source: &ConfigSource,
     shell_env: Option<&str>,
 ) -> Result<ServerConfig, LoadError> {
-    let config = flummux_config::load(source).map_err(|e| LoadError::Config {
-        path: source.path.clone(),
-        source: e,
-    })?;
-    ServerConfig::resolve(&config, shell_env).map_err(|e| LoadError::Settings {
-        path: source.path.clone(),
-        source: e,
-    })
+    let found = flummux_config::load(source)
+        .map_err(|FileError { path, source }| LoadError::Config { path, source })?;
+    let Some(ConfigFile { path, config }) = found else {
+        return Ok(ServerConfig::defaults(shell_env));
+    };
+    ServerConfig::resolve(&config, shell_env).map_err(|source| LoadError::Settings { path, source })
 }
 
 /// A binding table the schema cannot flatten, as a settings error.
@@ -794,10 +794,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
-        let source = ConfigSource {
-            path: path.clone(),
-            required: true,
-        };
+        let source = ConfigSource::Explicit(path.clone());
         let loaded = load_server_config(&source, Some("/bin/sh"));
         (path.display().to_string(), loaded)
     }
@@ -822,14 +819,34 @@ mod tests {
             format!("{path}: [options] default-terminal: the terminal name cannot be empty")
         );
 
-        let missing = ConfigSource {
-            path: "/nonexistent/flummux.toml".into(),
-            required: true,
-        };
+        let missing = ConfigSource::Explicit("/nonexistent/flummux.toml".into());
         let err = load_server_config(&missing, None).unwrap_err().to_string();
         assert!(
             err.starts_with("/nonexistent/flummux.toml: cannot read: "),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn no_config_file_is_the_defaults() {
+        let source = ConfigSource::Search(vec!["/nonexistent/flummux.toml".into()]);
+        let loaded = load_server_config(&source, Some("/bin/sh")).unwrap();
+        assert_eq!(loaded, ServerConfig::defaults(Some("/bin/sh")));
+    }
+
+    #[test]
+    fn an_error_names_the_file_that_was_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b] = ["a.toml", "b.toml"].map(|name| dir.path().join(name));
+        std::fs::write(&b, "[options]\ndefault-terminal = \"\"\n").unwrap();
+        let source = ConfigSource::Search(vec![a, b.clone()]);
+        let err = load_server_config(&source, Some("/bin/sh")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "{}: [options] default-terminal: the terminal name cannot be empty",
+                b.display()
+            )
         );
     }
 

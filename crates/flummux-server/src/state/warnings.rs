@@ -1,8 +1,6 @@
 //! Showing the configuration's warnings to the person: a message that
 //! lasts until a key, and the notices built from it.
 
-use std::path::Path;
-
 use flummux_protocol::ServerMessage;
 
 use super::State;
@@ -66,9 +64,9 @@ impl State {
     /// new configuration warns about: a client that pressed a key is shown
     /// both until it types a key, a command-line client is sent each warning
     /// before its result.
-    pub(super) fn report_reloaded(&mut self, requester: Option<Requester>, path: &Path) {
+    pub(super) fn report_reloaded(&mut self, requester: Option<Requester>, path: &str) {
         let warnings = self.config.warnings();
-        let done = format!("Reloaded {}", path.display());
+        let done = format!("Reloaded {path}");
         match requester {
             Some(Requester::Attached(client)) if !warnings.is_empty() => {
                 let text = notice(Some(&done), &warnings);
@@ -89,7 +87,6 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use flummux_config::{Agents, ConfigSource};
@@ -110,10 +107,7 @@ mod tests {
     const LONG: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 
     fn with_source(h: &mut Harness) {
-        h.state.reload.source = Some(ConfigSource {
-            path: PathBuf::from(CONFIG),
-            required: true,
-        });
+        h.state.reload.source = Some(ConfigSource::Explicit(CONFIG.into()));
     }
 
     fn reloading(size: Size) -> (Harness, OutboxReceiver) {

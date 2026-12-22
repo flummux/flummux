@@ -90,10 +90,7 @@ impl TestServer {
     /// Starts a server on `paths` (in `dir`) that read its configuration from
     /// `file`, which `source-file` reads again.
     pub(crate) fn start_from_file(dir: TempDir, paths: SocketPaths, file: &Path) -> TestServer {
-        let source = ConfigSource {
-            path: file.to_path_buf(),
-            required: true,
-        };
+        let source = ConfigSource::Explicit(file.to_path_buf());
         let shell = Some("/bin/sh".to_owned());
         let config = load_server_config(&source, shell.as_deref()).expect("valid test file");
         let opts = ServeOptions {

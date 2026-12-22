@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigSource, InputMode, ModeKeys,
-    Options, PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition,
-    Table, load, locate, parse,
+    Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigFile, ConfigSource, FileError,
+    InputMode, ModeKeys, Options, PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status,
+    StatusPosition, Table, load, locate, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -16,11 +16,6 @@ fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString>
             .find(|(k, _)| *k == name)
             .map(|(_, v)| OsString::from(v))
     }
-}
-
-fn path_of(source: Option<ConfigSource>) -> (PathBuf, bool) {
-    let s = source.expect("a path");
-    (s.path, s.required)
 }
 
 #[test]
@@ -316,15 +311,15 @@ fn old_dangerous_tables_are_rejected() {
 #[test]
 fn locate_prefers_explicit() {
     let got = locate(Some(Path::new("/x.toml")), env(&[("HOME", "/h")]));
-    assert_eq!(path_of(got), (PathBuf::from("/x.toml"), true));
+    assert_eq!(got, Some(ConfigSource::Explicit("/x.toml".into())));
 }
 
 #[test]
 fn locate_uses_absolute_xdg() {
     let got = locate(None, env(&[("XDG_CONFIG_HOME", "/c"), ("HOME", "/h")]));
     assert_eq!(
-        path_of(got),
-        (PathBuf::from("/c/flummux/config.toml"), false)
+        got,
+        Some(ConfigSource::Search(vec!["/c/flummux/config.toml".into()]))
     );
 }
 
@@ -332,8 +327,10 @@ fn locate_uses_absolute_xdg() {
 fn locate_ignores_relative_xdg_and_falls_back_to_home() {
     let got = locate(None, env(&[("XDG_CONFIG_HOME", "rel"), ("HOME", "/h")]));
     assert_eq!(
-        path_of(got),
-        (PathBuf::from("/h/.config/flummux/config.toml"), false)
+        got,
+        Some(ConfigSource::Search(vec![
+            "/h/.config/flummux/config.toml".into()
+        ]))
     );
 }
 
@@ -342,67 +339,151 @@ fn locate_without_variables_is_none() {
     assert_eq!(locate(None, env(&[])), None);
 }
 
-fn source(path: &Path, required: bool) -> ConfigSource {
-    ConfigSource {
-        path: path.to_path_buf(),
-        required,
+/// Creates each named file with its text in a new directory, and returns the
+/// directory and the source that searches `names` in order.
+fn search(files: &[(&str, &str)], names: &[&str]) -> (tempfile::TempDir, ConfigSource) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).expect("write");
     }
+    let paths = names.iter().map(|name| dir.path().join(name)).collect();
+    (dir, ConfigSource::Search(paths))
+}
+
+const ONE: &str = "[options]\nbase-index = 1";
+const TWO: &str = "[options]\nbase-index = 2";
+
+/// The file `source` finds.
+fn found(source: &ConfigSource) -> ConfigFile {
+    load(source).expect("loads").expect("a file is found")
 }
 
 #[test]
-fn missing_default_file_is_defaults() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let got = load(&source(&dir.path().join("none.toml"), false)).expect("defaults");
-    assert_eq!(got, Config::default());
+fn the_first_file_found_is_used_alone() {
+    let (dir, source) = search(
+        &[("a", "[options]\nrepeat-time = 7"), ("b", ONE)],
+        &["a", "b"],
+    );
+    let file = found(&source);
+    assert_eq!(file.path, dir.path().join("a"));
+    assert_eq!(file.config.options.repeat_time, 7);
+    assert_eq!(file.config.options.base_index, 0, "nothing comes from b");
 }
 
 #[test]
-fn missing_required_file_is_an_error() {
+fn a_missing_file_moves_on_to_the_next() {
+    let (dir, source) = search(&[("b", ONE)], &["a", "b"]);
+    let file = found(&source);
+    assert_eq!(file.path, dir.path().join("b"));
+    assert_eq!(file.config.options.base_index, 1);
+}
+
+#[test]
+fn no_file_found_is_none() {
+    let (_dir, source) = search(&[], &["a", "b"]);
+    assert_eq!(load(&source).expect("not an error"), None);
+}
+
+#[test]
+fn each_load_searches_afresh() {
+    let (dir, source) = search(&[("b", ONE)], &["a", "b"]);
+    assert_eq!(found(&source).path, dir.path().join("b"));
+    std::fs::write(dir.path().join("a"), TWO).expect("write");
+    let file = found(&source);
+    assert_eq!(file.path, dir.path().join("a"));
+    assert_eq!(file.config.options.base_index, 2);
+}
+
+#[test]
+fn a_broken_file_ends_the_search() {
+    let (dir, source) = search(&[("a", "[options"), ("b", ONE)], &["a", "b"]);
+    let err = load(&source).expect_err("invalid");
+    assert_eq!(err.path, dir.path().join("a"));
+    assert!(matches!(err.source, ConfigError::Syntax(_)), "{err:?}");
+
+    let (dir, source) = search(&[("b", ONE)], &["a", "b"]);
+    std::fs::create_dir(dir.path().join("a")).expect("create a directory");
+    let err = load(&source).expect_err("not a file");
+    assert_eq!(err.path, dir.path().join("a"));
+    assert!(matches!(err.source, ConfigError::NotAFile), "{err:?}");
+}
+
+#[test]
+fn a_dangling_link_counts_as_missing() {
+    let (dir, source) = search(&[("b", ONE)], &["a", "b"]);
+    std::os::unix::fs::symlink(dir.path().join("gone"), dir.path().join("a")).expect("link");
+    assert_eq!(found(&source).path, dir.path().join("b"));
+}
+
+#[test]
+fn a_parent_that_is_a_file_is_an_error() {
+    let (dir, source) = search(&[("f", ""), ("b", ONE)], &["f/config.toml", "b"]);
+    let err = load(&source).expect_err("not a directory");
+    assert_eq!(err.path, dir.path().join("f/config.toml"));
+    assert!(matches!(err.source, ConfigError::Read { .. }), "{err:?}");
+}
+
+#[test]
+fn a_missing_explicit_file_is_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let err = load(&source(&dir.path().join("none.toml"), true)).expect_err("missing");
-    assert!(matches!(err, ConfigError::Read { .. }), "{err:?}");
+    let path = dir.path().join("none.toml");
+    let err = load(&ConfigSource::Explicit(path.clone())).expect_err("missing");
+    assert_eq!(err.path, path);
+    assert!(matches!(err.source, ConfigError::Read { .. }), "{err:?}");
+}
+
+#[test]
+fn a_file_error_names_the_file_once() {
+    let err = FileError {
+        path: "/x.toml".into(),
+        source: ConfigError::NotAFile,
+    };
+    assert_eq!(err.to_string(), "/x.toml: not a regular file");
+}
+
+#[test]
+fn paths_are_every_file_a_source_may_read() {
+    let explicit = ConfigSource::Explicit("/x".into());
+    assert_eq!(explicit.paths(), [PathBuf::from("/x")]);
+    let paths = ["/a", "/b"].map(PathBuf::from);
+    assert_eq!(ConfigSource::Search(paths.to_vec()).paths(), paths);
 }
 
 #[test]
 fn loads_a_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("c.toml");
-    std::fs::write(&path, "[options]\nbase-index = 1").expect("write");
-    let got = load(&source(&path, true)).expect("loads");
-    assert_eq!(got.options.base_index, 1);
+    std::fs::write(&path, ONE).expect("write");
+    let file = found(&ConfigSource::Explicit(path.clone()));
+    assert_eq!(file.path, path);
+    assert_eq!(file.config.options.base_index, 1);
 }
 
 #[test]
 fn refuses_non_regular_file() {
-    let err = load(&source(Path::new("/dev/null"), true)).expect_err("refused");
-    assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
     let dir = tempfile::tempdir().expect("tempdir");
-    let err = load(&source(dir.path(), true)).expect_err("refused");
-    assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
+    for path in [Path::new("/dev/null"), dir.path()] {
+        let err = load(&ConfigSource::Explicit(path.to_path_buf())).expect_err("refused");
+        assert!(matches!(err.source, ConfigError::NotAFile), "{err:?}");
+    }
 }
 
-fn load_file_of_len(len: usize) -> Result<Config, ConfigError> {
+fn load_file_of_len(len: usize) -> Result<Option<ConfigFile>, FileError> {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("sized.toml");
     std::fs::write(&path, vec![b'#'; len]).expect("write");
-    load(&source(&path, true))
+    load(&ConfigSource::Explicit(path))
 }
 
 #[test]
 fn refuses_oversized_file() {
     let err = load_file_of_len(1024 * 1024 + 1).expect_err("refused");
-    assert!(matches!(err, ConfigError::TooLarge(_)), "{err:?}");
+    assert!(matches!(err.source, ConfigError::TooLarge), "{err:?}");
 }
 
 #[test]
 fn accepts_a_file_of_exactly_the_limit() {
     assert!(load_file_of_len(1024 * 1024).is_ok());
-}
-
-#[test]
-fn error_messages_omit_the_path() {
-    let err = ConfigError::NotAFile(PathBuf::from("/secret/x"));
-    assert!(!err.to_string().contains("/secret"));
 }
 
 #[test]
@@ -415,7 +496,7 @@ fn load_reads_the_object_it_checked() {
         .expect("run mkfifo");
     assert!(made.success(), "mkfifo failed");
     let err = read_regular_file(&fifo).expect_err("a FIFO is refused");
-    assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
+    assert!(matches!(err, ConfigError::NotAFile), "{err:?}");
     assert_eq!(err.to_string(), "not a regular file");
 }
 

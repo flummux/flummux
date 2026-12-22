@@ -17,8 +17,15 @@ use crate::settings::{LoadError, ServerConfig};
 pub(super) struct PendingReload {
     /// Who hears the result, if anyone.
     requester: Option<Requester>,
-    /// The file being read.
-    path: PathBuf,
+    /// What is being read.
+    source: ConfigSource,
+}
+
+/// Every file `source` may read, in the order they are tried, joined by
+/// `", "`.
+pub(super) fn listed(source: &ConfigSource) -> String {
+    let paths = source.paths().iter().map(|path| path.display().to_string());
+    paths.collect::<Vec<_>>().join(", ")
 }
 
 /// What `source-file` tells a requester whose reload was replaced before
@@ -43,8 +50,9 @@ pub(crate) struct ReloadEnv {
 }
 
 impl ReloadEnv {
-    /// The file `path` names: the server's own when `None`, else `path` with
-    /// a leading `~/` expanded, which must then be absolute.
+    /// What a reload of `path` reads: the server's own source when `None`,
+    /// else the file `path` names, a leading `~/` expanded, which must then
+    /// be absolute.
     pub(super) fn resolve(&self, path: Option<&Path>) -> Result<ConfigSource, CommandError> {
         let Some(path) = path else {
             return self.source.clone().ok_or(CommandError::NoConfigFile);
@@ -56,10 +64,7 @@ impl ReloadEnv {
         if !expanded.is_absolute() {
             return Err(CommandError::RelativeConfigPath(path.to_path_buf()));
         }
-        Ok(ConfigSource {
-            path: expanded,
-            required: true,
-        })
+        Ok(ConfigSource::Explicit(expanded))
     }
 }
 
@@ -78,7 +83,7 @@ impl State {
         let seq = self.reloads_issued;
         let pending = PendingReload {
             requester,
-            path: source.path.clone(),
+            source: source.clone(),
         };
         if let Some(older) = self.pending_reload.replace(pending) {
             let superseded = Err(SUPERSEDED.to_owned());
@@ -149,13 +154,14 @@ impl State {
         if let Err(error) = &applied {
             tracing::warn!("configuration not reloaded: {error}");
         }
-        let Some(PendingReload { requester, path }) = pending else {
+        let Some(PendingReload { requester, source }) = pending else {
             return;
         };
         match applied {
             Ok(()) => {
-                self.answer_reloads(&Ok(format!("Reloaded {}", path.display())));
-                self.report_reloaded(requester, &path);
+                let read = listed(&source);
+                self.answer_reloads(&Ok(format!("Reloaded {read}")));
+                self.report_reloaded(requester, &read);
             }
             Err(error) => {
                 let result = Err(error.to_string());
@@ -245,10 +251,7 @@ mod tests {
     use crate::testing::{config_from, load_error};
 
     fn source(path: &str) -> ConfigSource {
-        ConfigSource {
-            path: path.into(),
-            required: true,
-        }
+        ConfigSource::Explicit(path.into())
     }
 
     /// The load of `path` that request `seq` queues.
@@ -368,6 +371,15 @@ mod tests {
         assert_eq!(loads(&mut h), [load(1, "/etc/flummux.toml")]);
         assert_eq!(loads(&mut h), []);
         assert_eq!(h.state.config, before);
+    }
+
+    #[test]
+    fn a_reload_searches_every_location_again() {
+        let mut h = Harness::safe();
+        let search = ConfigSource::Search(vec!["/a.toml".into(), "/b.toml".into()]);
+        h.state.reload.source = Some(search.clone());
+        h.run(human(1), source_file(None)).unwrap();
+        assert_eq!(loads(&mut h), [(1, search)]);
     }
 
     #[test]
