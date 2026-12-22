@@ -159,6 +159,10 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// X38, a clear leaving out the bottom rows that show nothing, is not
 /// reached: no feed sends ED 2 on the primary screen (X17), and a RIS is
 /// followed by ED 3, which drops whatever it moved.
+///
+/// X39, lines in history at a clear staying there when the pane grows, is not
+/// reached: no feed sends ED 2 on the primary screen (X17), and the ED 3 that
+/// follows a RIS leaves no line to come back.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

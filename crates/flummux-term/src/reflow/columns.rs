@@ -9,7 +9,9 @@
 //! cursor's line onto the newest line of history, the cursor follows its
 //! character there and that line comes back onto the screen (X27). A view
 //! scrolled back keeps the row holding the first cell of its top row on
-//! top, as far as the history allows (X26).
+//! top, as far as the history allows (X26). Lines in history when the
+//! screen was last cleared stay there: blank rows at the bottom make up for
+//! the rows a join frees (X39).
 
 use std::collections::VecDeque;
 use std::mem;
@@ -58,12 +60,27 @@ struct Width {
     top: Top,
     /// The most lines of history kept.
     limit: usize,
+    /// The input line after the settled ones: the first that may come onto
+    /// the screen (X39). No line joins across it, as a clear ends the wrap
+    /// there (X36).
+    settled: usize,
+    /// The output row line `settled` begins, 0 until it is reached.
+    floor: usize,
     /// The cursor was on a fragment carried onto the next line, and has
     /// moved onto that line already.
     cursor_carried: bool,
 }
 
 impl Width {
+    /// Input line `index` is next, and its first row will be output row
+    /// `row`: that is the floor when the lines before it are the settled
+    /// ones.
+    fn settled_reached(&mut self, index: usize, row: usize) {
+        if index == self.settled {
+            self.floor = row;
+        }
+    }
+
     /// Input line `index` lands on output row `row`: the view's top cell
     /// goes with it when it is on that line.
     fn top_reached(&mut self, index: usize, row: usize) {
@@ -197,6 +214,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
     let mut lines = lines.into_iter().map(row);
     screen.history.refill(lines.by_ref().take(history_len));
     screen.history.set_offset(state.offset);
+    screen.history.settle(state.floor);
     screen.grid.set_rows(lines.collect(), cols);
     *screen.cursor = cursor_state(state.cursor);
     let last_col = cols - 1;
@@ -209,6 +227,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
 /// them.
 fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Vec<Vec<Slot>>) {
     let rows = usize::from(screen.grid.rows());
+    let settled = screen.history.settled();
     let mut lines: Vec<Vec<Slot>> = screen
         .history
         .take_newest(screen.history.len(), screen.grid.cols())
@@ -237,6 +256,8 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
         offset: 0,
         top: top.map_or(Top::Live, Top::Ahead),
         limit: screen.history.limit(),
+        settled,
+        floor: 0,
         cursor_carried: false,
     };
     (state, lines)
@@ -312,6 +333,7 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     let mut cursor_rows_up = 0;
     for (index, mut line) in lines.into_iter().enumerate() {
         let below = count - 1 - index;
+        state.settled_reached(index, out.len());
         let Some(prev) = out.last_mut().filter(|prev| takes_more(state, prev)) else {
             state.top_reached(index, out.len());
             out.push(line);
@@ -409,26 +431,29 @@ fn line_gone(state: &mut Width, below: usize) {
     }
 }
 
-/// Pads `out` with blank lines at the bottom until it fills the screen,
-/// moving the cursor up with its line.
+/// Pads `out` with blank lines at the bottom until it fills the screen
+/// below the settled lines, which stay in history (X39), moving the cursor
+/// up with its line.
 fn fill_screen(state: &mut Width, out: &mut Vec<Vec<Slot>>) {
-    if out.len() < state.rows {
-        let short = out.len().abs_diff(state.rows);
+    let filled = state.floor + state.rows;
+    if out.len() < filled {
+        let short = filled - out.len();
         state.cursor.row = (state.cursor.row - to_i64(short)).max(0);
-        out.resize_with(state.rows, || vec![Slot::default(); state.cols]);
+        out.resize_with(filled, || vec![Slot::default(); state.cols]);
     }
 }
 
 /// The cursor's line rose `up` rows in the join. Blank lines at the bottom
 /// of the screen are dropped so that it stays on its screen row, with lines of
-/// history coming down above; where there are none to drop, the cursor
-/// moves up instead (X16: lines with content are never dropped). A cursor
-/// that would go above the screen goes to the top left, its character
-/// staying in history.
+/// history coming down above, but none of the settled ones (X39); where
+/// there are none to drop, the cursor moves up instead (X16: lines with
+/// content are never dropped). A cursor that would go above the screen goes
+/// to the top left, its character staying in history.
 fn pull_down(state: &mut Width, out: &mut Vec<Vec<Slot>>, up: usize) {
     let under = usize::try_from(state.cursor_below()).unwrap_or(0);
     let blank_tail = out.iter().rev().take_while(|line| is_clear(line)).count();
-    let droppable = under.min(out.len() - state.rows).min(blank_tail);
+    let spare = out.len() - state.floor - state.rows;
+    let droppable = under.min(spare).min(blank_tail);
     let kept = up.saturating_sub(droppable);
     out.truncate(out.len() + kept - up);
     state.cursor = state.clamp(Point {
@@ -456,6 +481,7 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     let mut carried: Option<Vec<Slot>> = None;
     for (index, mut line) in lines.into_iter().enumerate().skip(first) {
         let below = count - 1 - index;
+        state.settled_reached(index, out.len());
         let mut front_len = 0;
         if let Some(mut front) = carried.take() {
             if state.is_cursor_line(below) && !mem::take(&mut state.cursor_carried) {
@@ -471,6 +497,7 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     let keep = state.rows + (out.len() - state.rows).min(state.limit);
     let drained = out.len() - keep;
     out.drain(..drained);
+    state.floor = state.floor.saturating_sub(drained);
     state.settle_offset(out.len(), drained);
     settle_cursor(state, &out);
     out

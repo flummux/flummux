@@ -392,6 +392,8 @@ pub(crate) struct History {
     offset: usize,
     /// Lines ever pushed, wrapping. Clearing leaves it.
     pushed: u64,
+    /// How many of the oldest lines never come back onto the screen (X39).
+    settled: usize,
 }
 
 impl History {
@@ -403,6 +405,7 @@ impl History {
             limit,
             offset: 0,
             pushed: 0,
+            settled: 0,
         }
     }
 
@@ -453,6 +456,18 @@ impl History {
         self.limit
     }
 
+    /// How many of the oldest lines are settled: they were in history when
+    /// ED 2 or a reset cleared the screen, and never come back onto it
+    /// (X39).
+    pub(crate) fn settled(&self) -> usize {
+        self.settled
+    }
+
+    /// Settles the oldest `lines` lines, at most all of them, and no others.
+    pub(crate) fn settle(&mut self, lines: usize) {
+        self.settled = lines.min(self.rows.len());
+    }
+
     /// Puts the view `offset` lines back, but no further than the oldest
     /// line.
     pub(crate) fn set_offset(&mut self, offset: usize) {
@@ -468,6 +483,7 @@ impl History {
         }
         if self.rows.len() == self.limit {
             self.rows.pop_front();
+            self.settled = self.settled.saturating_sub(1);
         }
         let row = self.trimmed(row);
         self.rows.push_back(row);
@@ -482,6 +498,7 @@ impl History {
     /// where it is.
     pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> impl Iterator<Item = Row> {
         let from = self.rows.len().saturating_sub(n);
+        self.settled = self.settled.min(from);
         self.rows
             .drain(from..)
             .map(move |row| Arc::unwrap_or_clone(row).padded(cols))
@@ -510,6 +527,7 @@ impl History {
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
         self.offset = 0;
+        self.settled = 0;
     }
 
     /// The line on row `row` of the view, if that row shows history.

@@ -8,7 +8,9 @@
 //! is cut or padded instead; widening it moves a cursor waiting to wrap to
 //! the column after the old edge, as reflow does (X30).
 //! Both keep the cursor's row on screen as rows go, pushing lines into
-//! history or pulling them back.
+//! history or pulling them back. Only lines that left the screen after it
+//! was last cleared, by ED 2 or a reset, come back; where there are too few,
+//! blank rows at the bottom fill the screen (X39).
 
 use flummux_protocol::{Cell, CellWidth};
 
@@ -67,9 +69,10 @@ fn view_top(history: &History) -> Option<usize> {
     (offset > 0).then(|| history.len().saturating_sub(offset))
 }
 
-/// Adds rows at the top from the newest lines of history while there are
-/// any, and blank rows at the bottom after that. The cursors move down
-/// with the lines above them.
+/// Adds rows at the top from the newest lines of history, down to the last
+/// clear (X39), and blank rows at the bottom after that. The cursors move
+/// down with the lines above them, and a view scrolled back keeps its top
+/// line while that line is in history.
 fn grow_rows(
     grid: &mut Grid,
     cursor: &mut CursorState,
@@ -78,17 +81,17 @@ fn grow_rows(
     rows: u16,
 ) {
     let added = usize::from(rows - grid.rows());
-    let pulled = added.min(history.len());
+    let pulled = added.min(history.len() - history.settled());
     let cols = grid.cols();
     let mut lines = Vec::with_capacity(usize::from(rows));
     lines.extend(history.take_newest(pulled, cols));
     lines.extend(grid.take_rows());
     lines.resize_with(usize::from(rows), || blank_row(usize::from(cols)));
     grid.set_rows(lines, cols);
+    history.set_offset(history.offset().saturating_sub(pulled));
     let pulled = u16::try_from(pulled).unwrap_or(u16::MAX);
     cursor.row += pulled;
     saved.row += pulled;
-    history.set_offset(history.offset().saturating_sub(added));
 }
 
 /// Removes rows. When the cursor would fall off the bottom, the top rows

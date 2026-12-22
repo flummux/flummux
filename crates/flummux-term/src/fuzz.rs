@@ -12,7 +12,8 @@
 //! - no half of a wide character stands alone, in any row of those screens
 //!   or of history;
 //! - the cursor, as tracked and as drawn, is inside the screen;
-//! - the view is no further back than history goes;
+//! - the view is no further back than history goes, and history holds every
+//!   line it counts as settled;
 //! - the title, and a name string open or finished, are at most
 //!   [`MAX_TITLE_BYTES`] bytes;
 //! - a budgeted feed takes at most the bytes it is given, stops early only
@@ -64,7 +65,8 @@ const UNLIMITED: u8 = 0xFC;
 ///   preceded by its wide cell, in any of those screens or in history;
 /// - E3, cursor: the cursor, as the emulator tracks it or as it is drawn,
 ///   is outside the screen;
-/// - E4, view: the view is further back than history goes;
+/// - E4, view: the view is further back than history goes, or more lines of
+///   history are settled than it holds;
 /// - E5, work: a feed takes more bytes than it is given, stops before
 ///   writing as many cells as its budget (at least 1), or takes nothing
 ///   twice in a row;
@@ -158,6 +160,11 @@ fn check(t: &Terminal) {
     assert!(
         back <= lines,
         "E4: the view is {back} lines back in {lines} of history"
+    );
+    let (settled, held) = (emu.history.settled(), emu.history.len());
+    assert!(
+        settled <= held,
+        "E4: {settled} lines are settled in {held} of history"
     );
     assert!(
         t.title().len() <= MAX_TITLE_BYTES,

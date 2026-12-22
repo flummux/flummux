@@ -309,6 +309,7 @@ impl Emulator {
 
     /// RIS: the rows in use on the primary screen move into history, which
     /// is kept, as in tmux (X37), and the view returns to the live screen.
+    /// The lines in history then stay there when the pane grows (X39).
     /// Everything else but the character REP repeats, the title, the
     /// replies, clipboard and window name not yet taken and the counts of
     /// freezes, bells and cell writes goes back to how a new terminal
@@ -389,7 +390,10 @@ impl Terminal {
     /// at the right; widening it moves a cursor waiting to wrap at the old
     /// last column to the column after it, so the next character lands there
     /// as on the primary screen (X30). Rows go from the top into history, or
-    /// come back from it, to keep the cursor's row on screen.
+    /// come back from it, to keep the cursor's row on screen. Only lines that
+    /// left the screen after it was last cleared, by ED 2 or a reset, come
+    /// back; the lines in history by then stay there, and blank rows at the
+    /// bottom fill the screen (X39).
     /// When the rows change, a saved cursor moves with its row too; a width
     /// change keeps its row and clamps only its column. A view scrolled back
     /// keeps the line at its top on its top row as far as the history allows
