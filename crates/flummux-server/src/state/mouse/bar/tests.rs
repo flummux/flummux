@@ -6,7 +6,7 @@ use crate::model::{ClientId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, P0, drain, select_window};
-use flummux_config::StatusPosition;
+use flummux_config::{MessageType, StatusPosition};
 
 const LEFT: MouseKind = MouseKind::Press(Button::Left);
 const RELEASE: MouseKind = MouseKind::Release(Button::Left);
@@ -169,6 +169,7 @@ fn a_click_on_a_window_closed_since_the_frame_changes_nothing() {
 #[test]
 fn a_message_over_the_bar_hides_its_entries() {
     let (mut h, _rx, [first, one, _]) = three_windows(StatusPosition::Bottom);
+    h.state.config.message.kind = MessageType::Line;
     h.show_message(1, "hi");
     h.state.render_dirty();
     press(&mut h, LEFT, 10, 23);

@@ -380,15 +380,19 @@ fn a_narrow_screen_cuts_a_line_without_splitting_a_wide_character() {
 
 #[test]
 fn a_message_shows_over_the_tree() {
-    let (mut h, mut rx, mut screen) = a_tree_on_one_pane();
+    let config = config_from("[options.message]\ntype = \"line\"\n");
+    let (mut h, mut rx, mut screen) = tree_over(viewing(config, Size::new(80, 24)));
     say_hello(&mut h, &mut rx, &mut screen);
     assert!(screen.row_text(23).starts_with("hello"));
 }
 
 /// Client 1 viewing session `a` at 80x24 with the status bar at
-/// `position`, under a tree it opened, and the screen painted.
+/// `position` and messages shown as a line, under a tree it opened, and the
+/// screen painted.
 fn a_tree_with_the_bar(position: &str) -> (Harness, OutboxReceiver, Painted) {
-    let config = config_from(&format!("[options]\nstatus-position = \"{position}\"\n"));
+    let config = config_from(&format!(
+        "[options]\nstatus-position = \"{position}\"\nmessage.type = \"line\"\n"
+    ));
     tree_over(Harness::viewing_configured(
         config,
         INPUT_BACKLOG,

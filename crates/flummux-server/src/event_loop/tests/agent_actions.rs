@@ -71,7 +71,7 @@ impl Stage {
     /// bar off.
     fn new(agents: &str) -> Stage {
         Stage::configured(&format!(
-            "[options]\nstatus = \"off\"\n[agents]\n{agents}\n"
+            "[options]\nstatus = \"off\"\nmessage.type = \"line\"\n[agents]\n{agents}\n"
         ))
     }
 

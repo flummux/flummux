@@ -400,8 +400,8 @@ pub enum Command {
         /// live output.
         lines: i32,
     },
-    /// Show a message on a client's message row, or in a box over its panes
-    /// when too wide, until `display-time` passes or the client types a key.
+    /// Show a client a message, in a box over its panes or on a line, for as
+    /// long as `[options.message]` says.
     DisplayMessage {
         /// The client that shows it.
         client: ClientId,

@@ -1,6 +1,6 @@
 //! Boxes an agent puts on a person's screen, end to end: the prompt that
 //! asks the person before an action in `[agents] request`, or typing under
-//! `input = "confirm"`, and a message too long for the message row.
+//! `input = "confirm"`, and a message.
 
 use std::time::Duration;
 
@@ -192,7 +192,7 @@ async fn source_file_from_an_agent_asks_and_y_reloads() {
 }
 
 #[tokio::test]
-async fn a_message_wider_than_the_client_shows_in_a_box_a_key_closes() {
+async fn a_message_shows_in_a_box_that_a_key_closes_on_its_way_to_the_pane() {
     // Rows of `=` under where the box shows, so closing it redraws them.
     const FILLED: &str = "line=$(printf '%079d' 0 | tr 0 =); \
         for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo \"$line\"; done; \
@@ -217,7 +217,7 @@ async fn a_message_wider_than_the_client_shows_in_a_box_a_key_closes() {
     term.write(b"typed-after\r").await;
     let capture = capture_showing(&h, "typed-after").await;
     assert!(
-        capture.lines().any(|line| line == "READYtyped-after"),
+        capture.lines().any(|line| line == "READYZtyped-after"),
         "{capture}"
     );
 }

@@ -17,6 +17,7 @@ use crate::model::{
     ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
     Window, WindowId,
 };
+use crate::notices::Notices;
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::FEED_BUDGET;
@@ -73,6 +74,7 @@ mod kill;
 mod layouts;
 mod mouse;
 mod naming;
+mod notices;
 mod options;
 mod output;
 mod panes;
@@ -471,6 +473,7 @@ impl State {
                 title: None,
                 keys: PrefixDecoder::default(),
                 message: None,
+                notices: Notices::default(),
                 floats: Floats::default(),
                 picker: None,
                 pickers_shown: 0,
@@ -520,7 +523,7 @@ impl State {
     }
 
     /// Drops a session, for example because its process exited. Clients that
-    /// were attached to it are left unattached, their floating boxes closed,
+    /// were attached to it are left unattached, their boxes closed,
     /// their mouse gestures ended and their pane numbers taken down; telling
     /// them is the caller's job because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
@@ -530,6 +533,7 @@ impl State {
             if entry.attached == Some(id) {
                 entry.attached = None;
                 entry.picker = None;
+                entry.notices.close_all();
                 unattached.push(client);
             }
         }

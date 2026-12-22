@@ -125,7 +125,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, P0, Policy, agent, asked, assert_start_answered, denied_kind, drain,
-        human, row_message, set_option,
+        human, set_option,
     };
     use crate::command::{Actor, Ask, Axis, CommandKind, Outcome};
     use crate::model::{ClientId, PaneId, SessionId};
@@ -404,7 +404,7 @@ mod tests {
         drain(&mut rx);
         h.input(1, b"\x02g");
         assert_eq!((alive(&h, 0), attached(&h, 1)), (false, Some(SessionId(1))));
-        assert_eq!(row_message(&h), None);
+        assert_eq!(h.shown(1), None);
         let told = drain(&mut rx);
         let detached = |msg: &ServerMessage| matches!(msg, ServerMessage::Detached { .. });
         assert!(!told.iter().any(detached), "{told:?}");

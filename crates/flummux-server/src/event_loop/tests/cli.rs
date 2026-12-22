@@ -259,8 +259,8 @@ async fn run_with_no_client(line: &[&str]) -> Option<String> {
 #[tokio::test]
 async fn cli_display_message_shows_on_a_client_of_the_session() {
     let updates = drawn_by(&["display-message", "hello"]).await;
-    let drawn = drawn_on(&updates, SIZE.rows - 1, |t| t.starts_with("hello"));
-    assert!(drawn, "the message is on the viewer's bottom row");
+    let drawn = drawn_on(&updates, 1, |t| t == "hello");
+    assert!(drawn, "the message is in a box on the viewer's screen");
 }
 
 #[tokio::test]
@@ -274,10 +274,8 @@ async fn display_message_t_shows_on_the_targets_session() {
     frames(&mut watcher);
     let line = ["display-message", "-t", "%1", "#S:#D"];
     assert_eq!(run(&rig, 2, &mut cli, &line, Some(0)).await, None);
-    let on_bottom = drawn_on(&frames(&mut watcher), SIZE.rows - 1, |t| {
-        t.starts_with("b:%1")
-    });
-    assert!(on_bottom, "on b's client");
+    let drawn = drawn_on(&frames(&mut watcher), 1, |t| t == "b:%1");
+    assert!(drawn, "on b's client");
     assert!(frames(&mut viewer).is_empty(), "nothing on w's client");
 }
 

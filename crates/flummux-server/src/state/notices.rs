@@ -1,0 +1,207 @@
+//! Showing a client a message, in a box over its panes or on a line across
+//! its bottom row, and taking it down again.
+
+use flummux_config::MessageType;
+
+use crate::command::{CommandError, DisplayText, InSession, Outcome, PaneFields, Shown};
+use crate::format::{Context, Span};
+use crate::model::{ClientEntry, ClientId, Message};
+use crate::notices::{Notice, Unshown};
+use crate::render::{BorderStyle, MESSAGE_STYLE};
+use crate::state::State;
+use crate::state::floating::screen_of;
+
+impl State {
+    /// Shows the message `text` to `client`, as [`State::display_message`]
+    /// does: a plain text as it is written, a format expanded against its
+    /// pane, with its styles.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] if a format's pane has gone,
+    /// [`CommandError::Format`] if its expansion passes a bound, and
+    /// [`CommandError::ClientNotFound`] if `client` has gone.
+    pub(in crate::state) fn show_message(
+        &mut self,
+        client: ClientId,
+        text: &DisplayText,
+    ) -> Result<Outcome, CommandError> {
+        let notice = match text.shown() {
+            Shown::Plain(text) => self.text_notice(text.clone()),
+            Shown::Format { format, pane } => {
+                let row = self.pane_row(*pane, PaneFields::written_by(Some(format)))?;
+                let ctx = Context {
+                    row: &row,
+                    user: self.user_values(row.session_id()),
+                };
+                let boxed = format.expand_styled(&ctx, BorderStyle::PLAIN)?;
+                let line = format.expand_styled(&ctx, MESSAGE_STYLE)?;
+                self.notice(boxed, line)
+            }
+        };
+        self.show_notice(client, notice)
+    }
+
+    /// Shows `text` to `client` as `[options.message]` says, as
+    /// [`State::show_notice`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ClientNotFound`] if `client` is not connected.
+    pub(crate) fn display_message(
+        &mut self,
+        client: ClientId,
+        text: String,
+    ) -> Result<Outcome, CommandError> {
+        self.show_notice(client, self.text_notice(text))
+    }
+
+    /// `text` as a message without styles of its own, shown as
+    /// `[options.message]` says.
+    pub(in crate::state) fn text_notice(&self, text: String) -> Notice {
+        self.notice(
+            plain(text.clone(), BorderStyle::PLAIN),
+            plain(text, MESSAGE_STYLE),
+        )
+    }
+
+    /// The message that says `boxed` in a box and `line` on a line, shown as
+    /// `[options.message]` says and transparent to input.
+    fn notice(&self, boxed: Vec<Span>, line: Vec<Span>) -> Notice {
+        let message = self.config.message;
+        Notice {
+            boxed,
+            line,
+            kind: message.kind,
+            position: message.position,
+            lasts: message.lasts,
+            takes_input: false,
+        }
+    }
+
+    /// Shows `notice` to `client`: in a box, or on its message line when the
+    /// message is a [`MessageType::Line`], there is no room for its box, or
+    /// the client is attached to nothing. A box and a line leave each other
+    /// alone; a line replaces the line before it, and which boxes a box
+    /// replaces is for [`Notices::push`](crate::notices::Notices::push) to
+    /// say.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ClientNotFound`] if `client` is not connected.
+    pub(in crate::state) fn show_notice(
+        &mut self,
+        client: ClientId,
+        notice: Notice,
+    ) -> Result<Outcome, CommandError> {
+        let now = self.clock.now();
+        let bar = self.config.status.position;
+        self.show_on_client(client, |entry| {
+            let unshown = if notice.kind == MessageType::Line || entry.attached.is_none() {
+                vec![notice.on_the_line(now)]
+            } else {
+                let screen = screen_of(entry.size, bar);
+                entry.notices.push(notice, screen, now)
+            };
+            put_on_the_line(entry, unshown);
+        })
+    }
+
+    /// Lays `client`'s message boxes out again for its new size or status
+    /// bar, each at the position it was opened with. One that no longer fits
+    /// goes on the message line for the rest of its time.
+    pub(in crate::state) fn resize_notices(&mut self, client: ClientId) {
+        let bar = self.config.status.position;
+        self.change_messages(client, |entry| {
+            let unshown = entry.notices.resize(screen_of(entry.size, bar));
+            put_on_the_line(entry, unshown);
+            true
+        });
+    }
+
+    /// Changes what `client` shows over its panes with `show`, and has its
+    /// session redrawn.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ClientNotFound`] if `client` is not connected.
+    pub(in crate::state) fn show_on_client(
+        &mut self,
+        client: ClientId,
+        show: impl FnOnce(&mut ClientEntry),
+    ) -> Result<Outcome, CommandError> {
+        let entry = self
+            .clients
+            .get_mut(&client)
+            .ok_or(CommandError::ClientNotFound(client))?;
+        show(entry);
+        self.redraw_client(client);
+        Ok(Outcome::MessageShown)
+    }
+
+    /// Takes down what any key `client` types does: its message line, and
+    /// its boxes with no time limit that take no input.
+    pub(in crate::state) fn clear_message(&mut self, client: ClientId) {
+        self.change_messages(client, |entry| {
+            let line = entry.message.take().is_some();
+            entry.notices.close_untimed() || line
+        });
+    }
+
+    /// Takes down the newest of `client`'s message boxes that takes input,
+    /// and says whether there was one.
+    pub(in crate::state) fn close_notice(&mut self, client: ClientId) -> bool {
+        self.change_messages(client, |entry| entry.notices.close_newest_taking_input())
+    }
+
+    /// Takes down every message whose time is up.
+    pub(crate) fn expire_messages(&mut self) {
+        let now = self.clock.now();
+        for client in self.clients_due(now, ClientEntry::message_due) {
+            self.change_messages(client, |entry| {
+                let is_due = |line: &mut Message| line.expiry.is_some_and(|at| at <= now);
+                let line = entry.message.take_if(is_due).is_some();
+                entry.notices.expire(now) || line
+            });
+        }
+    }
+
+    /// What each of `client`'s message boxes says, oldest first; none for an
+    /// unknown client.
+    #[cfg(test)]
+    pub(crate) fn notices_on(&self, client: ClientId) -> Vec<String> {
+        self.clients
+            .get(&client)
+            .map(|entry| entry.notices.texts())
+            .unwrap_or_default()
+    }
+
+    /// Runs `change` on `client`'s messages and has its session redrawn if
+    /// it says it changed one, which is also what this returns.
+    fn change_messages(
+        &mut self,
+        client: ClientId,
+        change: impl FnOnce(&mut ClientEntry) -> bool,
+    ) -> bool {
+        let changed = self.clients.get_mut(&client).is_some_and(change);
+        if changed {
+            self.redraw_client(client);
+        }
+        changed
+    }
+}
+
+/// Puts the last of `unshown` on `entry`'s message line, if there is one.
+fn put_on_the_line(entry: &mut ClientEntry, unshown: Vec<Unshown>) {
+    for Unshown { notice, expiry } in unshown {
+        entry.message = Some(Message::new(notice.line, entry.size.cols, expiry));
+    }
+}
+
+/// `text` as one run in `style`.
+fn plain(text: String, style: BorderStyle) -> Vec<Span> {
+    vec![Span { style, text }]
+}
+
+#[cfg(test)]
+mod tests;

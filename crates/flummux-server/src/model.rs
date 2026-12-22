@@ -16,6 +16,7 @@ use crate::floating::Floats;
 use crate::format::Span;
 use crate::keys::{Button, PrefixDecoder};
 use crate::layout::{Layout, Rect, Separator};
+use crate::notices::Notices;
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
@@ -844,10 +845,12 @@ pub(crate) struct ClientEntry {
     pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
-    /// The message on its message row: the status bar's row, or the bottom
+    /// The message on its message line: the status bar's row, or the bottom
     /// row without a bar.
     pub(crate) message: Option<Message>,
-    /// The floating boxes shown over its panes, and those waiting.
+    /// The messages in boxes over its panes.
+    pub(crate) notices: Notices,
+    /// The prompts and trees shown over its panes, and those waiting.
     pub(crate) floats: Floats,
     /// The pane numbers `display-panes` put on its screen, while they show.
     pub(crate) picker: Option<Picker>,
@@ -861,8 +864,9 @@ pub(crate) struct ClientEntry {
     pub(crate) waiting_copy: Option<WaitingCopy>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
-    /// Whether the paste in progress began while a floating box or the pane
-    /// numbers were on its screen, so that all of it is swallowed.
+    /// Whether the paste in progress began while a floating box, a message
+    /// box that takes input or the pane numbers were on its screen, so that
+    /// all of it is swallowed.
     pub(crate) swallow_paste: bool,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
@@ -874,6 +878,15 @@ pub(crate) struct ClientEntry {
     /// attached to a session the one with the highest is the one a command
     /// line acts on.
     pub(crate) touched: u64,
+}
+
+impl ClientEntry {
+    /// When the first of its messages, on the line or in a box, goes away by
+    /// itself, if one does.
+    pub(crate) fn message_due(&self) -> Option<Instant> {
+        let line = self.message.as_ref().and_then(|line| line.expiry);
+        line.into_iter().chain(self.notices.due()).min()
+    }
 }
 
 /// The pane numbers on a client's screen.
@@ -902,7 +915,7 @@ pub(crate) struct AgentSeat {
     pub(crate) label: String,
 }
 
-/// A message on a client's message row, laid out once for the width it is
+/// A message on a client's message line, laid out once for the width it is
 /// shown at rather than on every frame.
 #[derive(Debug, Clone)]
 pub(crate) struct Message {

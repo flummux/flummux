@@ -20,7 +20,7 @@ use crate::settings::ServerConfig;
 use crate::state::Limits;
 use crate::testing::{
     FakePane, Foreground, ManualClock, Receivers, SpawnControl, Spawned, fake_state,
-    fake_state_controlled, key_table, test_config,
+    fake_state_controlled, key_table, line_config, test_config,
 };
 
 /// Only a guard against hangs: every wait below ends on a condition.
@@ -74,6 +74,14 @@ impl Rig {
     /// Starts with `keys` as the key table.
     fn start_keyed(keys: KeyTable) -> Rig {
         Rig::run(keys, Vec::new(), INPUT_BACKLOG, FEED_BUDGET)
+    }
+
+    /// Like [`Rig::start_keyed`], with messages shown as a line.
+    fn start_with_lines(keys: KeyTable) -> Rig {
+        Rig::start_configured(ServerConfig {
+            keys,
+            ..line_config()
+        })
     }
 
     /// Starts with panes whose input backlogs hold `backlog_bytes` bytes.

@@ -125,7 +125,11 @@ fn safe(text: &str, max: usize, lines: bool) -> String {
 /// Who opened a box, so who hears how it ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Opener {
-    /// A message too long for the message row.
+    /// Nobody: a box that shows a text, which is not told how it ended.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "messages are no longer shown in these boxes")
+    )]
     Message,
     /// The confirmation prompt with this number, which settles the
     /// confirmation waiting for it.

@@ -5,8 +5,8 @@
 //! prefix decoder under a key table the input picks: mouse decoding,
 //! focus events, root bindings, a second prefix and a named key table the
 //! input can enter and leave, each on or off; and with the keys taken by
-//! a pane, a dead pane that a key closes, the pane numbers or one of the
-//! kinds of floating box, some of which go after one key. It feeds the
+//! a pane, a dead pane that a key closes, the pane numbers, a message box or
+//! one of the kinds of floating box, some of which go after one key. It feeds the
 //! input in chunks, moves the clock, lets deadlines pass and resets the
 //! decoder, as the input says, and checks that:
 //!
@@ -86,7 +86,7 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// switch twice. The top three bits, read as a number, choose what takes
 /// the keys: the pane (0), a tree (1), a dead pane that a key closes (2), the
 /// pane numbers (3), a box that any key closes (4), a box that asks (5), or a
-/// box that any key closes (6) or the pane numbers (7) until the first thing
+/// message box that takes input (6) or the pane numbers (7) until the first thing
 /// typed, then the pane. Every other option is the default (prefix `C-b`). A key
 /// bound to `switch-client` switches the decoder's table as the server does,
 /// and the rest of its read is decoded after that. Every op is run twice,
@@ -316,7 +316,7 @@ impl<'a> Run<'a> {
         });
         self.record(actions);
         if typed && self.taker_goes {
-            if matches!(self.taker, Taker::Box { .. }) {
+            if matches!(self.taker, Taker::Box { .. } | Taker::Notice { .. }) {
                 self.decoder.hand_on(Taker::Pane);
             }
             self.taker = Taker::Pane;
@@ -406,7 +406,7 @@ fn taker(flags: u8) -> (Taker, bool) {
         3 => (Taker::Numbers { nth: 1 }, false),
         4 => (shown(BoxKind::Every), false),
         5 => (shown(BoxKind::Asks), false),
-        6 => (shown(BoxKind::Every), true),
+        6 => (Taker::Notice { nth: 1 }, true),
         _ => (Taker::Numbers { nth: 1 }, true),
     }
 }

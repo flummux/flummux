@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use flummux_config::{Config, Options, Status, StatusPosition, WindowSize};
+use flummux_config::{Config, MessageType, Options, Status, StatusPosition, WindowSize};
 use flummux_protocol::{Attrs, ServerMessage, Size};
 
 use super::*;
@@ -345,7 +345,7 @@ fn a_one_row_client_has_no_bar() {
 
 #[test]
 fn a_message_takes_the_bar_row() {
-    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let (mut h, _rx) = Harness::viewing_options(|o| o.message.kind = MessageType::Line);
     let show = Command::DisplayMessage {
         client: ClientId(1),
         text: "hi".into(),

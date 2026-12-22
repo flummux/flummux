@@ -1,16 +1,17 @@
 //! A client's floating boxes: opening them, ending them, and telling each
 //! box's opener how it ended.
 
-use flummux_config::{BoxPosition, StatusPosition};
+use flummux_config::{BoxPosition, MessageType, StatusPosition};
 use flummux_protocol::Size;
 
+use crate::command::{CommandError, Outcome};
 use crate::floating::{Ended, Ending, Float, Floats, Opener, Screen};
 use crate::layout::Rect;
 use crate::model::ClientId;
+use crate::notices::Notice;
 use crate::render::{bar_row, window_area};
 use crate::state::State;
 use crate::state::copy_mode::SEARCH_PROMPT;
-use crate::state::events::plain;
 use crate::state::prompt::RENAME_PROMPT;
 
 /// What a prompt opened by `opener` is called in a message; `None` for a
@@ -137,13 +138,12 @@ impl State {
 
     /// Tells each box's opener how it ended: the one place every ending of
     /// every box goes. A box that only shows and cannot be drawn puts its
-    /// body on the message row instead, so its text is not lost.
+    /// body on the message line instead, so its text is not lost.
     fn float_ended(&mut self, client: ClientId, ended: Ended) {
         for (float, ending) in ended {
             if ending == Ending::CannotShow
                 && !float.asks()
-                && let Err(err) =
-                    self.show_spans_on_row(client, plain(float.content.body.clone()), float.lasts)
+                && let Err(err) = self.show_float_on_line(client, &float)
             {
                 tracing::debug!(%client, %err, "no row for a box that cannot show");
             }
@@ -173,7 +173,22 @@ impl State {
         }
     }
 
-    /// Tells `client` on its message row why the box it opened as `what`
+    /// Shows `float`'s text on `client`'s message line, for the time it had
+    /// as a box.
+    fn show_float_on_line(
+        &mut self,
+        client: ClientId,
+        float: &Float,
+    ) -> Result<Outcome, CommandError> {
+        let line = Notice {
+            kind: MessageType::Line,
+            lasts: float.lasts,
+            ..self.text_notice(float.content.body.clone())
+        };
+        self.show_notice(client, line)
+    }
+
+    /// Tells `client` in a message why the box it opened as `what`
     /// closed when that was for want of room: `ending` is
     /// [`Ending::CannotShow`] (the screen is too small for it) or
     /// [`Ending::Displaced`] (eight boxes that ask already wait). Returns
@@ -189,7 +204,7 @@ impl State {
             Ending::Displaced => format!("too many boxes are waiting for {what}"),
             _ => return false,
         };
-        if let Err(err) = self.show_on_row(client, text) {
+        if let Err(err) = self.display_message(client, text) {
             tracing::debug!(%client, %err, %ending, "no room to say why {what} closed");
         }
         true
@@ -208,7 +223,7 @@ impl State {
 
 /// A client's terminal of `size` with the status bar at `bar`, as its
 /// boxes are laid out on it.
-fn screen_of(size: Size, bar: Option<StatusPosition>) -> Screen {
+pub(in crate::state) fn screen_of(size: Size, bar: Option<StatusPosition>) -> Screen {
     let window = window_area(size, bar);
     Screen {
         size,

@@ -5,7 +5,7 @@ use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LockResult, Mutex, MutexGuard};
 
-use flummux_config::{BindingSpec, Config, Origin, Status, Table};
+use flummux_config::{BindingSpec, Config, MessageType, Origin, Status, Table};
 use flummux_protocol::Size;
 use flummux_pty::PtyError;
 use tokio::sync::watch;
@@ -227,6 +227,13 @@ pub(crate) fn test_config() -> ServerConfig {
     let mut config = Config::default();
     config.options.status = Status::Off;
     ServerConfig::resolve(&config, Some("/bin/sh")).expect("the test config is valid")
+}
+
+/// [`test_config`] with messages shown as a line.
+pub(crate) fn line_config() -> ServerConfig {
+    let mut config = test_config();
+    config.message.kind = MessageType::Line;
+    config
 }
 
 /// A state run by `config` whose panes are fakes with input backlogs that

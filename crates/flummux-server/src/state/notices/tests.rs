@@ -1,0 +1,553 @@
+use std::time::{Duration, Instant};
+
+use flummux_protocol::{Attrs, Color, Size};
+
+use super::*;
+use crate::bindings::TableId;
+use crate::command::{Axis, Command};
+use crate::floating::tests::{Y, float};
+use crate::floating::{ANSWER_GUARD, Float, LineEntry, Opener};
+use crate::layout::Rect;
+use crate::model::{PaneId, SessionId, StatusEntry, WindowId};
+use crate::outbox::OutboxReceiver;
+use crate::render::Grid;
+use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, human, row_message};
+use crate::testing::config_from;
+
+const SIZE: Size = Size { cols: 80, rows: 24 };
+const DISPLAY_TIME: Duration = Duration::from_millis(750);
+/// A message lasts until a key.
+const UNTIMED: &str = "[options.message]\ndisplay-time = 0\n";
+/// A message is a line.
+const LINE: &str = "[options.message]\ntype = \"line\"\n";
+/// Nothing was typed into the pane.
+const NOTHING: [Vec<u8>; 0] = [];
+
+/// Client 1 of 80x24 viewing session `a` under the configuration `toml`.
+fn viewing(toml: &str) -> (Harness, OutboxReceiver) {
+    Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, SIZE)
+}
+
+/// As [`viewing`], with the message `hi` up.
+fn showing(toml: &str) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(toml);
+    h.show_message(1, "hi");
+    assert_eq!(boxes(&h), ["hi"]);
+    (h, rx)
+}
+
+/// Shows client 1 the message `text`, which takes input.
+fn warn(h: &mut Harness, text: &str) {
+    let warning = Notice {
+        lasts: None,
+        takes_input: true,
+        ..h.state.text_notice(text.to_owned())
+    };
+    h.state.show_notice(ClientId(1), warning).unwrap();
+}
+
+/// As [`viewing`], with the message `w`, which takes input, up in a box.
+fn warned(toml: &str) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(toml);
+    warn(&mut h, "w");
+    assert_eq!(boxes(&h), ["w"]);
+    (h, rx)
+}
+
+/// What client 1's message boxes say.
+fn boxes(h: &Harness) -> Vec<String> {
+    h.state.notices_on(ClientId(1))
+}
+
+/// Where client 1's one message box is.
+fn place(h: &Harness) -> Rect {
+    let panels: Vec<_> = h.state.clients[&ClientId(1)].notices.panels().collect();
+    assert_eq!(panels.len(), 1);
+    panels[0].rect
+}
+
+/// When the first of client 1's messages goes by itself.
+fn due(h: &Harness) -> Option<Instant> {
+    h.state.clients[&ClientId(1)].message_due()
+}
+
+fn windows(h: &Harness) -> usize {
+    h.session(0).windows.len()
+}
+
+/// Renders what changed and gives client 1's last frame.
+fn frame(h: &mut Harness) -> &Grid {
+    h.state.render_dirty();
+    let entry = &h.state.clients[&ClientId(1)];
+    entry.last_frame.as_ref().unwrap()
+}
+
+/// Opens a box taking a line of text, which starts as `sh`, on client 1.
+fn open_prompt(h: &mut Harness) {
+    let entry = LineEntry::new("sh", 64);
+    let prompt = Float::taking_line("Rename", None, entry, Opener::Message);
+    h.state.open_float(ClientId(1), prompt);
+}
+
+/// What the prompt on client 1's screen says.
+fn prompt(h: &Harness) -> Option<&str> {
+    let shown = h.state.clients[&ClientId(1)].floats.shown()?;
+    Some(&shown.float.content.body)
+}
+
+// How a message is shown.
+
+#[test]
+fn a_message_opens_a_box_at_the_top_right() {
+    let (mut h, mut rx) = showing("");
+    let rect = place(&h);
+    assert_eq!((rect.row, rect.col + rect.cols), (0, 80));
+    assert_eq!(row_message(&h), None, "nothing on the bottom row");
+    let mut screen = Painted::new(SIZE);
+    screen.take(&mut rx, &mut h);
+    assert!(screen.row_text(0).contains(" Message "));
+    let text = &screen.row(1)[usize::from(rect.col) + 2];
+    assert_eq!((text.ch, text.attrs), ('h', Attrs::EMPTY));
+    assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
+    h.clock.advance(DISPLAY_TIME);
+    h.state.on_deadline();
+    assert_eq!(h.shown(1), None);
+    screen.take(&mut rx, &mut h);
+    assert!(!screen.row_text(0).contains("Message"));
+}
+
+#[test]
+fn the_state_wakes_when_a_box_is_due() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    assert_eq!(h.state.next_deadline(), None);
+    h.show_message(1, "hi");
+    assert_eq!(boxes(&h), ["hi"]);
+    let end = h.state.now() + DISPLAY_TIME;
+    assert_eq!(h.state.next_deadline(), Some(end));
+}
+
+#[test]
+fn a_line_message_is_cut_at_the_width_of_the_bottom_row() {
+    let (mut h, mut rx) = viewing(LINE);
+    h.show_message(1, &"w".repeat(81));
+    assert_eq!(boxes(&h), [""; 0]);
+    let mut screen = Painted::new(SIZE);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(screen.row_text(23), "w".repeat(80));
+    assert!(screen.row(23).iter().all(|c| c.attrs == Attrs::REVERSE));
+    assert_ne!(screen.row_text(22), "w".repeat(80));
+}
+
+#[test]
+fn a_client_with_no_room_for_a_box_or_attached_to_nothing_gets_a_line() {
+    let tiny = Size::new(5, 5);
+    let (mut h, _rx) = Harness::viewing_configured(config_from(""), INPUT_BACKLOG, tiny);
+    h.show_message(1, "hi");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(row_message(&h).as_deref(), Some("hi"));
+    assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
+
+    let mut h = Harness::safe();
+    let _rx = h.client(1, 80, 24);
+    h.show_message(1, "hi");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(row_message(&h).as_deref(), Some("hi"));
+}
+
+#[test]
+fn a_box_and_a_line_take_their_styles_from_their_own_base() {
+    let red = "display-message '#[fg=red]r#[default]d'";
+    for (kind, base) in [("box", Attrs::EMPTY), ("line", Attrs::REVERSE)] {
+        let toml = format!(
+            "[options.message]\ntype = \"{kind}\"\n[root-bindings]\nF6 = \"{}\"\n",
+            red.replace('"', "\\\"")
+        );
+        let (mut h, _rx) = viewing(&toml);
+        h.input(1, b"\x1b[17~");
+        assert_eq!(h.shown(1).as_deref(), Some("rd"), "{kind}");
+        let row = if kind == "box" { 1 } else { 23 };
+        let cells = &frame(&mut h).cells[row * 80..(row + 1) * 80];
+        let at = cells.iter().position(|cell| cell.ch == 'r').unwrap();
+        assert_eq!((cells[at].fg, cells[at].attrs), (Color::Indexed(1), base));
+        assert_eq!(
+            (cells[at + 1].fg, cells[at + 1].attrs),
+            (Color::Default, base)
+        );
+    }
+}
+
+#[test]
+fn boxes_and_lines_leave_each_other_alone() {
+    let (mut h, _rx) = showing("");
+    let line = Notice {
+        kind: MessageType::Line,
+        ..h.state.text_notice("line".to_owned())
+    };
+    h.state.show_notice(ClientId(1), line).unwrap();
+    assert_eq!(boxes(&h), ["hi"]);
+    assert_eq!(row_message(&h).as_deref(), Some("line"));
+    h.show_message(1, "new");
+    assert_eq!(boxes(&h), ["new"]);
+    assert_eq!(row_message(&h).as_deref(), Some("line"));
+}
+
+#[test]
+fn a_message_that_comes_while_a_warning_is_up_is_a_line() {
+    let (mut h, _rx) = warned("");
+    h.clock.advance(DISPLAY_TIME);
+    h.show_message(1, "hi");
+    assert_eq!(boxes(&h), ["w"]);
+    assert_eq!(row_message(&h).as_deref(), Some("hi"));
+    assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
+}
+
+#[test]
+fn a_box_a_resize_leaves_no_room_for_is_a_line_for_the_rest_of_its_time() {
+    let (mut h, _rx) = showing("");
+    let end = h.state.now() + DISPLAY_TIME;
+    h.clock.advance(DISPLAY_TIME / 2);
+    h.resize(1, Size::new(100, 30)).unwrap();
+    assert_eq!(place(&h).col + place(&h).cols, 100);
+    assert_eq!(due(&h), Some(end));
+    h.resize(1, Size::new(5, 5)).unwrap();
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(row_message(&h).as_deref(), Some("hi"));
+    assert_eq!(due(&h), Some(end));
+}
+
+#[test]
+fn a_reload_lays_a_box_out_again_where_it_was_opened() {
+    let (mut h, _rx) = showing("");
+    let below_the_bar =
+        "[options]\nstatus-position = \"top\"\n[options.message]\nposition = \"bottom-left\"\n";
+    h.state.apply_config(config_from(below_the_bar));
+    let rect = place(&h);
+    assert_eq!((rect.row, rect.col + rect.cols), (1, 80));
+}
+
+#[test]
+fn every_way_a_client_goes_closes_its_message_boxes() {
+    let ways: [fn(&mut Harness); 3] = [
+        |h| h.detach(1),
+        |h| h.state.remove_session(SessionId(0)),
+        |h| h.state.stop_server(),
+    ];
+    for (n, way) in ways.into_iter().enumerate() {
+        let (mut h, _rx) = showing("");
+        way(&mut h);
+        let left = h.state.clients.get(&ClientId(1));
+        assert!(
+            left.is_none_or(|entry| entry.notices.panels().count() == 0),
+            "way {n}"
+        );
+        assert_eq!(h.state.next_deadline(), None, "way {n}");
+    }
+}
+
+// Input under a box that does not take it.
+
+#[test]
+fn a_transparent_box_lets_keys_and_pastes_through_and_stays() {
+    let (mut h, _rx) = showing("");
+    let paste = b"\x1b[200~p\x1b[201~";
+    h.input(1, b"x");
+    h.input(1, paste);
+    assert_eq!(h.typed(0).concat(), [&b"x"[..], paste].concat());
+    h.input(1, b"\x02c");
+    assert_eq!(windows(&h), 2, "a chord runs");
+    assert_eq!(boxes(&h), ["hi"]);
+}
+
+#[test]
+fn a_transparent_box_that_comes_or_goes_part_way_through_a_key_loses_none_of_it() {
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x1b[1;");
+    h.show_message(1, "hi");
+    h.input(1, b"5A\x1b[200~p");
+    h.clock.advance(DISPLAY_TIME);
+    h.state.on_deadline();
+    assert_eq!(boxes(&h), [""; 0]);
+    h.input(1, b"q\x1b[201~");
+    let typed = h.typed(0).concat();
+    assert_eq!(typed, b"\x1b[1;5A\x1b[200~pq\x1b[201~");
+}
+
+#[test]
+fn any_key_closes_an_untimed_box_and_reaches_the_pane() {
+    for read in [&b"x"[..], b"\x1b[200~p\x1b[201~"] {
+        let (mut h, _rx) = showing(UNTIMED);
+        assert_eq!(due(&h), None);
+        h.input(1, read);
+        assert_eq!(boxes(&h), [""; 0], "{read:?}");
+        assert_eq!(h.typed(0).concat(), read);
+    }
+    let (mut h, _rx) = showing(UNTIMED);
+    h.input(1, b"\x02");
+    assert_eq!(boxes(&h), [""; 0], "the prefix is a key");
+    h.input(1, b"c");
+    assert_eq!(windows(&h), 2, "and its chord runs");
+}
+
+#[test]
+fn a_key_a_prompt_takes_closes_an_untimed_box_too() {
+    let (mut h, _rx) = showing(UNTIMED);
+    open_prompt(&mut h);
+    h.input(1, b"x");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(prompt(&h), Some("shx"));
+}
+
+#[test]
+fn a_key_does_not_close_an_untimed_box_its_own_read_showed() {
+    let toml = format!("{UNTIMED}[root-bindings]\nF6 = \"display-message new\"\n");
+    let (mut h, _rx) = showing(&toml);
+    h.input(1, b"a\x1b[17~b");
+    assert_eq!(boxes(&h), ["new"]);
+    assert_eq!(h.typed(0).concat(), b"ab");
+    h.input(1, b"c");
+    assert_eq!(boxes(&h), [""; 0]);
+}
+
+#[test]
+fn copy_mode_keys_work_under_a_transparent_box() {
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x02[");
+    h.show_message(1, "hi");
+    assert_ne!(h.state.base_table(ClientId(1)), TableId::ROOT);
+    h.input(1, b"q");
+    assert!(!h.state.in_copy_mode(PaneId(0)));
+    assert_eq!(boxes(&h), ["hi"]);
+}
+
+// Input under a box that takes it.
+
+#[test]
+fn a_key_closes_a_box_that_takes_input_and_goes_no_further() {
+    for read in [&b"x"[..], b"\x1b[A", b"\x02c"] {
+        let (mut h, _rx) = warned("");
+        h.input(1, read);
+        assert_eq!(boxes(&h), [""; 0], "{read:?}");
+        assert_eq!(h.typed(0), NOTHING, "{read:?}");
+        assert_eq!(windows(&h), 1, "{read:?}");
+        h.input(1, b"y");
+        assert_eq!(h.typed(0).concat(), b"y");
+    }
+}
+
+#[test]
+fn the_prefix_alone_leaves_a_box_that_takes_input_up() {
+    let (mut h, _rx) = warned("");
+    h.input(1, b"\x02");
+    assert_eq!(boxes(&h), ["w"]);
+    h.input(1, b"c");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(windows(&h), 1);
+}
+
+#[test]
+fn the_keys_after_the_one_that_closes_a_box_act_on_what_is_there_then() {
+    let (mut h, _rx) = warned("");
+    h.input(1, b"xy\x02");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(h.typed(0).concat(), b"y");
+    h.input(1, b"c");
+    assert_eq!(windows(&h), 2, "the prefix came after the box had gone");
+    warn(&mut h, "w");
+    h.input(1, b"\x1b\x02");
+    assert_eq!(boxes(&h), [""; 0]);
+    h.input(1, b"c");
+    assert_eq!(windows(&h), 3, "so did one that ended a lone Escape");
+}
+
+#[test]
+fn a_paste_begun_under_a_box_that_takes_input_is_swallowed_and_leaves_it_up() {
+    let (mut h, _rx) = warned("");
+    let reads: [&[u8]; 5] = [
+        b"\x1b[200~p\x1b[201~",
+        b"\x1b[200~p\x1b[201~k",
+        b"k\x1b[200~p\x1b[201~",
+        b"\x1b[20",
+        b"0~p\x1b[201~",
+    ];
+    for read in reads {
+        h.input(1, read);
+        assert_eq!(boxes(&h), ["w"], "{read:?}");
+    }
+    assert_eq!(h.typed(0), NOTHING);
+    h.input(1, b"k");
+    assert_eq!(boxes(&h), [""; 0], "a key typed alone still closes it");
+}
+
+#[test]
+fn a_paste_is_swallowed_to_its_end_even_once_the_box_has_gone() {
+    let (mut h, _rx) = warned("");
+    h.input(1, b"\x1b[200~p");
+    h.input(1, b"q");
+    assert_eq!(boxes(&h), ["w"]);
+    h.resize(1, Size::new(5, 5)).unwrap();
+    assert_eq!(boxes(&h), [""; 0]);
+    h.input(1, b"r\x1b[201~");
+    assert_eq!(h.typed(0), NOTHING);
+    h.input(1, b"x");
+    assert_eq!(h.typed(0).concat(), b"x");
+}
+
+#[test]
+fn a_paste_begun_before_a_box_that_takes_input_reaches_the_pane_whole() {
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x1b[200~p");
+    warn(&mut h, "w");
+    h.input(1, b"q\x1b[201~");
+    assert_eq!(h.typed(0).concat(), b"\x1b[200~pq\x1b[201~");
+    assert_eq!(boxes(&h), ["w"]);
+}
+
+#[test]
+fn the_rest_of_a_key_begun_under_a_box_that_has_gone_is_swallowed() {
+    let (mut h, _rx) = warned("");
+    h.input(1, b"\x1b[1");
+    h.resize(1, Size::new(5, 5)).unwrap();
+    h.input(1, b";5Ax");
+    assert_eq!(h.typed(0).concat(), b"x");
+}
+
+#[test]
+fn the_mouse_passes_a_box_that_takes_input() {
+    let config = config_from("[options]\nmouse = true\n");
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, SIZE);
+    h.split(0, Axis::LeftRight, false);
+    h.state.render_dirty();
+    warn(&mut h, "w");
+    h.state.render_dirty();
+    h.input(1, b"\x1b[<0;60;10M\x1b[<0;60;10m");
+    assert_eq!(h.focus_of(0).0, PaneId(1), "the click picked its pane");
+    assert_eq!(boxes(&h), ["w"]);
+}
+
+#[test]
+fn a_box_that_takes_input_comes_before_copy_mode_and_the_pane_numbers() {
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x02[");
+    warn(&mut h, "w");
+    assert_eq!(h.state.base_table(ClientId(1)), TableId::ROOT);
+    h.input(1, b"q");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert!(h.state.in_copy_mode(PaneId(0)));
+
+    let numbers = Command::DisplayPanes {
+        client: ClientId(1),
+    };
+    h.run(human(1), numbers).unwrap();
+    warn(&mut h, "w");
+    h.input(1, b"0");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert!(h.state.clients[&ClientId(1)].picker.is_some());
+}
+
+#[test]
+fn a_prompt_over_a_box_that_takes_input_takes_the_keys_first() {
+    let (mut h, _rx) = warned("");
+    open_prompt(&mut h);
+    h.input(1, b"x\x1b[200~p\x1b[201~");
+    h.input(1, b"x");
+    assert_eq!(prompt(&h), Some("shx"));
+    h.input(1, b"\r");
+    assert_eq!((prompt(&h), boxes(&h)), (None, vec!["w".to_owned()]));
+
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    h.input(1, b"y");
+    assert_eq!(prompt(&h), Some("ok?"), "inside the guard");
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"yy");
+    assert_eq!(prompt(&h), Some("ok?"), "a burst is not an answer");
+    h.input(1, b"y");
+    assert_eq!((prompt(&h), boxes(&h)), (None, vec!["w".to_owned()]));
+    h.input(1, b"y");
+    assert_eq!(boxes(&h), [""; 0], "the next key is the box's");
+    assert_eq!(h.typed(0), NOTHING);
+}
+
+#[test]
+fn a_tree_takes_the_keys_but_a_chord_it_lets_pass_closes_the_box() {
+    let (mut h, _rx) = viewing("");
+    h.input(1, b"\x02w");
+    warn(&mut h, "w");
+    h.input(1, b"j");
+    assert_eq!(boxes(&h), ["w"]);
+    h.input(1, b"\x02c");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(windows(&h), 1, "it does nothing else");
+    assert!(h.state.clients[&ClientId(1)].floats.shows_tree());
+}
+
+// What a frame shows.
+
+#[test]
+fn the_cursor_and_paste_mode_change_only_under_a_box_that_takes_input() {
+    let (mut h, _rx) = showing("");
+    let grid = frame(&mut h);
+    assert!(grid.cursor.visible && !grid.modes.bracketed_paste);
+    warn(&mut h, "w");
+    let grid = frame(&mut h);
+    assert!(!grid.cursor.visible && grid.modes.bracketed_paste);
+    h.input(1, b"x");
+    let grid = frame(&mut h);
+    assert!(grid.cursor.visible && !grid.modes.bracketed_paste);
+}
+
+#[test]
+fn a_box_is_drawn_over_a_tree_and_a_line_and_under_a_prompt() {
+    let (mut h, _rx) = viewing("[options.message]\nposition = \"center\"\n");
+    h.input(1, b"\x02w");
+    let line = Notice {
+        kind: MessageType::Line,
+        ..h.state.text_notice("-".repeat(80))
+    };
+    h.state.show_notice(ClientId(1), line).unwrap();
+    h.show_message(1, &"m\n".repeat(21));
+    let rect = place(&h);
+    assert_eq!((rect.row, rect.rows), (0, 24), "it covers the bottom row");
+    assert!(h.frame_row(1, 0).contains(" Message "), "over the tree");
+    let bottom = h.frame_row(1, 23);
+    assert!(
+        bottom.starts_with("--") && bottom.contains("╰"),
+        "{bottom:?}"
+    );
+
+    h.input(1, b"q");
+    open_prompt(&mut h);
+    let row = h.state.clients[&ClientId(1)].floats.shown().unwrap();
+    let row = row.panel.rect.row;
+    assert!(h.frame_row(1, row).contains(" Rename "));
+    assert!(frame(&mut h).cursor.visible, "after the prompt's text");
+}
+
+#[test]
+fn a_centred_box_over_the_status_bar_hides_its_entries_from_the_mouse() {
+    let (mut h, _rx) = viewing(
+        "[options]\nwindow-status-format = \"#I:w\"\nwindow-status-current-format = \"#I:w*\"\n[options.message]\nposition = \"center\"\n",
+    );
+    let entries = |h: &mut Harness| -> Vec<StatusEntry> {
+        h.state.render_dirty();
+        h.state.clients[&ClientId(1)]
+            .offsets
+            .shown(false)
+            .entries
+            .clone()
+    };
+    let entry = StatusEntry {
+        cols: 4..8,
+        window: WindowId(0),
+    };
+    assert_eq!(entries(&mut h), std::slice::from_ref(&entry));
+    h.show_message(1, &format!("{}{}", "x\n".repeat(21), "x".repeat(70)));
+    assert_eq!(place(&h).rows, 24);
+    let left = entries(&mut h);
+    let covered = place(&h).col..place(&h).col + place(&h).cols;
+    assert_ne!(left, [entry]);
+    assert!(
+        left.iter()
+            .all(|e| e.cols.end <= covered.start || e.cols.start >= covered.end),
+        "{left:?} under {covered:?}"
+    );
+}

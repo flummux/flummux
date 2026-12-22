@@ -22,6 +22,12 @@ pub(crate) enum Taker {
         /// How it takes keys.
         kind: BoxKind,
     },
+    /// A message box that takes input. It takes keys as a box of
+    /// [`BoxKind::Every`] does, and any of them closes it.
+    Notice {
+        /// Which message box: the `nth` shown to the client.
+        nth: u64,
+    },
 }
 
 /// How a floating box takes keys.
@@ -41,7 +47,7 @@ impl Taker {
     pub(super) fn gives_keys(self) -> bool {
         match self {
             Self::Pane | Self::ClosingPane => false,
-            Self::Numbers { .. } => true,
+            Self::Numbers { .. } | Self::Notice { .. } => true,
             Self::Box { kind, .. } => kind != BoxKind::Asks,
         }
     }
@@ -69,7 +75,10 @@ impl Taker {
     /// is its own: if it goes before the key ends, the rest of the key is
     /// swallowed.
     pub(crate) fn covers_pane(self) -> bool {
-        matches!(self, Self::Numbers { .. } | Self::Box { .. })
+        matches!(
+            self,
+            Self::Numbers { .. } | Self::Box { .. } | Self::Notice { .. }
+        )
     }
 
     /// Whether it takes a chord typed after the prefix, so that a prefix
@@ -79,6 +88,7 @@ impl Taker {
         matches!(
             self,
             Self::Numbers { .. }
+                | Self::Notice { .. }
                 | Self::Box {
                     kind: BoxKind::Every | BoxKind::Asks,
                     ..

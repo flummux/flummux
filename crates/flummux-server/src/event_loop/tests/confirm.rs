@@ -84,6 +84,18 @@ impl Scene {
         Scene { wire, pane }
     }
 
+    /// Asserts that the prompt for the agent's request `id`, to kill `%0`,
+    /// is still asked `before` from now and is denied unanswered `rest`
+    /// after that.
+    fn assert_times_out(&mut self, id: u64, before: Duration, rest: Duration) {
+        self.after(before);
+        assert_eq!(self.replies(AGENT), []);
+        assert_eq!(self.prompts(PERSON), [killing(0)]);
+        self.after(rest);
+        assert_eq!(self.replies(AGENT), [denied(id, TIMED_OUT)]);
+        self.assert_no_prompt();
+    }
+
     /// The scene under [`REQUEST_KILL`].
     fn requesting_kill() -> Scene {
         Scene::new(REQUEST_KILL)
@@ -306,32 +318,23 @@ fn the_timeout_denies_and_takes_the_prompt_down() {
 }
 
 #[test]
-fn a_prompt_behind_a_message_box_gets_its_full_time_once_shown() {
+fn a_prompt_is_asked_and_timed_at_once_over_a_message_box() {
     let toml = format!(
         "[options.message]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
     );
     let mut s = Scene::configured(&toml);
-    let text = "a message too wide for one row ".repeat(4);
     let message = AgentRequest::DisplayMessage {
         session: Some(0),
-        text,
+        text: "hi".into(),
     };
     s.send(AGENT, 1, message);
     assert_eq!(s.replies(AGENT), [done(1)]);
     s.send(AGENT, 2, kill(0));
-    assert_eq!(s.prompts(PERSON), [killing(0)], "queued behind the message");
-    s.after(TIMEOUT);
-    assert_eq!(s.replies(AGENT), [], "not timed while unseen");
-    assert_eq!(s.wire.state.floats_on(ClientId(PERSON)).len(), 2);
-    s.input(PERSON, b"x");
-    assert_eq!(s.wire.state.floats_on(ClientId(PERSON)).len(), 1, "shown");
-    s.after(JUST_BEFORE);
-    assert_eq!(s.replies(AGENT), []);
     assert_eq!(s.prompts(PERSON), [killing(0)]);
-    s.after(Duration::from_millis(1));
-    assert_eq!(s.replies(AGENT), [denied(2, TIMED_OUT)]);
-    assert_eq!(s.typed(), b"", "the key only closed the message");
-    s.assert_no_prompt();
+    let boxes = s.wire.state.floats_on(ClientId(PERSON));
+    assert_eq!(boxes.len(), 1, "not queued behind the message");
+    assert_eq!(s.wire.state.notices_on(ClientId(PERSON)), ["hi"]);
+    s.assert_times_out(2, JUST_BEFORE, Duration::from_millis(1));
 }
 
 #[test]
@@ -343,12 +346,7 @@ fn a_queued_prompt_gets_its_full_time() {
     s.answer(PERSON, b"n");
     assert_eq!(s.replies(AGENT), [denied(1, REFUSED)]);
     assert_eq!(s.prompts(PERSON), [killing(0)], "the second is asked");
-    s.after(Duration::from_secs(20));
-    assert_eq!(s.replies(AGENT), []);
-    assert_eq!(s.prompts(PERSON), [killing(0)]);
-    s.after(Duration::from_secs(10));
-    assert_eq!(s.replies(AGENT), [denied(2, TIMED_OUT)]);
-    s.assert_no_prompt();
+    s.assert_times_out(2, Duration::from_secs(20), Duration::from_secs(10));
 }
 
 #[test]
@@ -873,9 +871,12 @@ fn the_agent_label_is_marked_and_comes_last() {
 }
 
 /// The scene under `request`, with [`OTHER`] attached to `w` beside
-/// [`PERSON`], who touched it last and so is asked.
+/// [`PERSON`], who touched it last and so is asked, and messages shown as a
+/// line.
 fn with_two_clients(request: &str) -> Scene {
-    let mut s = Scene::new(request);
+    let mut s = Scene::configured(&format!(
+        "[options.message]\ntype = \"line\"\n[agents]\n{request}\n"
+    ));
     s.wire.request(OTHER, attach_session("w", BIG));
     s.wire.state.render_dirty();
     s.wire.queued(OTHER);

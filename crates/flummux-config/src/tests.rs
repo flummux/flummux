@@ -192,6 +192,13 @@ fn message_options_parse() {
 }
 
 #[test]
+fn an_unknown_message_option_is_an_error() {
+    let err = parse("[options.message]\nplace = \"top\"").expect_err("rejected");
+    let message = err.to_string();
+    assert!(message.contains("unknown field `place`"), "{message}");
+}
+
+#[test]
 fn display_time_outside_the_message_table_is_refused_by_name() {
     let err = parse("[options]\ndisplay-time = 750").expect_err("rejected");
     let message = err.to_string();

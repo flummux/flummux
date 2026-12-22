@@ -252,14 +252,16 @@ const WINDOW_STATUS_FORMAT: &str =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct MessageOptions {
-    /// What a message is shown as, named `type` in the file.
+    /// What a message is shown as, named `type` in the file. A box that does
+    /// not fit the client's terminal is shown as a line.
     #[serde(rename = "type")]
     pub kind: MessageType,
     /// Where a message's box goes. Valid but unused when `kind` is
     /// [`MessageType::Line`].
     pub position: BoxPosition,
-    /// Milliseconds a message stays on screen unless a key is typed first; 0
-    /// keeps it until a key is typed.
+    /// Milliseconds a message stays on screen; 0 keeps it until a key is
+    /// typed. A key takes a [`MessageType::Line`] down before then too, but
+    /// not a [`MessageType::Box`].
     pub display_time: u32,
 }
 
@@ -279,7 +281,8 @@ impl Default for MessageOptions {
 pub enum MessageType {
     /// A box over the panes.
     Box,
-    /// The client's bottom row, as in tmux.
+    /// One row of the client's terminal, as in tmux: the status bar's, or
+    /// the last when there is no bar.
     Line,
 }
 
@@ -393,7 +396,7 @@ pub enum BellAction {
 pub enum VisualBell {
     /// A bell on the host terminal.
     Off,
-    /// A message on the client's message row instead.
+    /// A message on the client's screen instead.
     On,
     /// Both.
     Both,

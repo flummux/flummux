@@ -142,8 +142,8 @@ pub(crate) struct MessageSettings {
     pub(crate) kind: MessageType,
     /// Where a message's box goes.
     pub(crate) position: BoxPosition,
-    /// How long a message stays; `None` keeps it until the client types a
-    /// key.
+    /// How long a message stays, though a key takes a line down sooner;
+    /// `None` keeps it until the client types a key.
     pub(crate) lasts: Option<Duration>,
 }
 

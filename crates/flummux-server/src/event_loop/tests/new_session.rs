@@ -13,7 +13,7 @@ const CLI: u64 = 4;
 
 /// Four clients beside a detached session `name` (`$0`, `%0`) that runs.
 fn beside(name: &str) -> Wire {
-    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, CLI);
+    let mut wire = Wire::connect(line_config(), INPUT_BACKLOG, CLI);
     wire.request(1, new_detached(name));
     wire.state.start_queued_panes();
     wire.queued(1);
@@ -164,7 +164,7 @@ fn without_a_name_the_session_used_last_is_taken() {
 
 #[test]
 fn without_a_name_or_a_session_one_is_created() {
-    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, CLI);
+    let mut wire = Wire::connect(line_config(), INPUT_BACKLOG, CLI);
     ask(&mut wire, 1, reusing(None, true));
     assert_eq!(wire.queued(1)[0], attached("0"));
 }
@@ -243,7 +243,9 @@ const TOO_LONG: &str = "#{E:@long}#{E:@long}#{E:@long}";
 
 fn long_config() -> ServerConfig {
     let long = "#S".repeat(512);
-    config_from(&format!("[user-options]\nlong = \"{long}\"\n"))
+    config_from(&format!(
+        "[options.message]\ntype = \"line\"\n[user-options]\nlong = \"{long}\"\n"
+    ))
 }
 
 #[test]

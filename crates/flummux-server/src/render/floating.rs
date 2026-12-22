@@ -52,13 +52,13 @@ pub(crate) struct Panel {
 /// character in one column, or more combining marks on one character than a
 /// cell holds).
 pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) -> Option<Panel> {
-    let text_cols = text_cols(content, widest_box(screen, position))?;
-    let mut lines = wrap(&content.body, text_cols, content.wrap);
+    let cols = text_cols(content, widest_box(screen, position))?;
+    let mut lines = wrap(&content.body, cols, content.wrap);
     if lines.is_empty() {
         lines.push(String::new());
     }
-    let framed = frame(content, text_cols, lines.len(), screen, position)?;
-    let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, text_cols)).collect();
+    let framed = frame(content, cols, lines.len(), screen, position)?;
+    let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, cols)).collect();
     if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
         return None;
     }
@@ -77,12 +77,8 @@ pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) 
 /// [`NOTICE_TITLE`] with `footer` on its bottom edge, its text in the styles
 /// of `spans`. The text may be untrusted: it is marked and bounded as one,
 /// as [`Content::new`] does. The box takes at most half the client's width,
-/// or [`MIN_NOTICE_COLS`] if that is more, but all the width there is when
-/// it would otherwise be too tall. `None` when it does not fit even then.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "messages are not drawn in boxes yet")
-)]
+/// or [`MIN_NOTICE_COLS`] if that is more, but as much as any box may when it
+/// would otherwise be too tall. `None` when it does not fit even then.
 pub(crate) fn lay_out_notice(
     spans: &[Span],
     footer: Option<&str>,
@@ -95,9 +91,9 @@ pub(crate) fn lay_out_notice(
     let widest = widest_box(screen, position);
     let usual = widest.min(MIN_NOTICE_COLS.max(screen.size.cols / 2));
     [usual, widest].into_iter().find_map(|box_cols| {
-        let text_cols = text_cols(&content, box_cols)?;
-        let body = wrap_spans(&safe_spans, text_cols);
-        let framed = frame(&content, text_cols, body.len(), screen, position)?;
+        let cols = text_cols(&content, box_cols)?;
+        let body = wrap_spans(&safe_spans, cols);
+        let framed = frame(&content, cols, body.len(), screen, position)?;
         Some(Panel { body, ..framed })
     })
 }
@@ -293,7 +289,7 @@ pub(crate) fn draw_panel(grid: &mut Grid, panel: &Panel, look: &Look) {
 /// cursor is still hidden and pastes are still bracketed.
 pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     draw_panel(grid, panel, look);
-    grid.cursor.visible = false;
+    take_cursor(grid);
     if let Some((row, col)) = panel.caret.filter(|_| panel.fits(grid.size)) {
         grid.cursor = Cursor {
             row,
@@ -302,6 +298,13 @@ pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
             style: CursorStyle::default(),
         };
     }
+}
+
+/// Hides the cursor of `grid` and asks the host to bracket pastes, as for
+/// any box that takes the client's keys: nothing typed goes to the pane, and
+/// a paste cannot pass for a key.
+pub(crate) fn take_cursor(grid: &mut Grid) {
+    grid.cursor.visible = false;
     grid.modes.bracketed_paste = true;
 }
 
@@ -813,7 +816,7 @@ mod tests {
         assert_eq!(shape(100), (50, 50));
         assert_eq!(shape(48), (24, 24));
         assert_eq!(shape(30), (6, 24));
-        assert_eq!(shape(20), (2, 18), "all the space there is");
+        assert_eq!(shape(20), (2, 18), "the widest a box may be");
     }
 
     #[test]

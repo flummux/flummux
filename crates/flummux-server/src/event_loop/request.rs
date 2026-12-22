@@ -413,9 +413,10 @@ impl State {
 
     /// What the box on `client`'s screen, if any, does with `action`, one of
     /// the actions of `read`: a tree takes it as [`State::tree_takes`]
-    /// says, any other box as [`State::float_takes`] says. A paste is judged
-    /// before either by whether a box or the pane numbers were up when it
-    /// began, as [`State::paste_swallowed`] says.
+    /// says, any other box as [`State::float_takes`] says, and what they let
+    /// pass a message box takes as [`State::notice_takes`] says. A paste is
+    /// judged before any of them by whether a box that takes input or the pane
+    /// numbers were up when it began, as [`State::paste_swallowed`] says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
         if let InputAction::Paste { starts, .. } = action {
             return if self.paste_swallowed(client, *starts) {
@@ -425,10 +426,13 @@ impl State {
             };
         }
         match self.tree_takes(client, action, read.pasted) {
-            TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
-            TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
             TreeTake::Taken => Boxed::Taken,
             TreeTake::Chose(choice) => Boxed::Chose(choice),
+            TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
+            TreeTake::NotTree | TreeTake::Pass if self.notice_takes(client, action, read) => {
+                Boxed::Taken
+            }
+            TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
         }
     }
 

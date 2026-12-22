@@ -23,8 +23,7 @@ impl State {
     /// last render, once per client, and forgets the rings: a session no
     /// client views drops them. `bell-action` picks the windows that alert,
     /// judged against the session's active window now; `visual-bell` makes
-    /// the alert a bell on the host terminal, a message on the message row, or
-    /// both.
+    /// the alert a bell on the host terminal, a message, or both.
     pub(super) fn deliver_bells(&mut self) {
         let rung = std::mem::take(&mut self.rung);
         let sessions: BTreeSet<SessionId> = rung.iter().map(|&(session, _)| session).collect();
@@ -38,7 +37,7 @@ impl State {
                     self.ring_client(client);
                 }
                 if matches!(visual, VisualBell::On | VisualBell::Both)
-                    && let Err(err) = self.show_on_row(client, text.clone())
+                    && let Err(err) = self.display_message(client, text.clone())
                 {
                     tracing::debug!(%client, %err, "bell message not shown");
                 }

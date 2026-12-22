@@ -21,8 +21,6 @@ mod input;
 mod switch;
 mod titles;
 
-pub(super) use input::plain;
-
 /// How long a synchronized update may hold its pane's frames. The release
 /// is acted on within one step of the state task after that, or once the
 /// render under way ends, and drawn by the render that follows (see the

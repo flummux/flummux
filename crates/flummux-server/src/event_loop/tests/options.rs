@@ -86,7 +86,9 @@ fn set_option_names_a_missing_session() {
 
 #[test]
 fn a_key_sets_an_option_its_message_shows() {
-    let config = config_from("[bindings]\n\"T\" = \"set-option @x from-a-key\"\n");
+    let config = config_from(
+        "[options.message]\ntype = \"line\"\n[bindings]\n\"T\" = \"set-option @x from-a-key\"\n",
+    );
     let mut wire = Wire::connect(config, INPUT_BACKLOG, 2);
     wire.request(1, new_session(true));
     wire.state.start_queued_panes();

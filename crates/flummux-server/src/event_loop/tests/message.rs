@@ -10,10 +10,10 @@ const DISPLAY_TIME: Duration = Duration::from_millis(750);
 const JUST_BEFORE: Duration = Duration::from_millis(749);
 const REST: Duration = Duration::from_millis(1);
 
-/// A rig where the prefix key `m` shows `text`.
+/// A rig where the prefix key `m` shows `text` as a line.
 fn showing(text: &str) -> Rig {
     let command = format!("display-message {text}");
-    Rig::start_keyed(key_table(
+    Rig::start_with_lines(key_table(
         "C-b",
         "none",
         10,
@@ -177,7 +177,7 @@ async fn failed_bindings_show_their_error_only_to_the_client_that_pressed_them()
         10,
         &[(Table::Prefix, "h", "if-pane-command zsh last-window", false)],
     );
-    let rig = Rig::start_keyed(keys);
+    let rig = Rig::start_with_lines(keys);
     *rig.foreground.lock().unwrap() = Some("zsh".into());
     let (mut rx1, _pane) = rig.create_with_pane().await;
     let (mut rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
@@ -205,7 +205,7 @@ async fn failed_bindings_show_their_error_only_to_the_client_that_pressed_them()
 
 #[tokio::test]
 async fn a_binding_that_succeeds_shows_no_message() {
-    let rig = Rig::start();
+    let rig = Rig::start_with_lines(KeyTable::defaults());
     let (mut rx, _pane) = rig.create_with_pane().await;
     drained(&mut rx);
     rig.input(1, b"\x02c").await;
@@ -216,7 +216,7 @@ async fn a_binding_that_succeeds_shows_no_message() {
 
 #[tokio::test]
 async fn a_failed_command_line_shows_no_message() {
-    let rig = Rig::start();
+    let rig = Rig::start_with_lines(KeyTable::defaults());
     let mut viewer = rig.create(1).await;
     let mut cli = rig.connect(2, OUTBOX).await;
     drained(&mut viewer);

@@ -18,6 +18,7 @@ mod listener;
 mod local_time;
 mod lone_pane;
 mod model;
+mod notices;
 mod outbox;
 mod plain;
 mod policy;

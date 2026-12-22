@@ -207,7 +207,7 @@ impl State {
         }
     }
 
-    /// Tells `client` on its message row that its tree did not fit its
+    /// Tells `client` in a message that its tree did not fit its
     /// screen, or could not join a queue full of boxes that ask; any other
     /// ending needs nothing.
     pub(in crate::state) fn tree_ended(&mut self, client: ClientId, ending: Ending) {

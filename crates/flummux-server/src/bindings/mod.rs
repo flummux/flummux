@@ -135,8 +135,7 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
-    /// Show a message on the client's message row, or in a box over its
-    /// panes when too wide; or, with `print`, print it to the command line.
+    /// Show the client a message, in a box over its panes or on a line; or, with `print`, print it to the command line.
     DisplayMessage {
         /// The pane the message describes; the focused pane when `None`.
         target: Option<PaneRef>,
