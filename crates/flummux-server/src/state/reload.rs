@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
 
+use super::warnings::reload_text;
 use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
-use crate::settings::{LoadError, ServerConfig};
+use crate::settings::{LoadError, LoadedConfig, ServerConfig};
 
 /// The reload in force: who asked for it and what it reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,10 +138,11 @@ impl State {
 
     /// Handles the result of load `seq`. Only the latest request counts, so
     /// a slow older read cannot replace a newer one's configuration. A
-    /// failed load is logged and changes nothing. Its requester, and every
+    /// failed load is logged and changes nothing; one that found no file is
+    /// logged too, and applies the defaults. Its requester, and every
     /// agent waiting for it, hears how it went; a requester also hears what
     /// the new configuration warns about.
-    pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, LoadError>) {
+    pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<LoadedConfig, LoadError>) {
         if seq != self.reloads_issued {
             tracing::debug!(
                 seq,
@@ -150,7 +152,10 @@ impl State {
             return;
         }
         let pending = self.pending_reload.take();
-        let applied = result.map(|config| self.apply_config(config));
+        let applied = result.map(|LoadedConfig { config, file }| {
+            self.apply_config(config);
+            file
+        });
         if let Err(error) = &applied {
             tracing::warn!("configuration not reloaded: {error}");
         }
@@ -158,10 +163,13 @@ impl State {
             return;
         };
         match applied {
-            Ok(()) => {
-                let read = listed(&source);
-                self.answer_reloads(&Ok(format!("Reloaded {read}")));
-                self.report_reloaded(requester, &read);
+            Ok(file) => {
+                let text = reload_text(&source, file.as_deref());
+                if file.is_none() {
+                    tracing::warn!("{text}");
+                }
+                self.answer_reloads(&Ok(text));
+                self.report_reloaded(requester, &source, file.as_deref());
             }
             Err(error) => {
                 let result = Err(error.to_string());
@@ -248,7 +256,7 @@ mod tests {
     use crate::model::ClientId;
     use crate::policy::Policy;
     use crate::settings::ServerConfig;
-    use crate::testing::{config_from, load_error};
+    use crate::testing::{config_from, load_error, loaded_config};
 
     fn source(path: &str) -> ConfigSource {
         ConfigSource::Explicit(path.into())
@@ -449,6 +457,20 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_that_finds_no_file_restores_the_defaults() {
+        let mut h = reloading(Some("/own.toml"), None);
+        h.state
+            .apply_config(config_from("[agents]\nallow = [\"pane.focus\"]\n"));
+        h.run(human(1), source_file(None)).unwrap();
+        let defaults = LoadedConfig {
+            config: config_from(""),
+            file: None,
+        };
+        h.state.config_loaded(1, Ok(defaults));
+        assert_eq!(h.state.config, config_from(""));
+    }
+
+    #[test]
     fn existing_windows_keep_indices() {
         let mut h = Harness::with_session();
         h.new_window(0, true);
@@ -470,13 +492,13 @@ mod tests {
         assert_eq!(seqs, [1, 2]);
         let older = config_from("[options]\nbase-index = 5\n");
         let newer = config_from("[options]\nbase-index = 7\n");
-        h.state.config_loaded(2, Ok(newer.clone()));
-        h.state.config_loaded(1, Ok(older.clone()));
+        h.state.config_loaded(2, Ok(loaded_config(newer.clone())));
+        h.state.config_loaded(1, Ok(loaded_config(older.clone())));
         assert_eq!(h.state.config, newer);
 
         h.run(human(1), source_file(None)).unwrap();
         h.state.config_loaded(3, Err(load_error("/own.toml")));
-        h.state.config_loaded(2, Ok(older.clone()));
+        h.state.config_loaded(2, Ok(loaded_config(older.clone())));
         assert_eq!(h.state.config, newer, "an older success must not win");
     }
 
@@ -508,7 +530,7 @@ mod tests {
             None,
             "nothing to say until the file is read"
         );
-        h.state.config_loaded(1, Ok(config_from("")));
+        h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(message(&h).as_deref(), Some("Reloaded /path/config.toml"));
     }
 
@@ -550,13 +572,13 @@ mod tests {
             message(&h).as_deref(),
             Some("superseded by a later source-file")
         );
-        h.state.config_loaded(1, Ok(config_from("")));
+        h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(
             message(&h).as_deref(),
             Some("superseded by a later source-file"),
             "the older result is dropped"
         );
-        h.state.config_loaded(2, Ok(config_from("")));
+        h.state.config_loaded(2, Ok(loaded_config(config_from(""))));
         assert_eq!(message(&h).as_deref(), Some("Reloaded /path/config.toml"));
     }
 
@@ -564,7 +586,7 @@ mod tests {
     fn reload_without_a_client_shows_nothing() {
         let (mut h, _outbox) = viewing_reloader();
         h.run(human(1), source_file(None)).unwrap();
-        h.state.config_loaded(1, Ok(config_from("")));
+        h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(message(&h).as_deref(), None);
     }
 
@@ -596,7 +618,7 @@ mod tests {
         let (mut h, mut cli) = with_cli();
         h.run(human(2), source_file_from_cli(2)).unwrap();
         assert_eq!(results(&mut cli), Vec::<Option<String>>::new());
-        h.state.config_loaded(1, Ok(config_from("")));
+        h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(results(&mut cli), [None]);
         assert_eq!(message(&h).as_deref(), None);
     }
@@ -620,9 +642,9 @@ mod tests {
             results(&mut cli),
             [Some("superseded by a later source-file".to_owned())]
         );
-        h.state.config_loaded(1, Ok(config_from("")));
+        h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(results(&mut cli), Vec::<Option<String>>::new());
-        h.state.config_loaded(2, Ok(config_from("")));
+        h.state.config_loaded(2, Ok(loaded_config(config_from(""))));
         assert_eq!(results(&mut cli), [None]);
     }
 }

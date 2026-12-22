@@ -272,7 +272,7 @@ fn server_options(
 ) -> Result<ServeOptions, LoadError> {
     let mut options = ServeOptions::new(paths);
     if let Some(source) = config {
-        options.config = load_server_config(&source, options.shell.as_deref())?;
+        options.config = load_server_config(&source, options.shell.as_deref())?.config;
         options.config_source = Some(source);
     }
     Ok(options)

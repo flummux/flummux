@@ -92,9 +92,9 @@ impl TestServer {
     pub(crate) fn start_from_file(dir: TempDir, paths: SocketPaths, file: &Path) -> TestServer {
         let source = ConfigSource::Explicit(file.to_path_buf());
         let shell = Some("/bin/sh".to_owned());
-        let config = load_server_config(&source, shell.as_deref()).expect("valid test file");
+        let loaded = load_server_config(&source, shell.as_deref()).expect("valid test file");
         let opts = ServeOptions {
-            config,
+            config: loaded.config,
             config_source: Some(source),
             home: None,
             shell,

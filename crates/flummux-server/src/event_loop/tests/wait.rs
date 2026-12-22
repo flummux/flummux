@@ -10,7 +10,7 @@ use flummux_protocol::{AgentReply, AgentRequest, WaitEnd};
 use super::agent::{Scene, created, reply, split};
 use super::wire::Wire;
 use super::*;
-use crate::testing::{FIXED_PID, config_from};
+use crate::testing::{FIXED_PID, config_from, loaded_config};
 
 /// What a wait on a pane the agent may not read is refused with.
 const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
@@ -842,7 +842,7 @@ fn reload(w: &mut Watch, agents: &str) {
     let config = config_from(&format!("[agents]\n{agents}"));
     w.wire.state.handle(StateMsg::ConfigLoaded {
         seq: 0,
-        result: Box::new(Ok(config)),
+        result: Box::new(Ok(loaded_config(config))),
     });
 }
 

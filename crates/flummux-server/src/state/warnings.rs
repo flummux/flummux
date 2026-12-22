@@ -1,10 +1,14 @@
-//! Showing the configuration's warnings to the person: a message that
-//! lasts until a key, and the notices built from it.
+//! Showing the person the configuration's warnings and how a reload went: a
+//! message that lasts until a key, and the notices built from it.
 
+use std::path::Path;
+
+use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
 
 use super::State;
 use super::events::plain;
+use super::reload::listed;
 use crate::command::{CommandError, Outcome, Requester};
 use crate::model::ClientId;
 
@@ -16,6 +20,15 @@ pub(super) fn notice(lead: Option<&str>, warnings: &[String]) -> String {
         .into_iter()
         .chain(warnings.iter().map(|warning| format!("warning: {warning}")));
     parts.collect::<Vec<_>>().join("; ")
+}
+
+/// How a reload of `source` that applied went: it read `file`, or found none
+/// of the files it looked for.
+pub(super) fn reload_text(source: &ConfigSource, file: Option<&Path>) -> String {
+    match file {
+        Some(file) => format!("Reloaded {}", file.display()),
+        None => format!("{} not found: using the defaults", listed(source)),
+    }
 }
 
 impl State {
@@ -60,22 +73,30 @@ impl State {
         }
     }
 
-    /// Tells `requester` that the reload of `path` succeeded, and what the
-    /// new configuration warns about: a client that pressed a key is shown
-    /// both until it types a key, a command-line client is sent each warning
-    /// before its result.
-    pub(super) fn report_reloaded(&mut self, requester: Option<Requester>, path: &str) {
+    /// Tells `requester` that the reload of `source` succeeded, which `file`
+    /// of it was read, if any was found, and what the new configuration
+    /// warns about. A client that pressed a key is shown all of it, until it
+    /// types a key when there is a warning or no file was found. A
+    /// command-line client is sent that no file was found, then each warning,
+    /// before its result, and is not told which file was read.
+    pub(super) fn report_reloaded(
+        &mut self,
+        requester: Option<Requester>,
+        source: &ConfigSource,
+        file: Option<&Path>,
+    ) {
         let warnings = self.config.warnings();
-        let done = format!("Reloaded {path}");
+        let done = reload_text(source, file);
         match requester {
-            Some(Requester::Attached(client)) if !warnings.is_empty() => {
+            Some(Requester::Attached(client)) if file.is_none() || !warnings.is_empty() => {
                 let text = notice(Some(&done), &warnings);
                 if let Err(err) = self.display_lasting(client, text) {
                     tracing::debug!(%client, "reload result not shown: {err}");
                 }
             }
             Some(Requester::Cli(client)) => {
-                for message in warnings {
+                let not_found = file.is_none().then(|| done.clone());
+                for message in not_found.into_iter().chain(warnings) {
                     self.send_to(client, ServerMessage::Warning { message });
                 }
                 self.report(requester, Ok(done));
@@ -87,9 +108,10 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    use flummux_config::{Agents, ConfigSource};
+    use flummux_config::Agents;
     use flummux_protocol::Size;
 
     use super::super::authorize::Confirmed;
@@ -98,7 +120,8 @@ mod tests {
     use crate::command::{Command, CommandKind};
     use crate::outbox::OutboxReceiver;
     use crate::policy::Policy;
-    use crate::testing::{config_from, load_error};
+    use crate::settings::LoadedConfig;
+    use crate::testing::{config_from, load_error, loaded_config};
 
     const GRANT: &str = "[agents]\nallow = [\"pane.read\", \"pane.focus\"]\n";
     const W: &str = "agents may run dangerous actions: pane.read, pane.focus (set warning = false in [agents] to hide this)";
@@ -106,25 +129,46 @@ mod tests {
     const H: &str = "agents may run dangerous actions: pane.focus";
     const LONG: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 
-    fn with_source(h: &mut Harness) {
-        h.state.reload.source = Some(ConfigSource::Explicit(CONFIG.into()));
-    }
-
     fn reloading(size: Size) -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_sized(INPUT_BACKLOG, size);
-        with_source(&mut h);
+        h.state.reload.source = Some(ConfigSource::Explicit(CONFIG.into()));
         (h, rx)
     }
 
     fn reload_from(h: &mut Harness, requester: Requester, config: &str) {
+        let own = ConfigSource::Explicit(CONFIG.into());
+        reload_finding(h, requester, own, Some(CONFIG), config);
+    }
+
+    /// Reloads `source`, of which `file` is found and holds `config`.
+    fn reload_finding(
+        h: &mut Harness,
+        requester: Requester,
+        source: ConfigSource,
+        file: Option<&str>,
+        config: &str,
+    ) {
+        h.state.reload.source = Some(source);
         let command = Command::SourceFile {
             path: None,
             requester: Some(requester),
         };
         h.run(human(1), command).unwrap();
         let seq = h.state.reloads_issued;
-        h.state.config_loaded(seq, Ok(config_from(config)));
+        let loaded = LoadedConfig {
+            config: config_from(config),
+            file: file.map(PathBuf::from),
+        };
+        h.state.config_loaded(seq, Ok(loaded));
     }
+
+    /// Two default locations.
+    fn two_locations() -> ConfigSource {
+        ConfigSource::Search(vec!["/a.toml".into(), "/b.toml".into()])
+    }
+
+    /// What a reload that finds neither of [`two_locations`] says.
+    const NOT_FOUND: &str = "/a.toml, /b.toml not found: using the defaults";
 
     fn sent(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
@@ -234,6 +278,61 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_names_the_file_it_read() {
+        let (mut h, _rx) = reloading(Size::new(300, 24));
+        let person = Requester::Attached(ClientId(1));
+        reload_finding(&mut h, person, two_locations(), Some("/b.toml"), "");
+        let (text, expiry) = row(&h, 1).unwrap();
+        assert_eq!(text, "Reloaded /b.toml");
+        assert!(expiry.is_some(), "display-time applies");
+    }
+
+    #[test]
+    fn a_reload_from_a_key_that_finds_no_file_says_so_until_a_key() {
+        let (mut h, _rx) = reloading(Size::new(300, 24));
+        let person = Requester::Attached(ClientId(1));
+        reload_finding(&mut h, person, two_locations(), None, "");
+        assert_eq!(row(&h, 1), Some((NOT_FOUND.to_owned(), None)));
+    }
+
+    /// What a command-line client is sent when its reload of
+    /// [`two_locations`] finds `file`, which sets nothing.
+    fn sent_for_a_reload_finding(file: Option<&str>) -> Vec<ServerMessage> {
+        let (mut h, _rx) = reloading(Size::new(80, 24));
+        let mut cli = h.client(2, 80, 24);
+        let requester = Requester::Cli(ClientId(2));
+        reload_finding(&mut h, requester, two_locations(), file, "");
+        sent(&mut cli)
+    }
+
+    #[test]
+    fn a_command_line_reload_that_finds_no_file_is_warned() {
+        assert_eq!(
+            sent_for_a_reload_finding(None),
+            [
+                ServerMessage::Warning {
+                    message: NOT_FOUND.to_owned()
+                },
+                ServerMessage::CommandResult {
+                    error: None,
+                    output: String::new()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_command_line_reload_that_reads_a_file_is_quiet() {
+        assert_eq!(
+            sent_for_a_reload_finding(Some("/b.toml")),
+            [ServerMessage::CommandResult {
+                error: None,
+                output: String::new()
+            }]
+        );
+    }
+
+    #[test]
     fn a_failed_command_line_reload_sends_no_warning() {
         let (mut h, _rx) = reloading(Size::new(80, 24));
         let mut cli = h.client(2, 80, 24);
@@ -254,15 +353,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_confirmed_agent_reload_reports_to_the_person_who_confirmed_it() {
+    /// What client 1 is shown once it confirmed an agent's reload of
+    /// `source`, which gave `loaded`.
+    fn row_after_confirming(
+        source: ConfigSource,
+        loaded: LoadedConfig,
+    ) -> Option<(String, Option<Instant>)> {
         let policy = Policy::from_config(&Agents {
             request: vec!["config.reload".to_owned()],
             ..Agents::default()
         })
         .unwrap();
         let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(300, 24));
-        with_source(&mut h);
+        h.state.reload.source = Some(source);
         let command = Command::SourceFile {
             path: None,
             requester: None,
@@ -274,9 +377,30 @@ mod tests {
             ClientId(1),
         );
         h.state.dispatch_confirmed(grant).unwrap();
-        h.state.config_loaded(1, Ok(config_from(GRANT)));
+        h.state.config_loaded(1, Ok(loaded));
+        row(&h, 1)
+    }
+
+    #[test]
+    fn a_confirmed_agent_reload_reports_to_the_person_who_confirmed_it() {
+        let own = ConfigSource::Explicit(CONFIG.into());
         let shown = format!("Reloaded {CONFIG}; warning: {W}");
-        assert_eq!(row(&h, 1), Some((shown, None)));
+        assert_eq!(
+            row_after_confirming(own, loaded_config(config_from(GRANT))),
+            Some((shown, None))
+        );
+    }
+
+    #[test]
+    fn the_person_who_confirmed_a_reload_is_told_no_file_was_found() {
+        let defaults = LoadedConfig {
+            config: config_from(""),
+            file: None,
+        };
+        assert_eq!(
+            row_after_confirming(two_locations(), defaults),
+            Some((NOT_FOUND.to_owned(), None))
+        );
     }
 
     /// A harness holding `H` as its start warnings, with client 1 connected

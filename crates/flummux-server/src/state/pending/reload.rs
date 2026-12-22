@@ -30,7 +30,7 @@ impl Awaiting for Reload {
 
 impl State {
     /// Answers every agent waiting for a reload with `result`: `Ok` once the
-    /// file was applied, `Err` with why it was not.
+    /// configuration was applied, `Err` with why it was not.
     pub(in crate::state) fn answer_reloads(&mut self, result: &Result<String, String>) {
         for (ticket, _) in self.pending.take_each(|_: &Reload| true) {
             let reply = result.clone().map(|_| AgentReply::Done);

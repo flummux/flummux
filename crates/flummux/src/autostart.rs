@@ -128,7 +128,7 @@ fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
         return Ok(());
     };
     let loaded = load_server_config(source, shell_env().as_deref()).map_err(anyhow::Error::new)?;
-    for warning in loaded.warnings() {
+    for warning in loaded.config.warnings() {
         crate::command::print_warning(&warning);
     }
     Ok(())

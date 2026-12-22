@@ -280,6 +280,16 @@ impl ServerConfig {
     }
 }
 
+/// A configuration ready to run, and the file it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedConfig {
+    /// The resolved configuration.
+    pub config: ServerConfig,
+    /// The file that was read; `None` when none was found and `config` is
+    /// the built-in one.
+    pub file: Option<PathBuf>,
+}
+
 /// Why a configuration file could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -315,13 +325,22 @@ pub enum LoadError {
 pub fn load_server_config(
     source: &ConfigSource,
     shell_env: Option<&str>,
-) -> Result<ServerConfig, LoadError> {
+) -> Result<LoadedConfig, LoadError> {
     let found = flummux_config::load(source)
         .map_err(|FileError { path, source }| LoadError::Config { path, source })?;
     let Some(ConfigFile { path, config }) = found else {
-        return Ok(ServerConfig::defaults(shell_env));
+        return Ok(LoadedConfig {
+            config: ServerConfig::defaults(shell_env),
+            file: None,
+        });
     };
-    ServerConfig::resolve(&config, shell_env).map_err(|source| LoadError::Settings { path, source })
+    match ServerConfig::resolve(&config, shell_env) {
+        Ok(config) => Ok(LoadedConfig {
+            config,
+            file: Some(path),
+        }),
+        Err(source) => Err(LoadError::Settings { path, source }),
+    }
 }
 
 /// A binding table the schema cannot flatten, as a settings error.
@@ -790,7 +809,7 @@ mod tests {
         assert_eq!(err.at, "[key-tables.root]");
     }
 
-    fn load_text(text: &str) -> (String, Result<ServerConfig, LoadError>) {
+    fn load_text(text: &str) -> (String, Result<LoadedConfig, LoadError>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
@@ -801,9 +820,11 @@ mod tests {
 
     #[test]
     fn load_server_config_reads_and_resolves() {
-        let (_, loaded) = load_text("[options]\nbase-index = 1\npane-base-index = 2\n");
-        let windows = loaded.unwrap().windows;
+        let (path, loaded) = load_text("[options]\nbase-index = 1\npane-base-index = 2\n");
+        let LoadedConfig { config, file } = loaded.unwrap();
+        let windows = config.windows;
         assert_eq!((windows.base_index, windows.pane_base_index), (1, 2));
+        assert_eq!(file, Some(path.into()));
     }
 
     #[test]
@@ -831,7 +852,8 @@ mod tests {
     fn no_config_file_is_the_defaults() {
         let source = ConfigSource::Search(vec!["/nonexistent/flummux.toml".into()]);
         let loaded = load_server_config(&source, Some("/bin/sh")).unwrap();
-        assert_eq!(loaded, ServerConfig::defaults(Some("/bin/sh")));
+        assert_eq!(loaded.config, ServerConfig::defaults(Some("/bin/sh")));
+        assert_eq!(loaded.file, None);
     }
 
     #[test]

@@ -1,9 +1,9 @@
-//! The configuration's warnings reach the person: on the command line and on
-//! the screen of the client that starts the server.
+//! The configuration's warnings, and how a reload went, reach the person: on
+//! the command line and on the screen of the client that starts the server.
 
 use std::process::Output;
 
-use crate::harness::{DETACH, Harness, READY_THEN_CAT};
+use crate::harness::{DETACH, Harness, NEW_DETACHED, READY_THEN_CAT};
 
 /// Runs `source-file` from the command line on a server that started
 /// quietly, with `config` as the file it reads.
@@ -72,4 +72,46 @@ async fn a_config_file_created_after_the_start_is_read_on_reload() {
         stderr.contains("agents may run dangerous actions: pane.focus"),
         "{stderr}"
     );
+}
+
+#[tokio::test]
+async fn a_reload_that_finds_no_config_file_says_so() {
+    let h = Harness::new("aw5");
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\nwarning = false\n");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let file = h.default_config_path();
+    std::fs::remove_file(&file).expect("remove the config");
+    let out = h.script(&["source-file"]).await;
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    let missing = format!("{} not found: using the defaults", file.display());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("flummux: warning: {missing}\n")
+    );
+    h.server_logs(&missing).await;
+    let log = h.server_log();
+    let line = log
+        .lines()
+        .find(|line| line.contains(&missing))
+        .expect("the line waited for");
+    assert!(line.contains(" WARN "), "{line}");
+}
+
+#[tokio::test]
+async fn a_reload_whose_named_file_is_gone_fails() {
+    let h = Harness::new("aw6");
+    let file = h.dir.path().join("named.toml");
+    std::fs::write(&file, "").expect("write the config");
+    let path = file.to_str().expect("a utf-8 path");
+    h.script_ok(&[&["-f", path], NEW_DETACHED].concat()).await;
+    std::fs::remove_file(&file).expect("remove the config");
+    let out = h.script(&["source-file"]).await;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.starts_with(&format!("flummux: {path}: cannot read: ")),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("using the defaults"), "{stderr}");
 }

@@ -50,5 +50,5 @@ pub use model::{AgentId, ClientId, PaneExit, PaneId, SessionId, WindowId};
 pub use policy::Denied;
 pub use pty::SpawnError;
 pub use session_options::OptionError;
-pub use settings::{LoadError, ServerConfig, SettingsError, load_server_config};
+pub use settings::{LoadError, LoadedConfig, ServerConfig, SettingsError, load_server_config};
 pub use start_dir::StartDir;

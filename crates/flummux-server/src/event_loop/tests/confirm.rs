@@ -17,7 +17,7 @@ use crate::floating::tests::{Y, float};
 use crate::floating::{ANSWER_GUARD, Opener};
 use crate::settings::{LoadError, ServerConfig};
 use crate::state::Effect;
-use crate::testing::{config_from, load_error};
+use crate::testing::{config_from, load_error, loaded_config};
 
 /// The person's client, attached to session `w`.
 const PERSON: u64 = 1;
@@ -656,7 +656,7 @@ fn a_reload_while_asked_is_judged_when_answered() {
     let config = config_from("[agents]\ndeny = [\"pane.kill\"]\n");
     s.wire.state.handle(StateMsg::ConfigLoaded {
         seq: 0,
-        result: Box::new(Ok(config)),
+        result: Box::new(Ok(loaded_config(config))),
     });
     assert_eq!(s.prompts(PERSON), [killing(0)], "still asked");
     s.answer(PERSON, b"y");
@@ -701,7 +701,7 @@ fn allowed_reload(s: &mut Scene, id: u64) -> u64 {
 fn load(s: &mut Scene, seq: u64, result: Result<ServerConfig, LoadError>) {
     s.wire.state.handle(StateMsg::ConfigLoaded {
         seq,
-        result: Box::new(result),
+        result: Box::new(result.map(loaded_config)),
     });
 }
 
