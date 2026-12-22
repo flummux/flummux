@@ -1,5 +1,5 @@
-//! Asking the policy whether an actor may run a command: what the command
-//! touches, whose panes those are, and which side effects it has. Also the
+//! Asking the policy whether an actor may run a command: which of the
+//! command's checks apply now, and who made what they are judged on. Also the
 //! grant a person's yes becomes, and running what it covers.
 
 use super::{Grant, State};

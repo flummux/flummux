@@ -1,5 +1,5 @@
-//! What a command acts on: named in the agent log, and the panes whose
-//! owner the own-panes policy checks.
+//! What a command acts on, as the agent log and the confirmation prompts name
+//! it.
 
 use std::fmt;
 
@@ -35,13 +35,8 @@ impl Command {
     /// new session, reloads the configuration, stops the server, lists
     /// everything or acts on paste buffers alone. A listing names the session
     /// or window whose contents it lists, and a paste the pane it types into.
-    /// `State::authorize` checks the owner of a
-    /// [`CommandTarget::Pane`] target, except for a split, judges
-    /// `ZoomPane`, whose target is a window, by the owners of the panes the
-    /// zoom changes, judges the session and window kills and renames and
-    /// the setting of a session's option by the owners of every pane inside,
-    /// and judges the commands on paste buffers by who wrote the buffers they
-    /// use.
+    /// The policy does not go by it: `Command::checks` says what a command is
+    /// judged on.
     #[must_use]
     pub fn target(&self) -> Option<CommandTarget> {
         match self {
