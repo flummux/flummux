@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 mod cli;
+mod crash;
 mod directories;
 mod handshake;
 mod harness;
