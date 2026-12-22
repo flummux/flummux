@@ -16,6 +16,8 @@ use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, agent, human, row_m
 use crate::testing::config_from;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
+/// Too small for any box.
+const TINY: Size = Size { cols: 5, rows: 5 };
 const DISPLAY_TIME: Duration = Duration::from_millis(750);
 /// A message lasts until a key.
 const UNTIMED: &str = "[options.message]\ndisplay-time = 0\n";
@@ -218,6 +220,105 @@ fn a_box_a_resize_leaves_no_room_for_is_a_line_for_the_rest_of_its_time() {
     assert_eq!(boxes(&h), [""; 0]);
     assert_eq!(row_message(&h).as_deref(), Some("hi"));
     assert_eq!(due(&h), Some(end));
+}
+
+/// Shows client 1 `text` as a line for `lasts`.
+fn show_line(h: &mut Harness, text: &str, lasts: Option<Duration>) {
+    let line = Notice {
+        kind: MessageType::Line,
+        lasts,
+        ..h.state.text_notice(text.to_owned())
+    };
+    h.state.show_notice(ClientId(1), line).unwrap();
+}
+
+/// Asserts that client 1 has no box and `line` on its line.
+fn assert_only_line(h: &Harness, line: Option<&str>) {
+    assert_eq!(boxes(h), [""; 0]);
+    assert_eq!(row_message(h).as_deref(), line);
+}
+
+#[test]
+fn a_box_that_becomes_a_line_leaves_a_newer_warning_there() {
+    let by_resize: fn(&mut Harness) = |h| {
+        h.resize(1, TINY).unwrap();
+    };
+    let by_a_new_bar: fn(&mut Harness) = |h| h.state.apply_config(config_from(""));
+    for (rows, lose_the_box) in [(24, by_resize), (3, by_a_new_bar)] {
+        let no_bar = config_from("[options]\nstatus = \"off\"\n");
+        let size = Size::new(40, rows);
+        let (mut h, _rx) = Harness::viewing_configured(no_bar, INPUT_BACKLOG, size);
+        h.show_message(1, "hi");
+        let too_long = "w".repeat(1000);
+        warn(&mut h, &too_long);
+        assert_eq!(boxes(&h), ["hi"]);
+        lose_the_box(&mut h);
+        assert_only_line(&h, Some(&too_long));
+        h.clock.advance(DISPLAY_TIME);
+        h.state.on_deadline();
+        assert_only_line(&h, Some(&too_long));
+        h.input(1, b"x");
+        assert_only_line(&h, None);
+    }
+}
+
+#[test]
+fn a_box_that_becomes_a_line_replaces_an_older_line_and_not_a_newer_one() {
+    let (mut h, _rx) = viewing("");
+    show_line(&mut h, "older", None);
+    h.show_message(1, "hi");
+    h.resize(1, TINY).unwrap();
+    assert_only_line(&h, Some("hi"));
+
+    let (mut h, _rx) = showing("");
+    show_line(&mut h, "newer", None);
+    h.resize(1, TINY).unwrap();
+    assert_only_line(&h, Some("newer"));
+    h.input(1, b"x");
+    assert_only_line(&h, None);
+}
+
+#[test]
+fn a_warning_whose_box_goes_waits_for_the_line_to_be_free() {
+    let by_key: fn(&mut Harness) = |h| h.input(1, b"x");
+    let by_time: fn(&mut Harness) = |h| {
+        h.clock.advance(DISPLAY_TIME);
+        h.state.on_deadline();
+    };
+    for free_the_line in [by_key, by_time] {
+        let (mut h, _rx) = warned("");
+        show_line(&mut h, "newer", Some(DISPLAY_TIME));
+        h.resize(1, TINY).unwrap();
+        assert_only_line(&h, Some("newer"));
+        free_the_line(&mut h);
+        assert_only_line(&h, Some("w"));
+        h.input(1, b"y");
+        assert_only_line(&h, None);
+    }
+}
+
+#[test]
+fn of_two_warnings_a_resize_puts_on_the_line_a_key_takes_down_one() {
+    let (mut h, _rx) = warned("");
+    warn_on_the_line(&mut h, "second");
+    h.resize(1, TINY).unwrap();
+    assert_only_line(&h, Some("second"));
+    h.input(1, b"x");
+    assert_only_line(&h, Some("w"));
+    h.input(1, b"y");
+    assert_only_line(&h, None);
+    assert_eq!(h.typed(0).concat(), b"xy", "a line takes no key");
+}
+
+#[test]
+fn a_waiting_warning_goes_with_the_clients_other_messages() {
+    let (mut h, _rx) = warned("");
+    warn_on_the_line(&mut h, "second");
+    h.resize(1, TINY).unwrap();
+    h.detach(1);
+    h.show_message(1, "hi");
+    h.input(1, b"x");
+    assert_eq!(row_message(&h), None);
 }
 
 #[test]

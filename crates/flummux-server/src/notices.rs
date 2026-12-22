@@ -13,6 +13,8 @@ use crate::render::{Panel, lay_out_notice};
 
 /// The most message boxes one client shows.
 const MAX_NOTICES: usize = 1;
+/// The most warnings that wait for one client's message line.
+const MAX_WAITING: usize = 8;
 /// The text on the bottom edge of a box that a key closes.
 const CLOSING_FOOTER: &str = "any key closes";
 
@@ -50,14 +52,6 @@ impl Notice {
     fn expiry(&self, now: Instant) -> Option<Instant> {
         self.lasts.map(|time| now + time)
     }
-
-    /// This message, first shown at `now`, for the line rather than a box.
-    pub(crate) fn on_the_line(self, now: Instant) -> Unshown {
-        Unshown {
-            expiry: self.expiry(now),
-            notice: self,
-        }
-    }
 }
 
 /// A message that has no box, and so goes on the client's message line.
@@ -67,6 +61,9 @@ pub(crate) struct Unshown {
     pub(crate) notice: Notice,
     /// The moment the line should go by itself, if it does.
     pub(crate) expiry: Option<Instant>,
+    /// Which of the messages shown to the client it is, counting from 1: a
+    /// newer one has a higher number.
+    pub(crate) nth: u64,
 }
 
 /// A message in a box on a client's screen.
@@ -77,17 +74,20 @@ struct Up {
     panel: Panel,
     /// The moment it goes away by itself, if it does.
     expiry: Option<Instant>,
-    /// Which of the message boxes shown to the client it is, counting from
-    /// 1.
+    /// Which of the messages shown to the client it is, counting from 1.
     nth: u64,
 }
 
-/// The message boxes on one client's screen, at most [`MAX_NOTICES`].
+/// The message boxes on one client's screen, at most [`MAX_NOTICES`], and
+/// the warnings that lost theirs and wait for its message line.
 #[derive(Debug, Default)]
 pub(crate) struct Notices {
     /// The boxes, oldest first.
     up: Vec<Up>,
-    /// How many have been shown, so that each has a number of its own.
+    /// The warnings that wait for the line, the next to have it last.
+    waiting: Vec<Unshown>,
+    /// How many messages the client has been shown, in boxes or not, so
+    /// that each has a number of its own.
     shown: u64,
 }
 
@@ -104,23 +104,54 @@ impl Notices {
         now: Instant,
     ) -> Vec<Unshown> {
         let Some(panel) = notice.panel(screen.into()) else {
-            return vec![notice.on_the_line(now)];
+            return vec![self.on_the_line(notice, now)];
         };
         if self.up.len() >= MAX_NOTICES {
             let transparent = self.up.iter().position(|up| !up.notice.takes_input);
             let Some(oldest) = transparent.or(notice.takes_input.then_some(0)) else {
-                return vec![notice.on_the_line(now)];
+                return vec![self.on_the_line(notice, now)];
             };
             self.up.remove(oldest);
         }
-        self.shown += 1;
+        let nth = self.number();
         self.up.push(Up {
             expiry: notice.expiry(now),
             notice,
             panel,
-            nth: self.shown,
+            nth,
         });
         Vec::new()
+    }
+
+    /// `notice`, first shown at `now`, for the line rather than a box.
+    pub(crate) fn on_the_line(&mut self, notice: Notice, now: Instant) -> Unshown {
+        Unshown {
+            expiry: notice.expiry(now),
+            notice,
+            nth: self.number(),
+        }
+    }
+
+    /// The number of the message the client is shown next.
+    fn number(&mut self) -> u64 {
+        self.shown += 1;
+        self.shown
+    }
+
+    /// Keeps `warning`, which lost its box while the line was taken, until
+    /// [`Notices::next_waiting`] gives it. Past [`MAX_WAITING`] the one that
+    /// would have the line last goes.
+    pub(crate) fn wait_for_the_line(&mut self, warning: Unshown) {
+        if self.waiting.len() >= MAX_WAITING {
+            self.waiting.remove(0);
+        }
+        self.waiting.push(warning);
+    }
+
+    /// The warning that has the line next, once it is free: the last to have
+    /// lost its box.
+    pub(crate) fn next_waiting(&mut self) -> Option<Unshown> {
+        self.waiting.pop()
     }
 
     /// Takes down every box whose time is up at `now`, and says whether
@@ -146,6 +177,7 @@ impl Notices {
                 None => unshown.push(Unshown {
                     notice: up.notice,
                     expiry: up.expiry,
+                    nth: up.nth,
                 }),
             }
         }
@@ -165,9 +197,10 @@ impl Notices {
         self.close_each(|up| !up.notice.takes_input && up.expiry.is_none())
     }
 
-    /// Takes down every box.
+    /// Takes down every box, and forgets the warnings that wait.
     pub(crate) fn close_all(&mut self) {
         self.up.clear();
+        self.waiting.clear();
     }
 
     /// How the newest box that takes input takes the client's keys, if there
@@ -276,6 +309,7 @@ mod tests {
         let unshown = Unshown {
             notice: refused.clone(),
             expiry: Some(later + SECOND),
+            nth: 2,
         };
         assert_eq!(notices.push(refused, SIZE, later), [unshown]);
         assert_eq!(notices.texts(), ["w"]);
@@ -288,6 +322,7 @@ mod tests {
         let unshown = Unshown {
             notice: warning("w"),
             expiry: None,
+            nth: 2,
         };
         assert_eq!(notices.push(warning("w"), TINY, t0), [unshown]);
         assert_eq!(notices.texts(), ["up"]);
@@ -319,9 +354,23 @@ mod tests {
         let unshown = Unshown {
             notice: ordinary("x", Some(SECOND)),
             expiry: Some(t0 + SECOND),
+            nth: 1,
         };
         assert_eq!(notices.resize(TINY), [unshown]);
         assert_eq!(notices.panels().count(), 0);
+    }
+
+    #[test]
+    fn the_last_warnings_to_wait_have_the_line_first_and_are_bounded() {
+        let mut notices = Notices::default();
+        let now = Instant::now();
+        for n in 0..=MAX_WAITING {
+            let lost = notices.on_the_line(warning(&n.to_string()), now);
+            notices.wait_for_the_line(lost);
+        }
+        let given = std::iter::from_fn(|| notices.next_waiting());
+        let texts: Vec<String> = given.map(|w| w.notice.line[0].text.clone()).collect();
+        assert_eq!(texts, ["8", "7", "6", "5", "4", "3", "2", "1"]);
     }
 
     #[test]

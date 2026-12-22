@@ -944,19 +944,33 @@ pub(crate) struct Message {
     /// Whether it is a warning, which is drawn over message boxes; any other
     /// is drawn under them.
     pub(crate) warning: bool,
+    /// Which of the messages shown to the client it is, as
+    /// [`Unshown::nth`] counts them.
+    nth: u64,
 }
 
 impl Message {
     /// `unshown` laid out for a row of `cols` columns. It is a warning if
     /// its box would have taken input, which only a warning's does.
     pub(crate) fn new(unshown: Unshown, cols: u16) -> Message {
-        let Unshown { notice, expiry } = unshown;
+        let Unshown {
+            notice,
+            expiry,
+            nth,
+        } = unshown;
         Message {
             cells: styled_cells(&notice.line, cols),
             spans: notice.line,
             expiry,
             warning: notice.takes_input,
+            nth,
         }
+    }
+
+    /// Whether it leaves the line to `unshown`, which lost its box: a
+    /// warning never does, nor does a message shown after it.
+    pub(crate) fn yields_to(&self, unshown: &Unshown) -> bool {
+        !self.warning && self.nth < unshown.nth
     }
 
     /// Lays the text out again for a row of `cols` columns.

@@ -689,7 +689,10 @@ does not fit, when a box that takes input leaves it no room, or when a resize
 leaves its box no room, for the rest of its time. The line is a field of its own
 beside `Notices`: a new line replaces the old one, a key or paste that no
 message box takes clears it and goes on, and neither a box nor a line takes the
-other down. A warning on the line takes no input, whatever its flag says; the
+other down. A message that loses its box is not a new line: it takes the line
+only if that is free or has an older message that is no warning. Otherwise a
+warning waits in `Notices` until the line is free, so that a resize never takes
+a warning down unread, and any other message is dropped. A warning on the line takes no input, whatever its flag says; the
 flag then only marks the line as a warning (`Message::warning`), by which it is
 drawn over the boxes, whether its type, its size or a resize put it there.
 

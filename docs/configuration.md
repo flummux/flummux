@@ -1482,8 +1482,10 @@ reports and mouse events do not, for a box or a line. A new line replaces the
 one before it.
 
 **When there is no room.** A message whose box does not fit the terminal shows
-as a line. So does one whose box no longer fits after a resize, for the rest of
-its time.
+as a line. So does one whose box no longer fits after a resize or a reload, for
+the rest of its time, unless the line has a newer message or a warning: that one
+stays. A warning whose box goes then waits, and shows once the line is free;
+any other message is dropped.
 
 **One box at a time.** A new message's box replaces the one on screen, except a
 warning's: while a warning's box is up, a message that is not a warning shows as
