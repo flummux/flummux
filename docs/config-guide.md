@@ -868,14 +868,15 @@ These are deliberately not built yet.
   from the client instead. So after you log out and in again over SSH, new
   panes still have the first login's `SSH_AUTH_SOCK`, and `git push` cannot
   reach your agent. To work around it, give the agent's socket a fixed path
-  that each login points at its own socket, in your login shell's profile
-  (`~/.profile`, or `~/.zprofile` for zsh):
+  that each login points at its own socket, in the file your login shell reads
+  (`~/.zprofile` for zsh; for bash, `~/.bash_profile` if you have one, else
+  `~/.profile`):
 
   ```sh
   if [ -n "$SSH_CONNECTION" ] && [ -S "$SSH_AUTH_SOCK" ] &&
     [ "$SSH_AUTH_SOCK" != "$HOME/.ssh/agent.sock" ]; then
-    ln -sf "$SSH_AUTH_SOCK" "$HOME/.ssh/agent.sock"
-    export SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
+    ln -sf "$SSH_AUTH_SOCK" "$HOME/.ssh/agent.sock" &&
+      export SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
   fi
   ```
 
