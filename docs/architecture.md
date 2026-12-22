@@ -237,6 +237,13 @@ clears, and a resize does not reflow it.
 alacritty before it was removed, pin the behaviour they shared; the places
 where `flummux-term` deliberately differs are tested directly.
 
+A row left by wrapping is joined to the next one: they become one line when
+the pane widens, and copy mode reads across them with no line end. As in
+tmux, the join ends when the next row is scrolled away, or when one sequence
+clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then draws
+there, such as a shell's prompt, never joins the output above. Overwriting the
+row, or erasing part of it, keeps the join.
+
 **OSC strings.** vte keeps an OSC string in a buffer inline in its parser,
 with its `std` feature off so that the buffer cannot grow without bound. The
 bound is 64 KiB, so each pane holds 64 KiB for it. A smaller one would make
