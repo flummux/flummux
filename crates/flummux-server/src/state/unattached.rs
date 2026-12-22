@@ -4,7 +4,6 @@ use super::State;
 use crate::command::{Actor, Command, CommandError};
 use crate::model::{ClientId, SessionId};
 use crate::policy::PaneOwner;
-use crate::session_options::turns_on_destroy_unattached;
 
 impl State {
     /// A client that showed `session` no longer does: the session is fitted
@@ -52,7 +51,7 @@ impl State {
 
     /// Whether `cmd`, run once every command of `before` has, ends a session
     /// by taking its last client off it, as things stand now. Unlike
-    /// [`State::ended_owner`], which judges what a command may end, this
+    /// [`State::left_owner`], which judges what leaving may end, this
     /// counts the clients that would stay.
     pub(super) fn ends_by_leaving(&self, cmd: &Command, before: &[Command]) -> bool {
         let Some((client, session)) = self.taken_off(cmd) else {
@@ -89,34 +88,26 @@ impl State {
         }
     }
 
-    /// Who created every pane of the session `cmd` may end by leaving it
-    /// unattached: one it turns `destroy-unattached` on for, or one with the
-    /// option on that it takes a client off. Ending it is what `kill-session`
-    /// does, so it is judged as `session.kill` too, however many clients show
-    /// the session. Showing a client the session it is already on takes it
-    /// off nothing, but a target that names no session is judged like a move
-    /// away.
-    pub(super) fn ended_owner(&self, cmd: &Command) -> Option<PaneOwner> {
-        let session = match cmd {
-            Command::SetOption {
-                session,
-                name,
-                value,
-            } if turns_on_destroy_unattached(name, value.as_deref()) => *session,
-            Command::DetachClient { client, .. } => self.ephemeral_shown_by(*client)?,
-            Command::AttachClient { client, target } => {
-                let shown = self.ephemeral_shown_by(*client)?;
-                if self
-                    .find_session(target.clone())
-                    .is_ok_and(|to| to == shown)
-                {
-                    return None;
-                }
-                shown
-            }
-            _ => return None,
-        };
-        Some(self.session_owner(session))
+    /// Who created every pane of the session `client` shows, if
+    /// `destroy-unattached` is on for it, so that taking the client off may
+    /// end it. Ending it is what `kill-session` does, so it is judged as
+    /// `session.kill` too, however many clients show the session.
+    pub(super) fn left_owner(&self, client: ClientId) -> Option<PaneOwner> {
+        let shown = self.ephemeral_shown_by(client)?;
+        Some(self.session_owner(shown))
+    }
+
+    /// [`State::left_owner`] for a client that is to show the session
+    /// `target` names, or the one used last when it is `None`. Showing a
+    /// client the session it is already on takes it off nothing, but a
+    /// target that is given and cannot be resolved to a session is judged
+    /// like a move away.
+    pub(super) fn moved_owner(&self, client: ClientId, target: Option<&str>) -> Option<PaneOwner> {
+        let shown = self.ephemeral_shown_by(client)?;
+        let stays = self
+            .find_session(target.map(str::to_owned))
+            .is_ok_and(|to| to == shown);
+        (!stays).then(|| self.session_owner(shown))
     }
 
     /// The session `client` shows, if `destroy-unattached` is on for it.

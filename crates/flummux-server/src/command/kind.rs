@@ -193,15 +193,18 @@ impl fmt::Display for CommandKind {
 
 impl Command {
     /// The focus moves this command makes besides its own change, which the
-    /// actor needs permission for as well.
+    /// actor needs permission for as well. The match names every command, so
+    /// a new one compiles only once this is answered for it.
     #[must_use]
+    #[deny(
+        clippy::wildcard_enum_match_arm,
+        reason = "a command missing here would run with a check skipped"
+    )]
     pub fn focus_kinds(&self) -> &'static [CommandKind] {
         match self {
-            Command::SwapPane {
-                pane,
-                with,
-                focus: true,
-            } if pane != with => &[CommandKind::SelectPane],
+            Command::SwapPane { pane, with, focus } if *focus && pane != with => {
+                &[CommandKind::SelectPane]
+            }
             Command::SplitPane { focus: true, .. } | Command::RotateWindow { .. } => {
                 &[CommandKind::SelectPane]
             }
@@ -211,7 +214,51 @@ impl Command {
             Command::JoinPane { focus: true, .. } => {
                 &[CommandKind::SelectPane, CommandKind::SelectWindow]
             }
-            _ => &[],
+            Command::SplitPane { focus: false, .. }
+            | Command::NewWindow { focus: false, .. }
+            | Command::BreakPane { focus: false, .. }
+            | Command::JoinPane { focus: false, .. }
+            | Command::SwapPane { .. }
+            | Command::NewSession { .. }
+            | Command::AttachClient { .. }
+            | Command::DetachClient { .. }
+            | Command::ResizeClient { .. }
+            | Command::SwitchClient { .. }
+            | Command::DisplayMessage { .. }
+            | Command::DisplayPanes { .. }
+            | Command::ChooseTree { .. }
+            | Command::SourceFile { .. }
+            | Command::KillServer
+            | Command::KillSession { .. }
+            | Command::RenameSession { .. }
+            | Command::SetOption { .. }
+            | Command::SelectWindow { .. }
+            | Command::ZoomPane { .. }
+            | Command::SelectLayout { .. }
+            | Command::KillWindow { .. }
+            | Command::RenameWindow { .. }
+            | Command::SendInput { .. }
+            | Command::SelectPane { .. }
+            | Command::ResizePane { .. }
+            | Command::KillPane { .. }
+            | Command::RespawnPane { .. }
+            | Command::HighlightPane { .. }
+            | Command::ScrollPane { .. }
+            | Command::ListSessions
+            | Command::ListWindows { .. }
+            | Command::ListPanes { .. }
+            | Command::HasSession { .. }
+            | Command::CapturePane { .. }
+            | Command::WaitPane { .. }
+            | Command::SetBuffer { .. }
+            | Command::RenameBuffer { .. }
+            | Command::DeleteBuffer { .. }
+            | Command::ListBuffers
+            | Command::PasteBuffer { .. }
+            | Command::EnterCopyMode { .. }
+            | Command::CopyModeAction { .. }
+            | Command::CopyModeAt { .. }
+            | Command::CopyModeSearch { .. } => &[],
         }
     }
 }

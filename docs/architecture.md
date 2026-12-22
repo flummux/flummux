@@ -95,7 +95,11 @@ Consequences:
 
 - **Policy is enforced in exactly one place.** No front end can skip the check.
   It restricts only the `Agent` actor: key bindings and the command line
-  dispatch as `Human`, MCP tools as `Agent`.
+  dispatch as `Human`, MCP tools as `Agent`. `Command::checks` lists everything
+  the policy is asked about a command: its own kind, and whatever else it does
+  (moving focus, unzooming a window, touching a paste buffer, ending a session,
+  adding a pane). It names every command, so a new one does not compile until
+  it says which checks it needs.
 - **MCP tools are thin.** A tool is a schema plus a mapping to a typed agent
   request, which the server turns into a `Command`. The tool layer depends only
   on those request types, never on the transport. This keeps a future
@@ -1592,8 +1596,7 @@ killing a session.
   `config.reload`), separate from command names because several sources share
   one kind: `select-pane`, `last-pane`, a click and a focusing split all need
   `pane.focus`. An MCP tool maps to a `Command`, and so to its kind and its
-  side-effect kinds (`Command::kind`, `Command::focus_kinds`, the unzoom check,
-  the respawn's kill check).
+  side-effect kinds (`Command::checks`).
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
