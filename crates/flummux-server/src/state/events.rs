@@ -13,7 +13,7 @@ use super::State;
 use crate::model::{Cause, ClientId, Focus, Highlight, HostModesSent, PaneId, SessionId, WindowId};
 use crate::outbox::{Delivery, OutboxSender};
 use crate::render::{PULSE_TICKS, TICK_MS};
-use crate::screen::PaneModes;
+use crate::screen::{MouseReport, PaneModes};
 
 mod deadlines;
 mod frames;
@@ -110,7 +110,8 @@ impl State {
 
     /// Tells `client` which reporting modes its terminal should have on. If
     /// its outbox is full they are owed, and offered again on every render
-    /// pass until they fit.
+    /// pass until they fit. A client told to report the mouse has its input
+    /// decoded for mouse reports from then on.
     pub(crate) fn send_host_modes(&mut self, client: ClientId) {
         let mouse = self.host_mouse(client);
         let msg = ServerMessage::HostModes {
@@ -127,6 +128,9 @@ impl State {
             }
             HostModesSent::Owed
         } else {
+            if mouse != MouseReport::Off {
+                entry.keys.expect_mouse();
+            }
             HostModesSent::Current { mouse }
         };
     }
