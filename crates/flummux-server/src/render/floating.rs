@@ -8,20 +8,27 @@ use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size};
 
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
+use super::message::{joined_text, spans_of, styled_chars, wrap_spans};
 use super::style::{BorderStyle, Look};
 use super::text::{Wrap, padded_row, text_width, wrap};
 use crate::floating::{Content, Screen};
+use crate::format::Span;
 use crate::layout::Rect;
 
 /// Columns a box takes beyond its text: a frame and a blank on each side.
 const SIDES: u16 = 4;
-/// Columns kept clear of the client's edges: at least one blank each side
-/// beyond the box's own frame and padding.
+/// Columns a box leaves free of the width of the area it is placed in. Only
+/// a centred box has a blank on both sides of it.
 const MARGIN: u16 = 2;
 /// Columns a title or footer needs beyond its text: a space on each side.
 const LABEL_PADDING: usize = 2;
 /// Column of the frame's top and bottom edge where a label's text starts.
 const LABEL_COL: usize = 3;
+/// The title of a message's box.
+const NOTICE_TITLE: &str = "Message";
+/// The columns a message's box may take, its frame included, on a client
+/// too narrow for half its width to be as many.
+const MIN_NOTICE_COLS: u16 = 24;
 
 /// A box laid out for one client: where it goes and its cells.
 #[derive(Debug, Clone)]
@@ -30,7 +37,7 @@ pub(crate) struct Panel {
     pub(crate) rect: Rect,
     /// The title's cells, without trailing blanks.
     title: Vec<Cell>,
-    /// One row of exactly the text width per body line.
+    /// One row per body line, none wider than the text width.
     body: Vec<Vec<Cell>>,
     /// The footer's cells, without trailing blanks.
     footer: Vec<Cell>,
@@ -45,41 +52,95 @@ pub(crate) struct Panel {
 /// character in one column, or more combining marks on one character than a
 /// cell holds).
 pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) -> Option<Panel> {
-    let avail = usize::from(screen.area(position).cols.saturating_sub(SIDES + MARGIN));
-    if avail == 0 {
-        return None;
-    }
-    let widest = content.body.split('\n').map(text_width).max().unwrap_or(0);
-    let footer = content.footer.as_deref().unwrap_or("");
-    let wanted = [
-        widest,
-        text_width(&content.title) + LABEL_PADDING,
-        text_width(footer) + LABEL_PADDING,
-        1,
-    ]
-    .into_iter()
-    .max()
-    .unwrap_or(1);
-    let text_cols = u16::try_from(avail.min(wanted)).ok()?;
+    let text_cols = text_cols(content, widest_box(screen, position))?;
     let mut lines = wrap(&content.body, text_cols, content.wrap);
     if lines.is_empty() {
         lines.push(String::new());
     }
-    let rows = u16::try_from(lines.len() + 2).ok()?;
-    let cols = text_cols + SIDES;
-    let rect = place(Size { cols, rows }, screen, position)?;
+    let framed = frame(content, text_cols, lines.len(), screen, position)?;
     let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, text_cols)).collect();
     if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
         return None;
     }
-    let label_cols = text_cols.saturating_sub(2);
-    let caret = content.caret.then(|| caret_after(rect, &lines)).flatten();
+    let caret = content
+        .caret
+        .then(|| caret_after(framed.rect, &lines))
+        .flatten();
     Some(Panel {
-        rect,
-        title: label(&content.title, label_cols),
         body,
-        footer: label(footer, label_cols),
         caret,
+        ..framed
+    })
+}
+
+/// Lays a message out on `screen` at `position`, in a box titled
+/// [`NOTICE_TITLE`] with `footer` on its bottom edge, its text in the styles
+/// of `spans`. The text may be untrusted: it is marked and bounded as one,
+/// as [`Content::new`] does. The box takes at most half the client's width,
+/// or [`MIN_NOTICE_COLS`] if that is more, but all the width there is when
+/// it would otherwise be too tall. `None` when it does not fit even then.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "messages are not drawn in boxes yet")
+)]
+pub(crate) fn lay_out_notice(
+    spans: &[Span],
+    footer: Option<&str>,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
+    let content = Content::new(NOTICE_TITLE, &joined_text(spans), footer);
+    let styles = styled_chars(spans).map(|(_, style)| style);
+    let safe_spans = spans_of(content.body.chars().zip(styles));
+    let widest = widest_box(screen, position);
+    let usual = widest.min(MIN_NOTICE_COLS.max(screen.size.cols / 2));
+    [usual, widest].into_iter().find_map(|box_cols| {
+        let text_cols = text_cols(&content, box_cols)?;
+        let body = wrap_spans(&safe_spans, text_cols);
+        let framed = frame(&content, text_cols, body.len(), screen, position)?;
+        Some(Panel { body, ..framed })
+    })
+}
+
+/// The most columns a box may take at `position`, its frame included.
+fn widest_box(screen: Screen, position: BoxPosition) -> u16 {
+    screen.area(position).cols.saturating_sub(MARGIN)
+}
+
+/// The columns of text inside a box of at most `box_cols` columns: as many
+/// as the widest of `content`'s lines and labels needs, if there are that
+/// many. `None` when the box has no room for any text.
+fn text_cols(content: &Content, box_cols: u16) -> Option<u16> {
+    let avail = usize::from(box_cols.checked_sub(SIDES).filter(|&cols| cols > 0)?);
+    let widest = content.body.split('\n').map(text_width).max().unwrap_or(0);
+    let footer = content.footer.as_deref().unwrap_or("");
+    let wanted = widest
+        .max(text_width(&content.title) + LABEL_PADDING)
+        .max(text_width(footer) + LABEL_PADDING);
+    u16::try_from(avail.min(wanted)).ok()
+}
+
+/// The box around `lines` rows of `text_cols` columns, with `content`'s
+/// title and footer on its edges, placed on `screen` at `position`; its body
+/// is empty. `None` when it does not fit there.
+fn frame(
+    content: &Content,
+    text_cols: u16,
+    lines: usize,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
+    let size = Size {
+        cols: text_cols + SIDES,
+        rows: u16::try_from(lines + 2).ok()?,
+    };
+    let label_cols = text_cols.saturating_sub(2);
+    Some(Panel {
+        rect: place(size, screen, position)?,
+        title: label(&content.title, label_cols),
+        body: Vec::new(),
+        footer: label(content.footer.as_deref().unwrap_or(""), label_cols),
+        caret: None,
     })
 }
 
@@ -154,14 +215,14 @@ impl Panel {
     }
 
     /// Whether the panel fits a grid of `size`, so that
-    /// [`overlay_float`] draws it.
+    /// [`draw_panel`] draws it.
     fn fits(&self, size: Size) -> bool {
         let rect = self.rect;
         usize::from(rect.col) + usize::from(rect.cols) <= usize::from(size.cols)
             && usize::from(rect.row) + usize::from(rect.rows) <= usize::from(size.rows)
     }
 
-    /// The columns of `row` that [`overlay_float`] changes when it draws the
+    /// The columns of `row` that [`draw_panel`] changes when it draws the
     /// panel over `grid`; `None` if it leaves the row alone.
     pub(crate) fn columns_on(&self, grid: &Grid, row: u16) -> Option<Range<u16>> {
         let rows = self.rect.row..self.rect.row.saturating_add(self.rect.rows);
@@ -200,34 +261,40 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
     cells
 }
 
-/// Draws `panel` over `grid`, a grid of the client's size, and hides the
-/// cursor, or for a box that takes a line of text puts the terminal's own
-/// cursor after the text, and asks the host to bracket pastes, so a paste
-/// cannot pass for a key while the box is up. A wide character cut by the
-/// box's left or right edge is blanked, so no half is left beneath it. A
-/// panel that does not fit the grid, as when the client has shrunk since it
-/// was laid out, is not drawn, yet the cursor is still hidden and pastes are
-/// still bracketed.
-pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
-    let rect = panel.rect;
-    let fits = panel.fits(grid.size);
-    if fits {
-        clear_beneath(grid, rect);
-        draw_frame(grid, rect, look);
-        draw_label(grid, rect, 0, &panel.title, look.active_border, Attrs::BOLD);
-        let bottom = usize::from(rect.rows) - 1;
-        draw_label(
-            grid,
-            rect,
-            bottom,
-            &panel.footer,
-            look.active_border,
-            Attrs::EMPTY,
-        );
-        draw_body(grid, rect, &panel.body);
+/// Draws `panel` over `grid`, a grid of the client's size, and nothing else:
+/// the cursor and modes stay as they are. A wide character cut by the box's
+/// left or right edge is blanked, so no half is left beneath it. A panel
+/// that does not fit the grid, as when the client has shrunk since it was
+/// laid out, is not drawn.
+pub(crate) fn draw_panel(grid: &mut Grid, panel: &Panel, look: &Look) {
+    if !panel.fits(grid.size) {
+        return;
     }
+    let rect = panel.rect;
+    clear_beneath(grid, rect);
+    draw_frame(grid, rect, look);
+    draw_label(grid, rect, 0, &panel.title, look.active_border, Attrs::BOLD);
+    let bottom = usize::from(rect.rows) - 1;
+    draw_label(
+        grid,
+        rect,
+        bottom,
+        &panel.footer,
+        look.active_border,
+        Attrs::EMPTY,
+    );
+    draw_body(grid, rect, &panel.body);
+}
+
+/// Draws `panel` as [`draw_panel`] does, and hides the cursor, or for a box
+/// that takes a line of text puts the terminal's own cursor after the text,
+/// and asks the host to bracket pastes, so a paste cannot pass for a key while
+/// the box is up. When the panel does not fit the grid, so is not drawn, the
+/// cursor is still hidden and pastes are still bracketed.
+pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
+    draw_panel(grid, panel, look);
     grid.cursor.visible = false;
-    if let Some((row, col)) = panel.caret.filter(|_| fits) {
+    if let Some((row, col)) = panel.caret.filter(|_| panel.fits(grid.size)) {
         grid.cursor = Cursor {
             row,
             col,
@@ -341,9 +408,10 @@ mod tests {
     use flummux_config::BorderLines;
     use flummux_protocol::{Color, CursorShape, MAX_ZEROWIDTH};
 
-    use super::super::tests::{at, snapshot, text};
-    use super::super::{View, compose};
+    use super::super::tests::{RED, at, snapshot, span, text};
+    use super::super::{MESSAGE_STYLE, View, compose};
     use super::*;
+    use crate::floating::MAX_BODY_CHARS;
 
     /// A grid of `size` with `rows` of pane text, the box drawn over it.
     fn drawn(size: Size, rows: &[&str], panel: &Panel, look: &Look) -> Grid {
@@ -695,5 +763,125 @@ mod tests {
         let g = drawn(Size::new(10, 3), &[], &panel, &Look::default());
         assert!(!g.cursor.visible);
         assert!(g.modes.bracketed_paste);
+    }
+
+    /// `spans` as a message box with no footer in the top-right corner of a
+    /// client of `size` with no status bar.
+    fn notice(spans: &[Span], size: Size) -> Option<Panel> {
+        lay_out_notice(spans, None, size.into(), BoxPosition::TopRight)
+    }
+
+    #[test]
+    fn a_notice_is_titled_and_drawn_in_its_styles() {
+        let size = Size::new(40, 6);
+        let spans = [span(MESSAGE_STYLE, "a warm "), span(RED, "red message")];
+        let panel = notice(&spans, size).expect("fits");
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert_eq!(text(&g, 0).trim_start(), "╭─ Message ──────────╮");
+        assert_eq!(text(&g, 1).trim_start(), "│ a warm red message │");
+        assert_eq!(text(&g, 2).trim_start(), "╰────────────────────╯");
+        assert_eq!((at(&g, 1, 25).ch, at(&g, 1, 25).fg), ('m', Color::Default));
+        assert_eq!((at(&g, 1, 27).ch, at(&g, 1, 27).fg), ('r', RED.fg));
+        let empty = notice(&[], size).expect("fits");
+        assert_eq!((empty.rect.cols, empty.rect.rows), (9 + SIDES, 3));
+    }
+
+    #[test]
+    fn a_notice_shows_a_footer_only_when_it_has_one() {
+        let size = Size::new(80, 24);
+        let spans = [span(MESSAGE_STYLE, "hi")];
+        let bare = notice(&spans, size).expect("fits");
+        assert_eq!(bare.rect.cols, 9 + SIDES, "as wide as its title");
+        let g = drawn(size, &[], &bare, &Look::default());
+        assert_eq!(text(&g, 2).trim_start(), "╰───────────╯");
+        let footer = Some("any key closes");
+        let closed =
+            lay_out_notice(&spans, footer, size.into(), BoxPosition::BottomLeft).expect("fits");
+        assert_eq!(closed.rect.cols, 16 + SIDES, "as wide as its footer");
+        assert_eq!((closed.rect.col, closed.rect.row), (0, 21));
+        let g = drawn(size, &[], &closed, &Look::default());
+        assert_eq!(text(&g, 23).trim_end(), "╰─ any key closes ─╯");
+    }
+
+    #[test]
+    fn a_notice_is_at_most_half_the_client_but_not_under_24_columns() {
+        let long = [span(MESSAGE_STYLE, &"word ".repeat(30))];
+        let shape = |cols| {
+            let panel = notice(&long, Size::new(cols, 50)).expect("fits");
+            (panel.rect.col, panel.rect.cols)
+        };
+        assert_eq!(shape(100), (50, 50));
+        assert_eq!(shape(48), (24, 24));
+        assert_eq!(shape(30), (6, 24));
+        assert_eq!(shape(20), (2, 18), "all the space there is");
+    }
+
+    #[test]
+    fn a_notice_too_tall_at_half_the_width_takes_all_of_it_or_none() {
+        let long = [span(MESSAGE_STYLE, &"word ".repeat(30))];
+        let rows = |rows| notice(&long, Size::new(80, rows)).map(|p| (p.rect.cols, p.rect.rows));
+        assert_eq!(rows(7), Some((40, 7)));
+        assert_eq!(rows(6), Some((78, 5)));
+        assert_eq!(rows(4), None);
+    }
+
+    #[test]
+    fn a_notice_marks_hidden_characters_and_starts_a_row_at_a_newline() {
+        let spans = [
+            span(MESSAGE_STYLE, "a\u{1b}\u{202e}"),
+            span(RED, "\u{200b}b\nc"),
+        ];
+        let panel = notice(&spans, Size::new(80, 24)).expect("fits");
+        let shape = |row: &[Cell]| -> Vec<(char, bool)> {
+            row.iter().map(|c| (c.ch, c.fg == RED.fg)).collect()
+        };
+        let hidden = '\u{FFFD}';
+        assert_eq!(
+            shape(&panel.body[0]),
+            [
+                ('a', false),
+                (hidden, false),
+                (hidden, false),
+                (hidden, true),
+                ('b', true)
+            ]
+        );
+        assert_eq!(shape(&panel.body[1]), [('c', true)]);
+        assert_eq!(panel.body.len(), 2);
+    }
+
+    #[test]
+    fn a_notice_bounds_all_its_spans_together() {
+        let half = "x".repeat(MAX_BODY_CHARS / 2);
+        let size = Size::new(80, 24);
+        let full = [span(MESSAGE_STYLE, &half), span(RED, &half)];
+        let panel = notice(&full, size).expect("fits");
+        assert_eq!(body_shown(&panel), "x".repeat(MAX_BODY_CHARS));
+        let over = [full.as_slice(), &[span(MESSAGE_STYLE, "y")]].concat();
+        let panel = notice(&over, size).expect("fits");
+        let shown = format!("{}…", "x".repeat(MAX_BODY_CHARS - 1));
+        assert_eq!(body_shown(&panel), shown);
+        let red = panel.body.iter().flatten().filter(|c| c.fg == RED.fg);
+        assert_eq!(red.count(), MAX_BODY_CHARS / 2);
+    }
+
+    #[test]
+    fn drawing_a_panel_leaves_the_cursor_and_modes_alone() {
+        let size = Size::new(30, 6);
+        let mut g = compose(
+            size,
+            &View::single(snapshot(size, &["pane"])),
+            &Look::default(),
+        );
+        g.cursor.row = 1;
+        g.cursor.col = 28;
+        g.cursor.visible = true;
+        let (cursor, modes) = (g.cursor, g.modes);
+        assert!(!modes.bracketed_paste);
+        let panel = notice(&[span(RED, "hi")], size).expect("fits");
+        draw_panel(&mut g, &panel, &Look::default());
+        assert!(text(&g, 1).contains("│ hi"), "the box is drawn");
+        assert_eq!(g.cursor, cursor);
+        assert_eq!(g.modes, modes);
     }
 }

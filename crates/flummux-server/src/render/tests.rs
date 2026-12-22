@@ -1,3 +1,4 @@
+use super::message::wrap_spans;
 use super::*;
 use flummux_protocol::{Attrs, Color, Cursor, CursorStyle, Size, TermModes};
 
@@ -248,6 +249,149 @@ fn styled_cells_keep_their_styles() {
         assert_eq!((cell.fg, cell.attrs), (Color::Default, reverse), "{col}");
     }
     assert_eq!(styled_cells(&spans, 1).len(), 1);
+}
+
+/// A red style, apart from the message row's own.
+pub(super) const RED: BorderStyle = BorderStyle {
+    fg: Color::Indexed(1),
+    ..MESSAGE_STYLE
+};
+
+/// A span of `text` in `style`.
+pub(super) fn span(style: BorderStyle, text: &str) -> Span {
+    Span {
+        style,
+        text: text.into(),
+    }
+}
+
+/// Each row of `rows` as its characters, spacers left out, with whether each
+/// is red.
+fn red_shape(rows: &[Vec<Cell>]) -> Vec<Vec<(char, bool)>> {
+    let shown = |cell: &&Cell| cell.width != CellWidth::WideSpacer;
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .filter(shown)
+                .map(|cell| (cell.ch, cell.fg == RED.fg))
+                .collect()
+        })
+        .collect()
+}
+
+/// A row's expected shape: `plain` characters, then `red` ones.
+fn plain_then_red(plain: &str, red: &str) -> Vec<(char, bool)> {
+    let plain = plain.chars().map(|c| (c, false));
+    plain.chain(red.chars().map(|c| (c, true))).collect()
+}
+
+#[test]
+fn wrapped_spans_keep_their_styles_across_dropped_spaces_and_newlines() {
+    let spans = [
+        span(MESSAGE_STYLE, "one "),
+        span(RED, "two red\n\nx"),
+        span(MESSAGE_STYLE, "yz"),
+    ];
+    let mut last = plain_then_red("", "x");
+    last.extend(plain_then_red("yz", ""));
+    assert_eq!(
+        red_shape(&wrap_spans(&spans, 7)),
+        [
+            plain_then_red("one ", "two"),
+            plain_then_red("", "red"),
+            Vec::new(),
+            last,
+        ]
+    );
+}
+
+#[test]
+fn wrapped_spans_stay_aligned_after_runs_of_spaces_and_broken_words() {
+    let spaces = [span(MESSAGE_STYLE, "abcd  "), span(RED, "ef")];
+    assert_eq!(
+        red_shape(&wrap_spans(&spaces, 4)),
+        [plain_then_red("abcd", ""), plain_then_red(" ", "ef")]
+    );
+    let word = [span(MESSAGE_STYLE, "abcde"), span(RED, "fgh")];
+    assert_eq!(
+        red_shape(&wrap_spans(&word, 4)),
+        [plain_then_red("abcd", ""), plain_then_red("e", "fgh")]
+    );
+    let indented = [span(MESSAGE_STYLE, " abc"), span(RED, "de")];
+    assert_eq!(
+        red_shape(&wrap_spans(&indented, 4)),
+        [plain_then_red(" abc", ""), plain_then_red("", "de")]
+    );
+}
+
+/// Every text of `len` characters from `alphabet`.
+fn texts(alphabet: &[char], len: u32) -> impl Iterator<Item = Vec<char>> {
+    let base = alphabet.len();
+    (0..base.pow(len)).map(move |n| {
+        (0..len)
+            .map(|digit| alphabet[n / base.pow(digit) % base])
+            .collect()
+    })
+}
+
+#[test]
+fn every_wrapped_character_keeps_the_style_it_came_with() {
+    for chars in texts(&['a', ' ', '\n', '世', '\u{301}'], 5) {
+        let spans: Vec<Span> = (0..)
+            .zip(&chars)
+            .map(|(nth, c)| {
+                let fg = Color::Indexed(nth);
+                span(BorderStyle { fg, ..RED }, &c.to_string())
+            })
+            .collect();
+        for cols in 2..=4 {
+            let rows = wrap_spans(&spans, cols);
+            let shown: Vec<_> = rows
+                .iter()
+                .flatten()
+                .filter(|cell| !matches!(cell.width, CellWidth::WideSpacer) && cell.ch != ' ')
+                .map(|cell| (cell.fg, cell.ch))
+                .collect();
+            let expected: Vec<_> = (0..)
+                .map(Color::Indexed)
+                .zip(chars.iter().copied())
+                .filter(|(_, c)| matches!(c, 'a' | '世'))
+                .collect();
+            assert_eq!(shown, expected, "{chars:?} in {cols} columns");
+        }
+    }
+}
+
+#[test]
+fn wrapped_spans_never_split_a_wide_character() {
+    let spans = [span(MESSAGE_STYLE, "a世"), span(RED, "界b")];
+    let rows = wrap_spans(&spans, 4);
+    assert_eq!(
+        red_shape(&rows),
+        [plain_then_red("a世", ""), plain_then_red("", "界b")]
+    );
+    let widths: Vec<_> = rows[1].iter().map(|c| c.width).collect();
+    assert_eq!(
+        widths,
+        [CellWidth::Wide, CellWidth::WideSpacer, CellWidth::Normal]
+    );
+    assert!(rows[1][..2].iter().all(|c| c.fg == RED.fg));
+    let narrow = wrap_spans(&[span(RED, "世"), span(MESSAGE_STYLE, "a")], 1);
+    assert_eq!(
+        red_shape(&narrow),
+        [plain_then_red("", "\u{FFFD}"), plain_then_red("a", "")]
+    );
+}
+
+#[test]
+fn marks_that_start_a_span_join_the_cell_before_when_wrapped() {
+    let spans = [span(MESSAGE_STYLE, "ab e"), span(RED, "\u{301}f")];
+    let rows = wrap_spans(&spans, 2);
+    assert_eq!(
+        red_shape(&rows),
+        [plain_then_red("ab", ""), plain_then_red("e", "f")]
+    );
+    assert_eq!(rows[1][0].zerowidth.as_slice(), ['\u{301}']);
 }
 
 #[test]
