@@ -422,12 +422,15 @@ that output too: such a wait ends `pane-closed` with `cut` set.
 A wait on a pane that `remain-on-exit` keeps ends `exit` only once the server
 has shown all the output it read; a `respawn-pane` before then drops the rest,
 with `cut` set as above.
-Neither `until_exit` nor `quiet` ends a wait before the output the server had
-already read is shown, so the reply holds it; the timeout does not wait for it.
-The kept output is that of at most the pane's last two programs, however little
-they printed: a respawn drops what was printed before the program it replaces
-if that program printed anything, and drops all of it when the old program's
-output was not all shown. A wait from an older cursor has `cut` set.
+`quiet` ends a wait only once the output the server has read is shown, so the
+reply holds it. `until_exit` ends one only once the output the server had read
+when it found the command gone is shown; output read after that may be left out.
+The timeout waits for neither.
+The kept output is at most that of the pane's current program and of the last
+program before it that printed anything, however little that was: a respawn
+drops what was printed before the program it replaces if that program printed
+anything, and drops all of it when the old program's output was not all shown.
+A wait from an older cursor has `cut` set.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
 cursor, so a wait there without `after` reads from its call. One given an
 `after` all the same (one taken before a reload, or a number the agent chose)
@@ -486,11 +489,15 @@ the socket. See
   delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
 - `until_exit` can end before the last output of the command, if the server had
-  not yet read it from the terminal when it found the command gone: a second
-  wait from the same cursor reads it.
+  not yet read it from the terminal when it found the command gone. A second
+  wait from the same cursor reads what has arrived since, but one whose
+  `pattern` also matches earlier output, or whose `quiet` is too short, can end
+  too early again. When the command's output ends in something distinctive, wait
+  for that with `pattern`, without `until_exit`.
 - Output is kept only for panes an agent's `send-keys` or `paste-buffer` has
-  returned a cursor for, at most the latest 64 KiB and the pane's last two
-  programs, so a wait from an older cursor reads with `cut`.
+  returned a cursor for: at most the latest 64 KiB, of the pane's current
+  program and the last one before it that printed. A wait from an older cursor
+  reads with `cut`.
 - With `after`, `until_exit` still watches the foreground at the call, so a
   command that finished before the wait is missed: pair it with `pattern` or
   `quiet`.

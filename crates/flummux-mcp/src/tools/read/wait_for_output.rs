@@ -35,9 +35,9 @@ pub(crate) struct Params {
     /// An output cursor: the `output_at` that `send-keys` or `paste-buffer`
     /// returned for this pane. The wait then reads what the pane printed from
     /// that point on, including what it printed before this call, from the
-    /// latest 64 KiB the server keeps, of the pane's last two programs at
-    /// most; `cut` is set when the start was dropped. Without it the wait
-    /// reads from the call.
+    /// latest 64 KiB the server keeps, at most of the pane's current program
+    /// and the last one before it that printed; `cut` is set when the start
+    /// was dropped. Without it the wait reads from the call.
     after: Option<u64>,
 }
 
@@ -68,7 +68,8 @@ target_tool!(
             was dropped. `after` is an output cursor, the \
             `output_at` that `send-keys` or `paste-buffer` returned: the wait then reads what \
             the pane printed from that point on, including what it printed before this call, \
-            from the latest 64 KiB the server keeps, of the pane's last two programs at most. \
+            from the latest 64 KiB the server keeps, at most of the pane's current program and \
+            the last one before it that printed. \
             `quiet`, `until_exit` and `timeout` still \
             count from the call. A cursor taken before the command was typed can match output \
             from before the command. A match never spans a respawn: what each program printed \
