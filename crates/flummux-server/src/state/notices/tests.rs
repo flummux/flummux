@@ -640,14 +640,19 @@ fn a_key_held_at_a_reload_is_the_boxs_and_leaves_the_line() {
 }
 
 #[test]
-fn a_paste_that_reaches_the_pane_under_a_box_clears_the_line() {
-    let (mut h, _rx) = viewing("");
-    h.input(1, b"\x1b[200~a");
-    warn(&mut h, "w");
-    h.show_message(1, "line");
-    h.input(1, b"b");
-    assert_eq!(left(&h), (vec!["w".to_owned()], None));
-    assert_eq!(h.typed(0).concat(), b"\x1b[200~ab");
+fn a_paste_begun_before_a_box_clears_the_line_under_it() {
+    let to_the_pane = (&b"\x1b[200~a"[..], &b"\x1b[200~ab"[..]);
+    let at_the_numbers = (&b"\x02q\x1b[200~a"[..], &b""[..]);
+    for (begun, typed) in [to_the_pane, at_the_numbers] {
+        let (mut h, _rx) = viewing("");
+        h.input(1, begun);
+        warn(&mut h, "w");
+        h.show_message(1, "line");
+        h.input(1, b"b");
+        let box_only = (vec!["w".to_owned()], None);
+        assert_eq!(left(&h), box_only, "{begun:?}");
+        assert_eq!(h.typed(0).concat(), typed, "{begun:?}");
+    }
 }
 
 #[test]

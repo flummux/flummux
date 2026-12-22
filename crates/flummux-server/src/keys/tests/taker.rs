@@ -289,7 +289,7 @@ fn held_bytes_of_a_bracket_go_with_the_taker_they_were_typed_into() {
         (b"0x", vec![forward(b"0x")]),
         (b"", vec![]),
     ] {
-        for before in [Taker::Numbers { nth: 1 }, PROMPT] {
+        for before in [Taker::Numbers { nth: 1 }, Taker::Notice { nth: 1 }, PROMPT] {
             let mut d = PrefixDecoder::default();
             assert_eq!(d.feed(b"\x02\x1b[", ms(0), &table()), []);
             assert_eq!(d.expire(ms(10), &table()), [key("M-[")]);

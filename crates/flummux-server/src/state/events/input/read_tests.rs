@@ -25,6 +25,8 @@ enum Event {
     Wait(Duration),
     /// Another client, a script say, runs `display-panes` for this one.
     Numbers,
+    /// The config warns `w`, in a box that takes input.
+    Warning,
 }
 
 /// The default `escape-time`.
@@ -155,6 +157,7 @@ fn happen(h: &mut Harness, event: Event) {
             };
             h.run(human(2), numbers).expect("client 1 is connected");
         }
+        Event::Warning => warn(h),
     }
 }
 
@@ -216,7 +219,14 @@ fn numbered(h: &mut Harness) {
 /// Splits as [`split`] does, and shows a warning, whose box any key closes.
 fn warned(h: &mut Harness) {
     split(h);
-    h.state.display_lasting(ClientId(1), "w".into()).unwrap();
+    warn(h);
+}
+
+/// Shows client 1 a warning, whose box any key closes.
+fn warn(h: &mut Harness) {
+    h.state
+        .display_lasting(ClientId(1), "w".into())
+        .expect("client 1 is connected");
 }
 
 /// Opens the prompt for a new name of client 1's window.
@@ -705,6 +715,100 @@ fn a_paste_is_judged_by_where_it_began_when_the_numbers_come_up() {
             },
             events: &[Event::Keys(b"\x1b[200~1\x1b[201~")],
             expect: |_| {},
+        },
+    ]);
+}
+
+#[test]
+fn a_paste_begun_under_a_warning_or_the_numbers_is_theirs_to_its_end() {
+    check(&[
+        Case {
+            name: "numbers put up during a paste begun under a warning",
+            config: "",
+            before: warned,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Numbers,
+                Event::Keys(b"1\x1b[201~"),
+            ],
+            expect: |seen| seen.numbers = true,
+        },
+        Case {
+            name: "numbers put up once the warning a paste began under has gone",
+            config: "",
+            before: warned,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Resize(SMALL),
+                Event::Numbers,
+                Event::Keys(b"1\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.numbers = true;
+            },
+        },
+        Case {
+            name: "a warning during a paste begun at the numbers",
+            config: "",
+            before: numbered,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Warning,
+                Event::Keys(b"b\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.numbers = false;
+                seen.boxes = vec!["w".into()];
+            },
+        },
+        Case {
+            name: "the keys after a paste begun at the numbers and a warning",
+            config: "",
+            before: numbered,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Warning,
+                Event::Keys(b"b\x1b[201~"),
+                Event::Keys(b"yx"),
+            ],
+            expect: gone_then_x,
+        },
+    ]);
+}
+
+#[test]
+fn a_paste_on_its_way_to_the_pane_reaches_it_whatever_comes_up() {
+    check(&[
+        Case {
+            name: "a warning during a paste on its way to the pane",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Warning,
+                Event::Keys(b"b\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.boxes = vec!["w".into()];
+                seen.typed = vec![(0, b"\x1b[200~ab\x1b[201~".to_vec())];
+            },
+        },
+        Case {
+            name: "numbers and a warning during a paste on its way to the pane",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Numbers,
+                Event::Warning,
+                Event::Keys(b"1\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.numbers = true;
+                seen.boxes = vec!["w".into()];
+                seen.typed = vec![(0, b"\x1b[200~a1\x1b[201~".to_vec())];
+            },
         },
     ]);
 }
