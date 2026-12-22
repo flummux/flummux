@@ -11,6 +11,9 @@ use super::{
     start_session,
 };
 use crate::harness::{Bridge, GUARD, Harness, Terminal};
+use crate::messages::{
+    LONG_LASTING, assert_bottom_left_until_a_key, assert_line_until_a_key, attached,
+};
 
 /// The keys a prompt names on its bottom edge: it is up once these show. The
 /// client moves the cursor after the dot between them, so each is awaited
@@ -220,4 +223,20 @@ async fn a_message_shows_in_a_box_that_a_key_closes_on_its_way_to_the_pane() {
         capture.lines().any(|line| line == "READYZtyped-after"),
         "{capture}"
     );
+}
+
+#[tokio::test]
+async fn an_agent_says_how_one_message_is_shown() {
+    let h = Harness::new("mcp-message");
+    let agents = "[agents]\nallow = [\"client.message\"]\nwarning = false\n";
+    let mut term = attached(&h, &format!("{agents}{LONG_LASTING}")).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let boxed =
+        r#"{"target":"$0","text":"hi","type":"box","position":"bottom-left","display_time":0}"#;
+    assert_ok(&bridge.call("display-message", boxed).await);
+    assert_bottom_left_until_a_key(&mut term).await;
+    let line = r#"{"target":"$0","text":"hi","type":"line"}"#;
+    assert_ok(&bridge.call("display-message", line).await);
+    assert_line_until_a_key(&mut term).await;
 }

@@ -10,6 +10,7 @@ use flummux_protocol::{
 use super::agent::{Scene, agent};
 use super::wire::Wire;
 use super::*;
+use crate::layout::Rect;
 use crate::pty::SpawnError;
 use crate::testing::config_from;
 
@@ -980,6 +981,13 @@ fn an_agent_chooses_how_one_message_is_shown() {
     assert_eq!(w.ask(message_with_every_option(text)), done);
     let client = ClientId(PERSON);
     assert_eq!(w.wire.state.notices_on(client), [text], "in a box");
+    let bottom_left = Rect {
+        col: 0,
+        row: 2,
+        cols: 18,
+        rows: 3,
+    };
+    assert_eq!(w.wire.state.notice_places(client), [bottom_left]);
     w.wire.request(PERSON, ClientMessage::Input(b"x".to_vec()));
     assert_eq!(w.wire.state.notices_on(client), [""; 0], "until a key");
     w.wire.shown(PERSON);

@@ -11,6 +11,7 @@ mod handshake;
 mod harness;
 #[cfg(feature = "mcp")]
 mod mcp;
+mod messages;
 mod script;
 mod sessions;
 mod start;

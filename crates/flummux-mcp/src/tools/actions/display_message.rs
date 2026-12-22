@@ -23,7 +23,8 @@ pub(crate) struct Params {
     /// changed it.
     position: Option<Position>,
     /// How long it stays, in milliseconds, from 0 to 4294967295; 0 keeps it
-    /// until the person types a key. Defaults to the person's
+    /// until the person types a key. A key takes a line down sooner, but not
+    /// a box. Defaults to the person's
     /// `[options.message]` `display-time`, which is 750 unless they changed
     /// it.
     display_time: Option<u32>,

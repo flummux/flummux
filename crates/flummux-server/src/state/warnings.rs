@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(message(h, 1), shown);
         let entry = &h.state.clients[&ClientId(1)];
         assert!(entry.notices.taker().is_some(), "it takes input");
-        let places: Vec<_> = entry.notices.panels().map(|panel| panel.rect).collect();
+        let places = h.state.notice_places(ClientId(1));
         assert_eq!((places[0].row, places[0].right()), (0, entry.size.cols));
         pass_an_hour(h);
         assert_eq!(message(h, 1), shown);

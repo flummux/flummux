@@ -15,6 +15,7 @@ use super::wire::Wire;
 use super::*;
 use crate::floating::tests::line_box;
 use crate::floating::{ANSWER_GUARD, Opener};
+use crate::layout::Rect;
 use crate::settings::{LoadError, ServerConfig};
 use crate::state::Effect;
 use crate::testing::{config_from, load_error, loaded_config};
@@ -970,8 +971,24 @@ fn a_confirmed_message_is_asked_about_and_shown_with_its_overrides() {
     assert_eq!(s.prompts(PERSON), [body(line, 0)]);
     s.answer(PERSON, b"y");
     assert_eq!(s.replies(AGENT), [done(1)]);
-    for client in [PERSON, OTHER] {
-        assert_eq!(s.wire.state.notices_on(ClientId(client)), ["hi"]);
+    let top = Rect {
+        col: 33,
+        row: 0,
+        cols: 13,
+        rows: 3,
+    };
+    let clients = [PERSON, OTHER].map(ClientId);
+    for client in clients {
+        assert_eq!(s.wire.state.notices_on(client), ["hi"]);
+        assert_eq!(s.wire.state.notice_places(client), [top]);
+    }
+    s.after(Duration::from_millis(4999));
+    for client in clients {
+        assert_eq!(s.wire.state.notices_on(client), ["hi"], "just before");
+    }
+    s.after(Duration::from_millis(1));
+    for client in clients {
+        assert_eq!(s.wire.state.notices_on(client), [""; 0], "its time is up");
     }
 }
 

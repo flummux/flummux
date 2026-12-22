@@ -8,7 +8,11 @@ use crate::command::{
     Shown,
 };
 use crate::format::{Context, Span};
+#[cfg(test)]
+use crate::layout::Rect;
 use crate::model::{ClientEntry, ClientId, Message};
+#[cfg(test)]
+use crate::notices::Notices;
 use crate::notices::{Notice, Unshown};
 use crate::render::{BorderStyle, MESSAGE_STYLE};
 use crate::settings::MessageSettings;
@@ -179,10 +183,24 @@ impl State {
     /// unknown client.
     #[cfg(test)]
     pub(crate) fn notices_on(&self, client: ClientId) -> Vec<String> {
-        self.clients
-            .get(&client)
-            .map(|entry| entry.notices.texts())
-            .unwrap_or_default()
+        self.of_notices(client, Notices::texts)
+    }
+
+    /// Where each of `client`'s message boxes is, oldest first; none for an
+    /// unknown client.
+    #[cfg(test)]
+    pub(crate) fn notice_places(&self, client: ClientId) -> Vec<Rect> {
+        self.of_notices(client, |notices| {
+            notices.panels().map(|panel| panel.rect).collect()
+        })
+    }
+
+    /// What `read` gives of `client`'s message boxes; none for an unknown
+    /// client.
+    #[cfg(test)]
+    fn of_notices<T>(&self, client: ClientId, read: impl FnOnce(&Notices) -> Vec<T>) -> Vec<T> {
+        let entry = self.clients.get(&client);
+        entry.map_or_else(Vec::new, |entry| read(&entry.notices))
     }
 
     /// Runs `change` on `client`'s messages and has its session redrawn if

@@ -63,9 +63,9 @@ fn boxes(h: &Harness) -> Vec<String> {
 
 /// Where client 1's one message box is.
 fn place(h: &Harness) -> Rect {
-    let panels: Vec<_> = h.state.clients[&ClientId(1)].notices.panels().collect();
-    assert_eq!(panels.len(), 1);
-    panels[0].rect
+    let places = h.state.notice_places(ClientId(1));
+    assert_eq!(places.len(), 1);
+    places[0]
 }
 
 /// When the first of client 1's messages goes by itself.
