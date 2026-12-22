@@ -525,10 +525,9 @@ impl PrefixDecoder {
         self.typed.as_ref().map_or(0, Vec::len) + held + self.replay.len()
     }
 
-    /// When a held Escape, `ESC [` or `ESC O` becomes a key of its own, any
-    /// other key that stopped part way is given up on, the held rest of a
-    /// start bracket is decoded as typed, or a paste that went quiet is over,
-    /// if any of them is waiting.
+    /// When a held Escape, `ESC [` or `ESC O` becomes a key, any other key
+    /// that stopped part way is given up on, the held rest of a start bracket
+    /// is decoded as typed, or a quiet paste is over, if any is waiting.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         match self.state {
             State::Esc { due, .. } => Some(due),

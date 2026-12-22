@@ -214,8 +214,11 @@ reaches the pane byte for byte, as typed; under a tree, none does. An Escape is 
 reads is still one key and cannot fire a binding on its last byte. Bytes that
 arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
 is the unbound key `M-C-\`, not an `ESC` and a `C-\`. A key that stops part
-way (a `M-` key bound, then `ESC [` and nothing more) is forwarded once
-`escape-time` has passed, and never sooner than 1 ms.
+way (`ESC [ 1` and nothing more) is given up on once `escape-time` has passed,
+and never sooner than 1 ms: typed without the prefix it is forwarded, after the
+prefix it is swallowed. `ESC [` and `ESC O` with nothing more are the keys
+`M-[` and `M-O`, which is what Alt-[ and Alt-O send, so a binding on either
+runs after that wait.
 
 Bracketed pastes are never read as keys. While the active pane asks for
 bracketed paste (mode 2004), the client turns it on in the host terminal, which
@@ -315,7 +318,8 @@ back to the root table:
    ends the window and is treated as typed at the root: a root binding runs,
    otherwise its bytes reach the pane.
 5. A lone Escape is held for `escape-time`, then is the key `Escape`, which
-   `T` can bind, as after the prefix.
+   `T` can bind, as after the prefix. So are Alt-[ and Alt-O, then the keys
+   `M-[` and `M-O`.
 6. A paste ends the table, and reaches the pane whole.
 7. A mouse button press or a wheel turn ends the table. Motion, a drag, a
    release and a focus report leave it pending. A sideways turn or a press of
@@ -1235,7 +1239,10 @@ always held for at least 1 ms, even when `escape-time` is 0. While input is
 decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or any box,
 the pane numbers or a dead pane that a key closes), a held lone Escape is too.
 This is so that a key or report split across two reads, as
-happens over SSH, is still one.
+happens over SSH, is still one. A sequence cut off after the prefix is given up
+on in the same way: the prefix is spent then, and what is typed next is typed
+as usual. Over a slow connection that splits an arrow key by more than
+`escape-time`, raise it.
 
 ### mouse
 
