@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use flummux_config::ConfigSource;
-use flummux_protocol::SocketPaths;
+use flummux_protocol::{SocketPaths, ensure_private_dir};
 use flummux_server::load_server_config;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
@@ -25,13 +25,15 @@ const RESTART_EVERY: Duration = Duration::from_millis(100);
 /// Connects to the server called `name`, starting one if none is running.
 ///
 /// Before starting one it checks the config file `config` names, printing
-/// what the file warns about to stderr. A running server is used as it is and
-/// `config` is ignored. While a server that is stopping still holds the name,
-/// the one started here cannot have it, and is started again until it can.
+/// what the file warns about to stderr, and the socket directory. A running
+/// server is used as it is and `config` is ignored. While a server that is
+/// stopping still holds the name, the one started here cannot have it, and is
+/// started again until it can.
 ///
 /// # Errors
 ///
-/// Fails with the config file's problem if it is invalid, or if the server
+/// Fails with the config file's problem if it is invalid, or the socket
+/// directory's if it cannot be made or others could use it, or if the server
 /// cannot be started, ends in failure (reported at once), or does not accept
 /// connections within five seconds; the message points at its log file.
 pub(crate) async fn connect_or_start(
@@ -50,6 +52,7 @@ pub(crate) async fn connect_or_start(
         Err(e) => return Err(e).context("cannot connect to the server"),
     }
     check_config(config)?;
+    ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     start_until_connected(paths, START_TIMEOUT, || start_server(name, config)).await
 }
 
@@ -139,7 +142,7 @@ fn start_server(name: &str, config: Option<&ConfigSource>) -> anyhow::Result<Chi
 mod tests {
     use std::os::unix::net::UnixListener;
 
-    use flummux_protocol::{ensure_private_dir, resolve};
+    use flummux_protocol::resolve;
     use tempfile::TempDir;
 
     use super::*;
