@@ -100,6 +100,15 @@ pub(crate) enum StateMsg {
         /// What names its foreground process, or why it did not start.
         result: Result<Box<dyn ProcessProbe>, SpawnError>,
     },
+    /// The directory a respawn waits for was checked.
+    DirectoryChecked {
+        /// The pane to be respawned there.
+        pane: PaneId,
+        /// Which check it was.
+        id: u64,
+        /// Whether a process can start in it, or why not.
+        result: Result<(), SpawnError>,
+    },
     /// A wait's matcher found its pattern, or caught up after falling
     /// behind.
     WaitSearched(WaitReport),

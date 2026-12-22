@@ -190,6 +190,9 @@ pub(crate) struct Pane {
     pub(crate) program: String,
     /// Whether its process runs or has exited.
     pub(crate) life: Life,
+    /// The respawn that waits for the check of the directory named for it,
+    /// while one does. The pane's process runs on meanwhile.
+    pub(crate) checking: Option<CheckedRespawn>,
     /// What its process was started with: what a respawn that names no
     /// command or directory runs again.
     pub(crate) launch: Launched,
@@ -246,10 +249,22 @@ pub(crate) struct Launched {
     pub(crate) cwd: StartDir,
 }
 
+/// A respawn accepted for a pane whose program runs on while the directory
+/// named for the new one is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CheckedRespawn {
+    /// Which check it waits for: a result for any other is not its own.
+    pub(crate) id: u64,
+    /// What starts in the pane once the directory is known to be usable and
+    /// the old process has exited.
+    pub(crate) launch: Launched,
+}
+
 /// Whether a pane's process runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Life {
-    /// It runs, or is starting.
+    /// It runs, or is starting. It still runs while a respawn waits for the
+    /// check of its directory ([`Pane::checking`]).
     Live,
     /// It exited and `remain-on-exit` kept the pane.
     Dead(Dead),

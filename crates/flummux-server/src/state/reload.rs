@@ -263,7 +263,10 @@ mod tests {
             .into_iter()
             .filter_map(|effect| match effect {
                 Effect::LoadConfig { seq, source } => Some((seq, source)),
-                Effect::StartPane(_) | Effect::Match(_) | Effect::Status(_) => None,
+                Effect::StartPane(_)
+                | Effect::CheckDirectory { .. }
+                | Effect::Match(_)
+                | Effect::Status(_) => None,
             })
             .collect()
     }

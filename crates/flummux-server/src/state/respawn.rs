@@ -1,5 +1,6 @@
 //! `respawn-pane`: a new process in a pane whose process exited, or, with
-//! `kill`, in one whose process runs, once that process has gone.
+//! `kill`, in one whose process runs, once that process has gone. The check
+//! of a directory named for the latter is in `respawn_check`.
 
 use std::path::{Path, PathBuf};
 
@@ -22,14 +23,16 @@ impl State {
     /// feeding its old process's last read (see [`State::keep_dead`]). A
     /// pane whose process runs gets it only with `kill`: its process is then
     /// hung up, as when a pane closes, and the new one starts once it has
-    /// exited.
+    /// exited. When `cwd` names a directory, that process runs on until the
+    /// directory is known to be usable, and for good if it is not (see
+    /// [`State::check_then_respawn`]).
     ///
     /// # Errors
     ///
     /// [`CommandError::PaneNotFound`] for an unknown pane,
     /// [`SpawnError::EmptyCommand`] for an empty command,
     /// [`CommandError::PaneStarting`] for a pane whose process has not
-    /// started yet or whose respawn waits, and
+    /// started yet or of which a respawn is under way, and
     /// [`CommandError::PaneStillRunning`] for a running pane without `kill`.
     /// None of them changes anything.
     pub(super) fn respawn_pane(
@@ -39,7 +42,6 @@ impl State {
         command: Option<Vec<String>>,
         cwd: Option<PathBuf>,
     ) -> Result<Outcome, CommandError> {
-        let backlog = self.input_backlog;
         let dying = self.dies_once_fed(pane);
         let found = self
             .pane_mut(pane)
@@ -57,29 +59,48 @@ impl State {
             return Err(SpawnError::EmptyCommand.into());
         }
         match found.life {
-            _ if found.starting => return Err(CommandError::PaneStarting(pane)),
+            _ if found.starting || found.checking.is_some() => {
+                return Err(CommandError::PaneStarting(pane));
+            }
             Life::Respawning(_) => return Err(CommandError::PaneStarting(pane)),
             Life::Live if !kill => return Err(CommandError::PaneStillRunning(pane)),
-            Life::Live => {
-                let (unstarted, _) = PaneHandle::starting(found.size, backlog);
-                found.handle = unstarted;
-                found.life = Life::Respawning(launch);
-                found.starting = true;
-            }
+            Life::Live => match &launch.cwd {
+                StartDir::Named(dir) => {
+                    let dir = dir.clone();
+                    self.check_then_respawn(pane, launch, dir);
+                }
+                StartDir::Remembered(_) => self.hang_up_for(pane, launch),
+            },
             Life::Dead(_) if dying => self.respawn_exited(pane, launch),
             Life::Dead(_) => self.start_respawn(pane, launch),
         }
         Ok(Outcome::PaneRespawned { pane })
     }
 
-    /// What starts in `pane` once its process has exited, when
-    /// `respawn-pane` hung that process up; `None` for any other pane.
+    /// Hangs up `pane`'s process, as when a pane closes, so that `launch`
+    /// starts in the pane once it has exited.
+    pub(super) fn hang_up_for(&mut self, pane: PaneId, launch: Launched) {
+        let backlog = self.input_backlog;
+        let Some(found) = self.pane_mut(pane) else {
+            return;
+        };
+        let (unstarted, _) = PaneHandle::starting(found.size, backlog);
+        found.handle = unstarted;
+        found.life = Life::Respawning(launch);
+        found.starting = true;
+    }
+
+    /// What starts in `pane` once its process has exited: when
+    /// `respawn-pane` hung that process up, or when it exits by itself while
+    /// the directory named for a respawn is checked, since nothing is left
+    /// for the check to protect. `None` for any other pane.
     pub(super) fn respawn_due(&self, pane: PaneId) -> Option<Launched> {
         let found = self.pane(pane)?;
-        let Life::Respawning(launch) = &found.life else {
-            return None;
-        };
-        Some(launch.clone())
+        match &found.life {
+            Life::Respawning(launch) => Some(launch.clone()),
+            Life::Live => found.checking.as_ref().map(|c| c.launch.clone()),
+            Life::Dead(_) => None,
+        }
     }
 
     /// Starts `launch` in `pane`, whose process is gone and whose waits
@@ -124,6 +145,7 @@ impl State {
         found.copy = None;
         found.sync_since = None;
         found.life = Life::Live;
+        found.checking = None;
         found.starting = true;
         found.respawned = true;
         found.program = program_name(launch.argv.first().map_or("", String::as_str));

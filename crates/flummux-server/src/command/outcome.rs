@@ -317,8 +317,8 @@ pub enum CommandError {
     /// A respawn without `kill` of a pane whose process runs.
     #[error("pane {0} is still running")]
     PaneStillRunning(PaneId),
-    /// The pane's process has not started yet, or a respawn is waiting for
-    /// its old process to exit.
+    /// The pane's process has not started yet, or a respawn of it is under
+    /// way.
     #[error("pane {0} has not started yet")]
     PaneStarting(PaneId),
     /// `source-file` named no file and the server has none of its own.

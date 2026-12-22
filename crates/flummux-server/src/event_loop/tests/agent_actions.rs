@@ -148,11 +148,11 @@ fn split_of(pane: Option<u32>, cwd: Option<PathBuf>) -> AgentRequest {
 }
 
 /// A `RespawnPane` request of `pane` that runs its last command again, in
-/// `cwd` when given.
-fn respawn_of(pane: u32, cwd: Option<PathBuf>) -> AgentRequest {
+/// `cwd` when given, stopping a program that runs there when `kill`.
+fn respawn_of(pane: u32, kill: bool, cwd: Option<PathBuf>) -> AgentRequest {
     AgentRequest::RespawnPane {
         pane: Some(pane),
-        kill: false,
+        kill,
         command: None,
         cwd,
     }
@@ -704,7 +704,7 @@ fn dead_stage(agents: &str) -> Stage {
 fn an_agent_respawns_its_own_dead_pane_once_the_start_runs() {
     let mut w = dead_stage("");
     let id = w.take_id();
-    let request = respawn_of(2, None);
+    let request = respawn_of(2, false, None);
     w.wire
         .request(AGENT, ClientMessage::AgentRequest { id, request });
     assert_eq!(w.wire.queued(AGENT), [], "answered before the start");
@@ -713,9 +713,37 @@ fn an_agent_respawns_its_own_dead_pane_once_the_start_runs() {
     assert_eq!(w.wire.started(), before + 1);
     assert_eq!(w.wire.queued(AGENT), [answered(id, Ok(AgentReply::Done))]);
     let denied = Err(format!("pane.respawn denied: {RESPAWN}"));
-    assert_eq!(w.ask(respawn_of(0, None)), denied, "a person's pane");
+    assert_eq!(w.ask(respawn_of(0, false, None)), denied, "a person's pane");
     let mut allowed = dead_stage("allow = [\"pane.respawn\"]");
-    assert_eq!(allowed.ask(respawn_of(0, None)), Ok(AgentReply::Done));
+    assert_eq!(
+        allowed.ask(respawn_of(0, false, None)),
+        Ok(AgentReply::Done)
+    );
+}
+
+#[test]
+fn an_agents_kill_respawn_into_a_bad_cwd_is_an_error_and_stops_nothing() {
+    let mut w = Stage::new("");
+    let before = w.wire.started();
+    let id = w.take_id();
+    let request = respawn_of(2, true, Some("/srv".into()));
+    w.wire
+        .request(AGENT, ClientMessage::AgentRequest { id, request });
+    assert_eq!(w.wire.queued(AGENT), [], "answered before the check");
+    w.wire.state.handle(StateMsg::DirectoryChecked {
+        pane: PaneId(2),
+        id: 1,
+        result: Err(SpawnError::Directory {
+            dir: "/srv".into(),
+            source: std::io::ErrorKind::NotFound.into(),
+        }),
+    });
+    let why = "%2 was not respawned: cannot use the directory \"/srv\": entity not found";
+    assert_eq!(w.wire.queued(AGENT), [answered(id, Err(why.to_owned()))]);
+    w.wire.state.start_queued_panes();
+    assert_eq!(w.wire.started(), before, "nothing was started");
+    let rows = [0, 1, 2].map(|pane| (pane, false, None, None));
+    assert_eq!(dead_rows(&mut w), rows);
 }
 
 /// Each pane's id, whether it is dead and how its process ended, as the
@@ -803,7 +831,7 @@ fn agent_strings_and_numbers_are_checked_at_the_boundary() {
         (new_session_of(None, None, rel()), relative()),
         (new_window_of(Some(1), rel()), relative()),
         (split_of(Some(1), rel()), relative()),
-        (respawn_of(2, rel()), relative()),
+        (respawn_of(2, false, rel()), relative()),
         (scroll(i32::MIN), done()),
         (scroll(i32::MAX), done()),
         (

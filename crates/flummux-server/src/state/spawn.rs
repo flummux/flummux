@@ -142,6 +142,7 @@ impl State {
             dropped_replies: DroppedReplies::new(id),
             program,
             life: Life::Live,
+            checking: None,
             launch,
             starting: true,
             respawned: false,
@@ -254,7 +255,8 @@ impl State {
     /// `remain-on-exit` keeps it dead. Every client owed a reply for its
     /// start is answered with success first: the exit can arrive before the
     /// start's result, and only a process that started can exit. A pane
-    /// whose process `respawn-pane` hung up neither closes nor stays dead:
+    /// whose process `respawn-pane` hung up, or was about to once it had
+    /// checked a directory, neither closes nor stays dead:
     /// its waits end, cut where the output the respawn drops unfed holds
     /// their start, its new process starts, and the reply owed for the
     /// respawn waits for that start. Returns whether its session ended.
@@ -306,10 +308,15 @@ impl State {
 /// What a client is told when `pane`'s process could not start: `error`
 /// and each of its causes.
 fn failure(pane: PaneId, error: &SpawnError) -> String {
+    format!("{pane} did not start: {}", with_causes(error))
+}
+
+/// What `error` and each of its causes say.
+pub(super) fn with_causes(error: &SpawnError) -> String {
     let causes: Vec<String> = std::iter::successors(Some(error as &dyn Error), |e| (*e).source())
         .map(ToString::to_string)
         .collect();
-    format!("{pane} did not start: {}", causes.join(": "))
+    causes.join(": ")
 }
 
 #[cfg(test)]

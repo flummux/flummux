@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use crate::harness::Harness;
+use crate::harness::{Harness, Terminal};
 
 #[tokio::test]
 async fn a_session_whose_directory_was_deleted_still_opens_panes() {
@@ -34,6 +34,26 @@ async fn a_session_whose_directory_was_deleted_still_opens_panes() {
     h.script_ok(&["respawn-pane", "-k", "-t", "%0", back]).await;
     term.read_until(&format!("back:{}", gone.display())).await;
 
+    end(&h, term).await;
+}
+
+#[tokio::test]
+async fn a_kill_respawn_into_a_missing_directory_leaves_the_program_running() {
+    let h = Harness::new("kept");
+    h.new_detached_session("work", "exec cat").await;
+    let mut term = h.run_held(&["attach-session", "-t", "work"]);
+    let respawn = ["respawn-pane", "-k", "-c", "/nonexistent", "-t", "%0"];
+    let (status, stderr) = h.run_to_end(&respawn).await;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    let why = "cannot use the directory \"/nonexistent\": No such file or directory";
+    assert!(stderr.contains(why), "{stderr}");
+    h.script_ok(&["send-keys", "still-here", "Enter"]).await;
+    term.read_until("still-here").await;
+    end(&h, term).await;
+}
+
+/// Stops the server and checks that the client on `term` says so.
+async fn end(h: &Harness, mut term: Terminal) {
     h.script_ok(&["kill-server"]).await;
     term.release_after("[server exited]").await;
     h.server_exits().await;

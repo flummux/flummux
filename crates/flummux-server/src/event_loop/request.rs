@@ -161,6 +161,10 @@ impl State {
             StateMsg::PaneStarted { pane, result } => {
                 removed_if(self.tracking_focus(|state| state.pane_started(pane, result)))
             }
+            StateMsg::DirectoryChecked { pane, id, result } => {
+                self.directory_checked(pane, id, result);
+                Flow::Continue
+            }
             StateMsg::OutboxDrained { client } => {
                 // The render after every batch offers the owed host modes.
                 tracing::trace!(%client, "outbox drained");
