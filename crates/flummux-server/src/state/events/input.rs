@@ -234,8 +234,8 @@ impl State {
         action: &InputAction,
         modes: TermModes,
     ) -> Option<Take> {
-        let entry = self.clients.get_mut(&client)?;
-        let take = entry.floats.type_into(action, modes, entry.size)?;
+        let (floats, screen, position) = self.floats_and_place(client)?;
+        let take = floats.type_into(action, modes, screen, position)?;
         if take == Take::Swallow {
             self.redraw_client(client);
         }

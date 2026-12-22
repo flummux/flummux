@@ -3,13 +3,14 @@
 
 use std::ops::Range;
 
+use flummux_config::BoxPosition;
 use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size};
 
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
 use super::style::{BorderStyle, Look};
 use super::text::{Wrap, padded_row, text_width, wrap};
-use crate::floating::Content;
+use crate::floating::{Content, Screen};
 use crate::layout::Rect;
 
 /// Columns a box takes beyond its text: a frame and a blank on each side.
@@ -38,13 +39,13 @@ pub(crate) struct Panel {
     pub(crate) caret: Option<(u16, u16)>,
 }
 
-/// Lays `content` out for a client of `size`, centred. `None` when the box
-/// cannot fit: no room for any text, more rows than the client has, or, for
-/// a body wrapped by width, rows that would not show every character of it
-/// (a wide character in one column, or more combining marks on one
-/// character than a cell holds).
-pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
-    let avail = usize::from(client.cols.saturating_sub(SIDES + MARGIN));
+/// Lays `content` out on `screen` at `position`. `None` when the box cannot
+/// fit there: no room for any text, more rows than there are, or, for a body
+/// wrapped by width, rows that would not show every character of it (a wide
+/// character in one column, or more combining marks on one character than a
+/// cell holds).
+pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) -> Option<Panel> {
+    let avail = usize::from(screen.area(position).cols.saturating_sub(SIDES + MARGIN));
     if avail == 0 {
         return None;
     }
@@ -65,21 +66,13 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
         lines.push(String::new());
     }
     let rows = u16::try_from(lines.len() + 2).ok()?;
-    if rows > client.rows {
-        return None;
-    }
+    let cols = text_cols + SIDES;
+    let rect = place(Size { cols, rows }, screen, position)?;
     let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, text_cols)).collect();
     if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
         return None;
     }
-    let cols = text_cols + SIDES;
     let label_cols = text_cols.saturating_sub(2);
-    let rect = Rect {
-        col: (client.cols - cols) / 2,
-        row: (client.rows - rows) / 2,
-        cols,
-        rows,
-    };
     let caret = content.caret.then(|| caret_after(rect, &lines)).flatten();
     Some(Panel {
         rect,
@@ -87,6 +80,30 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
         body,
         footer: label(footer, label_cols),
         caret,
+    })
+}
+
+/// Where a box of `size`, its frame included, goes on `screen` at `position`.
+/// `None` when it is larger than the area it is placed in ([`Screen::area`]).
+fn place(size: Size, screen: Screen, position: BoxPosition) -> Option<Rect> {
+    let area = screen.area(position);
+    let spare_cols = area.cols.checked_sub(size.cols)?;
+    let spare_rows = area.rows.checked_sub(size.rows)?;
+    let col = match position {
+        BoxPosition::TopLeft | BoxPosition::BottomLeft => 0,
+        BoxPosition::Top | BoxPosition::Center | BoxPosition::Bottom => spare_cols / 2,
+        BoxPosition::TopRight | BoxPosition::BottomRight => spare_cols,
+    };
+    let row = match position {
+        BoxPosition::TopLeft | BoxPosition::Top | BoxPosition::TopRight => 0,
+        BoxPosition::Center => spare_rows / 2,
+        BoxPosition::BottomLeft | BoxPosition::Bottom | BoxPosition::BottomRight => spare_rows,
+    };
+    Some(Rect {
+        col: area.col + col,
+        row: area.row + row,
+        cols: size.cols,
+        rows: size.rows,
     })
 }
 
@@ -335,6 +352,12 @@ mod tests {
         g
     }
 
+    /// `content` laid out in the centre of a client of `size` with no status
+    /// bar.
+    fn centred(content: &Content, size: Size) -> Option<Panel> {
+        lay_out(content, size.into(), BoxPosition::Center)
+    }
+
     /// Asserts every `Wide` cell is followed by its spacer and every spacer
     /// preceded by a `Wide`.
     fn assert_pairs_intact(g: &Grid) {
@@ -389,7 +412,7 @@ mod tests {
     fn a_box_is_centred_with_its_title_body_and_footer() {
         let content = Content::new("Note", "hello world", Some("any key"));
         let size = Size::new(20, 6);
-        let panel = lay_out(&content, size).unwrap();
+        let panel = centred(&content, size).unwrap();
         assert_eq!(
             (
                 panel.rect.col,
@@ -412,6 +435,60 @@ mod tests {
         assert!(!at(&g, 3, 5).attrs.contains(Attrs::BOLD));
     }
 
+    /// An 80x24 terminal whose status bar leaves `rows` rows from `row` on.
+    fn terminal(row: u16, rows: u16) -> Screen {
+        Screen {
+            size: Size::new(80, 24),
+            window: Rect {
+                col: 0,
+                row,
+                cols: 80,
+                rows,
+            },
+        }
+    }
+
+    #[test]
+    fn a_box_goes_where_its_position_says_clear_of_the_bar() {
+        let content = Content::new("", "abcdef", None);
+        let bars = [
+            ("top", terminal(1, 23), 1, 21),
+            ("bottom", terminal(0, 23), 0, 20),
+            ("off", terminal(0, 24), 0, 21),
+        ];
+        for (bar, screen, top, bottom) in bars {
+            let places = [
+                (BoxPosition::TopLeft, 0, top),
+                (BoxPosition::Top, 35, top),
+                (BoxPosition::TopRight, 70, top),
+                (BoxPosition::Center, 35, 10),
+                (BoxPosition::BottomLeft, 0, bottom),
+                (BoxPosition::Bottom, 35, bottom),
+                (BoxPosition::BottomRight, 70, bottom),
+            ];
+            for (position, col, row) in places {
+                let panel = lay_out(&content, screen, position).expect("a small box fits");
+                let expected = Rect {
+                    col,
+                    row,
+                    cols: 10,
+                    rows: 3,
+                };
+                assert_eq!(panel.rect, expected, "{position:?}, bar {bar}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_centred_box_may_take_the_bar_s_row() {
+        let lines = |n: usize| Content::new("", &vec!["x"; n].join("\n"), None);
+        let screen = terminal(1, 23);
+        assert!(lay_out(&lines(21), screen, BoxPosition::Top).is_some());
+        assert!(lay_out(&lines(22), screen, BoxPosition::Top).is_none());
+        assert!(lay_out(&lines(22), screen, BoxPosition::Center).is_some());
+        assert!(lay_out(&lines(23), screen, BoxPosition::Center).is_none());
+    }
+
     #[test]
     fn a_caret_box_shows_the_cursor_after_its_text() {
         let size = Size::new(80, 24);
@@ -422,16 +499,16 @@ mod tests {
         )
         .wrapped_by_width()
         .with_caret();
-        let panel = lay_out(&content, size).unwrap();
+        let panel = centred(&content, size).unwrap();
         let g = drawn(size, &[], &panel, &Look::default());
         assert!(g.cursor.visible);
         assert_eq!(
             (g.cursor.row, g.cursor.col),
             (panel.rect.row + 1, panel.rect.col + 2 + 3)
         );
-        let empty = lay_out(&content.with_body(""), size).unwrap();
+        let empty = centred(&content.with_body(""), size).unwrap();
         assert_eq!(empty.caret, Some((empty.rect.row + 1, empty.rect.col + 2)));
-        let plain = lay_out(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
+        let plain = centred(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
         assert_eq!(plain.caret, None);
         let g = drawn(Size::new(10, 3), &[], &plain, &Look::default());
         assert!(!g.cursor.visible);
@@ -441,7 +518,7 @@ mod tests {
     fn a_caret_box_shows_the_terminals_own_cursor() {
         let size = Size::new(80, 24);
         let content = Content::new("Rename window", "vim", None).with_caret();
-        let panel = lay_out(&content, size).unwrap();
+        let panel = lay_out(&content, size.into(), BoxPosition::Center).unwrap();
         let mut pane = snapshot(size, &[]);
         pane.cursor.style = CursorStyle::Shaped {
             shape: CursorShape::Bar,
@@ -459,7 +536,7 @@ mod tests {
         let content = Content::new("T", &"x".repeat(20), None)
             .wrapped_by_width()
             .with_caret();
-        let panel = lay_out(&content, size).unwrap();
+        let panel = centred(&content, size).unwrap();
         assert_eq!(panel.rect.cols, 14 + SIDES);
         assert_eq!(
             panel.caret,
@@ -485,20 +562,20 @@ mod tests {
     #[test]
     fn boxes_fit_or_refuse_at_every_size() {
         let long = Content::new("Message", &"word ".repeat(40), None);
-        assert!(lay_out(&long, Size::new(80, 24)).is_some());
-        assert!(lay_out(&long, Size::new(20, 5)).is_none());
+        assert!(centred(&long, Size::new(80, 24)).is_some());
+        assert!(centred(&long, Size::new(20, 5)).is_none());
         let short = Content::new("", "hi", None);
         assert_eq!(
-            lay_out(&short, Size::new(8, 3)).map(|p| p.rect.cols),
+            centred(&short, Size::new(8, 3)).map(|p| p.rect.cols),
             Some(6)
         );
-        assert!(lay_out(&short, Size::new(6, 10)).is_none());
-        assert!(lay_out(&short, Size::new(80, 2)).is_none());
-        assert!(lay_out(&short, Size { cols: 0, rows: 0 }).is_none());
+        assert!(centred(&short, Size::new(6, 10)).is_none());
+        assert!(centred(&short, Size::new(80, 2)).is_none());
+        assert!(centred(&short, Size { cols: 0, rows: 0 }).is_none());
         for cols in 0..=12 {
             for rows in 0..=5 {
                 let size = Size { cols, rows };
-                if let Some(panel) = lay_out(&long, size) {
+                if let Some(panel) = centred(&long, size) {
                     let g = drawn(size, &[], &panel, &Look::default());
                     assert_eq!(g.cells.len(), size.area());
                 }
@@ -511,7 +588,7 @@ mod tests {
         let content = Content::new("世界", "世界世界世界", Some("世"));
         for cols in 20..=24 {
             let size = Size::new(cols, 5);
-            let panel = lay_out(&content, size).unwrap();
+            let panel = centred(&content, size).unwrap();
             let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
             for row in 0..usize::from(size.rows) {
                 for col in (0..usize::from(cols) - 1).step_by(2) {
@@ -531,7 +608,7 @@ mod tests {
     fn a_title_or_footer_cut_through_a_wide_character_leaves_no_half() {
         let content = Content::new("世世世", "hi", Some("世世世"));
         let size = Size::new(13, 4);
-        let panel = lay_out(&content, size).unwrap();
+        let panel = centred(&content, size).unwrap();
         assert_eq!(panel.rect.cols, 11);
         let g = drawn(size, &[], &panel, &Look::default());
         assert_pairs_intact(&g);
@@ -543,7 +620,7 @@ mod tests {
     fn a_wide_body_wrapped_at_a_row_boundary_keeps_each_pair_whole() {
         let content = Content::new("", "世世世世", None);
         let size = Size::new(11, 6);
-        let panel = lay_out(&content, size).unwrap();
+        let panel = centred(&content, size).unwrap();
         assert_eq!(panel.rect.rows, 4);
         let g = drawn(size, &[], &panel, &Look::default());
         assert_pairs_intact(&g);
@@ -572,17 +649,17 @@ mod tests {
     #[test]
     fn a_body_wrapped_by_width_is_not_laid_out_where_it_would_lose_a_character() {
         let path = Content::new("", "/\u{4e2d}.toml", None).wrapped_by_width();
-        assert!(lay_out(&path, Size::new(7, 256)).is_none(), "one column");
-        let fits = lay_out(&path, Size::new(8, 256)).expect("two columns");
+        assert!(centred(&path, Size::new(7, 256)).is_none(), "one column");
+        let fits = centred(&path, Size::new(8, 256)).expect("two columns");
         assert_eq!(body_shown(&fits), "/\u{4e2d}.toml");
         let marks = format!("a{};id^M", "\u{301}".repeat(600));
         let piled = Content::new("", &marks, None).wrapped_by_width();
         for cols in [12, 80, u16::MAX] {
-            assert!(lay_out(&piled, Size::new(cols, 256)).is_none(), "{cols}");
+            assert!(centred(&piled, Size::new(cols, 256)).is_none(), "{cols}");
         }
         let prose = Content::new("", "/\u{4e2d}.toml", None);
         assert!(
-            lay_out(&prose, Size::new(7, 256)).is_some(),
+            centred(&prose, Size::new(7, 256)).is_some(),
             "prose may mark it"
         );
     }
@@ -592,7 +669,7 @@ mod tests {
         let marked = format!("a{};id^M", "\u{301}".repeat(MAX_ZEROWIDTH));
         let content = Content::new("", &marked, None).wrapped_by_width();
         for cols in [8, 12, 80] {
-            let panel = lay_out(&content, Size::new(cols, 24)).expect("fits");
+            let panel = centred(&content, Size::new(cols, 24)).expect("fits");
             assert_eq!(body_shown(&panel), marked, "{cols}");
             let g = drawn(Size::new(cols, 24), &[], &panel, &Look::default());
             let rows: String = (0..24).map(|row| text(&g, row)).collect();
@@ -606,7 +683,7 @@ mod tests {
             lines: BorderLines::Simple,
             ..Look::default()
         };
-        let panel = lay_out(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
+        let panel = centred(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
         let g = drawn(Size::new(10, 3), &[], &panel, &look);
         assert_eq!(text(&g, 0).trim(), "+----+");
         assert_eq!(text(&g, 1).trim(), "| hi |");
@@ -614,7 +691,7 @@ mod tests {
 
     #[test]
     fn a_box_hides_the_cursor_and_asks_for_bracketed_paste() {
-        let panel = lay_out(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
+        let panel = centred(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
         let g = drawn(Size::new(10, 3), &[], &panel, &Look::default());
         assert!(!g.cursor.visible);
         assert!(g.modes.bracketed_paste);

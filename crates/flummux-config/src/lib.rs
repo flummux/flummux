@@ -17,8 +17,8 @@ mod tests;
 pub use bindings::{BindingSpec, MAX_TABLE_NAME, Origin, Table};
 pub use load::{ConfigError, ConfigFile, FileError, load, parse};
 pub use schema::{
-    Agents, BorderLines, Config, InputMode, ModeKeys, Options, PulseEffect, RemainOnExit,
-    RippleDirection, SetClipboard, Status, StatusPosition,
+    Agents, BorderLines, BoxPosition, Config, InputMode, ModeKeys, Options, PromptOptions,
+    PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition,
 };
 pub use schema::{BellAction, DEFAULT_RIPPLE_DEPTH, DEFAULT_RIPPLE_WIDTH, VisualBell, WindowSize};
 pub use source::ConfigSource;

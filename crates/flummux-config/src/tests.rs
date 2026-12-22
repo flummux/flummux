@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigFile, ConfigSource, FileError,
-    InputMode, ModeKeys, Options, PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status,
-    StatusPosition, Table, load, parse,
+    Agents, BindingSpec, BorderLines, BoxPosition, Config, ConfigError, ConfigFile, ConfigSource,
+    FileError, InputMode, ModeKeys, Options, PulseEffect, RemainOnExit, RippleDirection,
+    SetClipboard, Status, StatusPosition, Table, load, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -147,6 +147,31 @@ fn bell_options_parse_their_words() {
         ("both", VisualBell::Both),
     ];
     assert_parses_words("visual-bell", &visuals, |options| options.visual_bell);
+}
+
+#[test]
+fn prompt_position_defaults_to_the_center_and_takes_seven_names() {
+    assert_eq!(Options::default().prompt.position, BoxPosition::Center);
+    let empty = parse("[options.prompt]").expect("parses").options;
+    assert_eq!(empty.prompt.position, BoxPosition::Center);
+    let positions = [
+        ("top-left", BoxPosition::TopLeft),
+        ("top", BoxPosition::Top),
+        ("top-right", BoxPosition::TopRight),
+        ("center", BoxPosition::Center),
+        ("bottom-left", BoxPosition::BottomLeft),
+        ("bottom", BoxPosition::Bottom),
+        ("bottom-right", BoxPosition::BottomRight),
+    ];
+    assert_parses_words("prompt.position", &positions, |options| {
+        options.prompt.position
+    });
+}
+
+#[test]
+fn an_unknown_prompt_option_is_an_error() {
+    let err = parse("[options.prompt]\npostion = \"top\"").expect_err("rejected");
+    assert!(err.to_string().contains("postion"), "{err}");
 }
 
 #[test]

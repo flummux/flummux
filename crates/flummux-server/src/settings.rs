@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{
-    BellAction, Config, ConfigError, ConfigFile, ConfigSource, FileError, ModeKeys, RemainOnExit,
-    SetClipboard, VisualBell,
+    BellAction, Config, ConfigError, ConfigFile, ConfigSource, FileError, ModeKeys, PromptOptions,
+    RemainOnExit, SetClipboard, VisualBell,
 };
 use flummux_protocol::Color;
 
@@ -164,6 +164,8 @@ pub struct ServerConfig {
     /// How long a message stays on a client's screen; `None` keeps it
     /// until the client types a key.
     pub(crate) display_time: Option<Duration>,
+    /// How the boxes that ask the person something are shown.
+    pub(crate) prompt: PromptOptions,
     /// The user options formats read.
     pub(crate) user_options: UserOptions,
     /// How paste buffers are kept and who may set the host clipboard.
@@ -241,6 +243,7 @@ impl ServerConfig {
             panes: pane_defaults(options, shell_env)?,
             main_pane: main_pane(options)?,
             display_time: lasting(options.display_time),
+            prompt: options.prompt,
             buffers: buffer_options(options)?,
             naming: naming_options(options, &user_options)?,
             user_options,

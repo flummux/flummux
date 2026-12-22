@@ -172,6 +172,8 @@ pub struct Options {
     pub copy_mode_match_style: String,
     /// Style of the search match that holds the copy-mode cursor.
     pub copy_mode_current_match_style: String,
+    /// The `[options.prompt]` table.
+    pub prompt: PromptOptions,
 }
 
 impl Default for Options {
@@ -239,12 +241,51 @@ impl Default for Options {
             wrap_search: true,
             copy_mode_match_style: "bg=cyan,fg=black".into(),
             copy_mode_current_match_style: "bg=magenta,fg=black".into(),
+            prompt: PromptOptions::default(),
         }
     }
 }
 
 const WINDOW_STATUS_FORMAT: &str =
     "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
+
+/// The `[options.prompt]` table: how the boxes that ask the person something
+/// are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PromptOptions {
+    /// Where a prompt goes. One that does not fit there is centred.
+    pub position: BoxPosition,
+}
+
+impl Default for PromptOptions {
+    fn default() -> Self {
+        Self {
+            position: BoxPosition::Center,
+        }
+    }
+}
+
+/// Where a floating box goes on a client's terminal. Every position but
+/// `Center` stays clear of the status bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BoxPosition {
+    /// The top-left corner.
+    TopLeft,
+    /// The top edge, centred across it.
+    Top,
+    /// The top-right corner.
+    TopRight,
+    /// The middle of the whole terminal.
+    Center,
+    /// The bottom-left corner.
+    BottomLeft,
+    /// The bottom edge, centred across it.
+    Bottom,
+    /// The bottom-right corner.
+    BottomRight,
+}
 
 /// Whether the status bar is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
