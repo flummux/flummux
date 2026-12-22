@@ -215,10 +215,11 @@ reads is still one key and cannot fire a binding on its last byte. Bytes that
 arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
 is the unbound key `M-C-\`, not an `ESC` and a `C-\`. A key that stops part
 way (`ESC [ 1` and nothing more) is given up on once `escape-time` has passed,
-and never sooner than 1 ms: typed without the prefix it is forwarded, after the
-prefix it is swallowed. `ESC [` and `ESC O` with nothing more are the keys
-`M-[` and `M-O`, which is what Alt-[ and Alt-O send, so a binding on either
-runs after that wait.
+and never sooner than 1 ms. It then goes where an unbound key typed there goes:
+to the pane, in a repeat window too, but nowhere after the prefix, after
+`switch-client -T`, in copy mode or under a tree. `ESC [` and `ESC O` with
+nothing more are the keys `M-[` and `M-O`, which is what Alt-[ and Alt-O send,
+so a binding on either runs after that wait.
 
 Bracketed pastes are never read as keys. While the active pane asks for
 bracketed paste (mode 2004), the client turns it on in the host terminal, which
@@ -230,15 +231,17 @@ brackets only in the moment between a focus or mode change and the host
 terminal hearing about it. A paste cancels a prefix pressed just before it. The
 start bracket is recognised even when it arrives in pieces further apart than
 `escape-time`. The part that came before `escape-time` ran out is then read as
-typed keys, as it would be without a paste, but nothing inside the paste is. If
-the end bracket never comes, the paste is over once no input has arrived for 5
-seconds, and keys work again. A bracketed paste begun while a box or the pane
-numbers are up is swallowed whole instead; one begun at the numbers, with no
-box over them, also takes them down. One begun before they came up still
-reaches the pane whole, and leaves them up, where tmux drops the rest of a
-paste when `display-panes` runs during it. A box turns bracketed paste on
-itself, but the numbers do not: over a pane that did not ask for it, a paste
-arrives as typed keys, and the numbers take the first.
+typed keys, as it would be without a paste, but nothing inside the paste is,
+except in two cases: a binding that ran on that part repeats or switches the
+key table, or copy mode read `ESC [ 2` or more of the bracket as a key that
+stopped part way. If the end bracket never comes, the paste is over once no
+input has arrived for 5 seconds, and keys work again. A bracketed paste begun
+while a box or the pane numbers are up is swallowed whole instead; one begun at
+the numbers, with no box over them, also takes them down. One begun before they
+came up still reaches the pane whole, and leaves them up, where tmux drops the
+rest of a paste when `display-panes` runs during it. A box turns bracketed
+paste on itself, but the numbers do not: over a pane that did not ask for it, a
+paste arrives as typed keys, and the numbers take the first.
 
 ### Precedence
 

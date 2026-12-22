@@ -119,3 +119,12 @@ fn an_introducer_alone_is_a_key_of_the_table_switched_to() {
     assert_eq!(d.feed(b"\x1b[", ms(0), &keys), []);
     assert_eq!(d.expire(ms(10), &keys), [key_in("M-[", t)]);
 }
+
+#[test]
+fn a_sequence_cut_off_in_the_table_switched_to_is_swallowed() {
+    let (mut d, keys, t) = in_t();
+    d.switch_table(t);
+    assert_eq!(d.feed(b"\x1b[1", ms(0), &keys), []);
+    assert_eq!(d.expire(ms(10), &keys), []);
+    assert_eq!(d.feed(b"h", ms(20), &keys), [forward(b"h")]);
+}
