@@ -761,12 +761,14 @@ agent a person's authority. Keys after the key that closes the tree act on
 what is there then.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
-out as cells by `render/text.rs`, with no emulator: text is not a program's
-output, and a control character in it shows as a space. `clusters` alone says
-which characters share a cell and how many columns they take (a character and
-the combining marks after it, by the emulator's `char_width`, which `screen`
-passes on). Measuring, laying out, wrapping and cutting all go through it, so
-they cannot disagree, and a test compares the cells with those a pane shows.
+out as cells by `render/text.rs`, with no emulator: programs set some of the
+text (a pane's title, a `#()` command's output), but it is only shown, never
+acted on, and a control character in it shows as a space. `clusters` alone
+says which characters share a cell and how many columns they take (a character
+and the combining marks after it, by the emulator's `char_width`, which
+`screen` passes on). Measuring, laying out, wrapping and cutting all go
+through it, so they cannot disagree, and a test compares the cells with those
+a pane shows.
 
 **The status bar.** The bar is cells in the frames the server already sends,
 so it needs no change to the wire protocol and the client stays thin. Each
