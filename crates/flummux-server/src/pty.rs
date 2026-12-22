@@ -1476,9 +1476,8 @@ mod tests {
         pane.env = vec![("FLUMMUX_PANE".to_owned(), "%3".to_owned())];
         let (_handle, mut rx) = start(pane);
         let out = collect_until_exit(&mut rx).await;
-        let dir = dir.path().canonicalize().expect("canonical path");
-        assert!(out.contains("%3 "), "{out}");
-        assert!(out.contains(dir.to_str().expect("utf-8 path")), "{out}");
+        let expected = format!("%3 {}", dir.path().display());
+        assert_eq!(out.trim_end(), expected);
     }
 
     #[tokio::test]
