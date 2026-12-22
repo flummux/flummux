@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use flummux_config::ConfigSource;
 use flummux_protocol::{
-    ClientMessage, HandshakeError, SocketError, SocketPaths, ensure_private_dir, read_message,
-    server_handshake, write_message,
+    ClientMessage, CodecError, HandshakeError, SocketError, SocketPaths, ensure_private_dir,
+    read_message, server_handshake, write_message,
 };
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -375,10 +375,11 @@ async fn accept_loop(
 }
 
 /// Runs one connection: the handshake, then requests in and replies out
-/// until either side stops. Only a client that completes the handshake is
-/// registered with the state. `pending` is released once registration is in
-/// the inbox, or on any early return. `_live` is only held, so that
-/// [`serve`] can tell when the task has ended.
+/// until either side stops. A client that hangs up stops once everything it
+/// had sent is read, even if a reply to it fails first. Only a client that
+/// completes the handshake is registered with the state. `pending` is
+/// released once registration is in the inbox, or on any early return.
+/// `_live` is only held, so that [`serve`] can tell when the task has ended.
 async fn connection(
     client: ClientId,
     mut stream: UnixStream,
@@ -479,7 +480,12 @@ async fn read_requests(
 /// Writes the client's outbox to it, publishing in `written` how many
 /// answers ([`outbox::is_answered`]) are settled after each write. Ends
 /// when the state drops the outbox, after everything already queued has
-/// been written, or when a write fails.
+/// been written, or when a write fails for another reason than the client
+/// having hung up.
+///
+/// Once the client has hung up, the outbox is emptied unwritten: ending here
+/// would end the connection, and with it the reading of what the client sent
+/// before it left. The reader finds the end of the stream after that.
 ///
 /// When it empties an outbox that had refused a message, it tells the
 /// state: `HostModes` refused then is owed to the client, and nothing else
@@ -491,10 +497,15 @@ async fn write_replies(
     inbox: &mpsc::Sender<StateMsg>,
     written: watch::Sender<u64>,
 ) {
+    let mut hung_up = false;
     while let Some(msg) = outbox.recv().await {
-        if let Err(err) = write_message(&mut write, &msg).await {
-            tracing::debug!(%client, %err, "write failed; closing the connection");
-            return;
+        if !hung_up && let Err(err) = write_message(&mut write, &msg).await {
+            hung_up = is_hang_up(&err);
+            if !hung_up {
+                tracing::debug!(%client, %err, "write failed; closing the connection");
+                return;
+            }
+            tracing::debug!(%client, %err, "hung up; reading what it had sent");
         }
         let settled = outbox.answers_settled();
         written.send_if_modified(|count| std::mem::replace(count, settled) != settled);
@@ -509,9 +520,18 @@ async fn write_replies(
     tracing::debug!(%client, "dropped by the server; closing the connection");
 }
 
+/// Whether a write failed with `err` because the peer closed its end.
+fn is_hang_up(err: &CodecError) -> bool {
+    matches!(
+        err,
+        CodecError::Io(err)
+            if matches!(err.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset)
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{AgentRequest, PanesOf, ServerMessage, SplitAxis};
+    use flummux_protocol::{AgentRequest, PanesOf, ServerMessage, SplitAxis, client_handshake};
 
     use tempfile::TempDir;
     use tokio::task::JoinHandle;
@@ -575,20 +595,24 @@ mod tests {
         );
     }
 
+    /// Sends `requests` from `peer`, then closes it.
+    async fn send_and_hang_up(mut peer: UnixStream, requests: &[ClientMessage]) {
+        for request in requests {
+            write_message(&mut peer, request)
+                .await
+                .expect("write a request");
+        }
+    }
+
     /// A reader of a peer that has sent `requests` and hung up, the
     /// state's inbox it passes them to and the count of settled answers it
     /// waits on.
     async fn reading(
         requests: &[ClientMessage],
     ) -> (JoinHandle<()>, mpsc::Receiver<StateMsg>, watch::Sender<u64>) {
-        let (server, mut peer) = UnixStream::pair().expect("socket pair");
+        let (server, peer) = UnixStream::pair().expect("socket pair");
         let (read, _write) = server.into_split();
-        for request in requests {
-            write_message(&mut peer, request)
-                .await
-                .expect("write a request");
-        }
-        drop(peer);
+        send_and_hang_up(peer, requests).await;
         let (inbox, state_rx) = mpsc::channel(INBOX);
         let (written, replies) = watch::channel(0);
         let reader = tokio::spawn(async move {
@@ -679,6 +703,58 @@ mod tests {
             assert_eq!(&forwarded(state_rx.recv().await), request);
         }
         reader.await.expect("the reader ends");
+    }
+
+    /// Runs the connection of a client that sends `requests` and hangs up at
+    /// once, and has `offer` put a reply in its outbox before any of them
+    /// has been read. Checks that the connection still passes every one on
+    /// to the state, then the client's leaving, and ends.
+    async fn all_are_passed_on_after_a_hang_up(
+        requests: &[ClientMessage],
+        offer: fn(&outbox::OutboxSender, ServerMessage) -> Delivery,
+    ) {
+        let (server, mut peer) = UnixStream::pair().expect("socket pair");
+        // Room for one message, so the reader cannot run ahead of the writer.
+        let (inbox, mut state_rx) = mpsc::channel(1);
+        let (wake, _wake_rx) = mpsc::channel(1);
+        let (live, mut ended) = mpsc::channel(1);
+        let pending = Pending::default().enter(&wake);
+        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
+        client_handshake(&mut peer).await.expect("handshake");
+        send_and_hang_up(peer, requests).await;
+        let Some(StateMsg::ClientConnected { tx, .. }) = state_rx.recv().await else {
+            panic!("expected the client's registration");
+        };
+        let reply = ServerMessage::Error {
+            message: "x".to_owned(),
+        };
+        assert_eq!(offer(&tx, reply), Delivery::Sent);
+        let mut next = async || {
+            timeout(Duration::from_secs(10), state_rx.recv())
+                .await
+                .expect("the reader goes on")
+        };
+        for request in requests {
+            assert_eq!(&forwarded(next().await), request);
+        }
+        assert!(matches!(next().await, Some(StateMsg::ClientGone { .. })));
+        assert!(ended.recv().await.is_none(), "the connection ends");
+    }
+
+    #[tokio::test]
+    async fn the_last_input_of_a_client_that_hung_up_outlives_a_failed_write() {
+        let keys = [b"a", b"b", b"c", b"d"].map(|key| ClientMessage::Input(key.to_vec()));
+        all_are_passed_on_after_a_hang_up(&keys, outbox::OutboxSender::send).await;
+    }
+
+    #[tokio::test]
+    async fn an_answer_a_client_that_hung_up_never_gets_still_frees_the_reader() {
+        let command = ClientMessage::Command {
+            args: vec!["first".to_owned()],
+            pane: None,
+        };
+        let requests = [command, ClientMessage::Input(b"a".to_vec())];
+        all_are_passed_on_after_a_hang_up(&requests, outbox::OutboxSender::send_answer).await;
     }
 
     #[tokio::test(start_paused = true)]

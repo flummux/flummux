@@ -921,7 +921,8 @@ an agent gets holds search text it did not supply.
 - One task owns all multiplexer state (sessions, windows, panes, layouts) and
   handles messages one at a time. This state needs no locks.
 - Each PTY reader and each client connection is a separate task that sends
-  messages to the state task.
+  messages to the state task. What a client sent before it hung up is still
+  read, even when writing to it fails first.
 - The state task never waits. Work that can block (reading a configuration
   file, starting a pane's process: fork, `chdir`, `exec`) is queued as an
   effect, run on tokio's blocking pool, and its result comes back to the
