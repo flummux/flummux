@@ -14,12 +14,14 @@ change.
 **Where the file lives.** flummux looks in these places, in order:
 
 1. The file named by `-f`: `flummux -f ~/work/flummux.toml`. It must exist.
-2. `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is an
-   absolute path.
-3. `~/.config/flummux/config.toml`, on macOS too, if `$XDG_CONFIG_HOME` is not
-   an absolute path.
+2. `~/.config/flummux/config.toml`, on macOS too.
+3. `~/.config/flummux/flummux.toml`.
+4. `~/.flummux.toml`.
 
-If the default file does not exist, flummux uses the defaults. That is not an
+It reads the first one that exists and no other. If `$XDG_CONFIG_HOME` is an
+absolute path, it takes the place of `~/.config`.
+
+If no default file exists, flummux uses the defaults. That is not an
 error. A missing `-f` file is.
 
 **When it is read.** The server reads the file when it starts. `-f` only

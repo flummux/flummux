@@ -352,7 +352,7 @@ full path of every file it may read. Without `path` it reloads the server's own
 config file: the one `-f` named, else
 [the default file](configuration.md#where-the-file-is). The call returns once
 the file has been read and applied, or with why it was not, so the agent's next
-call runs under the new policy. If the default file does not exist, the call
+call runs under the new policy. If no default file exists, the call
 succeeds and every setting, `[agents]` included, goes back to its default. The
 agent is not told that no file was found; the person who confirmed the reload
 is.

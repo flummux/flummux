@@ -83,7 +83,13 @@ async fn a_reload_that_finds_no_config_file_says_so() {
     std::fs::remove_file(&file).expect("remove the config");
     let out = h.script(&["source-file"]).await;
     assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
-    let missing = format!("{} not found: using the defaults", file.display());
+    let looked_for = [
+        &file,
+        &file.with_file_name("flummux.toml"),
+        &h.dir.path().join(".flummux.toml"),
+    ]
+    .map(|file| file.display().to_string());
+    let missing = format!("{} not found: using the defaults", looked_for.join(", "));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         format!("flummux: warning: {missing}\n")

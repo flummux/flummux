@@ -12,18 +12,19 @@ read [config-for-agents.md](config-for-agents.md).
 
 1. `flummux -f FILE ...`. A relative path is taken against the directory you
    ran `flummux` in. The file must exist.
-2. Otherwise `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is
-   an absolute path.
-3. `~/.config/flummux/config.toml` (on macOS too), if `$XDG_CONFIG_HOME` is
-   not an absolute path.
+2. Otherwise the first of these that exists, on macOS too:
+   1. `~/.config/flummux/config.toml`
+   2. `~/.config/flummux/flummux.toml`
+   3. `~/.flummux.toml`
 
-At most one of these is used, and files are never combined. With an absolute
-`$XDG_CONFIG_HOME`, `~/.config` is not looked at, even if there is no file under
-`$XDG_CONFIG_HOME`.
+If `$XDG_CONFIG_HOME` is an absolute path, it takes the place of `~/.config`,
+which is then not looked at, even if there is no file under `$XDG_CONFIG_HOME`.
+`~/.flummux.toml` stays where it is.
 
-A missing default file means the defaults. One that cannot be read or is invalid
-is an error. Only regular files up to 1 MiB are read; a directory, a FIFO or a
-device is an error.
+At most one file is used, and files are never combined. If none of the default
+files exists, flummux uses the defaults. One that cannot be read or is invalid is
+an error, and the files after it are not tried. Only regular files up to 1 MiB
+are read; a directory, a FIFO or a device is an error.
 
 `-f` only matters when your command starts the server. If a server is already
 running, `-f` is ignored, as in tmux.
@@ -2087,9 +2088,9 @@ absolute). The file is read off the server's main loop, so a slow disk does not 
 new file warns about is shown to whoever reloaded it, or for an agent's reload to the person who
 confirmed it (see [Agent policy](#agent-policy)).
 
-If the default file does not exist, every setting goes back to its
+If no default file exists, every setting goes back to its
 default, `[agents]` included, and flummux says so: `PATH not found: using the
-defaults`. On screen that stays until you type a key. From the command line it
+defaults`, with every path it tried. On screen that stays until you type a key. From the command line it
 is a warning on stderr, and the exit status is 0. A missing `-f` file, or a
 missing PATH, is an error instead, and changes nothing.
 
