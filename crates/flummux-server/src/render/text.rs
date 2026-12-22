@@ -242,6 +242,13 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_wide_char_leaves_a_space_in_its_own_style() {
+        let spans = [span(MESSAGE_STYLE, "a"), span(RED, "中")];
+        let cells = styled_cells(&spans, 2);
+        assert_eq!(cells, [MESSAGE_STYLE.cell('a'), RED.cell(' ')]);
+    }
+
+    #[test]
     fn marks_past_what_a_cell_holds_cost_no_later_character() {
         let text = format!("e{}x", "\u{301}".repeat(100_000));
         let cells = styled_cells(&[span(RED, &text)], 5);
