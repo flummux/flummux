@@ -305,13 +305,14 @@ pub enum SpawnError {
 /// Starts pane processes. A trait so state tests can run without real PTYs.
 pub(crate) trait PaneSpawner: Send + Sync {
     /// Starts `start.spec` at the newest size in `start.io.sizes`, marking it
-    /// seen. A start whose pane's handle is already dropped runs nothing. On
+    /// seen. A start whose pane's handle is dropped before the process is
+    /// started, also while its directory is being resolved, runs nothing. On
     /// success the spawner owns `start.io`: it types the input, applies
     /// later sizes, and ends the process once the pane's handle is dropped,
     /// even if that happened while the process was starting.
     ///
-    /// May block (a `stat` of the directory, fork, `chdir`, `exec`): it runs on a blocking thread, never
-    /// on the state task.
+    /// May block (a `stat` of the directory, fork, `chdir`, `exec`): it runs
+    /// on a blocking thread, never on the state task.
     ///
     /// # Errors
     ///
@@ -348,6 +349,33 @@ fn pty_size(size: Size) -> PtySize {
     }
 }
 
+/// Fails once the pane's handle, which holds the other end of `alive`, is
+/// dropped.
+fn check_open(alive: &mut oneshot::Receiver<()>) -> Result<(), SpawnError> {
+    match alive.try_recv() {
+        Err(oneshot::error::TryRecvError::Closed) => Err(SpawnError::Closed),
+        _ => Ok(()),
+    }
+}
+
+/// The directory `resolve` finds for a pane that is open both before and
+/// after: on a slow mount `resolve` can block for long enough that the pane
+/// is closed meanwhile.
+///
+/// # Errors
+///
+/// [`SpawnError::Closed`] when the pane's handle was dropped, or the error
+/// of `resolve`.
+fn resolve_while_open(
+    alive: &mut oneshot::Receiver<()>,
+    resolve: impl FnOnce() -> Result<PathBuf, SpawnError>,
+) -> Result<PathBuf, SpawnError> {
+    check_open(alive)?;
+    let dir = resolve()?;
+    check_open(alive)?;
+    Ok(dir)
+}
+
 /// Why a start in `dir` failed: the directory, when it cannot be used any
 /// more, since `error` then cannot tell it from a missing program.
 fn start_error(error: flummux_pty::PtyError, dir: &Path) -> SpawnError {
@@ -365,10 +393,7 @@ impl PaneSpawner for PtySpawner {
             sizes,
             mut alive,
         } = io;
-        if matches!(alive.try_recv(), Err(oneshot::error::TryRecvError::Closed)) {
-            return Err(SpawnError::Closed);
-        }
-        let dir = spec.cwd.resolve(spec.home.as_deref())?;
+        let dir = resolve_while_open(&mut alive, || spec.cwd.resolve(spec.home.as_deref()))?;
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             arg0: spec.arg0.map(OsString::from),
@@ -1577,6 +1602,17 @@ mod tests {
         let refused = refused_start(start);
         assert!(matches!(refused, SpawnError::Closed), "{refused:?}");
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_pane_closed_while_its_directory_is_resolved_does_not_start() {
+        let (handle, start) = a_start(spec(&["/bin/cat"]));
+        let (_, _, _, mut io) = start.open().expect("a command to run");
+        let resolved = resolve_while_open(&mut io.alive, || {
+            drop(handle);
+            Ok(PathBuf::from("/"))
+        });
+        assert!(matches!(resolved, Err(SpawnError::Closed)), "{resolved:?}");
     }
 
     #[tokio::test]
