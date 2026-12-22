@@ -616,7 +616,7 @@ impl Harness {
         rx
     }
 
-    /// The message client `n` shows, if any: on its bottom row, or in a box
+    /// The message client `n` shows, if any: on its message row, or in a box
     /// when it is too wide for the row.
     pub(super) fn shown(&self, n: u64) -> Option<String> {
         let entry = &self.state.clients[&ClientId(n)];

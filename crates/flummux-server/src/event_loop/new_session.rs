@@ -33,7 +33,7 @@ impl State {
     /// does not parse is answered with an `Error`, and nothing is created or
     /// attached to. Without attaching, its line goes out in
     /// `SessionCreated`. When attaching to a session just created, the line
-    /// is shown on the client's bottom row, as `display-message` would show
+    /// is shown on the client's message row, as `display-message` would show
     /// it, once the session's first pane has started. Attaching does not wait
     /// for that. No line shows if the start fails, or if the client is not
     /// attached to the session by then, or if the configuration's start

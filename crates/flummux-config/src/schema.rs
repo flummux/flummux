@@ -43,7 +43,7 @@ pub struct Options {
     /// Milliseconds a repeatable binding stays live; 0 turns repeat off.
     pub repeat_time: u32,
     /// Milliseconds a lone Escape is held to tell it from the start of a
-    /// key sequence; 0 never waits. At most 10000.
+    /// key sequence; the server holds it at least 1. At most 10000.
     pub escape_time: u32,
     /// Whether the mouse focuses panes, drags borders and reaches apps that
     /// ask for it.
@@ -318,7 +318,7 @@ pub enum BellAction {
 pub enum VisualBell {
     /// A bell on the host terminal.
     Off,
-    /// A message on the client's bottom row instead.
+    /// A message on the client's message row instead.
     On,
     /// Both.
     Both,

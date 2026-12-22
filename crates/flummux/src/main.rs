@@ -100,8 +100,8 @@ struct NewSession {
     /// is left as it is.
     #[arg(short = 'A')]
     reuse: bool,
-    /// Print the session: to stdout with `-d`, else on the bottom row of the
-    /// new session.
+    /// Print the session: to stdout with `-d`, else as a message on the client
+    /// that attaches.
     #[arg(short = 'P')]
     print: bool,
     /// What `-P` prints, as a format (default `#{session_name}:`).

@@ -23,7 +23,7 @@ impl State {
     /// last render, once per client, and forgets the rings: a session no
     /// client views drops them. `bell-action` picks the windows that alert,
     /// judged against the session's active window now; `visual-bell` makes
-    /// the alert a bell on the host terminal, a message on the bottom row, or
+    /// the alert a bell on the host terminal, a message on the message row, or
     /// both.
     pub(super) fn deliver_bells(&mut self) {
         let rung = std::mem::take(&mut self.rung);

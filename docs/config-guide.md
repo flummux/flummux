@@ -49,8 +49,9 @@ and prints the problem. It does not start a server with a bad config. See
 [A reload key](#a-reload-key)) and press it to re-read the file. A reload
 replaces the whole configuration: afterwards the config is your file over the
 defaults, not the old config plus your file. If the new file is bad, nothing
-changes and the error goes to the server's log file. New options apply to
-windows and panes you create afterwards.
+changes, and the error is shown to whoever asked for the reload and goes to
+the server's log file. New options apply to windows and panes you create
+afterwards.
 
 ## Two ways to bind keys
 
