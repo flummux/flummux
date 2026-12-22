@@ -162,41 +162,40 @@ A client's key table is state too. Which table its next key is looked up in
 the root table between keys) is switched by `switch-client -T`, a `Command` of
 kind `client.switch`, so a binding in a branch of an `if-pane-command` can
 switch it as a key can. A client's read is therefore decoded one action at a
-time. The server says what takes the client's keys now (`Taker`: the pane, a dead pane a key closes, the pane
-numbers, a prompt or tree, or a message box that takes input), decodes one
-action, acts on it, then decodes the next. So whatever a key changes (a table, a box or the numbers, copy mode, the
-focus) holds for the next key, however the client's input is split into reads:
-the key after `C-b r` in one read is read in the table `r` entered, and the
-keys after `C-b s` reach the tree it opened. A run of typing for a live pane is
-one action however long, as nothing it does changes what takes the next key, so
-a read costs time in proportion to its size. The decoder dispatches nothing.
-Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
-client's active pane is in copy mode, `State::base_table` makes the one
-`mode-keys` picks the decoder's **base table** (the root table while a prompt, a tree, a
-message box that takes input or the pane numbers are shown, since they take keys before any binding; a `choose-tree` tree is a
-box, and its keys-only decoding makes every key typed without the prefix a
-root key for it, so it comes before the copy table of the pane under it),
-which takes the place of
-the root table: every byte is decoded, a key it does not bind is dropped rather
-than typed, the prefix still wins, and a repeat window
-falls back to it (a one-shot table does not: its unbound key does nothing). The base is set before each action is
-decoded.
-A new base takes effect only between sequences, so every byte is read in the
-table its sequence began in. A key begun in the old base ends there. A start
-bracket begun under the root table, whose bytes were forwarded as they came,
-keeps the root table until it completes, when the pane has it whole (typed,
-then pasted), or a byte breaks it off; that byte is the first read in the new
-base. A bracket held because its `ESC`, or its `ESC [`, was a key, or because
-its first part was swallowed, has reached nothing, so it
-goes whole to the pane as a paste or, once given back, is decoded as if typed
-then, in the base in force and in the state each byte leaves, and can no
-longer complete. If a box or the pane numbers go away while such bytes are held,
-the bytes held by then are not given back, since they were not typed for what
-comes after. A bracket whose bytes
-were read as keys of a copy table is over when that key ends. The cost: copy
-mode entered from the command line while the client's latest
-input is the forwarded start of a bracket, most often a lone Escape, leaves
-the bytes that carry that bracket on to the program.
+time. The server says what takes the client's keys now (`Taker`: the pane, a
+dead pane a key closes, the pane numbers, a prompt or tree, or a message box
+that takes input), decodes one action, acts on it, then decodes the next. So
+whatever a key changes (a table, a box or the numbers, copy mode, the focus)
+holds for the next key, however the client's input is split into reads: the key
+after `C-b r` in one read is read in the table `r` entered, and the keys after
+`C-b s` reach the tree it opened. A run of typing for a live pane is one action
+however long, as nothing it does changes what takes the next key, so a read
+costs time in proportion to its size. The decoder dispatches nothing. Copy
+mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a client's
+active pane is in copy mode, `State::base_table` makes the one `mode-keys` picks
+the decoder's **base table** (the root table while a prompt, a tree, a message
+box that takes input or the pane numbers are shown, since they take keys before
+any binding; a `choose-tree` tree is a box, and its keys-only decoding makes
+every key typed without the prefix a root key for it, so it comes before the
+copy table of the pane under it), which takes the place of the root table: every
+byte is decoded, a key it does not bind is dropped rather than typed, the prefix
+still wins, and a repeat window falls back to it (a one-shot table does not: its
+unbound key does nothing). The base is set before each action is decoded. A new
+base takes effect only between sequences, so every byte is read in the table its
+sequence began in. A key begun in the old base ends there. A start bracket begun
+under the root table, whose bytes were forwarded as they came, keeps the root
+table until it completes, when the pane has it whole (typed, then pasted), or a
+byte breaks it off; that byte is the first read in the new base. A bracket held
+because its `ESC`, or its `ESC [`, was a key, or because its first part was
+swallowed, has reached nothing, so it goes whole to the pane as a paste or, once
+given back, is decoded as if typed then, in the base in force and in the state
+each byte leaves, and can no longer complete. If a box or the pane numbers go
+away while such bytes are held, the bytes held by then are not given back, since
+they were not typed for what comes after. A bracket whose bytes were read as
+keys of a copy table is over when that key ends. The cost: copy mode entered
+from the command line while the client's latest input is the forwarded start of a
+bracket, most often a lone Escape, leaves the bytes that carry that bracket on
+to the program.
 
 `switch-client -t` moves the client to another session instead of switching its
 key table: it dispatches the `AttachClient` that choosing a session in
@@ -509,10 +508,10 @@ client is attached from. On macOS the visible change is that after `^S` only
 
 Attached clients can have different sizes. For each client, the server lays out
 that client's view (panes, borders, status bar and, over them, its messages and
-the floating box at the front of its queue) into a cell grid and sends only the cells that
-changed since the last frame. The client turns those cells into escape
-sequences for the host terminal with `crossterm`. Clients stay thin and hold
-no layout logic.
+the floating box at the front of its queue) into a cell grid and sends only the
+cells that changed since the last frame. The client turns those cells into
+escape sequences for the host terminal with `crossterm`. Clients stay thin and
+hold no layout logic.
 
 The window is composed at its own size, then fitted to each client. A client
 smaller than the window, in either dimension, sees the part around the active
@@ -696,12 +695,12 @@ drawn over the boxes, whether its type, its size or a resize put it there.
 
 **Floating boxes.** A floating box (`Float`) asks: for one of its keys, for a
 line of text, or for a choice from a tree. Each client has a queue of at most
-eight. One is shown at a time, oldest first. Past the bound the new box is refused,
-and whoever opened it is told, since none may be dropped unanswered. One that
-asks for a key is answered only by one decoded key that is one of its keys: a
-run of typed bytes that is exactly that key, or a bound root key that is one.
-In a read without a paste it is judged key by key, not read by read, so in one
-read of `y` followed by a prefix chord the `y` answers the box and the chord
+eight. One is shown at a time, oldest first. Past the bound the new box is
+refused, and whoever opened it is told, since none may be dropped unanswered.
+One that asks for a key is answered only by one decoded key that is one of its
+keys: a run of typed bytes that is exactly that key, or a bound root key that is
+one. In a read without a paste it is judged key by key, not read by read, so in
+one read of `y` followed by a prefix chord the `y` answers the box and the chord
 then runs. The answer must come at least 0.5 s after the box appears. A key
 inside that half second is swallowed and forgotten. A key counts as typed when
 its read arrived, so one that arrived before the box appeared, in the read
@@ -732,39 +731,39 @@ rule and the rule on a run of typed bytes are about a whole read on purpose,
 since they only ever refuse: a run answers a box that asks for a key only with
 no part of another key after it in the read.
 
-The second kind of floating box takes a line of text: the rename prompt, opened by
-`prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no name,
-run from a key). The copy-mode search prompt (`/`, `?`, a `send-keys -X
+The second kind of floating box takes a line of text: the rename prompt, opened
+by `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no
+name, run from a key). The copy-mode search prompt (`/`, `?`, a `send-keys -X
 search-forward` or `search-backward` with no pattern, run from a key) is a
 second user of the same box (`Opener::Search`), which starts empty and runs
 the search as the person on Enter. A name takes no hidden character (a
 control, bidi formatting or zero-width character); a search takes every
 character a copy's text can hold, so a zero-width joiner typed into it is
-searched for, and the box shows each hidden one as U+FFFD. It is typed into at once: it has no
-answer guard, since it takes no key a person was already typing, and what
-reaches it goes through a
-byte parser (`LineEntry`) that edits one line and ignores escape sequences and
-invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
-same read after the Enter or the cancel act as the rule above says. While the
-prompt is up every byte is decoded, whatever the bindings, mouse and focus
-settings, so the prompt is given only whole keys, whole characters and whole
-pastes however the input is split across reads, and a lone Escape cancels it
-once `escape-time` has passed, as in tmux. An Escape that cancels the prompt
-may still begin a paste, which then reaches the pane whole, even when it
-completes after `escape-time`. The prefix and the
-key after it, or a key of any table a `switch-client -T` entered, are swallowed, a paste is swallowed whole and the mouse passes, as
-for every prompt. The prompt remembers the id of the window or session it was
-opened for. Its answer is dispatched as `Command::RenameWindow` or
-`Command::RenameSession` as the person at that client, as a bound
-`rename-window NAME` is, so every rule of a rename applies and a refusal shows
-in a message as a failed key's does. A command prompt in general would need
-a cursor, history and completion, which this does not have, so it is not built.
+searched for, and the box shows each hidden one as U+FFFD. It is typed into at
+once: it has no answer guard, since it takes no key a person was already typing,
+and what reaches it goes through a byte parser (`LineEntry`) that edits one line
+and ignores escape sequences and invalid UTF-8. Enter answers it and Escape
+cancels it. Keys that come in the same read after the Enter or the cancel act as
+the rule above says. While the prompt is up every byte is decoded, whatever the
+bindings, mouse and focus settings, so the prompt is given only whole keys,
+whole characters and whole pastes however the input is split across reads, and a
+lone Escape cancels it once `escape-time` has passed, as in tmux. An Escape that
+cancels the prompt may still begin a paste, which then reaches the pane whole,
+even when it completes after `escape-time`. The prefix and the key after it, or
+a key of any table a `switch-client -T` entered, are swallowed, a paste is
+swallowed whole and the mouse passes, as for every prompt. The prompt remembers
+the id of the window or session it was opened for. Its answer is dispatched as
+`Command::RenameWindow` or `Command::RenameSession` as the person at that
+client, as a bound `rename-window NAME` is, so every rule of a rename applies
+and a refusal shows in a message as a failed key's does. A command prompt in
+general would need a cursor, history and completion, which this does not have,
+so it is not built.
 
 **Pane numbers.** `display-panes` is not a box: the numbers are a per-client
 overlay drawn over the window's panes, before the window is fitted to the
 client, so they sit over the panes they name. The client's next key goes to
-them in the root table, before copy mode's table (a floating box, or a message box that takes
-input, takes keys first): a lone digit selects that pane through
+them in the root table, before copy mode's table (a floating box, or a message
+box that takes input, takes keys first): a lone digit selects that pane through
 the dispatch, and any key takes them down and does nothing else.
 They take one key, whole, the prefix included, so a chord typed at them closes
 them with its prefix and its second key is typed.
@@ -776,22 +775,22 @@ swallowed to its end bracket, and one begun before them reaches the pane whole
 and leaves them up. tmux drops the rest of such a paste, its end bracket
 included, which leaves the program inside an open paste.
 
-`choose-tree`'s tree is the third kind of floating box, and the one whose opening is
-a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the
-client's screen rather than taking a position, but for the status bar's row, as
-tmux's tree fills a pane and leaves its status line: the bar stays in sight
+`choose-tree`'s tree is the third kind of floating box, and the one whose
+opening is a `Command` (`Command::ChooseTree`, kind `client.message`). It fills
+the client's screen rather than taking a position, but for the status bar's row,
+as tmux's tree fills a pane and leaves its status line: the bar stays in sight
 and keeps ticking, and the 12x3 minimum counts the rows the bar leaves. A
 message is drawn over the tree: in a box at its position, or as a line on the
 bar's row, or with the bar off on the bottom row, over the tree's bottom edge.
 A tree is never displaced from a full queue: a new tree on a client replaces
 the one it has. It keeps the queue, the paste rule, the forced
 bracketed paste, the close on detach or session loss and the resize handling
-of every floating box, and closes with a message when the screen is too small for it.
-While it is the box on screen, the client's decoder runs in keys-only mode
-(what the decoder does for a tree): every byte is decoded, and every key typed
-without the prefix, a bound root key or one that would be forwarded included,
-is given to the tree as a key. Keys after the prefix and in key tables run
-their bindings as anywhere. While a client shows a tree, every render pass
+of every floating box, and closes with a message when the screen is too small
+for it. While it is the box on screen, the client's decoder runs in keys-only
+mode (what the decoder does for a tree): every byte is decoded, and every key
+typed without the prefix, a bound root key or one that would be forwarded
+included, is given to the tree as a key. Keys after the prefix and in key tables
+run their bindings as anywhere. While a client shows a tree, every render pass
 builds the tree's rows, what `list-sessions`, `list-windows` and `list-panes`
 would give, and compares them with the rows the trees were last drawn from: a
 tree is drawn again when they differ, whatever changed them (a command, pane
@@ -801,10 +800,10 @@ option its format reads). History sizes count only when a tree's format reads
 `history_size`, so output scrolling in a pane not on show redraws no tree that
 does not show it. `pane_current_command` is probed, not pushed, so it is read
 afresh only when the tree is drawn again for another reason. A tree expands
-its line format only for the lines on screen. A choice runs as whoever opened the tree: the person
-on that client, or the agent, through the policy, so a tree never lends an
-agent a person's authority. Keys after the key that closes the tree act on
-what is there then.
+its line format only for the lines on screen. A choice runs as whoever opened
+the tree: the person on that client, or the agent, through the policy, so a tree
+never lends an agent a person's authority. Keys after the key that closes the
+tree act on what is there then.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
@@ -825,28 +824,31 @@ and draws it on its own first or last row. The line is expanded only for a
 session with an attached client, and only when it may have changed: a command
 ran, a status reading arrived, the config was reloaded, a window's name
 changed outside a command (an automatic rename, a program's `ESC k`), or the
-session was going to be redrawn anyway. A changed line marks its session for redrawing.
-The window is fitted to the client's *window area*, its terminal less the
-bar's row (a 1-row terminal keeps its row and has no bar), and the session is
-sized from its attached clients' areas under `window-size`, not their
+session was going to be redrawn anyway. A changed line marks its session for
+redrawing. The window is fitted to the client's *window area*, its terminal less
+the bar's row (a 1-row terminal keeps its row and has no bar), and the session
+is sized from its attached clients' areas under `window-size`, not their
 terminals, so the session has one size and the layout never shrinks after
-sizing. A message line takes the bar's row while the bar is on. With the mouse on and the bar at the
-top, pointer positions are moved up a row before they are acted on. Each frame's placement also keeps the columns of each window's entry on its bar (none while a message line covers it, and none of the columns a box covers), so a left press on one dispatches `select-window` for it as the person at the client, and the wheel over one `previous-window` or `next-window`; an event placed with a frame of another window is dropped first, as anywhere. The bar's
-expansions share a budget of 65,536 steps (16 times less than a listing's) and
-262,144 bytes, so
-a session with thousands of windows or a costly format cannot hold the state
-task for long. With the defaults and 10 windows one expansion takes about
-4 µs and laying the line out at 80 columns about 3 µs; a bar that spends the
-whole budget, about 0.9 ms (Apple M2, release build, best of ten, without
-session options). A tick
-every `status-interval` seconds, while the bar is on and a client is attached,
-starts the `#()` commands; it is a deadline of the state task, like a
-message's timer, and neither it nor what it reports is a `Command`, since they
-change nothing a front end asked for and only redraw. Agents see nothing of the
-bar. Each tick also reads the local time for the bar's `%` conversions, off the
-state task (a time zone lookup can read files), with `jiff` named only in
-`local_time.rs`; until the first reading arrives the conversions expand to
-nothing.
+sizing. A message line takes the bar's row while the bar is on. With the mouse
+on and the bar at the top, pointer positions are moved up a row before they are
+acted on. Each frame's placement also keeps the columns of each window's entry
+on its bar (none while a message line covers it, and none of the columns a box
+covers), so a left press on one dispatches `select-window` for it as the person
+at the client, and the wheel over one `previous-window` or `next-window`; an
+event placed with a frame of another window is dropped first, as anywhere. The
+bar's expansions share a budget of 65,536 steps (16 times less than a listing's)
+and 262,144 bytes, so a session with thousands of windows or a costly format
+cannot hold the state task for long. With the defaults and 10 windows one
+expansion takes about 4 µs and laying the line out at 80 columns about 3 µs; a
+bar that spends the whole budget, about 0.9 ms (Apple M2, release build, best of
+ten, without session options). A tick every `status-interval` seconds, while the
+bar is on and a client is attached, starts the `#()` commands; it is a deadline
+of the state task, like a message's timer, and neither it nor what it reports is
+a `Command`, since they change nothing a front end asked for and only redraw.
+Agents see nothing of the bar. Each tick also reads the local time for the bar's
+`%` conversions, off the state task (a time zone lookup can read files), with
+`jiff` named only in `local_time.rs`; until the first reading arrives the
+conversions expand to nothing.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
@@ -1727,12 +1729,13 @@ killing a session.
   (for an agent's reload, the person who confirmed it; from the command line,
   on stderr) and, at start, to the first client that attaches; on screen it
   stays until a key. `request` asks for the user's confirmation: a
-  floating box on the client used last, where `[options.prompt]` puts it, names the agent and the whole action,
-  never cut and wrapped by width so that no character is lost and a space at
-  a break starts the next row, `y` allows it once, and `n`, Escape, `confirm-timeout` (timed
-  from when the box shows) or no attached client refuses it. An action too
-  long to show in full in a box is refused without asking. The action is checked again when it runs. `deny` refuses a kind
-  outright.
+  floating box on the client used last, where `[options.prompt]` puts it, names
+  the agent and the whole action, never cut and wrapped by width so that no
+  character is lost and a space at a break starts the next row, `y` allows it
+  once, and `n`, Escape, `confirm-timeout` (timed from when the box shows) or no
+  attached client refuses it. An action too long to show in full in a box is
+  refused without asking. The action is checked again when it runs. `deny`
+  refuses a kind outright.
 - Agents may never run `config.reload` (`source-file`) unconfirmed, because a
   reload can change this policy. It is denied by default, `request` is
   accepted (the prompt shows the full path of every file the reload may read) and `allow` is a

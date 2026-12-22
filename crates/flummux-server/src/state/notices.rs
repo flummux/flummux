@@ -1,5 +1,6 @@
 //! Showing a client a message, in a box over its panes or on a line across
-//! its bottom row, and taking it down again.
+//! the status bar's row, or its bottom row without a bar, and taking it down
+//! again.
 
 use flummux_config::MessageType;
 

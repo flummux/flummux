@@ -109,8 +109,8 @@ impl State {
     /// Attaches `client` to the session just created, `session`, and owes it
     /// `shown`, the line of `new -P`, if one was asked for, once `pane`, the
     /// session's first, has started. No line is owed when start warnings
-    /// were held for the client: attaching shows those, and the line would
-    /// replace them.
+    /// were held for the client: attaching shows those, and where they show
+    /// as a line rather than in a box, this one would replace them.
     fn attach_created(
         &mut self,
         client: ClientId,

@@ -10,8 +10,8 @@ use crate::screen::{Screen, new_screen};
 ///
 /// Test support: it exists so that tests outside the server, the paint round
 /// trip and the end-to-end tests in the `flummux` crate, can drive the
-/// emulator and the frame composition the server uses. The server never makes one, and it reaches no
-/// server state.
+/// emulator and the frame composition the server uses. The server never makes
+/// one, and it reaches no server state.
 pub struct LonePane {
     screen: Box<dyn Screen>,
     sent: Option<Grid>,

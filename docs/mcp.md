@@ -231,6 +231,12 @@ line, and prompts are drawn over it, so it cannot cover either. A warning shown
 as a line is drawn over its box too, though a new line replaces that warning, as
 it does any line.
 
+Before you allow `client.message`, know that an agent that has it can choose a
+long `display_time` and a position that covers a pane, so its box can hide what
+is there. What you type still reaches the pane beneath. The box is titled
+`Message` whoever sent it, so nothing on it says that it came from an agent. See
+[Messages](configuration.md#messages) for how to remove one.
+
 It shows its text exactly as written: no format is expanded and no style
 applied, so `#{session_name}` shows as `#{session_name}`. Control characters
 show as spaces on a line and as U+FFFD in a box, where a linefeed starts a new

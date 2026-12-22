@@ -1446,6 +1446,10 @@ position = "bottom-right"
 display-time = 2000
 ```
 
+**Upgrading.** `display-time` used to be an `[options]` entry. It is now under
+`[options.message]`, and a config that still has it under `[options]` fails to
+load with ``unknown field `display-time` ``. Move the line to fix it.
+
 `display-message` can change each of the three for one message, with `-T`, `-P`
 and `-d`, and so can an agent (see [the MCP guide](mcp.md)):
 
@@ -1464,6 +1468,10 @@ not there, the cursor stays where it was, and typing does not close the box. It
 goes when `display-time` is over. With `display-time = 0` it says
 `any key closes` on its bottom edge, and the next key or paste closes it and
 still does what it does without the box.
+
+No key closes a box that has a time limit. To remove one early, show another
+message in a box, which replaces it (`flummux display-message -T box -d 1 ok`
+is gone at once), or detach and attach again.
 
 **Lines.** With `type = "line"` a message shows as in tmux: on one row, in
 reverse video, cut at the terminal's width. The row is the status bar's, or the
