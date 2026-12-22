@@ -21,6 +21,7 @@ use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
 use crate::screen::Screen;
 use crate::session_options::SessionOptions;
+use crate::start_dir::StartDir;
 
 mod history;
 mod recent;
@@ -240,8 +241,9 @@ pub(crate) struct Launched {
     /// The name its program saw as argv[0] when not `argv[0]`, so a respawn
     /// of a login shell starts one again.
     pub(crate) arg0: Option<String>,
-    /// The working directory; the server's when `None`.
-    pub(crate) cwd: Option<PathBuf>,
+    /// Where it was to start, which it did unless that was a remembered
+    /// directory that could not be used.
+    pub(crate) cwd: StartDir,
 }
 
 /// Whether a pane's process runs.
@@ -532,7 +534,8 @@ pub(crate) struct Session {
     pub(crate) last_windows: History<WindowId>,
     /// The size its windows are laid out at: the smallest attached client.
     pub(crate) size: Size,
-    /// Where new panes start.
+    /// Where new panes start while it can be used; in the home directory
+    /// when it cannot, or when `None`.
     pub(crate) cwd: Option<PathBuf>,
     /// The options it holds of its own.
     pub(crate) options: SessionOptions,

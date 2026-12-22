@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::model::{PaneExit, PaneId};
+use crate::start_dir::{self, StartDir};
 
 pub(crate) mod input;
 
@@ -56,8 +57,11 @@ pub(crate) struct SpawnSpec {
     /// The name the program sees as its argv[0] when not `argv[0]` (`-zsh`
     /// for a login shell).
     pub(crate) arg0: Option<String>,
-    /// The working directory, or the server's when `None`.
-    pub(crate) cwd: Option<PathBuf>,
+    /// Where it starts.
+    pub(crate) cwd: StartDir,
+    /// The home directory, where it starts when the directory remembered
+    /// for it cannot be used.
+    pub(crate) home: Option<PathBuf>,
     /// Variables added to the inherited environment.
     pub(crate) env: Vec<(String, String)>,
 }
@@ -277,6 +281,14 @@ pub enum SpawnError {
     /// The command's `argv` was empty.
     #[error("the command to run is empty")]
     EmptyCommand,
+    /// The directory the process was to start in cannot be used.
+    #[error("cannot use the directory {}", start_dir::quoted(.dir))]
+    Directory {
+        /// The directory.
+        dir: PathBuf,
+        /// Why not.
+        source: std::io::Error,
+    },
     /// The PTY could not be set up or the program could not start.
     #[error("cannot start the pane's process")]
     Pty(#[source] flummux_pty::PtyError),
@@ -298,13 +310,14 @@ pub(crate) trait PaneSpawner: Send + Sync {
     /// later sizes, and ends the process once the pane's handle is dropped,
     /// even if that happened while the process was starting.
     ///
-    /// May block (fork, `chdir`, `exec`): it runs on a blocking thread, never
+    /// May block (a `stat` of the directory, fork, `chdir`, `exec`): it runs on a blocking thread, never
     /// on the state task.
     ///
     /// # Errors
     ///
-    /// [`SpawnError`] if the command is empty or cannot be started, or the
-    /// pane's handle was dropped first.
+    /// [`SpawnError`] if the command is empty or cannot be started, the
+    /// directory named for it cannot be used, or the pane's handle was
+    /// dropped first.
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError>;
 }
 
@@ -335,6 +348,15 @@ fn pty_size(size: Size) -> PtySize {
     }
 }
 
+/// Why a start in `dir` failed: the directory, when it cannot be used any
+/// more, since `error` then cannot tell it from a missing program.
+fn start_error(error: flummux_pty::PtyError, dir: &Path) -> SpawnError {
+    match start_dir::check(dir) {
+        Err(unusable) => unusable,
+        Ok(()) => SpawnError::Pty(error),
+    }
+}
+
 impl PaneSpawner for PtySpawner {
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
         let (pane, spec, size, io) = start.open()?;
@@ -346,10 +368,11 @@ impl PaneSpawner for PtySpawner {
         if matches!(alive.try_recv(), Err(oneshot::error::TryRecvError::Closed)) {
             return Err(SpawnError::Closed);
         }
+        let dir = spec.cwd.resolve(spec.home.as_deref())?;
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             arg0: spec.arg0.map(OsString::from),
-            cwd: spec.cwd,
+            cwd: Some(dir.clone()),
             env: spec
                 .env
                 .into_iter()
@@ -357,7 +380,8 @@ impl PaneSpawner for PtySpawner {
                 .collect(),
             clear_env: false,
         };
-        let (pty, child) = flummux_pty::spawn(&command, pty_size(size)).map_err(SpawnError::Pty)?;
+        let (pty, child) = flummux_pty::spawn(&command, pty_size(size))
+            .map_err(|error| start_error(error, &dir))?;
         let probe = Box::new(PaneProcess {
             foreground: pty.foreground(),
             pid: child.id(),
@@ -678,7 +702,8 @@ mod tests {
         SpawnSpec {
             argv: argv.iter().map(|a| (*a).to_owned()).collect(),
             arg0: None,
-            cwd: None,
+            cwd: StartDir::Remembered(None),
+            home: None,
             env: Vec::new(),
         }
     }
@@ -1472,12 +1497,33 @@ mod tests {
     async fn env_and_cwd_are_applied() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut pane = sh(r#"printf "%s %s" "$FLUMMUX_PANE" "$PWD""#);
-        pane.cwd = Some(dir.path().to_owned());
+        pane.cwd = StartDir::Named(dir.path().to_owned());
         pane.env = vec![("FLUMMUX_PANE".to_owned(), "%3".to_owned())];
         let (_handle, mut rx) = start(pane);
         let out = collect_until_exit(&mut rx).await;
         let expected = format!("%3 {}", dir.path().display());
         assert_eq!(out.trim_end(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_pane_whose_directory_is_gone_starts_at_home() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let mut pane = spec(&["/usr/bin/printenv", "PWD"]);
+        pane.cwd = StartDir::Remembered(Some(home.path().join("gone")));
+        pane.home = Some(home.path().to_owned());
+        let (_handle, mut rx) = start(pane);
+        let out = collect_until_exit(&mut rx).await;
+        assert_eq!(Path::new(out.trim_end()), home.path());
+    }
+
+    #[test]
+    fn a_failed_start_blames_the_directory_only_when_it_is_unusable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let failed = || flummux_pty::PtyError::Spawn(std::io::ErrorKind::NotFound.into());
+        let gone = start_error(failed(), &dir.path().join("gone"));
+        assert!(matches!(gone, SpawnError::Directory { .. }), "{gone:?}");
+        let usable = start_error(failed(), dir.path());
+        assert!(matches!(usable, SpawnError::Pty(_)), "{usable:?}");
     }
 
     #[tokio::test]
@@ -1512,19 +1558,39 @@ mod tests {
         assert!(matches!(result, Err(SpawnError::EmptyCommand)));
     }
 
+    /// Why `start` was refused, checking that it started no process.
+    fn refused_start(start: PaneStart) -> SpawnError {
+        let (events, _rx) = mpsc::channel(1);
+        let (teardowns, mut reaped) = mpsc::channel::<()>(1);
+        let refused = PtySpawner::new(events, teardowns).spawn(start);
+        // A pane that started would hold the teardown channel open.
+        assert!(matches!(reaped.try_recv(), Err(TryRecvError::Disconnected)));
+        refused.expect_err("the start is refused")
+    }
+
     #[test]
     fn a_pane_closed_before_its_start_runs_nothing() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let marker = dir.path().join("ran");
-        let (events, _rx) = mpsc::channel(1);
-        let (teardowns, mut reaped) = mpsc::channel::<()>(1);
         let (handle, start) = a_start(sh(&format!("touch '{}'", marker.display())));
         drop(handle);
-        let result = PtySpawner::new(events, teardowns).spawn(start);
-        assert!(matches!(result, Err(SpawnError::Closed)), "{result:?}");
-        // No pane holds the teardown channel, so no process was started.
-        assert!(matches!(reaped.try_recv(), Err(TryRecvError::Disconnected)));
+        let refused = refused_start(start);
+        assert!(matches!(refused, SpawnError::Closed), "{refused:?}");
         assert!(!marker.exists());
+    }
+
+    #[tokio::test]
+    async fn a_named_directory_that_is_gone_starts_nothing() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let mut pane = spec(&["/bin/cat"]);
+        pane.cwd = StartDir::Named(home.path().join("gone"));
+        pane.home = Some(home.path().to_owned());
+        let (_handle, start) = a_start(pane);
+        let refused = refused_start(start);
+        assert!(
+            matches!(refused, SpawnError::Directory { .. }),
+            "{refused:?}"
+        );
     }
 
     #[tokio::test]

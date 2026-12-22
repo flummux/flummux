@@ -1,8 +1,11 @@
 //! `new -A` and `new -P`: one request that finds a session or creates it, and
 //! prints it.
 
+use flummux_protocol::AgentRequest;
+
 use super::wire::Wire;
 use super::*;
+use crate::start_dir::StartDir;
 use crate::testing::{cannot_start, config_from};
 
 /// Runs the command lines; the other clients are 1 to 3.
@@ -632,4 +635,32 @@ fn a_start_that_is_not_the_first_panes_is_not_waited_for() {
     wire.request(1, new_detached("x"));
     move_first_pane_out(&mut wire);
     found_at_once(&mut wire, "x", "its first pane is in another session");
+}
+
+#[test]
+fn a_clients_directory_is_remembered_and_an_agents_is_named() {
+    let work = || Some("/work".into());
+    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 2);
+    let asked = NewSession {
+        cwd: work(),
+        ..NewSession::new(SIZE)
+    };
+    ask(&mut wire, 1, asked);
+    wire.state.start_queued_panes();
+    wire.hello(2, None);
+    wire.queued(2);
+    for (id, cwd) in [(1, work()), (2, None)] {
+        let agents = AgentRequest::NewSession {
+            name: None,
+            command: None,
+            cwd,
+        };
+        assert!(wire.ask(2, id, agents).is_ok());
+    }
+    let expected = [
+        StartDir::Remembered(work()),
+        StartDir::Named("/work".into()),
+        StartDir::Remembered(None),
+    ];
+    assert_eq!(wire.start_dirs(), expected);
 }

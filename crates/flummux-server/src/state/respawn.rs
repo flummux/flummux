@@ -1,7 +1,7 @@
 //! `respawn-pane`: a new process in a pane whose process exited, or, with
 //! `kill`, in one whose process runs, once that process has gone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use flummux_config::RemainOnExit;
 
@@ -12,6 +12,7 @@ use crate::command::{Command, CommandError, Outcome};
 use crate::model::{ClientId, Dead, Focus, Grab, Launched, Life, PaneExit, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
 use crate::screen::new_screen;
+use crate::start_dir::StartDir;
 
 impl State {
     /// Starts a new process in `pane`: `command` in `cwd`, each the pane's
@@ -50,7 +51,7 @@ impl State {
         let launch = Launched {
             argv,
             arg0: name,
-            cwd: cwd.or_else(|| found.launch.cwd.clone()),
+            cwd: StartDir::new(cwd, found.launch.cwd.path().map(Path::to_owned)),
         };
         if launch.argv.is_empty() {
             return Err(SpawnError::EmptyCommand.into());
@@ -187,7 +188,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use flummux_protocol::{Size, WaitEnd};
 
@@ -200,6 +201,7 @@ mod tests {
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, ClientId, Focus, Life, PaneExit, PaneId, SessionId, WindowId};
     use crate::outbox::OutboxReceiver;
+    use crate::start_dir::StartDir;
     use crate::state::StartReply;
 
     /// A respawn of `pane` running what it ran before, hanging up its
@@ -231,7 +233,7 @@ mod tests {
     }
 
     /// What the last process started ran, and where.
-    fn last_launch(h: &Harness) -> (Vec<String>, Option<PathBuf>) {
+    fn last_launch(h: &Harness) -> (Vec<String>, StartDir) {
         let (_, spec, _) = h.last_spawn();
         (spec.argv, spec.cwd)
     }
@@ -254,7 +256,7 @@ mod tests {
         let (pane, spec, size) = h.last_spawn();
         assert_eq!((pane, size), (P0, Size::new(80, 24)));
         assert_eq!(spec.argv, ["/bin/sh"]);
-        assert_eq!(spec.cwd.as_deref(), Some(Path::new(CWD)));
+        assert_eq!(spec.cwd, StartDir::Remembered(Some(CWD.into())));
         assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
         assert!(blank(&h, 0), "a fresh screen, without the dead line");
         assert_runs(&h, 0);
@@ -325,11 +327,12 @@ mod tests {
             cwd: Some(PathBuf::from("/tmp")),
         };
         assert!(h.run(human(1), given).is_ok());
-        let vim = (vec!["vim".to_owned()], Some(PathBuf::from("/tmp")));
-        assert_eq!(last_launch(&h), vim);
+        let vim = |cwd| (vec!["vim".to_owned()], cwd);
+        assert_eq!(last_launch(&h), vim(StartDir::Named("/tmp".into())));
         h.state.process_exited(P1, PaneExit::Status(0));
         assert!(h.run(human(1), respawn(P1, false)).is_ok());
-        assert_eq!(last_launch(&h), vim, "a plain respawn runs them again");
+        let again = vim(StartDir::Remembered(Some("/tmp".into())));
+        assert_eq!(last_launch(&h), again, "a plain respawn runs them again");
         assert_eq!(spawns(&h), 4);
     }
 

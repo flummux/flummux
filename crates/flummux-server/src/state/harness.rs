@@ -20,6 +20,7 @@ pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
 use crate::pty::{NextRead, PaneStart, SpawnSpec};
 use crate::render::{BorderStyle, Pulse};
 use crate::settings::ServerConfig;
+use crate::start_dir::StartDir;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, cannot_start, config_from, fake_state_running,
@@ -1019,7 +1020,7 @@ pub(super) fn new_session(name: Option<&str>) -> Command {
     Command::NewSession {
         name: name.map(str::to_owned),
         command: None,
-        cwd: Some(CWD.into()),
+        cwd: StartDir::Remembered(Some(CWD.into())),
         size: Size::new(80, 24),
     }
 }

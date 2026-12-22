@@ -7,6 +7,7 @@ use super::request::{human, reply};
 use crate::command::{Command, CommandError, Outcome};
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId};
+use crate::start_dir::StartDir;
 use crate::state::{StartReply, State};
 
 impl State {
@@ -72,7 +73,7 @@ impl State {
         let cmd = Command::NewSession {
             name: asked.name,
             command: asked.command,
-            cwd: asked.cwd,
+            cwd: StartDir::Remembered(asked.cwd),
             size: if asked.attach {
                 size
             } else {

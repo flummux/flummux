@@ -1,0 +1,40 @@
+//! Where panes start when the directory they were to start in is gone.
+
+use std::fs;
+
+use crate::harness::Harness;
+
+#[tokio::test]
+async fn a_session_whose_directory_was_deleted_still_opens_panes() {
+    let h = Harness::new("gone");
+    h.write_default_config("[options]\nremain-on-exit = \"on\"\n");
+    let home = h.dir.path();
+    let gone = home.canonicalize().expect("resolve the home").join("gone");
+    fs::create_dir(&gone).expect("create the session's directory");
+    let new = ["new", "-d", "-s", "work", "--", "/bin/sh", "-c", "exec cat"];
+    assert_eq!(h.script_ok_in(&gone, &new).await, "");
+    fs::remove_dir(&gone).expect("delete the session's directory");
+
+    h.script_ok(&["split-window"]).await;
+    h.script_ok(&["new-window"]).await;
+    let panes = h
+        .script_ok(&["list-panes", "-a", "-F", "#{pane_id} #{pane_dead}"])
+        .await;
+    assert_eq!(panes, "%0 0\n%1 0\n%2 0\n");
+
+    h.script_ok(&["select-window", "-t", "0"]).await;
+    let mut term = h.run_held(&["attach-session", "-t", "work"]);
+    let at_home = r#"printf 'home:%s' "$PWD"; exec cat"#;
+    h.script_ok(&["respawn-pane", "-k", "-t", "%0", at_home])
+        .await;
+    term.read_until(&format!("home:{}", home.display())).await;
+
+    fs::create_dir(&gone).expect("make the session's directory again");
+    let back = r#"printf '\n\nback:%s' "$PWD"; exec cat"#;
+    h.script_ok(&["respawn-pane", "-k", "-t", "%0", back]).await;
+    term.read_until(&format!("back:{}", gone.display())).await;
+
+    h.script_ok(&["kill-server"]).await;
+    term.release_after("[server exited]").await;
+    h.server_exits().await;
+}

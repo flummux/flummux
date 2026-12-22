@@ -17,6 +17,7 @@ use crate::model::{
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::PULSE_TICKS;
 use crate::screen::new_screen;
+use crate::start_dir::StartDir;
 
 /// What a pane added to an existing session runs, and where.
 pub(super) struct Launch {
@@ -85,7 +86,8 @@ impl State {
         size: Size,
     ) -> Result<Pane, CommandError> {
         let session_cwd = self.session(session)?.cwd.clone();
-        self.spawn_pane(actor, launch.command, launch.cwd.or(session_cwd), size)
+        let cwd = StartDir::new(launch.cwd, session_cwd);
+        self.spawn_pane(actor, launch.command, cwd, size)
     }
 
     /// Makes a pane that runs `command` (the default command when `None`) in
@@ -97,7 +99,7 @@ impl State {
         &mut self,
         actor: &Actor,
         command: Option<Vec<String>>,
-        cwd: Option<PathBuf>,
+        cwd: StartDir,
         size: Size,
     ) -> Result<Pane, CommandError> {
         let id = self.next_pane_id();
@@ -160,6 +162,7 @@ impl State {
             argv: launch.argv.clone(),
             arg0: launch.arg0.clone(),
             cwd: launch.cwd.clone(),
+            home: self.reload.home.clone(),
             env,
         }
     }
@@ -311,8 +314,6 @@ fn failure(pane: PaneId, error: &SpawnError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use crate::outbox::OutboxReceiver;
     use flummux_protocol::{DetachReason, ServerMessage};
 
@@ -364,7 +365,7 @@ mod tests {
         let (pane, spec, size) = &spawned[0];
         assert_eq!(*pane, PaneId(0));
         assert_eq!(spec.argv, ["/bin/sh"]);
-        assert_eq!(spec.cwd.as_deref(), Some(Path::new(CWD)));
+        assert_eq!(spec.cwd, StartDir::Remembered(Some(CWD.into())));
         assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
         assert!(spec.env.contains(&("FLUMMUX".into(), "sock,1".into())));
         assert_eq!(*size, Size::new(80, 24));

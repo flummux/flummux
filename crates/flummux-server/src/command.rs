@@ -8,6 +8,7 @@ use flummux_protocol::Size;
 
 use crate::copy::{AtCell, CopyAction, CopySearch};
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
+use crate::start_dir::StartDir;
 
 pub use arrange::{LayoutChoice, Preset};
 pub use display::DisplayText;
@@ -212,8 +213,9 @@ pub enum Command {
         name: Option<String>,
         /// The program and arguments; the user's shell when `None`.
         command: Option<Vec<String>>,
-        /// The working directory; the server's when `None`.
-        cwd: Option<PathBuf>,
+        /// Where the first pane starts, and the directory the session
+        /// remembers for later ones.
+        cwd: StartDir,
         /// The initial pane size.
         size: Size,
     },

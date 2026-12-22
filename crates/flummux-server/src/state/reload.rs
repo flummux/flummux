@@ -35,7 +35,8 @@ pub(crate) struct ReloadEnv {
     /// The file the server started with, which `source-file` without a path
     /// reads again.
     pub(crate) source: Option<ConfigSource>,
-    /// The home directory, for `~/` in paths.
+    /// The home directory, for `~/` in paths and for a pane whose own
+    /// directory cannot be used to start in.
     pub(crate) home: Option<PathBuf>,
     /// `$SHELL`, for resolving `default-shell`.
     pub(crate) shell: Option<String>,
