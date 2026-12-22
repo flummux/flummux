@@ -1132,10 +1132,12 @@ mod tests {
 
     #[test]
     fn only_the_left_button_drags_a_border() {
-        let (mut h, _rx) = side_by_side();
-        h.mouse(MouseKind::Press(Button::Right), 40, 5);
-        h.mouse(MouseKind::Drag(Button::Right), 50, 5);
-        assert_eq!(h.width_of_first(), 40);
+        for button in [Button::Right, Button::Back] {
+            let (mut h, _rx) = side_by_side();
+            h.mouse(MouseKind::Press(button), 40, 5);
+            h.mouse(MouseKind::Drag(button), 50, 5);
+            assert_eq!(h.width_of_first(), 40, "{button:?}");
+        }
     }
 
     /// Drags to column 55 and checks the hidden panes were not resized and the

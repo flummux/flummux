@@ -51,15 +51,21 @@ fn enter(pane: PaneId) -> Command {
 
 #[test]
 fn a_program_that_heard_the_press_hears_the_release_after_copy_mode_begins() {
-    let (mut h, _rx) = side_by_side();
-    h.state.pane_output(P1, b"\x1b[?1002h\x1b[?1006h");
-    mouse(&mut h, PRESS, 50, 5);
-    assert_eq!(h.typed(1), [b"\x1b[<0;10;6M".to_vec()]);
-    h.run(human(1), enter(P1)).unwrap();
-    mouse(&mut h, DRAG, 51, 5);
-    assert_eq!(h.typed(1), nothing(), "no drag reaches a pane in copy mode");
-    mouse(&mut h, RELEASE, 51, 5);
-    assert_eq!(h.typed(1), [b"\x1b[<0;11;6m".to_vec()]);
+    let reports: [(Button, &[u8], &[u8]); 2] = [
+        (Button::Left, b"\x1b[<0;10;6M", b"\x1b[<0;11;6m"),
+        (Button::Back, b"\x1b[<128;10;6M", b"\x1b[<128;11;6m"),
+    ];
+    for (button, press, release) in reports {
+        let (mut h, _rx) = side_by_side();
+        wants_mouse(&mut h, P1);
+        mouse(&mut h, MouseKind::Press(button), 50, 5);
+        assert_eq!(h.typed(1), [press.to_vec()]);
+        h.run(human(1), enter(P1)).unwrap();
+        mouse(&mut h, MouseKind::Drag(button), 51, 5);
+        assert_eq!(h.typed(1), nothing(), "no drag reaches a pane in copy mode");
+        mouse(&mut h, MouseKind::Release(button), 51, 5);
+        assert_eq!(h.typed(1), [release.to_vec()]);
+    }
 }
 
 /// `send-keys -X name` on `pane`, with no clipboard.
