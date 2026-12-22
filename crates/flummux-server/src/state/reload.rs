@@ -22,13 +22,6 @@ pub(super) struct PendingReload {
     source: ConfigSource,
 }
 
-/// Every file `source` may read, in the order they are tried, joined by
-/// `", "`.
-pub(super) fn listed(source: &ConfigSource) -> String {
-    let paths = source.paths().iter().map(|path| path.display().to_string());
-    paths.collect::<Vec<_>>().join(", ")
-}
-
 /// What `source-file` tells a requester whose reload was replaced before
 /// it finished.
 const SUPERSEDED: &str = "superseded by a later source-file";

@@ -8,7 +8,6 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use super::events::plain;
-use super::reload::listed;
 use crate::command::{CommandError, Outcome, Requester};
 use crate::model::ClientId;
 
@@ -28,6 +27,13 @@ pub(super) fn log_unshown(client: ClientId, what: &str, shown: Result<Outcome, C
     if let Err(err) = shown {
         tracing::debug!(%client, "{what} not shown: {err}");
     }
+}
+
+/// Every file `source` may read, in the order they are tried, joined by
+/// `", "`.
+fn listed(source: &ConfigSource) -> String {
+    let paths = source.paths().iter().map(|path| path.display().to_string());
+    paths.collect::<Vec<_>>().join(", ")
 }
 
 /// How a reload of `source` that applied went: it read `file`, or found none
