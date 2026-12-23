@@ -82,8 +82,8 @@ impl FakePane {
 }
 
 /// What every fake pane reports as its foreground process, that process's
-/// directory and its process group, which the test may change at any time, and how many times a pane
-/// was asked for each.
+/// directory and its process group, which the test may change at any time,
+/// and how many times a pane was asked for each.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Foreground {
     name: Arc<Mutex<Option<String>>>,
