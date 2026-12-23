@@ -188,12 +188,14 @@ fn x2_one_column_keeps_a_wide_character_whole_in_its_cell() {
 }
 
 #[test]
-fn x2_a_cursor_on_a_spacer_goes_to_its_character() {
-    let mut t = term(10, 3, "\r\n\r\na中b\x1b[3;3H".as_bytes());
-    for cols in [1, 10] {
-        t.resize(Size::new(cols, 3));
-        let (row, col) = at(&t);
-        assert_eq!(cell(&t, row, col).ch, '中', "{cols} columns");
+fn x2_a_cursor_on_either_half_of_a_wide_character_stays_on_it() {
+    for half in ["\x1b[3;2H", "\x1b[3;3H"] {
+        let mut t = term(10, 3, format!("\r\n\r\na中b{half}").as_bytes());
+        for cols in [1, 10] {
+            t.resize(Size::new(cols, 3));
+            let (row, col) = at(&t);
+            assert_eq!(cell(&t, row, col).ch, '中', "{half:?} at {cols} columns");
+        }
     }
 }
 
