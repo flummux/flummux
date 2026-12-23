@@ -139,7 +139,9 @@ By default:
 - Agents may repeat (`search-again`, `search-reverse`) only a copy-mode
   search they typed themselves. A search you typed, in any pane theirs
   included, is refused to them as `no search to repeat`, as if there were
-  none: they are never told its text, nor whether it occurs.
+  none: they are never told its text, nor whether it occurs. Nor can they copy
+  the match such a search found: a copy of theirs with nothing selected then
+  makes no buffer.
 - Agents type, with the `send-keys` and `paste-buffer` tools, only into panes
   they created (`input = "own-panes"`). A refusal names the `input` setting
   that made it.
