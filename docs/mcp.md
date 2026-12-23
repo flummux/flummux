@@ -531,11 +531,13 @@ typed nothing for 0.5 s, so that what you were typing answers nothing.
   `mouse = true` the wheel scrolls it and a click highlights a row; neither
   answers.
 
-The box's bottom edge names these keys, the most needed first: `Esc dismisses`,
-`Enter answers`, `Up/Down or 1-3 choose` (as many digits as there are options,
-none for a single one), `Space toggles` under `multiple`, and `PgUp/PgDn scroll`
-when the question is too tall. On a terminal too narrow for them all, the last
-ones are left out.
+The box's bottom edge names the keys that work on the highlighted row:
+`Esc dismisses`, `Enter answers`, `Space ticks` on an option under `multiple`,
+`1-3 choose` (as many digits as there are options), and `PgDn scrolls` when the
+question is too tall. On the `>` row, or with a single option, it says
+`Up/Down choose` in place of the digits. A terminal of 80 columns has room for
+all of them. On a narrower one the keys that choose are left out first, then
+Space, then PgDn, then Enter.
 
 If a question that has your keys goes away by itself, what you type next goes
 nowhere until you have paused for 0.5 s, so the rest of an answer never runs in

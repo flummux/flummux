@@ -1019,15 +1019,16 @@ mouse highlights and scrolls but never answers. A paste goes into its text row,
 if that was highlighted and the pause over when the paste began, and never
 answers either. With options the row is not highlighted at first, and its
 placeholder says to move there, since nothing typed before that is text and
-Enter may then answer with an option. The footer names the keys in order of
-need, the way out first, and leaves out whole those that do not fit
-(`key_hints`). It is the one box that scrolls, down to a screen of 24x5. Its
-text is never cut: over a limit, the question is not shown (`TooLong`). Its
-frame says who asks, by the id the server gave the agent, then its own name,
-then the place of its pane. The name is shortened first, since the agent chose
-it and could imitate a place, and a box too narrow for the id does not fit. What
-flummux writes before a row is bold, which no text of the agent's is, so that no
-text passes for a row.
+Enter may then answer with an option. The footer names only keys that work on
+the highlighted row (`key_hints`), and leaves out whole those that do not fit,
+the least needed first (`Need`); the box is wide enough for the longest footer
+of any row, so it keeps its size as the highlight moves. It is the one box that
+scrolls, down to a screen of 24x5. Its text is never cut: over a limit, the
+question is not shown (`TooLong`). Its frame says who asks, by the id the server
+gave the agent, then its own name, then the place of its pane. The name is
+shortened first, since the agent chose it and could imitate a place, and a box
+too narrow for the id does not fit. What flummux writes before a row is bold,
+which no text of the agent's is, so that no text passes for a row.
 
 **Questions.** `prompt-user` is `Command::PromptUser`, which the policy judges
 as `client.prompt`; it changes nothing itself. The reply is held in the registry
