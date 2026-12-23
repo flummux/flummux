@@ -19,6 +19,44 @@ fn text_row(s: &Snapshot, row: u16) -> String {
         .to_owned()
 }
 
+#[test]
+fn a_row_is_shown_at_the_width_of_the_pane() {
+    let of = |ch, width| Cell {
+        ch,
+        width,
+        bg: Color::Indexed(4),
+        ..Cell::blank()
+    };
+    let x = of('x', CellWidth::Normal);
+    let wide = of('中', CellWidth::Wide);
+    let spacer = of(' ', CellWidth::WideSpacer);
+    let row = [x.clone(), wide.clone(), spacer.clone()];
+    let shown = |row: &[Cell], cols| {
+        let mut cells = vec![Cell::blank()];
+        push_row(&mut cells, row, cols);
+        cells.split_off(1)
+    };
+    assert_eq!(shown(&row, 3), row);
+    assert_eq!(
+        shown(&row, 4),
+        [x.clone(), wide.clone(), spacer.clone(), Cell::blank()]
+    );
+    assert_eq!(shown(&row, 2), [x.clone(), Cell::blank()]);
+    assert_eq!(shown(&row, 1), [x]);
+    let marked = Cell {
+        zerowidth: vec!['\u{301}'].into(),
+        ..wide
+    };
+    let whole = [marked, spacer];
+    let lone = &whole[..1];
+    assert_eq!(shown(&whole, 1), [of('?', CellWidth::Normal)]);
+    assert_eq!(shown(lone, 1), [of('?', CellWidth::Normal)]);
+    assert_eq!(
+        shown(lone, 3),
+        [of('?', CellWidth::Normal), Cell::blank(), Cell::blank()]
+    );
+}
+
 /// A 10 by 3 screen with room for history.
 fn small_screen() -> Box<dyn Screen> {
     new_screen(Size::new(10, 3), 2000)
