@@ -18,6 +18,17 @@ fn a_shown_question_is_withdrawn() {
 }
 
 #[test]
+fn a_withdrawal_that_comes_as_the_time_runs_out_is_the_one_end() {
+    let mut s = Scene::new(ALLOW);
+    s.send(AGENT, 1, timed("a"));
+    s.wire.clock.advance(LASTS);
+    assert!(s.wire.state.deadline_due());
+    s.send(AGENT, 2, withdrawal("a"));
+    s.after(Duration::ZERO);
+    s.assert_over(&[ended(1, PromptEnd::Withdrawn), done(2)]);
+}
+
+#[test]
 fn a_waiting_question_is_withdrawn_and_never_shows() {
     let mut s = Scene::questioned_twice();
     s.send(AGENT, 3, withdrawal("b"));

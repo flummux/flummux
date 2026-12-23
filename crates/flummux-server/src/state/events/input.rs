@@ -85,8 +85,8 @@ impl State {
         read: &mut ReadSoFar,
     ) -> Decoded {
         self.drop_stale_picker(client);
-        let base = self.base_table(client);
-        let taker = self.taker(client);
+        let base = self.base_table(client, now);
+        let taker = self.taker(client, now);
         let Some(entry) = self.clients.get_mut(&client) else {
             return Decoded {
                 actions: Vec::new(),
@@ -103,7 +103,7 @@ impl State {
         if entry.keys.take_use() {
             self.mark_used(client);
         }
-        let typed = self.typed_past_warnings(client, &step.actions);
+        let typed = self.typed_past_warnings(client, &step.actions, now);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
@@ -111,15 +111,17 @@ impl State {
         step
     }
 
-    /// What takes the next key `client` types: the topmost box on its screen
+    /// What takes a key `client` typed `at`: the topmost box on its screen
     /// that takes keys, else the pane numbers, else its focused pane, which
     /// that key closes if the pane is dead and was kept until one is typed.
     /// Just after a question went by itself, nothing does rather than a tree
     /// or what is under the boxes, as [`Boxes::hushes`] says.
     /// Everything that asks who gets a key, a chord or a new paste asks this.
-    pub(crate) fn taker(&self, client: ClientId) -> Taker {
+    /// `at` is when the read that held it arrived, however long the keys
+    /// before it took, so that one read never outlasts a pause.
+    pub(crate) fn taker(&self, client: ClientId, at: Instant) -> Taker {
         if let Some(entry) = self.clients.get(&client) {
-            if entry.boxes.hushes(self.now()) {
+            if entry.boxes.hushes(at) {
                 return Taker::Nobody;
             }
             if let Some(taker) = entry.boxes.taker() {
@@ -157,18 +159,24 @@ impl State {
         client: ClientId,
         actions: &[InputAction],
     ) {
-        if self.typed_past_warnings(client, actions) {
+        let now = self.now();
+        if self.typed_past_warnings(client, actions, now) {
             self.clear_message(client);
         }
     }
 
-    /// Whether `client` typed something that no warning's box takes in the
-    /// input that decoded to `actions`, none of them acted on yet: the
-    /// prefix, or an action that is a key, the bytes of one or a paste. Host
-    /// focus reports and mouse events are not typed. What a warning's box
-    /// takes does nothing but close it, so it takes no message down.
-    /// Forgets that the prefix was pressed, so it counts once.
-    fn typed_past_warnings(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
+    /// Whether `client` typed something `at` that no warning's box takes in the
+    /// input that decoded to `actions`, none of them acted on yet: the prefix,
+    /// or an action that is a key, the bytes of one or a paste. Host focus
+    /// reports and mouse events are not typed. What a warning's box takes does
+    /// nothing but close it, so it takes no message down. Forgets that the
+    /// prefix was pressed, so it counts once.
+    fn typed_past_warnings(
+        &mut self,
+        client: ClientId,
+        actions: &[InputAction],
+        at: Instant,
+    ) -> bool {
         let prefix_pressed = self
             .clients
             .get_mut(&client)
@@ -177,19 +185,19 @@ impl State {
             InputAction::Mouse(_) | InputAction::Focus(_) => false,
             InputAction::Key { .. }
             | InputAction::Forward(_)
-            | InputAction::Paste { starts: true, .. } => !self.warning_is_next(client),
+            | InputAction::Paste { starts: true, .. } => !self.warning_is_next(client, at),
             InputAction::Paste { starts: false, .. } => !self
                 .clients
                 .get(&client)
                 .is_some_and(|entry| is_warning(entry.paste_taker)),
         });
-        typed || (prefix_pressed && !self.warning_is_next(client))
+        typed || (prefix_pressed && !self.warning_is_next(client, at))
     }
 
-    /// Whether a warning's box takes the next key `client` types, a chord's
+    /// Whether a warning's box takes a key `client` typed `at`, a chord's
     /// included.
-    fn warning_is_next(&self, client: ClientId) -> bool {
-        is_warning(self.taker(client))
+    fn warning_is_next(&self, client: ClientId, at: Instant) -> bool {
+        is_warning(self.taker(client, at))
     }
 
     /// Whether the topmost box on `client`'s screen that takes keys took
@@ -220,17 +228,17 @@ impl State {
             Take::Swallow => true,
             Take::End(ending) => {
                 self.end_shown_float(client, ending);
-                self.hand_on(client);
+                self.hand_on(client, read.at);
                 true
             }
         }
     }
 
-    /// Hands what `client`'s decoder holds, which came after the key that
-    /// just ended a box, to what takes the keys now, as
+    /// Hands what `client`'s decoder holds, typed `at`, which came after the
+    /// key that just ended a box, to what takes the keys now, as
     /// [`PrefixDecoder::hand_on`](crate::keys::PrefixDecoder::hand_on) does.
-    fn hand_on(&mut self, client: ClientId) {
-        let taker = self.taker(client);
+    fn hand_on(&mut self, client: ClientId, at: Instant) {
+        let taker = self.taker(client, at);
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.keys.hand_on(taker);
         }
@@ -286,16 +294,17 @@ impl State {
         Some(take)
     }
 
-    /// Whether bytes of `client`'s paste are swallowed: all of a paste that
-    /// began, at the bytes that hold its start bracket (`starts`), while a
-    /// box that takes keys or the pane numbers were on the client's screen,
-    /// even once they have gone, or while [`Taker::Nobody`] took the keys;
-    /// none of one that began otherwise, even once they are up. A question may take it as text
-    /// ([`State::paste_into_question`]). It never answers a box nor closes
-    /// one, and one that begins at the numbers takes them down.
-    pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
+    /// Whether bytes of `client`'s paste, typed `at`, are swallowed: all of a
+    /// paste that began, at the bytes that hold its start bracket (`starts`),
+    /// while a box that takes keys or the pane numbers were on the client's
+    /// screen, even once they have gone, or while [`Taker::Nobody`] took the
+    /// keys; none of one that began otherwise, even once they are up. A
+    /// question may take it as text ([`State::paste_into_question`]). It never
+    /// answers a box nor closes one, and one that begins at the numbers takes
+    /// them down.
+    pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool, at: Instant) -> bool {
         if starts {
-            let taker = self.taker(client);
+            let taker = self.taker(client, at);
             if let Taker::Numbers { .. } = taker {
                 self.close_picker(client);
             }

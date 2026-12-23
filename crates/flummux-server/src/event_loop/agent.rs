@@ -5,12 +5,12 @@
 //! replies waiting, is refused, and `Cancel` and `WithdrawPrompt` are answered
 //! here. Any other is routed to the child module for its group (`input`
 //! types, `read` captures and lists, `buffers` keeps paste buffers, `actions`
-//! changes everything else), which runs it as a [`Command`] through [`State::dispatch`], as the agent, and gives one
-//! [`Reply`]. That reply is delivered here, carrying the request's id, now or
-//! later, through the registry: a split's, for example, once the pane it
-//! created has started or failed to start, and a command the policy asks the
-//! user about once the user has answered, and, if they allowed it, it has
-//! run.
+//! changes everything else), which runs it as a [`Command`] through
+//! [`State::dispatch`], as the agent, and gives one [`Reply`]. That reply is
+//! delivered here, carrying the request's id, now or later, through the
+//! registry: a split's, for example, once the pane it created has started or
+//! failed to start, and a command the policy asks the user about once the user
+//! has answered, and, if they allowed it, it has run.
 
 /// The paste buffer requests, as a pattern: [`State::route`] sends them to
 /// [`buffers::answer`], and [`actions::answer`] names them as not its own.

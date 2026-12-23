@@ -102,6 +102,33 @@ fn keys_are_swallowed_until_a_pause_once_a_question_goes_by_itself() {
 }
 
 #[test]
+fn a_read_that_takes_long_is_swallowed_to_its_end() {
+    let reads = [
+        &b"rm -rf x\r"[..],
+        b"\x1b[A\x1b[A\r",
+        b"\x02c\x02c\x02c",
+        b"\x1b[200~rm\r\x1b[201~\r",
+    ];
+    for tree in [false, true] {
+        for keys in reads {
+            let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+            if tree {
+                let template = Template::parse("new-window").unwrap();
+                open_tree(&mut h, tree_options(Some(template)));
+            }
+            ask(&mut h);
+            withdrawn(&mut h);
+            h.clock.step_each_read(Duration::from_millis(200));
+            h.input(1, keys);
+            assert_eq!(typed(&h), b"", "{keys:?}, tree: {tree}");
+            assert_eq!(h.session(0).windows.len(), 1, "{keys:?}, tree: {tree}");
+            let boxes = h.state.floats_on(ClientId(1)).len();
+            assert_eq!(boxes, usize::from(tree), "{keys:?}, tree: {tree}");
+        }
+    }
+}
+
+#[test]
 fn typing_begun_after_the_pause_loses_nothing() {
     let (mut h, _rx) = asked();
     withdrawn(&mut h);

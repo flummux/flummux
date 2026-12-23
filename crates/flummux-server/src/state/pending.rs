@@ -243,6 +243,14 @@ impl PendingReplies {
         })
     }
 
+    /// Whether an entry of kind `T` that `wanted` picks is held.
+    pub(crate) fn has<T: Awaiting>(&self, wanted: impl Fn(&T) -> bool) -> bool {
+        self.entries.iter().any(|(_, entry)| {
+            let any: &dyn Any = entry.as_ref();
+            any.downcast_ref::<T>().is_some_and(&wanted)
+        })
+    }
+
     /// The first entry, in arrival order, of kind `T` that `wanted` picks,
     /// left in place.
     pub(crate) fn find_mut<T: Awaiting>(&mut self, wanted: impl Fn(&T) -> bool) -> Option<&mut T> {

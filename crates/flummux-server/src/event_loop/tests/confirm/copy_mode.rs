@@ -25,7 +25,8 @@ fn asking_over_copy_mode(keys: &str, table: TableId) -> Scene {
 impl Scene {
     /// The table the person's keys are read from between keys.
     fn base_table(&self) -> TableId {
-        self.wire.state.base_table(ClientId(PERSON))
+        let state = &self.wire.state;
+        state.base_table(ClientId(PERSON), state.now())
     }
 }
 

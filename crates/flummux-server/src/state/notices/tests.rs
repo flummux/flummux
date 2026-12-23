@@ -420,7 +420,10 @@ fn copy_mode_keys_work_under_a_transparent_box() {
     let (mut h, _rx) = viewing("");
     h.input(1, b"\x02[");
     h.show_message(1, "hi");
-    assert_ne!(h.state.base_table(ClientId(1)), TableId::ROOT);
+    assert_ne!(
+        h.state.base_table(ClientId(1), h.state.now()),
+        TableId::ROOT
+    );
     h.input(1, b"q");
     assert!(!h.state.in_copy_mode(PaneId(0)));
     assert_eq!(boxes(&h), ["hi"]);
@@ -690,7 +693,10 @@ fn a_box_that_takes_input_comes_before_copy_mode_and_the_pane_numbers() {
     let (mut h, _rx) = viewing("");
     h.input(1, b"\x02[");
     warn(&mut h, "w");
-    assert_eq!(h.state.base_table(ClientId(1)), TableId::ROOT);
+    assert_eq!(
+        h.state.base_table(ClientId(1), h.state.now()),
+        TableId::ROOT
+    );
     h.input(1, b"q");
     assert_eq!(boxes(&h), [""; 0]);
     assert!(h.state.in_copy_mode(PaneId(0)));

@@ -18,7 +18,7 @@ impl State {
             return self
                 .focus(client)
                 .filter(|_| {
-                    let taker = self.taker(client);
+                    let taker = self.taker(client, self.now());
                     taker == Taker::Nobody || !taker.covers_pane()
                 })
                 .filter(|focus| !self.in_copy_mode(focus.pane))

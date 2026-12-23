@@ -2,6 +2,8 @@
 //! become commands run as the human. Agents' requests are mapped in
 //! `agent.rs`.
 
+use std::time::Instant;
+
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
 
 use super::agent::AGENT_ONLY;
@@ -393,7 +395,7 @@ impl State {
             let result = match self.box_takes(client, &action, read) {
                 Boxed::Taken => continue,
                 Boxed::Chose(choice) => Some((true, self.run_choice(client, &choice))),
-                Boxed::Pass => self.run_action(client, focus, action),
+                Boxed::Pass => self.run_action(client, focus, action, read.at),
             };
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
@@ -427,7 +429,7 @@ impl State {
     /// says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
         if let InputAction::Paste { bytes, starts } = action {
-            if !self.paste_swallowed(client, *starts) {
+            if !self.paste_swallowed(client, *starts, read.at) {
                 return Boxed::Pass;
             }
             self.paste_into_question(client, bytes, *starts, read.at);
@@ -440,10 +442,10 @@ impl State {
                 Boxed::Pass
             };
         }
-        if self.taker(client) == Taker::Nobody && action.is_typed() {
+        if self.taker(client, read.at) == Taker::Nobody && action.is_typed() {
             return Boxed::Taken;
         }
-        if self.tree_has_keys(client) {
+        if self.tree_has_keys(client, read.at) {
             return match self.tree_takes(client, action, read) {
                 TreeTake::Taken => Boxed::Taken,
                 TreeTake::Chose(choice) => Boxed::Chose(choice),
@@ -457,10 +459,11 @@ impl State {
         }
     }
 
-    /// Whether a tree takes `client`'s keys, as [`State::taker`] says.
-    pub(crate) fn tree_has_keys(&self, client: ClientId) -> bool {
+    /// Whether a tree takes a key `client` typed `at`, as [`State::taker`]
+    /// says.
+    fn tree_has_keys(&self, client: ClientId, at: Instant) -> bool {
         matches!(
-            self.taker(client),
+            self.taker(client, at),
             Taker::Box {
                 kind: BoxKind::Unprefixed,
                 ..
@@ -468,19 +471,20 @@ impl State {
         )
     }
 
-    /// Runs `action` of `client`, who is looking at `focus`: the pane
-    /// numbers take it first if they take the client's keys, then a mouse
-    /// or focus report is handled, and anything else does what it stands for,
-    /// a key that repeats opening its repeat window as it runs. Returns whether
-    /// it counts as a key, with the result of what it did; `None` when it
-    /// did nothing. A digit that picked a pane counts as a key.
+    /// Runs `action`, which `client`, who is looking at `focus`, typed `at`:
+    /// the pane numbers take it first if they take the client's keys, then a
+    /// mouse or focus report is handled, and anything else does what it stands
+    /// for, a key that repeats opening its repeat window as it runs. Returns
+    /// whether it counts as a key, with the result of what it did; `None` when
+    /// it did nothing. A digit that picked a pane counts as a key.
     fn run_action(
         &mut self,
         client: ClientId,
         focus: Focus,
         action: InputAction,
+        at: Instant,
     ) -> Option<(bool, Result<(), CommandError>)> {
-        if let Some(pick) = self.picker_takes(client, &action) {
+        if let Some(pick) = self.picker_takes(client, &action, at) {
             let Pick::Pane(cmd) = pick else {
                 return None;
             };

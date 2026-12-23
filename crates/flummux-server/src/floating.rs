@@ -38,6 +38,11 @@ pub(crate) const MAX_FLOATS: usize = 8;
 /// pauses before their keys act again once a question goes by itself. Keys
 /// inside it are swallowed, not queued.
 pub(crate) const ANSWER_GUARD: Duration = Duration::from_millis(500);
+/// How long no question shows on a client after one on its screen ended
+/// without an answer. Until a question's own pause is over it holds back
+/// every key, the prefix included, so without this an agent that asks again
+/// and again could keep a person from their panes and from detaching.
+pub(crate) const QUESTION_GAP: Duration = Duration::from_secs(5);
 
 /// The most characters a title keeps.
 pub(crate) const MAX_TITLE_CHARS: usize = 64;

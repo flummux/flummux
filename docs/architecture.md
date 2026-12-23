@@ -799,13 +799,14 @@ big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
   prompt waits only behind another prompt. A box that a higher one covers keeps
   its state, such as a tree's selection, and has the keys again once the other
   goes.
-- **Pause.** For 0.5 s after a prompt or a question goes, however it ended, a
-  tree under it still takes the keys it would otherwise act on but does nothing
-  with them, so a key meant for the box above never chooses a line. A key counts
-  as typed when its read arrived, so one in the read of the key that ended that
-  box is in the pause. Keys do not extend it. Keys after the prefix, and in a
-  table entered with `switch-client -T`, run their bindings. The mouse is not
-  paused, as it never chooses.
+- **Pause.** For 0.5 s after a prompt or a question goes, a tree under it still
+  takes the keys it would otherwise act on but does nothing with them, so a key
+  meant for the box above never chooses a line. A key counts as typed when its
+  read arrived, so one in the read of the key that ended that box is in the
+  pause. Keys do not extend it, except after a question that went by itself, as
+  the next point says. Keys after the prefix, and in a table entered with
+  `switch-client -T`, run their bindings. The mouse is not paused, as it never
+  chooses.
 - **Pause after a question goes by itself.** An agent decides when it withdraws
   a question, so the rest of an answer, Enter included, could run in the shell
   beneath. When a question that has the keys goes without the person ending it
@@ -813,7 +814,16 @@ big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
   (`Taker::Nobody`) until the person has paused for 0.5 s, everything typed
   starting the pause again. Chords and pastes are swallowed too, and a tree
   beneath gets nothing. A box that comes up meanwhile takes the keys as ever.
-  The mouse works as if the question had never been there.
+  The mouse works as if the question had never been there. This pause too is
+  judged at the moment a read arrived, for all of the read.
+- **Gap between questions.** A question holds back every key until the person
+  has paused, the prefix included, so an agent that asks and withdraws again and
+  again could keep them from their panes and from detaching. So once a question
+  on a client's screen ends in any way but an answer, no question shows on that
+  client for 5 s (`QUESTION_GAP`), whichever agent asks and however often it
+  connects. After an answer the next shows at once. One that never showed starts
+  no gap and changes none. The client keeps the gap through a detach
+  (`Boxes::questions_from`); a new connection of the person's starts without.
 - **Input order.** Keys go to the topmost box that takes any, else the pane
   numbers, else the bindings and the pane, but in the pause above to nobody
   unless a box other than a tree is up. `State::taker` alone decides this:
@@ -991,43 +1001,45 @@ person's authority. Keys after the key that closes the tree act on what is there
 then.
 
 **A question's box.** `Question` holds what an agent asks and the answer so far:
-a highlighted row, the options toggled and a line of text. It differs from the boxes above in what keeps a person from answering by
-accident. It ignores keys until they have paused for 0.5 s (`QuietGuard`),
-everything typed in the pause starting it again, be it a prefix, part of a key
-or a paste, as does a box over it going away. Enter answers only when nothing
-else came in its read, only when there is something to answer, and only once a
-frame has shown the person every option it answers with, to its end, each line
-after the one before (`SeenLines`). Until then Enter highlights the first such
-option and scrolls on through it, a view at a time. An option taller than the
-box is shown from its start when the highlight moves to it, and when a resize
-wraps it again, which forgets what was seen of it. The mouse highlights and
-scrolls but never answers. A paste goes into its text row, if that was
-highlighted and the pause over when the paste began, and never answers either.
-It is the one box that scrolls (`BoxSize::Scroll`), down to a screen of 24x5.
-Its text is never cut: over a limit, the question is not shown (`TooLong`). Its
-frame says who asks, by the id the server gave the agent, then its own name,
-then the place of its pane. The name is shortened first, since the agent chose
-it and could imitate a place, and a box too narrow for the id does not fit. What
-flummux writes before a row is bold, which no text of the agent's is, so that no
-text passes for a row.
+a highlighted row, the options toggled and a line of text. It differs from the
+boxes above in what keeps a person from answering by accident. It ignores keys
+until they have paused for 0.5 s (`QuietGuard`), everything typed in the pause
+starting it again, be it a prefix, part of a key or a paste, as does a box over
+it going away. Enter answers only when nothing else came in its read, only when
+there is something to answer, and only once a frame has shown the person every
+option it answers with, to its end, each line after the one before
+(`SeenLines`). Until then Enter highlights the first such option and scrolls on
+through it, a view at a time. An option taller than the box is shown from its
+start when the highlight moves to it, and when a resize wraps it again, which
+forgets what was seen of it. The mouse highlights and scrolls but never answers.
+A paste goes into its text row, if that was highlighted and the pause over when
+the paste began, and never answers either. It is the one box that scrolls
+(`BoxSize::Scroll`), down to a screen of 24x5. Its text is never cut: over a
+limit, the question is not shown (`TooLong`). Its frame says who asks, by the id
+the server gave the agent, then its own name, then the place of its pane. The
+name is shortened first, since the agent chose it and could imitate a place, and
+a box too narrow for the id does not fit. What flummux writes before a row is
+bold, which no text of the agent's is, so that no text passes for a row.
 
 **Questions.** `prompt-user` is `Command::PromptUser`, which the policy judges
-as `client.prompt`; it changes nothing itself. The reply is held in the
-registry of late replies (`state/pending/question.rs`) until the question ends,
-and every way it can end is a result (`PromptEnd`); only a request that breaks a
-rule, a refusal, a cancel and a stopping server are errors.
-`State::ask_next_question` runs after every message: it puts the oldest waiting
-question on the attached client used most recently, if that client shows none, so
-another client that comes into use is asked the next. The box is built then, as
-its title says where the agent's pane is now, and its time counts from then,
-covered or not. An agent has at most four unfinished questions, and with no
-client attached every waiting one ends. `withdraw-prompt` ends the agent's own
-question by the id it chose, also while the person is still asked to allow it.
-An id that names no question is remembered, the last 32 of a connection, so a
-question that comes after its withdrawal never shows. The server does not tell
-that from a question long over, so withdrawing one makes the next with that id
-end `withdrawn`. A reload judges the questions again as it does waits, and ends
-those it would refuse or ask about.
+as `client.prompt`; it changes nothing itself. The reply is held in the registry
+of late replies (`state/pending/question.rs`) until the question ends, and every
+way it can end is a result (`PromptEnd`); only a request that breaks a rule, a
+refusal, a cancel and a stopping server are errors. `State::ask_next_question`
+runs after every message: it puts the oldest waiting question on the attached
+client used most recently, if that client shows none and has no gap running, so
+another client that comes into use is asked the next. A question held back by
+the gap is one more waiting question, and `State::next_question_due` wakes the
+server when the gap ends. The box is built then, as its title says where the
+agent's pane is now, and its time counts from then, covered or not. An agent has
+at most four unfinished questions, and with no client attached every waiting one
+ends. `withdraw-prompt` ends the agent's own question by the id it chose, also
+while the person is still asked to allow it. An id that names no question is
+remembered, the last 32 of a connection, so a question that comes after its
+withdrawal never shows. The server does not tell that from a question long over,
+so withdrawing one makes the next with that id end `withdrawn`. A reload judges
+the questions again as it does waits, and ends those it would refuse or ask
+about.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the

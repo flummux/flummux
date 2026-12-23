@@ -1,12 +1,13 @@
-//! Questions an agent asks a person, held until each ends. One shows at a
-//! time on a client, in a floating box on the attached client used most
-//! recently, and the others wait in arrival order. However a question ends,
-//! its request is answered once, with how; only a cancel, a policy that no
-//! longer allows it and a stopping server make an error of it. What the
-//! person answered is never logged.
+//! Questions an agent asks a person, held until each ends. One shows at a time
+//! on a client, in a floating box on the attached client used most recently,
+//! and the others wait in arrival order, also for the gap after one that was
+//! not answered ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)). However a
+//! question ends, its request is answered once, with how; only a cancel, a
+//! policy that no longer allows it and a stopping server make an error of it.
+//! What the person answered is never logged.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flummux_protocol::{AgentReply, PromptEnd};
 
@@ -128,27 +129,54 @@ impl State {
     }
 
     /// Shows the oldest question waiting its turn on the attached client used
-    /// most recently, unless that client shows one. With no client attached,
-    /// every waiting question ends; one that ends as it is put up, because it
-    /// cannot show, is followed by the next. It does nothing while the server
-    /// is stopping.
+    /// most recently, unless that client shows one or still has the gap that
+    /// [`Boxes::questions_from`](crate::floating::Boxes::questions_from) ends.
+    /// With no client attached, every waiting question ends; one that ends as
+    /// it is put up, because it cannot show, is followed by the next. It does
+    /// nothing while the server is stopping.
     pub(crate) fn ask_next_question(&mut self) {
-        while !self.stopping
-            && self
-                .pending
-                .find_mut(|q: &PendingQuestion| q.asked.is_none())
-                .is_some()
-        {
+        while self.has_waiting_question() {
             let Some(client) = self.most_recent_client() else {
                 self.end_waiting_question(PromptEnd::NoClient, "no client attached");
                 continue;
             };
-            let shows_one = |q: &PendingQuestion| q.asked == Some(client);
-            if self.pending.find_mut(shows_one).is_some() {
+            let in_gap = self
+                .questions_from(client)
+                .is_some_and(|from| self.now() < from);
+            if in_gap || self.shows_question(client) {
                 return;
             }
             self.put_question_up(client);
         }
+    }
+
+    /// When [`State::ask_next_question`] has a question to show with nothing
+    /// else happening: the end of the gap that holds it back.
+    pub(in crate::state) fn next_question_due(&self) -> Option<Instant> {
+        if !self.has_waiting_question() {
+            return None;
+        }
+        let client = self.most_recent_client()?;
+        self.questions_from(client)
+            .filter(|_| !self.shows_question(client))
+    }
+
+    /// Whether a question waits its turn that may still show: none does once
+    /// the server is stopping.
+    fn has_waiting_question(&self) -> bool {
+        !self.stopping && self.pending.has(|q: &PendingQuestion| q.asked.is_none())
+    }
+
+    /// Whether `client`'s screen holds a question.
+    fn shows_question(&self, client: ClientId) -> bool {
+        self.pending
+            .has(|q: &PendingQuestion| q.asked == Some(client))
+    }
+
+    /// When `client` may be shown a question again, if one on its screen ever
+    /// ended without an answer.
+    fn questions_from(&self, client: ClientId) -> Option<Instant> {
+        self.clients.get(&client)?.boxes.questions_from()
     }
 
     /// Settles question `number`, whose box on a client ended as `ending`.

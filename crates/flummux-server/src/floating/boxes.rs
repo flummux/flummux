@@ -9,7 +9,7 @@ use flummux_protocol::TermModes;
 
 use super::{
     ANSWER_GUARD, Body, BoxSize, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice,
-    QuietGuard, Screen, Scroll, SeenLines, Shown, Take, Typed, panel_for,
+    QUESTION_GAP, QuietGuard, Screen, Scroll, SeenLines, Shown, Take, Typed, panel_for,
 };
 use crate::bindings::TableId;
 use crate::floating::tree::Tree;
@@ -65,6 +65,9 @@ pub(crate) struct Boxes {
     /// The pause in which the client's keys go nowhere, since a question that
     /// had them went without the person ending it.
     hush: Option<QuietGuard>,
+    /// When the client may be shown a question again, once one on its screen
+    /// ended without an answer.
+    questions_from: Option<Instant>,
 }
 
 impl Boxes {
@@ -368,14 +371,15 @@ impl Boxes {
     /// Ends every box, those on screen first, topmost first, as
     /// [`Ending::Gone`], and forgets the warnings that wait for the line and
     /// the pause after a question.
-    pub(crate) fn close_all(&mut self) -> Ended {
-        self.hush = None;
+    pub(crate) fn close_all(&mut self, now: Instant) -> Ended {
         self.waiting_lines.clear();
-        let shown = self.shown.drain(..).rev().map(|up| up.float);
-        shown
-            .chain(self.waiting.drain(..))
-            .map(|float| (float, Ending::Gone))
-            .collect()
+        let shown = self.shown.drain(..).rev();
+        let gone = shown.map(|up| (up, Ending::Gone)).collect();
+        let mut ended = self.leave(gone, now);
+        self.hush = None;
+        let waiting = self.waiting.drain(..);
+        ended.extend(waiting.map(|float| (float, Ending::Gone)));
+        ended
     }
 
     /// Takes down every message's box that has no time limit, no warning's,
@@ -427,7 +431,8 @@ impl Boxes {
     /// how it ended. If a prompt or a question is among them, the tree on
     /// screen, if there is one, does nothing with keys for [`ANSWER_GUARD`]
     /// from `now`. If a question that had the keys is, and the person did not
-    /// end it, [`Boxes::hushes`] holds until they have paused.
+    /// end it, [`Boxes::hushes`] holds until they have paused. If one that was
+    /// not answered is, [`Boxes::questions_from`] says when the next may show.
     fn leave(&mut self, gone: Vec<(Shown, Ending)>, now: Instant) -> Ended {
         let asks = |up: &Shown| matches!(up.float.layer, Layer::Prompt | Layer::Question);
         if gone.iter().any(|(up, _)| asks(up))
@@ -443,9 +448,23 @@ impl Boxes {
         if gone.iter().any(went_by_itself) {
             self.hush = Some(QuietGuard::new(now));
         }
+        let unanswered = |(up, ending): &(Shown, Ending)| {
+            up.float.layer == Layer::Question && !matches!(ending, Ending::Chosen(_))
+        };
+        if gone.iter().any(unanswered) {
+            self.questions_from = Some(now + QUESTION_GAP);
+        }
         gone.into_iter()
             .map(|(up, ending)| (up.float, ending))
             .collect()
+    }
+
+    /// When the client may be shown a question again: [`QUESTION_GAP`] after
+    /// one on its screen last ended without an answer; `None` if none has.
+    /// Closing every box does not change that, so a client that detaches and
+    /// attaches again waits as long.
+    pub(crate) fn questions_from(&self) -> Option<Instant> {
+        self.questions_from
     }
 
     /// Whether what the client types at `at` goes nowhere: a question that

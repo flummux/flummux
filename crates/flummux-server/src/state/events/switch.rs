@@ -353,11 +353,18 @@ mod tests {
     fn keys_after_the_move_in_one_read_go_to_the_new_panes_copy_mode() {
         let (mut h, _rx) = beside_b();
         h.input(1, b"\x02g\x02[");
-        assert_eq!(h.state.base_table(ClientId(1)), TableId::COPY_MODE);
+        assert_eq!(
+            h.state.base_table(ClientId(1), h.state.now()),
+            TableId::COPY_MODE
+        );
         h.input(1, b"\x02a");
         h.input(1, b"\x02gq");
         assert_eq!(session_shown(&h), Some(SessionId(1)));
-        assert_eq!(h.state.base_table(ClientId(1)), TableId::ROOT, "q left it");
+        assert_eq!(
+            h.state.base_table(ClientId(1), h.state.now()),
+            TableId::ROOT,
+            "q left it"
+        );
         assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
     }
 }

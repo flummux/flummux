@@ -180,7 +180,7 @@ fn close_all_ends_every_box_as_gone() {
         [float("b", &[Y], None), float("c", &[Y], None)],
         t0,
     );
-    let ended = f.close_all();
+    let ended = f.close_all(t0);
     let gone = |text: &str| (float(text, &[Y], None), Ending::Gone);
     assert_eq!(ended, [gone("a"), gone("b"), gone("c")]);
     assert_eq!((f.len(), f.due()), (0, None));
@@ -200,7 +200,7 @@ fn an_asking_box_ends_every_way_it_can() {
     let timed_out = asking().expire(SIZE, CENTER, t0 + FIVE_SECONDS);
     assert_eq!(timed_out, [(q(), Ending::TimedOut)]);
 
-    let gone = queued(q(), [q()], t0).close_all();
+    let gone = queued(q(), [q()], t0).close_all(t0);
     assert_eq!(gone, [(q(), Ending::Gone), (q(), Ending::Gone)]);
 
     let mut full = queued(q(), std::iter::repeat_with(q).take(MAX_FLOATS - 1), t0);
@@ -512,7 +512,7 @@ fn each_way_to_close_picks_its_own_kind_of_box() {
     assert_eq!(timed.taker(), None);
     assert!(!timed.close_untimed());
     assert_eq!(timed.texts(), ["x"]);
-    timed.close_all();
+    timed.close_all(t0);
     assert_eq!(timed.panels().count(), 0);
 }
 

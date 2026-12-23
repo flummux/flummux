@@ -1,6 +1,7 @@
 //! An agent's question, through the wire: asked in a box of the person's,
 //! answered once however it ends, and taken down with whatever it was for.
 
+mod gap;
 mod withdraw;
 
 use flummux_protocol::{AgentReply, AgentRequest, PromptEnd, PromptOption};
@@ -11,7 +12,7 @@ use super::confirm::{
 use super::*;
 use crate::command::{Actor, Command};
 use crate::floating::tests::{Y, float};
-use crate::floating::{ANSWER_GUARD, Body};
+use crate::floating::{ANSWER_GUARD, Body, QUESTION_GAP};
 use crate::testing::{config_from, loaded_config};
 
 /// The `[agents]` lines that allow questions.
@@ -176,6 +177,14 @@ impl Scene {
         }
     }
 
+    /// Has the other client choose the first option of its question, and
+    /// asserts that it answers agent 0's request `id` and ends the last one.
+    #[track_caller]
+    fn other_answers(&mut self, id: u64) {
+        self.press(OTHER, &[b"1", b"\r"]);
+        self.assert_over(&[answered(id, &[0], None)]);
+    }
+
     /// Reloads the configuration with the `[agents]` lines `agents`.
     fn reload(&mut self, agents: &str) {
         let config = config_from(&format!("[agents]\n{agents}\n"));
@@ -193,7 +202,12 @@ impl Scene {
 
     /// Detaches the person's client.
     fn detach_person(&mut self) {
-        let client = ClientId(PERSON);
+        self.detach(PERSON);
+    }
+
+    /// Detaches client `n`.
+    fn detach(&mut self, n: u64) {
+        let client = ClientId(n);
         let detach = Command::DetachClient { client, from: None };
         let detached = self.wire.state.dispatch(&Actor::Human { client }, detach);
         detached.expect("it is attached");
@@ -259,6 +273,7 @@ fn the_time_counts_from_when_a_question_first_shows_and_goes_on_while_covered() 
     s.send(AGENT, 2, timed("b"));
     s.after(LASTS);
     s.dismiss(1);
+    s.after(QUESTION_GAP);
     s.assert_shows(&["b?"]);
     let cover = float("ok?", &[Y], None);
     s.wire.state.open_float(ClientId(PERSON), cover);
@@ -278,6 +293,32 @@ fn a_question_goes_with_its_client() {
     let mut closed = Scene::questioned();
     closed.disconnect(PERSON);
     closed.assert_over(&gone);
+}
+
+#[test]
+fn a_killed_session_ends_its_question_and_the_waiting_one_goes_on_or_ends() {
+    for other_is_left in [true, false] {
+        let mut s = Scene::new(ALLOW);
+        s.other_in_its_own_session();
+        if !other_is_left {
+            s.detach(OTHER);
+        }
+        s.input(PERSON, b"x");
+        s.send(AGENT, 1, prompt("a"));
+        s.send(AGENT, 2, prompt("b"));
+        s.wire.queued(OTHER);
+        s.wire.command_line(OTHER, &["kill-session", "-t", "w"]);
+        let mut replies = vec![ended(1, PromptEnd::ClientGone)];
+        if !other_is_left {
+            replies.push(ended(2, PromptEnd::NoClient));
+        }
+        assert_eq!(s.replies(AGENT), replies);
+        assert_eq!(s.questions(OTHER).len(), usize::from(other_is_left));
+        if other_is_left {
+            s.other_answers(2);
+        }
+        s.assert_over(&[]);
+    }
 }
 
 #[test]
@@ -303,8 +344,7 @@ fn the_next_question_goes_to_the_client_in_use() {
     s.detach_person();
     assert_eq!(s.replies(AGENT), [ended(1, PromptEnd::ClientGone)]);
     assert_eq!(s.questions(OTHER), ["b?"]);
-    s.press(OTHER, &[b"1", b"\r"]);
-    s.assert_over(&[answered(2, &[0], None)]);
+    s.other_answers(2);
 }
 
 #[test]
@@ -316,6 +356,7 @@ fn a_client_that_comes_into_use_is_asked_the_next_question() {
     assert_eq!(s.questions(OTHER), ["b?"]);
     s.assert_shows(&["a?"]);
     s.press(OTHER, &[b"\x07"]);
+    s.after(QUESTION_GAP);
     assert_eq!(s.questions(OTHER), ["c?"]);
     assert_eq!(s.replies(AGENT), [ended(2, PromptEnd::Dismissed)]);
 }
@@ -326,6 +367,7 @@ fn a_question_that_does_not_fit_ends_and_the_next_is_asked() {
     let tiny = Size::new(12, 3);
     s.wire.request(PERSON, ClientMessage::Resize(tiny));
     s.assert_over(&[ended(1, PromptEnd::CannotShow)]);
+    s.after(QUESTION_GAP);
     s.send(AGENT, 2, prompt("b"));
     s.send(AGENT, 3, prompt("c"));
     s.assert_over(&[
@@ -463,6 +505,7 @@ fn the_limits_themselves_are_allowed() {
         assert_eq!(s.questions(PERSON).len(), 1);
         s.after(Duration::from_millis(timeout_ms));
         s.assert_over(&[ended(1, PromptEnd::Timeout)]);
+        s.after(QUESTION_GAP);
     }
 }
 
@@ -505,6 +548,7 @@ fn the_title_says_where_the_agent_is_when_its_question_shows() {
     let rename = ["rename-session", "-t", "w", "work"];
     s.wire.command_line(OTHER, &rename);
     s.press(PERSON, &[b"\x07"]);
+    s.after(QUESTION_GAP);
     assert_eq!(s.title(), "agent 0 test agent in work:0.0 asks");
 }
 
@@ -590,6 +634,7 @@ fn a_closed_connection_takes_its_questions_down() {
     s.send(AGENT, 2, prompt("b"));
     s.send(SECOND_AGENT, 1, prompt("c"));
     s.disconnect(AGENT);
+    s.after(QUESTION_GAP);
     s.assert_shows(&["c?"]);
     s.press(PERSON, &[b"\x07"]);
     assert_eq!(
@@ -609,6 +654,7 @@ fn a_cancelled_call_takes_its_question_down() {
     s.assert_shows(&["a?"]);
     s.send(AGENT, 4, AgentRequest::Cancel { id: 1 });
     s.assert_over(&[cancelled(1), done(4)]);
+    s.after(QUESTION_GAP);
     s.send(AGENT, 5, prompt("a"));
     s.assert_shows(&["a?"]);
 }

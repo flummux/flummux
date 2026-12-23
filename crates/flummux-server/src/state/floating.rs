@@ -67,7 +67,8 @@ impl State {
     /// Ends every box `client` has, as [`Ending::Gone`]: it is detaching,
     /// leaving, or has lost its session.
     pub(in crate::state) fn close_floats(&mut self, client: ClientId) {
-        self.with_boxes(client, |boxes, _, _| boxes.close_all());
+        let now = self.clock.now();
+        self.with_boxes(client, |boxes, _, _| boxes.close_all(now));
     }
 
     /// Lays `client`'s boxes out again for its new size, status bar or

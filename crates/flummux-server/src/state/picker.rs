@@ -3,6 +3,8 @@
 //! goes to the numbers and nothing else. A single digit picks the pane with
 //! that number.
 
+use std::time::Instant;
+
 use crate::bindings::TableId;
 use crate::command::{Command, CommandError, Outcome, PaneTarget};
 use crate::keys::{InputAction, KeyCode, Mods, Taker};
@@ -41,20 +43,25 @@ impl State {
         })
     }
 
-    /// What `client`'s pane numbers made of `action`, if they took it, which
-    /// every action but a mouse or focus report or a paste does while they
-    /// take the client's keys ([`State::taker`]), taking them down. A paste
-    /// passes because [`State::paste_swallowed`] judges it first. A single
-    /// digit picks the pane of the numbered window with that number, if there
-    /// is one.
-    pub(crate) fn picker_takes(&mut self, client: ClientId, action: &InputAction) -> Option<Pick> {
+    /// What `client`'s pane numbers made of `action`, typed `at`, if they took
+    /// it, which every action but a mouse or focus report or a paste does while
+    /// they take the client's keys ([`State::taker`]), taking them down. A
+    /// paste passes because [`State::paste_swallowed`] judges it first. A
+    /// single digit picks the pane of the numbered window with that number, if
+    /// there is one.
+    pub(crate) fn picker_takes(
+        &mut self,
+        client: ClientId,
+        action: &InputAction,
+        at: Instant,
+    ) -> Option<Pick> {
         if matches!(
             action,
             InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. }
         ) {
             return None;
         }
-        let Taker::Numbers { .. } = self.taker(client) else {
+        let Taker::Numbers { .. } = self.taker(client, at) else {
             return None;
         };
         let picker = self.picker_on_show(client)?;
