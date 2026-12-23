@@ -11,8 +11,8 @@ use crate::command::CommandError;
 /// environment turning it into settings needs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigLoader {
-    /// Where to look: the file `-f` named, else the default locations;
-    /// `None` when there is nowhere to look.
+    /// Where to look: the file `-f` named, else the default locations, or
+    /// the file a `source-file` names; `None` when there is nowhere to look.
     pub source: Option<ConfigSource>,
     /// The home directory, which `~/` in a `source-file` path stands for and
     /// where a pane starts whose own directory cannot be used.

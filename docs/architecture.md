@@ -69,8 +69,9 @@ Before it starts a server, the client loads the configuration as the server
 will, so that an error in the file, or what the file warns about, reaches the
 user's terminal: a server has none. The server then loads it again for itself.
 Both, and `source-file`, use the server crate's `ConfigLoader`, which holds
-where to look, the home directory and `$SHELL`. The binary fills it in from
-`-f` and the environment, once, and the server keeps it for later reloads.
+where to look, the home directory and `$SHELL`. The binary fills it in once in
+each process, from `-f` and that process's environment, and the server keeps its
+own for later reloads.
 
 The TUI client reads keys from its stdin and draws on its stdout, so attaching
 is refused when either is not a terminal, before a server is started or
