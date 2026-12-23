@@ -158,7 +158,7 @@ fn rows(s: &Snapshot) -> String {
 
 /// The cells of `row` that differ from a blank in more than their
 /// character, as runs of equal colours, attributes and width, and then the
-/// combining marks of each cell that has any.
+/// marks of each cell that has any.
 fn styles(row: &[Cell]) -> String {
     let blank = Cell::blank();
     let style = |c: &Cell| (c.fg, c.bg, c.attrs, c.width);
