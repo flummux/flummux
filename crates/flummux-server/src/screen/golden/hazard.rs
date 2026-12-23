@@ -3,9 +3,14 @@
 //! before it left, so the rule holds for corpus cases added later.
 //! The divergences a composed stream reaches through state alone, with no
 //! single feed to blame (X21, X23 at one row, X24), are not read here: the
-//! seeds that reach them are listed in `golden.rs` instead. X25 and X34 change
-//! only a reply, and X28 (DECCOLM at one row) and X33 (SGR 21) no stream's
-//! final answer, so none of them is read here. X36 (a cleared row ending the
+//! seeds that reach them are listed in `golden.rs` instead. X42 (a tab, or a
+//! tab back, with a wrap pending or in the last column) is not read either,
+//! although feeds of the cases `cbt`, `tbc`, `tab stops` and `tabs past the
+//! last stop` reach it by themselves in a composed stream's 20 columns:
+//! keeping them out would change every stream, so the seeds whose answer it
+//! changes are listed there too. X25 and X34 change only a reply, and X28
+//! (DECCOLM at one row) and X33 (SGR 21) no stream's final answer, so none of
+//! them is read here. X36 (a cleared row ending the
 //! line that wrapped onto it) is read only as ED 2 on the primary screen:
 //! otherwise it shows only when the columns change, which composed resizes
 //! never do. ED 0 is read where it may come at the top left of the primary

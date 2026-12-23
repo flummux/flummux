@@ -34,6 +34,7 @@
 //! that line ends (X36) lost their files the same way.
 //! So did the two cases where ED 2 clears a blank screen or counts styled
 //! blanks (X38).
+//! So did the four cases that erase, or tab, with a wrap pending (X42).
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
 //! The corpus follows a reset with ED 3 wherever the history shows, since
@@ -367,10 +368,23 @@ const X36: &[&str] = &[
 /// have no golden file.
 const X38: &[&str] = &["ed 2 on a blank screen", "ed 2 counts styled blanks"];
 
-/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36 or
-/// X38 changes its answer.
+/// Cases whose answer X42 changes: with a wrap pending, erasing to the end
+/// of the screen leaves the character in the last column, where the oracle
+/// erased it, a tab does nothing, where the oracle wrapped, and a tab back
+/// cancels the wrap, where the oracle kept it. A tab in the last column also
+/// leaves a blank cell as it is, where the oracle put a tab character in it.
+/// They still run, with the invariants checked, but have no golden file.
+const X42: &[&str] = &[
+    "ed below with a pending wrap",
+    "cbt",
+    "tbc",
+    "tabs past the last stop",
+];
+
+/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36,
+/// X38 or X42 changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    [X20, X23, X27, X32, X33, X36, X38]
+    [X20, X23, X27, X32, X33, X36, X38, X42]
         .iter()
         .any(|cases| cases.contains(&case.name))
 }
@@ -455,10 +469,18 @@ const X23_COMPOSED: &[u64] = &[48, 54];
 /// no golden file.
 const X24_COMPOSED: &[u64] = &[0];
 
-/// Whether the composed stream of `seed` has no golden file because X21, X23
-/// or X24 changes its answer.
+/// Composed streams whose answer X42 changes: they tab, or tab back, with a
+/// wrap pending or in the last column, where the oracle wrapped, kept the
+/// wrap or put a tab character in the cell. They still run, with the
+/// invariants checked, but have no golden file.
+const X42_COMPOSED: &[u64] = &[3, 9, 10, 29, 34, 35, 49];
+
+/// Whether the composed stream of `seed` has no golden file because X21,
+/// X23, X24 or X42 changes its answer.
 fn composed_has_no_file(seed: u64) -> bool {
-    X21_COMPOSED.contains(&seed) || X23_COMPOSED.contains(&seed) || X24_COMPOSED.contains(&seed)
+    [X21_COMPOSED, X23_COMPOSED, X24_COMPOSED, X42_COMPOSED]
+        .iter()
+        .any(|seeds| seeds.contains(&seed))
 }
 
 /// Checks every composed stream, each split by its own seed and fed in
