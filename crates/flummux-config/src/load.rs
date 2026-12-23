@@ -12,15 +12,12 @@ use crate::source::ConfigSource;
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// Why a configuration was refused. [`FileError`] adds which file it is in.
+/// The text holds the whole cause, so there is no `source()`.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// The file could not be read.
-    #[error("cannot read: {source}")]
-    Read {
-        /// The underlying error.
-        #[from]
-        source: io::Error,
-    },
+    #[error("cannot read: {0}")]
+    Read(io::Error),
     /// The path is not a regular file.
     #[error("not a regular file")]
     NotAFile,
@@ -40,6 +37,12 @@ pub enum ConfigError {
     },
 }
 
+impl From<io::Error> for ConfigError {
+    fn from(error: io::Error) -> ConfigError {
+        ConfigError::Read(error)
+    }
+}
+
 /// A configuration, and the file it was read from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigFile {
@@ -50,19 +53,20 @@ pub struct ConfigFile {
 }
 
 /// Why a configuration file could not be used, and which file that is.
+/// The text holds the whole cause, so there is no `source()`.
 #[derive(Debug, thiserror::Error)]
-#[error("{}: {source}", path.display())]
+#[error("{}: {error}", path.display())]
 pub struct FileError {
     /// The file.
     pub path: PathBuf,
     /// What is wrong with it.
-    pub source: ConfigError,
+    pub error: ConfigError,
 }
 
 impl FileError {
     /// Whether the file does not exist, as opposed to being unusable.
     fn is_missing(&self) -> bool {
-        matches!(&self.source, ConfigError::Read { source } if source.kind() == io::ErrorKind::NotFound)
+        matches!(&self.error, ConfigError::Read(error) if error.kind() == io::ErrorKind::NotFound)
     }
 }
 
@@ -109,9 +113,9 @@ fn read_config(path: &Path) -> Result<ConfigFile, FileError> {
             path: path.to_path_buf(),
             config,
         }),
-        Err(source) => Err(FileError {
+        Err(error) => Err(FileError {
             path: path.to_path_buf(),
-            source,
+            error,
         }),
     }
 }

@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
@@ -423,13 +424,13 @@ fn a_broken_file_ends_the_search() {
     let (dir, source) = search(&[("a", "[options"), ("b", ONE)], &["a", "b"]);
     let err = load(&source).expect_err("invalid");
     assert_eq!(err.path, dir.path().join("a"));
-    assert!(matches!(err.source, ConfigError::Syntax(_)), "{err:?}");
+    assert!(matches!(err.error, ConfigError::Syntax(_)), "{err:?}");
 
     let (dir, source) = search(&[("b", ONE)], &["a", "b"]);
     std::fs::create_dir(dir.path().join("a")).expect("create a directory");
     let err = load(&source).expect_err("not a file");
     assert_eq!(err.path, dir.path().join("a"));
-    assert!(matches!(err.source, ConfigError::NotAFile), "{err:?}");
+    assert!(matches!(err.error, ConfigError::NotAFile), "{err:?}");
 }
 
 #[test]
@@ -444,7 +445,7 @@ fn a_parent_that_is_a_file_is_an_error() {
     let (dir, source) = search(&[("f", ""), ("b", ONE)], &["f/config.toml", "b"]);
     let err = load(&source).expect_err("not a directory");
     assert_eq!(err.path, dir.path().join("f/config.toml"));
-    assert!(matches!(err.source, ConfigError::Read { .. }), "{err:?}");
+    assert!(matches!(err.error, ConfigError::Read(_)), "{err:?}");
 }
 
 #[test]
@@ -453,16 +454,27 @@ fn a_missing_explicit_file_is_an_error() {
     let path = dir.path().join("none.toml");
     let err = load(&ConfigSource::Explicit(path.clone())).expect_err("missing");
     assert_eq!(err.path, path);
-    assert!(matches!(err.source, ConfigError::Read { .. }), "{err:?}");
+    assert!(matches!(err.error, ConfigError::Read(_)), "{err:?}");
 }
 
 #[test]
 fn a_file_error_names_the_file_once() {
     let err = FileError {
         path: "/x.toml".into(),
-        source: ConfigError::NotAFile,
+        error: ConfigError::NotAFile,
     };
     assert_eq!(err.to_string(), "/x.toml: not a regular file");
+}
+
+#[test]
+fn an_error_that_names_its_cause_has_no_source() {
+    let err = load(&ConfigSource::Explicit("/nonexistent.toml".into())).expect_err("missing");
+    assert_eq!(
+        err.to_string(),
+        "/nonexistent.toml: cannot read: No such file or directory (os error 2)"
+    );
+    assert!(err.source().is_none(), "{err:?}");
+    assert!(err.error.source().is_none(), "{err:?}");
 }
 
 #[test]
@@ -488,7 +500,7 @@ fn refuses_non_regular_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     for path in [Path::new("/dev/null"), dir.path()] {
         let err = load(&ConfigSource::Explicit(path.to_path_buf())).expect_err("refused");
-        assert!(matches!(err.source, ConfigError::NotAFile), "{err:?}");
+        assert!(matches!(err.error, ConfigError::NotAFile), "{err:?}");
     }
 }
 
@@ -502,7 +514,7 @@ fn load_file_of_len(len: usize) -> Result<Option<ConfigFile>, FileError> {
 #[test]
 fn refuses_oversized_file() {
     let err = load_file_of_len(1024 * 1024 + 1).expect_err("refused");
-    assert!(matches!(err.source, ConfigError::TooLarge), "{err:?}");
+    assert!(matches!(err.error, ConfigError::TooLarge), "{err:?}");
 }
 
 #[test]
