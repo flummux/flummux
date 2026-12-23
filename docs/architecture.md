@@ -662,8 +662,9 @@ the gesture wherever the pointer goes. It selects no pane or window, moves no
 border, scrolls and copies nothing. A client's decoder reads mouse reports from
 the first time its host is asked until the client leaves, not only while it is
 asked: reports sent before the host heard that it was to stop are still on their
-way when a program exits, and would be typed into its shell. A client whose host
-was never asked has its bytes forwarded as before. With the option off no report
+way when a program exits, and would be typed into its shell. For the same reason
+a report that has arrived only in part when a reload or `switch-client -T`
+resets the decoder is held for its rest. A client whose host was never asked has its bytes forwarded as before. With the option off no report
 touches the prefix, a key table or a repeat window, since tmux hands an event to
 a program before it looks at its key tables.
 

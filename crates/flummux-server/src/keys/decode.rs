@@ -97,7 +97,8 @@ enum Pending {
     /// looked up in it again.
     Repeat { until: Instant, table: TableId },
     /// What took the keys when the key began went away part way through
-    /// it, so it ends without an action, its rest swallowed too.
+    /// it, or a reset forgot the prefix before it, so it ends without an
+    /// action, its rest swallowed too.
     Swallowed,
 }
 
@@ -639,9 +640,11 @@ impl PrefixDecoder {
     /// whose rest is owed stays held, to be decoded as typed if the bracket
     /// does not complete. Bytes to replay are kept too: they come after the
     /// key that asked for the reset. Mouse reports are still expected if
-    /// they were.
+    /// they were, and a key that may yet be one is then not forgotten but held
+    /// for its rest, which would be typed without its start.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
+        let kept_report = self.take_possible_report();
         let typed = self.typed.take().filter(|typed| !typed.is_empty());
         let start_held = self.start_held
             || (typed.is_none()
@@ -653,7 +656,7 @@ impl PrefixDecoder {
                 partial_due: self.partial_due,
                 ..PrefixDecoder::default()
             },
-            _ => PrefixDecoder::default(),
+            _ => kept_report.unwrap_or_default(),
         };
         *self = PrefixDecoder {
             base,
@@ -679,14 +682,42 @@ impl PrefixDecoder {
             .collect()
     }
 
+    /// Takes a sequence that stopped part way and may be a mouse report out
+    /// of the decoder, if reports are expected and it holds one: a decoder
+    /// that holds the sequence alone, as a key of the base table, without the
+    /// prefix or repeat window it cut into. If it was typed after the prefix
+    /// and turns out to be a key, it is swallowed.
+    fn take_possible_report(&mut self) -> Option<PrefixDecoder> {
+        let may_be_report = match &self.state {
+            State::Esc { .. } => true,
+            State::Csi { params, .. } => params.is_empty() || params.starts_with(b"<"),
+            _ => false,
+        };
+        (self.expects_mouse && may_be_report).then(|| {
+            let typed = self.typed.take();
+            PrefixDecoder {
+                state: std::mem::take(&mut self.state),
+                table: self.base,
+                pending: typed.is_none().then_some(Pending::Swallowed),
+                typed,
+                partial_due: self.partial_due,
+                fed_at: self.fed_at,
+                begun: self.begun,
+                ..PrefixDecoder::default()
+            }
+        })
+    }
+
     /// Makes the next key typed be looked up in `table`, as after the prefix
     /// for the prefix table, until it is typed or, for a table whose key
     /// repeats, `repeat-time` after the last of them. The base table (see
     /// [`PrefixDecoder::set_base`]) is where keys are looked up between
     /// keys, and switching to the root table returns to it. A paste in
     /// progress is left alone.
-    /// The key that asked for the switch has ended by now, so no half-typed
-    /// key is lost with the repeat window dropped.
+    /// A key that asked for the switch has ended by now. A command from
+    /// elsewhere may come while one is half typed: it is dropped, unless
+    /// [`PrefixDecoder::reset`] holds it as a possible mouse report, which
+    /// then leaves `table` waiting as one typed after the switch does.
     pub(crate) fn switch_table(&mut self, table: TableId) {
         if matches!(self.state, State::Paste { .. }) {
             return;
@@ -694,7 +725,12 @@ impl PrefixDecoder {
         drop(self.reset());
         if table != TableId::ROOT {
             self.table = table;
-            self.state = State::AwaitKey;
+            if self.is_inside_key() {
+                self.typed = None;
+                self.pending = Some(Pending::Key(table));
+            } else {
+                self.state = State::AwaitKey;
+            }
         }
     }
 

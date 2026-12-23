@@ -114,6 +114,22 @@ fn a_reload_that_leaves_the_mouse_off_keeps_the_programs_gesture() {
 }
 
 #[test]
+fn a_reload_between_the_halves_of_a_report_types_neither() {
+    let report = b"\x1b[<0;10;5M";
+    for at in 1..report.len() {
+        let (mut h, _rx) = pair([CLICKS, b""]);
+        let (start, rest) = report.split_at(at);
+        h.input(1, start);
+        let still_off = config_from("[options]\nmouse = false\nstatus = \"off\"\n");
+        h.state.apply_config(still_off);
+        h.input(1, rest);
+        assert_told(&h, 0, &[report]);
+        h.input(1, b"x");
+        assert_told(&h, 0, &[b"x"]);
+    }
+}
+
+#[test]
 fn a_report_is_placed_past_a_bar_at_the_top() {
     let (mut h, _rx) = Harness::viewing_options(|o| o.status_position = StatusPosition::Top);
     assert_eq!(h.new_window(0, true), (WindowId(1), P1));

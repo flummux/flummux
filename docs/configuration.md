@@ -2232,7 +2232,8 @@ missing PATH, is an error instead, and changes nothing.
 
 Reload is declarative: afterwards the configuration is that file over the
 defaults, not the old configuration plus the file (tmux accumulates). Every
-client's input is reset, so a half-typed prefix or a repeat is dropped, and
+client's input is reset, so a half-typed prefix or a repeat is dropped (a mouse
+report that has arrived only in part is still read whole), and
 every client is redrawn. New options affect new windows and panes; existing
 windows keep their indices, and agents keep the panes they own. The options a
 session was given with `set-option` are state of the session, not
