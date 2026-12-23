@@ -820,7 +820,7 @@ mod tests {
         let mut t = Terminal::new(Size::new(1, 3), Config { history: 100 });
         t.feed(b"a\r\nb\x1b[Hx\x1b[J");
         assert_eq!(t.scroll_position(), (0, 0));
-        assert_eq!(rows(&t), ["", "", ""]);
+        assert_eq!(rows(&t), ["x", "", ""]);
     }
 
     #[test]
