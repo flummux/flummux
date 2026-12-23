@@ -5,7 +5,7 @@ use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
 use flummux_protocol::{
-    Attrs, Cell, CellRun, CellWidth, Color, CursorStyle, FrameUpdate, Style, TermModes,
+    Attrs, Cell, CellRun, CellWidth, Color, CursorStyle, FrameUpdate, MouseReport, Style, TermModes,
 };
 use std::io::{self, Write};
 
@@ -92,17 +92,8 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     queue!(out, SetAttribute(Attribute::Reset))
 }
 
-/// Button-event tracking with SGR coordinates.
-const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
-/// Undoes [`MOUSE_ON`], in the reverse order, and ends any-event tracking
-/// ([`MOTION_ON`]) if it is on.
+/// Undoes every level of [`mouse_on`].
 const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
-/// Any-event tracking: pointer motion with no button held is reported too.
-const MOTION_ON: &str = "\x1b[?1003h";
-/// Ends any-event tracking and goes back to button-event tracking. Resetting
-/// the tracking mode in force turns tracking off on xterm-like hosts, so 1002
-/// is set again.
-const MOTION_OFF: &str = "\x1b[?1003l\x1b[?1002h";
 /// Focus in and out reporting.
 const FOCUS_ON: &str = "\x1b[?1004h";
 /// Undoes [`FOCUS_ON`].
@@ -124,6 +115,17 @@ const BLINKING_DEFAULT: CursorStyle = CursorStyle::DefaultShape { blinking: true
 const BEGIN_SYNC: &str = "\x1b[?2026h";
 /// Ends a synchronized update. Hosts without the mode ignore both sequences.
 const END_SYNC: &str = "\x1b[?2026l";
+
+/// The sequences that have a terminal whose mouse modes are all off report
+/// `mouse`, with SGR coordinates.
+fn mouse_on(mouse: MouseReport) -> &'static str {
+    match mouse {
+        MouseReport::Off => "",
+        MouseReport::Click => "\x1b[?1000h\x1b[?1006h",
+        MouseReport::Drag => "\x1b[?1000h\x1b[?1002h\x1b[?1006h",
+        MouseReport::Motion => "\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1003h",
+    }
+}
 
 /// Queues the sequence for one mode, `on` or off.
 fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> io::Result<()> {
@@ -166,11 +168,8 @@ enum HostTitle {
 #[derive(Debug, Default)]
 pub(crate) struct Painter {
     modes: TermModes,
-    /// Whether the host terminal is reporting the mouse.
-    mouse: bool,
-    /// Whether the host terminal is reporting all pointer motion; never
-    /// without `mouse`.
-    motion: bool,
+    /// How much of the mouse the host terminal is reporting.
+    mouse: MouseReport,
     /// Whether the host terminal is reporting its focus.
     focus_events: bool,
     /// What became of the host terminal's own title.
@@ -238,9 +237,8 @@ impl Painter {
         queue_mode(out, false, "\x1b[?1h", "\x1b[?1l")?;
         queue_mode(out, false, "\x1b=", "\x1b>")?;
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
-        self.mouse = false;
-        self.motion = false;
-        queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
+        self.mouse = MouseReport::Off;
+        queue!(out, Print(MOUSE_OFF))?;
         self.focus_events = false;
         queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
         if let Some(style) = self.cursor_style {
@@ -274,25 +272,22 @@ impl Painter {
     }
 
     /// Applies the modes the server wants the host terminal to report,
-    /// toggling only what changed. `motion` counts only with `mouse`.
+    /// toggling only what changed. A mouse level that changes has every mouse
+    /// mode turned off before its own are turned on: resetting one mode of a
+    /// higher level can end tracking altogether on xterm-like hosts.
     pub(crate) fn set_host_modes<W: Write>(
         &mut self,
         out: &mut W,
-        mouse: bool,
+        mouse: MouseReport,
         focus_events: bool,
-        motion: bool,
     ) -> io::Result<()> {
-        let motion = mouse && motion;
         if mouse != self.mouse {
-            queue_mode(out, mouse, MOUSE_ON, MOUSE_OFF)?;
-            if motion {
-                queue!(out, Print(MOTION_ON))?;
+            if self.mouse != MouseReport::Off {
+                queue!(out, Print(MOUSE_OFF))?;
             }
-        } else if motion != self.motion {
-            queue_mode(out, motion, MOTION_ON, MOTION_OFF)?;
+            queue!(out, Print(mouse_on(mouse)))?;
+            self.mouse = mouse;
         }
-        self.mouse = mouse;
-        self.motion = motion;
         if focus_events != self.focus_events {
             self.focus_events = focus_events;
             queue_mode(out, focus_events, FOCUS_ON, FOCUS_OFF)?;
@@ -488,25 +483,28 @@ mod tests {
     }
 
     #[test]
-    fn motion_off_restores_button_event_tracking() {
+    fn each_level_of_mouse_reports_turns_on_its_own_modes_from_none() {
         let mut painter = Painter::new();
-        let mut written = |mouse, motion| {
+        let mut written = |mouse| {
             let mut out = Vec::new();
             painter
-                .set_host_modes(&mut out, mouse, false, motion)
+                .set_host_modes(&mut out, mouse, false)
                 .expect("vec write");
             String::from_utf8(out).unwrap()
         };
-        assert_eq!(written(true, true), format!("{MOUSE_ON}\x1b[?1003h"));
-        assert_eq!(written(true, false), "\x1b[?1003l\x1b[?1002h");
-        assert_eq!(written(true, true), "\x1b[?1003h");
-        assert_eq!(written(false, false), MOUSE_OFF);
-
-        let mut out = Vec::new();
-        Painter::new()
-            .set_host_modes(&mut out, false, false, true)
-            .expect("vec write");
-        assert_eq!(out, b"", "motion means nothing without the mouse");
+        let click = "\x1b[?1000h\x1b[?1006h";
+        let drag = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+        let motion = "\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1003h";
+        assert_eq!(written(MouseReport::Off), "", "nothing was on");
+        assert_eq!(written(MouseReport::Click), click);
+        assert_eq!(
+            written(MouseReport::Click),
+            "",
+            "written only when it changes"
+        );
+        assert_eq!(written(MouseReport::Motion), format!("{MOUSE_OFF}{motion}"));
+        assert_eq!(written(MouseReport::Drag), format!("{MOUSE_OFF}{drag}"));
+        assert_eq!(written(MouseReport::Off), MOUSE_OFF);
     }
 
     #[test]

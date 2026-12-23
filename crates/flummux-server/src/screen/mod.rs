@@ -10,6 +10,7 @@ mod term;
 
 use std::ops::Range;
 
+pub(crate) use flummux_protocol::MouseReport;
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
 pub(crate) use flummux_term::char_width;
 
@@ -137,20 +138,6 @@ pub(crate) trait Screen: Send {
         escapes: bool,
         max_bytes: usize,
     ) -> Result<Vec<String>, OverLimit>;
-}
-
-/// How much of the mouse a program asked to be told about.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum MouseReport {
-    /// Nothing.
-    #[default]
-    Off,
-    /// Presses, releases and the wheel.
-    Click,
-    /// Those, and movement while a button is held.
-    Drag,
-    /// Those, and all movement.
-    Motion,
 }
 
 /// The form a program asked its mouse reports to take.

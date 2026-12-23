@@ -265,6 +265,16 @@ impl Harness {
         (h, rx)
     }
 
+    /// Like [`Harness::viewing_split`], with the mouse on.
+    pub(super) fn viewing_split_with_mouse(
+        splits: &[(u32, Axis, bool)],
+    ) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_with_options(|o| o.mouse = true);
+        h.splits(splits);
+        h.settle();
+        (h, rx)
+    }
+
     /// Client 1 viewing session `$0` split into `%0 | %1`, with `%0` active
     /// and nothing waiting to be drawn.
     pub(super) fn viewing_pair() -> (Harness, OutboxReceiver) {
@@ -645,6 +655,12 @@ impl Harness {
         assert_eq!(self.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
     }
 
+    /// Client 1's human zooms `@0`, or unzooms it.
+    pub(super) fn zoom(&mut self) {
+        let window = WindowId(0);
+        self.run(human(1), Command::ZoomPane { window }).unwrap();
+    }
+
     /// Asserts that `%0` has no room to be split left/right.
     pub(super) fn assert_too_small_to_split(&mut self) {
         assert!(matches!(
@@ -859,29 +875,39 @@ pub(super) fn failure(result: Result<Outcome, CommandError>) -> String {
     }
 }
 
-/// Under `window-size = "largest"`, clients 1 (80x24) and 2 (40x24) viewing
-/// `%0` (columns 0 to 39) and the active `%1` (columns 41 to 79), with a
+/// With the mouse on, under `window-size = "largest"`, clients 1 (80x24) and
+/// 2 (40x24) viewing `%0` (columns 0 to 39) and the active `%1` (columns 41 to 79), with a
 /// border on column 40: `%1`'s cursor is past the middle of the window, so
 /// client 2 is shown it from column 40.
 pub(super) fn panned() -> (Harness, [OutboxReceiver; 2]) {
     let (mut h, outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 24)]);
-    h.split(0, Axis::LeftRight, true);
-    h.settle();
-    h.state.render_dirty();
+    split_and_shown(&mut h);
     (h, outboxes)
 }
 
-/// Under `window-size = "largest"`, clients 1 and 2, of `sizes`, viewing
-/// session `a`.
+/// Splits `%0` into `%0 | %1`, `%1` active, fits the panes and renders, so
+/// that every client's mouse is placed with a frame that shows both.
+pub(super) fn split_and_shown(h: &mut Harness) {
+    h.split(0, Axis::LeftRight, true);
+    h.settle();
+    h.state.render_dirty();
+}
+
+/// With the mouse on, under `window-size = "largest"`, clients 1 and 2, of
+/// `sizes`, viewing session `a`.
 pub(super) fn viewed_by_largest(sizes: [Size; 2]) -> (Harness, [OutboxReceiver; 2]) {
-    let largest = |o: &mut Options| o.window_size = WindowSize::Largest;
+    let largest = |o: &mut Options| {
+        o.mouse = true;
+        o.window_size = WindowSize::Largest;
+    };
     Harness::viewed_by(largest, sizes)
 }
 
-/// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
-/// to 79) with a border on column 40, and every request so far drained.
+/// With the mouse on, client 1 looking at `%0` (columns 0 to 39, active) and
+/// `%1` (columns 41 to 79) with a border on column 40, and every request so
+/// far drained.
 pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
-    let (h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+    let (h, rx) = Harness::viewing_split_with_mouse(&[(0, Axis::LeftRight, false)]);
     h.requests(0);
     h.requests(1);
     (h, rx)
@@ -901,10 +927,10 @@ pub(super) fn respawn_restarted(h: &mut Harness, pane: PaneId) {
     h.state.start_queued_panes();
 }
 
-/// Client 1 viewing `%0` at 80x24, whose history of 14,000 full lines
-/// holds more than a buffer may. The receiver is client 1's outbox.
+/// With the mouse on, client 1 viewing `%0` at 80x24, whose history of
+/// 14,000 full lines holds more than a buffer may. The receiver is client 1's outbox.
 pub(super) fn past_the_buffer_limit() -> (Harness, OutboxReceiver) {
-    let config = config_from("[options]\nhistory-limit = 20000\n");
+    let config = config_from("[options]\nmouse = true\nhistory-limit = 20000\n");
     let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
     let line = format!("{}\r\n", "x".repeat(79));
     for _ in 0..14 {
@@ -980,6 +1006,15 @@ pub(super) fn wait_ended(ended: WaitEnd, text: &str, cut: bool) -> ServerMessage
 /// Every message queued for a client so far.
 pub(super) fn drain(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+/// What `pick` makes of each message queued for a client so far; one it
+/// makes nothing of is dropped.
+pub(super) fn drain_picked<T>(
+    rx: &mut OutboxReceiver,
+    pick: impl FnMut(ServerMessage) -> Option<T>,
+) -> Vec<T> {
+    drain(rx).into_iter().filter_map(pick).collect()
 }
 
 /// A human at client `n`.

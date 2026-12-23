@@ -20,7 +20,7 @@ use crate::notices::{Notices, Unshown};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
-use crate::screen::Screen;
+use crate::screen::{MouseReport, Screen};
 use crate::session_options::SessionOptions;
 use crate::start_dir::StartDir;
 
@@ -739,8 +739,9 @@ pub(crate) enum HostModesSent {
     Owed,
     /// Nothing is owed.
     Current {
-        /// The `motion` it was last sent in `HostModes`, `false` before any.
-        motion: bool,
+        /// How much of the mouse its terminal was last told to report in
+        /// `HostModes`, `Off` before any.
+        mouse: MouseReport,
     },
 }
 

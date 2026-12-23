@@ -1,5 +1,5 @@
-//! Mouse reports: decoded while `mouse` is on, forwarded as typed otherwise,
-//! and encoded for programs that asked for them.
+//! Mouse reports: decoded while `mouse` is on or once they are expected,
+//! forwarded as typed otherwise, and encoded for programs that asked for them.
 
 use super::*;
 use crate::keys::{Button, MouseEvent, MouseKind};
@@ -549,5 +549,168 @@ fn a_press_tmux_does_not_bind_ends_a_repeat_window_and_is_an_event() {
         let keys = keys.with_mouse(true);
         assert_eq!(at(&mut decoder, &keys, 100, report).len(), 1);
         assert_eq!(at(&mut decoder, &keys, 200, C_UP), [forward(C_UP)]);
+    }
+}
+
+/// A decoder that expects mouse reports, under a table with the mouse off.
+fn expecting() -> (PrefixDecoder, KeyTable) {
+    let mut decoder = PrefixDecoder::default();
+    decoder.expect_mouse();
+    (decoder, KeyTable::defaults())
+}
+
+#[test]
+fn a_decoder_that_expects_the_mouse_reads_reports_with_the_option_off() {
+    let (mut decoder, keys) = expecting();
+    let press = mouse(MouseKind::Press(Button::Left), 9, 4);
+    assert_eq!(
+        decoder.feed(b"a\x1b[<0;10;5Mb", t0(), &keys),
+        [forward(b"a"), press.clone(), forward(b"b")]
+    );
+    assert_eq!(decoder.feed(b"\x1b[<0;10", t0(), &keys), []);
+    assert_eq!(decoder.feed(b";5M", t0(), &keys), vec![press.clone()]);
+    decoder.reset();
+    assert_eq!(decoder.feed(b"\x1b[<0;10;5M", t0(), &keys), [press]);
+}
+
+/// Every way to cut `bytes` in two, neither half empty.
+fn cuts(bytes: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    (1..bytes.len()).map(|at| bytes.split_at(at))
+}
+
+#[test]
+fn a_reset_keeps_a_report_that_stopped_part_way() {
+    let press = mouse(MouseKind::Press(Button::Left), 9, 4);
+    for keys in [KeyTable::defaults(), KeyTable::defaults().with_mouse(true)] {
+        for before in [&b""[..], b"\x02"] {
+            for (start, rest) in cuts(b"\x1b[<0;10;5M") {
+                let (mut decoder, _) = expecting();
+                assert_eq!(decoder.feed(before, t0(), &keys), []);
+                assert_eq!(decoder.feed(start, t0(), &keys), []);
+                assert_eq!(decoder.reset(), [], "{start:?}");
+                assert_eq!(
+                    decoder.feed(&[rest, b"c"].concat(), ms(5), &keys),
+                    [press.clone(), forward(b"c")],
+                    "{start:?}: the prefix before it is forgotten"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reset_keeps_an_escape_typed_before_a_report_unless_the_prefix_was() {
+    let press = mouse(MouseKind::Press(Button::Left), 9, 4);
+    for (before, typed) in [(&b""[..], &[forward(b"\x1b")][..]), (b"\x02", &[])] {
+        let (mut decoder, keys) = expecting();
+        assert_eq!(decoder.feed(before, t0(), &keys), []);
+        assert_eq!(decoder.feed(b"\x1b\x1b[<0;10", t0(), &keys), []);
+        assert_eq!(decoder.reset(), []);
+        let expected = [typed, std::slice::from_ref(&press)].concat();
+        assert_eq!(decoder.feed(b";5M", ms(5), &keys), expected);
+    }
+}
+
+#[test]
+fn what_a_reset_kept_is_still_given_up_on() {
+    for start in [&b"\x1b"[..], b"\x1b[", b"\x1b[<0;10", b"\x1b\x1b[<0"] {
+        let (mut decoder, keys) = expecting();
+        assert_eq!(decoder.feed(start, t0(), &keys), []);
+        assert_eq!(decoder.reset(), []);
+        assert_eq!(decoder.expire(ms(10), &keys), [forward(start)]);
+
+        let (mut decoder, keys) = expecting();
+        decoder.feed(&[b"\x02", start].concat(), t0(), &keys);
+        assert_eq!(decoder.reset(), []);
+        assert_eq!(decoder.expire(ms(10), &keys), [], "typed after the prefix");
+        assert_eq!(decoder.feed(b"c", ms(11), &keys), [forward(b"c")]);
+    }
+}
+
+#[test]
+fn a_paste_whose_start_a_reset_cuts_is_whole_while_reports_are_expected() {
+    let paste = b"\x1b[200~\x02c\x1b[201~";
+    for before in [&b""[..], b"\x02"] {
+        for (start, rest) in cuts(paste) {
+            let (mut decoder, keys) = expecting();
+            decoder.feed(before, t0(), &keys);
+            let mut actions = decoder.feed(start, t0(), &keys);
+            actions.extend(decoder.reset());
+            actions.extend(decoder.feed(rest, ms(5), &keys));
+            let given: Vec<u8> = actions
+                .into_iter()
+                .flat_map(|action| match action {
+                    InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => bytes,
+                    other => panic!("{start:?}: {other:?}"),
+                })
+                .collect();
+            assert_eq!(given, paste, "{start:?}");
+        }
+    }
+}
+
+#[test]
+fn a_switch_of_table_keeps_a_report_that_stopped_part_way() {
+    let press = mouse(MouseKind::Press(Button::Left), 9, 4);
+    for (start, rest) in cuts(b"\x1b[<0;10;5M") {
+        let (mut decoder, keys) = expecting();
+        assert_eq!(decoder.feed(start, t0(), &keys), []);
+        decoder.switch_table(TableId::PREFIX);
+        assert_eq!(
+            decoder.feed(&[rest, b"cc"].concat(), ms(5), &keys),
+            [press.clone(), key("c"), forward(b"c")],
+            "{start:?}"
+        );
+    }
+}
+
+#[test]
+fn a_decoder_that_expects_the_mouse_types_everything_else() {
+    let (mut decoder, keys) = expecting();
+    for typed in [
+        &b"\x1b[A"[..],
+        b"\x1b[1;5C",
+        b"\x1bx",
+        b"\xc3\xa9",
+        b"\x1b[I",
+    ] {
+        assert_eq!(decoder.feed(typed, t0(), &keys), [forward(typed)]);
+    }
+    assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
+    assert_eq!(decoder.expire(ms(10), &keys), [forward(b"\x1b")]);
+    let paste = b"\x1b[200~\x1b[<0;10;5M\x1b[201~";
+    let pasted = InputAction::Paste {
+        bytes: paste.to_vec(),
+        starts: true,
+    };
+    assert_eq!(decoder.feed(paste, ms(20), &keys), [pasted]);
+}
+
+#[test]
+fn no_report_ends_the_prefix_or_a_repeat_window_with_the_option_off() {
+    for report in [
+        &b"\x1b[<0;2;2M"[..], // press
+        b"\x1b[<0;2;2m",      // release
+        b"\x1b[<65;2;2M",     // wheel down
+        b"\x1b[<66;2;2M",     // wheel left
+        b"\x1b[<128;2;2M",    // thumb button press
+        b"\x1b[<35;2;2M",     // motion
+    ] {
+        let (mut decoder, keys) = expecting();
+        let actions = decoder.feed(&[b"\x02", report, b"c"].concat(), t0(), &keys);
+        assert!(
+            matches!(actions[0], InputAction::Mouse(_)),
+            "{report:?}: {actions:?}"
+        );
+        assert_eq!(actions[1..], [key("c")], "{report:?}");
+
+        let (mut decoder, keys) = after_repeatable(500);
+        decoder.expect_mouse();
+        assert_eq!(at(&mut decoder, &keys, 100, report).len(), 1);
+        assert_eq!(
+            at(&mut decoder, &keys, 200, C_UP),
+            [key("C-Up")],
+            "{report:?}"
+        );
     }
 }

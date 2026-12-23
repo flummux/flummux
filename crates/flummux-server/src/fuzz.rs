@@ -6,9 +6,10 @@
 //! focus events, root bindings, a second prefix and a named key table the
 //! input can enter and leave, each on or off; and with the keys taken by
 //! a pane, a dead pane that a key closes, the pane numbers, a message box or
-//! one of the kinds of floating box, some of which go after one key. It feeds the
-//! input in chunks, moves the clock, lets deadlines pass and resets the
-//! decoder, as the input says, and checks that:
+//! one of the kinds of floating box, some of which go after one key. It feeds
+//! the input in chunks, moves the clock, lets deadlines pass, resets the
+//! decoder and has it expect mouse reports, as the input says, and checks
+//! that:
 //!
 //! - the bytes the decoder holds stay within a fixed bound after every step,
 //!   however long the input;
@@ -19,9 +20,10 @@
 //!   on still reaches the pane whole;
 //! - once a final expiry an hour after the last step has run, the pane has
 //!   been given exactly the input when no input byte is a prefix byte, and
-//!   either the table decodes nothing and a live pane takes the keys, or the
-//!   mouse is off, no key, mouse event or focus report was decoded and
-//!   nothing covering the pane was given bytes;
+//!   either the table decodes nothing, mouse reports were never expected and
+//!   a live pane takes the keys, or the mouse is off and its reports never
+//!   expected, no key, mouse event or focus report was decoded and nothing
+//!   covering the pane was given bytes;
 //! - the input fed in its chunks and fed one byte at a time, at the same
 //!   instants, decodes to the same keys, mouse events, focus reports and
 //!   bytes typed, in the same order: how a client's reads split never
@@ -31,7 +33,8 @@
 //! purpose, so that check does not apply: anything after the prefix, bound
 //! or not (as in tmux), a bound root key, any key typed while something that
 //! covers the pane takes it, a key in a named table, a focus report, and an
-//! SGR mouse report while the mouse is on, malformed ones included.
+//! SGR mouse report while the mouse is on or its reports are expected,
+//! malformed ones included.
 
 use std::time::{Duration, Instant};
 
@@ -44,6 +47,8 @@ use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Taker};
 const RESET: u8 = 0xFF;
 /// The op that moves the clock [`JUMP_BY`] and lets deadlines pass.
 const JUMP: u8 = 0xFE;
+/// The op that has the decoder expect mouse reports from then on.
+const EXPECT_MOUSE: u8 = 0xFD;
 /// How far the clock moves on [`JUMP`].
 const JUMP_BY: Duration = Duration::from_secs(10);
 /// How long after the last op the final expiry runs.
@@ -96,6 +101,8 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 ///
 /// - `0xFF` resets the decoder;
 /// - `0xFE` moves the clock 10 s on and lets every deadline due pass;
+/// - `0xFD` has the decoder expect mouse reports, as it does once the
+///   client's terminal was asked for them;
 /// - `ms len data` moves the clock `ms` milliseconds on, lets a deadline
 ///   pass if it is due, as the server's timer would, then feeds the `len`
 ///   bytes of `data`.
@@ -115,9 +122,10 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 ///   given to what covers it, are not a subsequence of the input;
 /// - K3, nothing lost: the bytes given to the pane differ from the input
 ///   although no input byte is a prefix byte, and either the table decodes
-///   nothing and a live pane takes the keys, or the mouse is off, no key,
-///   mouse event or focus report was decoded and nothing covering the pane
-///   was given bytes;
+///   nothing, mouse reports were never expected and a live pane takes the
+///   keys, or the mouse is off and its reports never expected, no key, mouse
+///   event or focus report was decoded and nothing covering the pane was
+///   given bytes;
 /// - K4, split alike: after an op, what the input decoded to differs
 ///   between the run fed whole chunks and the run fed one byte at a time.
 ///   The bytes forwarded, pasted or given to what covers the pane count as
@@ -160,6 +168,8 @@ enum Op<'a> {
     Reset,
     /// Move the clock [`JUMP_BY`] on and let every deadline due pass.
     Jump,
+    /// Have the decoder expect mouse reports.
+    ExpectMouse,
     /// Move the clock `ms` milliseconds on, let a deadline due pass, then
     /// feed `bytes`.
     Feed { ms: u8, bytes: &'a [u8] },
@@ -171,6 +181,7 @@ impl<'a> Op<'a> {
         match input.byte() {
             RESET => Op::Reset,
             JUMP => Op::Jump,
+            EXPECT_MOUSE => Op::ExpectMouse,
             ms => {
                 let len = usize::from(input.byte());
                 Op::Feed {
@@ -189,8 +200,11 @@ struct Run<'a> {
     taker: Taker,
     /// Whether the first thing typed takes it away, leaving the pane.
     taker_goes: bool,
-    /// Whether what takes the keys has every byte decoded from the start.
-    taker_decodes: bool,
+    /// What took the keys at the start: anything but the pane has every
+    /// byte decoded.
+    first_taker: Taker,
+    /// Whether the decoder was told to expect mouse reports.
+    expects_mouse: bool,
     decoder: PrefixDecoder,
     now: Instant,
     /// Every byte fed, in order.
@@ -217,7 +231,8 @@ impl<'a> Run<'a> {
             keys,
             taker,
             taker_goes,
-            taker_decodes: taker != Taker::Pane,
+            first_taker: taker,
+            expects_mouse: false,
             decoder: PrefixDecoder::default(),
             now: Instant::now(),
             fed: Vec::new(),
@@ -247,6 +262,10 @@ impl<'a> Run<'a> {
             Op::Jump => {
                 self.now += JUMP_BY;
                 self.expire();
+            }
+            Op::ExpectMouse => {
+                self.decoder.expect_mouse();
+                self.expects_mouse = true;
             }
             Op::Feed { ms, bytes } => {
                 self.now += Duration::from_millis(u64::from(ms));
@@ -384,9 +403,11 @@ impl<'a> Run<'a> {
             self.fed
         );
         let no_prefix = !self.fed.iter().any(|&byte| self.keys.is_prefix(byte));
-        let decodes_all = self.keys.decodes_all() || self.taker_decodes;
+        let decodes_all =
+            self.keys.decodes_all() || self.first_taker != Taker::Pane || self.expects_mouse;
+        let reads_mouse = self.keys.mouse() || self.expects_mouse;
         let nothing_consumed =
-            !decodes_all || (!self.keys.mouse() && !self.decoded && self.covered.is_empty());
+            !decodes_all || (!reads_mouse && !self.decoded && self.covered.is_empty());
         if no_prefix && nothing_consumed {
             assert_eq!(
                 self.forwarded, self.fed,

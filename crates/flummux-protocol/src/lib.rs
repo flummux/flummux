@@ -29,13 +29,13 @@ pub use frame::{
     Marks, Size, Style, TermModes,
 };
 pub use handshake::{HandshakeError, client_handshake, server_handshake};
-pub use message::{ClientMessage, DetachReason, NewSession, ServerMessage};
+pub use message::{ClientMessage, DetachReason, MouseReport, NewSession, ServerMessage};
 pub use socket::{
     DEFAULT_SOCKET_NAME, SocketError, SocketPaths, ensure_private_dir, from_env, resolve,
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 20;
+pub const PROTOCOL_VERSION: u32 = 21;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

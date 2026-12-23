@@ -356,7 +356,8 @@ pub(crate) struct KeyTable {
     repeat_time: Duration,
     /// How long a lone Escape is held to tell it from the start of a sequence.
     escape_time: Duration,
-    /// Whether mouse reports are decoded and acted on.
+    /// Whether flummux acts on the mouse itself. Mouse reports are decoded
+    /// while it does, and otherwise only by a decoder that expects them.
     mouse: bool,
     /// Whether the host's focus reports are decoded and passed on.
     focus_events: bool,
@@ -445,7 +446,7 @@ impl KeyTable {
         })
     }
 
-    /// The table with mouse decoding on or off.
+    /// The table with the mouse option on or off.
     pub(crate) fn with_mouse(mut self, mouse: bool) -> KeyTable {
         self.mouse = mouse;
         self
@@ -462,7 +463,7 @@ impl KeyTable {
         self.focus_events
     }
 
-    /// Whether the mouse is on.
+    /// Whether the mouse option is on: flummux acts on the mouse itself.
     pub(crate) fn mouse(&self) -> bool {
         self.mouse
     }
@@ -480,7 +481,8 @@ impl KeyTable {
 
     /// Whether every input byte must be decoded into keys, rather than only
     /// the prefix bytes looked for: true while the root table has a binding or
-    /// the mouse or focus events are on.
+    /// the mouse or focus events are on. A decoder that expects mouse
+    /// reports decodes every byte whatever this says.
     pub(crate) fn decodes_all(&self) -> bool {
         self.mouse
             || self.focus_events

@@ -136,7 +136,8 @@ pub(crate) enum InputAction {
         /// another key table.
         table: TableId,
     },
-    /// A mouse event, decoded while `mouse` is on.
+    /// A mouse event, decoded while `mouse` is on or once the client's
+    /// terminal was asked to report the mouse.
     Mouse(MouseEvent),
     /// The host terminal gained (`true`) or lost focus, decoded while
     /// `focus-events` is on.

@@ -128,10 +128,10 @@ async fn host_modes_sent_on_attach_and_reload() {
     rig.request(1, new_session(true)).await;
     let name = "w".to_owned();
     assert_eq!(recv(&mut rx).await, ServerMessage::Attached { name });
-    assert_eq!(recv(&mut rx).await, host_modes(true));
+    assert_eq!(recv(&mut rx).await, host_modes(MouseReport::Drag));
     rig.send(loaded(Ok(config_from("[options]\nmouse = false\n"))))
         .await;
     rig.settle().await;
     let seen: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-    assert!(seen.contains(&host_modes(false)), "{seen:?}");
+    assert!(seen.contains(&host_modes(MouseReport::Off)), "{seen:?}");
 }

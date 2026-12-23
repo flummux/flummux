@@ -58,7 +58,7 @@ prefix = "C-b"
 prefix2 = "none"
 repeat-time = 500                    # ms; 0 turns repeat off
 escape-time = 10                     # ms a lone Escape is held, at least 1 even at 0
-mouse = false                        # click to focus, drag borders, pass the mouse to apps
+mouse = false                        # click to focus, drag borders, select, scroll
 focus-events = false                 # tell panes that ask when focus moves
 history-limit = 2000                 # lines of scrollback in each new pane
 base-index = 0
@@ -223,10 +223,13 @@ may be in both tables. A key table of your own is a third place keys live: see
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on, or a prompt, a `choose-tree` tree, a warning's
-box, the pane numbers or a dead pane that a key closes is up. With none
+box, the pane numbers or a dead pane that a key closes is up, or, for a client
+whose terminal has been asked for mouse reports, by `mouse = true` or by a
+program (see [mouse](#mouse)), from then until it detaches. With none
 of these, every byte goes to the pane except the prefix, and
-outside a paste. With one of the first three, a key that is not bound still
-reaches the pane byte for byte, as typed; under a tree, none does. An Escape is held for
+outside a paste. With one of the first three, or once the terminal was asked,
+a key that is not bound still reaches the pane byte for byte, as typed; under a
+tree, none does. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
 reads is still one key and cannot fire a binding on its last byte. Bytes that
 arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
@@ -343,7 +346,8 @@ back to the root table:
    `T` can bind, as after the prefix. So are Alt-[ and Alt-O, then the keys
    `M-[` and `M-O`.
 6. A paste ends the table, and reaches the pane whole.
-7. A mouse button press or a wheel turn ends the table. Motion, a drag, a
+7. With `mouse = true`, a mouse button press or a wheel turn ends the table.
+   Motion, a drag, a
    release and a focus report leave it pending. A sideways turn or a press of
    buttons 8 to 11 that comes as the first key read in `T` is swallowed, as an
    unbound key is. In a repeat window of `T` it ends the window and reaches the
@@ -1218,6 +1222,10 @@ to them there, in tmux either, so the program under the pointer is not told of
 it. In the repeat window after a repeatable key it ends the window and is told
 to that program, if it asked for the mouse.
 
+With `mouse = false` no mouse report ends the prefix, a key table or the repeat
+window: each goes to the program under the pointer, if that asked for the
+mouse, as in tmux.
+
 Choose a control key. A printable prefix that also occurs inside terminal
 escape sequences (`[`, `O`, `;` and the digits) breaks the arrow and function
 keys in panes, because those keys send sequences that contain it.
@@ -1261,8 +1269,10 @@ A key sequence that stopped part way (the start of a mouse report, say) is
 always held for at least 1 ms, even when `escape-time` is 0. While input is
 decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or a prompt, a
 `choose-tree` tree, a warning's box, the pane numbers or a dead pane that a key
-closes), a lone Escape typed without the prefix is held in the same way.
-This is so that a key or report split across two reads, as
+closes, or, for a client whose terminal has been asked for mouse reports, by
+`mouse = true` or by a program, from then until it detaches), a lone Escape
+typed without the prefix is held in the same way. This is so that a key or
+report split across two reads, as
 happens over SSH, is still one. A sequence cut off after the prefix is given up
 on in the same way: the prefix is spent then, and what is typed next is typed
 as usual. Over a slow connection that splits an arrow key by more than
@@ -1348,8 +1358,26 @@ show asks for it (mode 1003)) and the server acts on it:
   the new window, acts as usual.
 
 Turning `mouse` on makes the server decode input into keys, and an Escape is
-held for `escape-time` as for root bindings. With `mouse = false` every byte
-reaches the pane as typed, mouse reports included.
+held for `escape-time` as for root bindings.
+
+With `mouse = false`, the default, flummux does nothing with the mouse itself,
+but a program that asks for it still gets it, as in tmux. While the program in
+the active pane asks for mouse reports (mode 1000, 1002 or 1003, as Neovim does
+with `mouse=a`), the client asks the host terminal for the same kind, and stops
+when the program turns that off, its pane closes, another pane becomes active,
+the pane enters copy mode, or a prompt, a `choose-tree` tree, a warning's box or
+the pane numbers cover it. An ordinary message leaves it alone. A report goes
+to the program under the pointer, if that program asked, in its pane's
+coordinates: another pane whose program asked too hears a click on it, and stays
+inactive. Nothing is selected, scrolled, resized or focused. A gesture stays
+with the program that heard its press, as above.
+
+Once a client's terminal has been asked for mouse reports, by `mouse = true` or
+by a program in the active pane, that client's input is decoded until it
+detaches, so a report that arrives late is never typed into a shell. This holds
+after a reload that turns `mouse` off too. The mouse makes no difference to the
+input of a client whose terminal was never asked: see [Bindings](#bindings) for
+what else has it decoded.
 
 ### focus-events
 
@@ -1780,7 +1808,8 @@ the wheel over one steps to the previous or next window (see [mouse](#mouse));
 any other press, a motion, or the wheel elsewhere on the bar's row does
 nothing. A press there ends any drag. A drag or a release on the bar's row
 is acted on at the nearest window row, so a border drag or a program's grab
-ends normally.
+ends normally. With `mouse = false` nothing on the bar takes the mouse, and
+positions are still moved up a row for the programs.
 
 **Reloading.** A reload applies every status option at once. Turning the bar
 on or off, or moving it, refits every session with an attached client (its
@@ -2203,7 +2232,8 @@ missing PATH, is an error instead, and changes nothing.
 
 Reload is declarative: afterwards the configuration is that file over the
 defaults, not the old configuration plus the file (tmux accumulates). Every
-client's input is reset, so a half-typed prefix or a repeat is dropped, and
+client's input is reset, so a half-typed prefix or a repeat is dropped (a mouse
+report that has arrived only in part is still read whole), and
 every client is redrawn. New options affect new windows and panes; existing
 windows keep their indices, and agents keep the panes they own. The options a
 session was given with `set-option` are state of the session, not

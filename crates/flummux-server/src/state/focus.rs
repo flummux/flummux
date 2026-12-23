@@ -96,7 +96,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use crate::outbox::OutboxReceiver;
-    use flummux_protocol::ServerMessage;
+    use flummux_protocol::{MouseReport, ServerMessage};
 
     use super::super::harness::{Harness, P0, P1, WindowId, human};
     use crate::command::{Axis, Command, PaneTarget};
@@ -225,9 +225,8 @@ mod tests {
         assert_eq!(
             rx.try_recv().unwrap(),
             ServerMessage::HostModes {
-                mouse: false,
+                mouse: MouseReport::Off,
                 focus_events: true,
-                motion: false,
             }
         );
     }

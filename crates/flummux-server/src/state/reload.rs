@@ -180,11 +180,13 @@ impl State {
     /// input, and a client whose handed-on input is a use becomes the one
     /// `window-size = "latest"` follows. The warnings the server started
     /// with are no longer held for a client: the new configuration's own
-    /// went to whoever asked for the reload.
+    /// went to whoever asked for the reload. A mouse gesture in progress
+    /// outlives the reload unless the reload turns the mouse off.
     pub(crate) fn apply_config(&mut self, config: ServerConfig) {
         for warning in config.warnings() {
             tracing::warn!("{warning}");
         }
+        let mouse_was_on = self.config.keys.mouse();
         self.config = config;
         self.start_warnings.clear();
         self.status.stale = true;
@@ -196,12 +198,12 @@ impl State {
         for session in sessions {
             self.recompute_size(session);
         }
-        let mouse_on = self.config.keys.mouse();
+        let mouse_turned_off = mouse_was_on && !self.config.keys.mouse();
         let mut held = Vec::new();
         for (&id, client) in &mut self.clients {
             held.push((id, client.keys.reset()));
             client.needs_full = true;
-            if !mouse_on {
+            if mouse_turned_off {
                 client.waiting_copy = None;
             }
         }
@@ -217,7 +219,7 @@ impl State {
             self.resize_floats(id);
         }
         held.sort_unstable_by_key(|(id, _)| *id);
-        if !mouse_on {
+        if mouse_turned_off {
             for &(id, _) in &held {
                 self.end_gesture(id);
             }
@@ -244,7 +246,7 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::authorize::Confirmed;
-    use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, human};
+    use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, drain_picked, human};
     use super::*;
     use crate::command::{Axis, Command, CommandKind, PaneTarget};
     use crate::model::ClientId;
@@ -591,12 +593,10 @@ mod tests {
     }
 
     fn results(rx: &mut OutboxReceiver) -> Vec<Option<String>> {
-        std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|msg| match msg {
-                ServerMessage::CommandResult { error, .. } => Some(error),
-                _ => None,
-            })
-            .collect()
+        drain_picked(rx, |msg| match msg {
+            ServerMessage::CommandResult { error, .. } => Some(error),
+            _ => None,
+        })
     }
 
     #[test]

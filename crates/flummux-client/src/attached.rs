@@ -247,8 +247,7 @@ fn handle_server(
         ServerMessage::HostModes {
             mouse,
             focus_events,
-            motion,
-        } => renderer.host_modes(mouse, focus_events, motion),
+        } => renderer.host_modes(mouse, focus_events),
         ServerMessage::SetClipboard { text } => renderer.clipboard(text),
         ServerMessage::Title { title } => renderer.title(title),
         ServerMessage::Bell => renderer.bell(),
@@ -414,8 +413,8 @@ mod tests {
     use super::*;
     use crate::renderer::test_terminal::{Probe, TestTerminal};
     use flummux_protocol::{
-        Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, TermModes, read_message,
-        write_message,
+        Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, MouseReport, TermModes,
+        read_message, write_message,
     };
     use std::future::Future;
     use std::pin::Pin;
@@ -1226,27 +1225,26 @@ mod tests {
         let host = |mouse| ServerMessage::HostModes {
             mouse,
             focus_events: false,
-            motion: false,
         };
-        let run = drive_painted(vec![host(true), hi_frame()], vec![]).await;
+        let run = drive_painted(vec![host(MouseReport::Drag), hi_frame()], vec![]).await;
         let enable = run.out.find("\x1b[?1000h\x1b[?1002h\x1b[?1006h");
         let teardown = run
             .out
             .rfind("\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
         assert!(enable.is_some(), "{:?}", run.out);
         assert!(teardown > enable, "{:?}", run.out);
-        let off = drive_painted(vec![host(true), host(false)], vec![detach()]).await;
+        let switched = vec![host(MouseReport::Drag), host(MouseReport::Off)];
+        let off = drive_painted(switched, vec![detach()]).await;
         assert_eq!(off.out.matches("\x1b[?1000l").count(), 2, "{:?}", off.out);
-        let never = drive_script(vec![attached(), host(false), detach()]).await;
+        let never = drive_script(vec![attached(), host(MouseReport::Off), detach()]).await;
         assert!(!never.out.contains("\x1b[?1000h"), "{:?}", never.out);
     }
 
     #[tokio::test]
     async fn focus_events_on_writes_enable_and_teardown_disables() {
         let host = |focus_events| ServerMessage::HostModes {
-            mouse: false,
+            mouse: MouseReport::Off,
             focus_events,
-            motion: false,
         };
         let run = drive_painted(vec![host(true), hi_frame()], vec![]).await;
         let enable = run.out.find("\x1b[?1004h");

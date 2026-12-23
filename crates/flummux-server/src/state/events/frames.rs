@@ -143,8 +143,8 @@ impl State {
     /// pass, clears the highlight flag of every window a client shows, fits
     /// every pane on show to its layout, then sends one round of
     /// frames to every client that needs one, after the host modes of every
-    /// client that is owed them or that is attached and whose panes on show
-    /// changed whether they want all pointer motion.
+    /// client that is owed them or that is attached and whose terminal is
+    /// now to report another level of the mouse.
     fn render_pass(&mut self) {
         self.deliver_bells();
         self.clear_shown_flags();
@@ -156,8 +156,8 @@ impl State {
             .iter()
             .filter(|&(&id, client)| match client.host_modes {
                 HostModesSent::Owed => true,
-                HostModesSent::Current { motion } => {
-                    client.attached.is_some() && self.wants_host_motion(id) != motion
+                HostModesSent::Current { mouse } => {
+                    client.attached.is_some() && self.host_mouse(id) != mouse
                 }
             })
             .map(|(&id, _)| id)

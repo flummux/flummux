@@ -45,8 +45,9 @@ pub struct Options {
     /// Milliseconds a lone Escape is held to tell it from the start of a
     /// key sequence; the server holds it at least 1. At most 10000.
     pub escape_time: u32,
-    /// Whether the mouse focuses panes, drags borders and reaches apps that
-    /// ask for it.
+    /// Whether flummux itself acts on the mouse: it focuses panes, drags
+    /// borders, selects and scrolls. Programs that ask for the mouse get it
+    /// either way.
     pub mouse: bool,
     /// Whether the host terminal reports gaining and losing focus, and panes
     /// that ask are told.

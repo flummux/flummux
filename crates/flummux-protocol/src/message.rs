@@ -8,6 +8,21 @@ use crate::frame::{FrameUpdate, Size};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// How much of the mouse a terminal is to report, each level adding to the
+/// one before it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MouseReport {
+    /// Nothing.
+    #[default]
+    Off,
+    /// Presses, releases and the wheel (mode 1000).
+    Click,
+    /// Those, and movement while a button is held (mode 1002).
+    Drag,
+    /// Those, and all movement (mode 1003).
+    Motion,
+}
+
 /// What a [`ClientMessage::NewSession`] asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewSession {
@@ -146,17 +161,12 @@ pub enum ServerMessage {
     },
     /// Which reporting modes the host terminal should have on. Sent after
     /// attaching, whenever the configuration is reloaded, and whenever
-    /// `motion` changes.
+    /// `mouse` changes.
     HostModes {
-        /// Whether to report mouse events (SGR, button-event tracking;
-        /// any-event tracking while `motion`).
-        mouse: bool,
+        /// How much of the mouse to report, in SGR form.
+        mouse: MouseReport,
         /// Whether to report the terminal gaining and losing focus.
         focus_events: bool,
-        /// Whether to report pointer motion with no button held (any-event
-        /// tracking, 1003): a pane on show asked for it. Meaningful only with
-        /// `mouse`.
-        motion: bool,
     },
     /// The connection is registered as an agent.
     AgentWelcome {
@@ -344,15 +354,22 @@ mod tests {
 
     #[test]
     fn host_modes_encoding_is_frozen() {
-        let modes = ServerMessage::HostModes {
-            mouse: true,
-            focus_events: false,
-            motion: true,
+        let encoded = |mouse, focus_events| {
+            let modes = ServerMessage::HostModes {
+                mouse,
+                focus_events,
+            };
+            postcard::to_stdvec(&modes).unwrap()
         };
-        assert_eq!(
-            postcard::to_stdvec(&modes).unwrap(),
-            [0x08, 0x01, 0x00, 0x01]
-        );
+        for (mouse, level) in [
+            (MouseReport::Off, 0x00),
+            (MouseReport::Click, 0x01),
+            (MouseReport::Drag, 0x02),
+            (MouseReport::Motion, 0x03),
+        ] {
+            assert_eq!(encoded(mouse, false), [0x08, level, 0x00]);
+        }
+        assert_eq!(encoded(MouseReport::Off, true), [0x08, 0x00, 0x01]);
     }
 
     #[test]

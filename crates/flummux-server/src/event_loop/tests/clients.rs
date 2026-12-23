@@ -79,7 +79,7 @@ async fn host_modes_refused_by_a_full_outbox_are_sent_once_it_drains() {
     let mut rx = attached_with_a_full_outbox(&rig).await;
     let client = ClientId(1);
     rig.send(StateMsg::OutboxDrained { client }).await;
-    assert_eq!(recv(&mut rx).await, host_modes(false));
+    assert_eq!(recv(&mut rx).await, host_modes(MouseReport::Off));
 }
 
 #[tokio::test]

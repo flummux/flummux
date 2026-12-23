@@ -1,6 +1,7 @@
 //! Mouse events: which pane or border a pointer is over, border drags,
 //! forwarding to programs that asked for the mouse, and selecting in copy
-//! mode.
+//! mode; and what each client's terminal is asked to report. With the mouse
+//! option off only the forwarding is left.
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
 //! is. Only the button being held and the last clicks are remembered here,
@@ -8,6 +9,8 @@
 //! whoever took its press: the program, or copy mode.
 
 mod bar;
+mod host;
+mod pass;
 mod select;
 
 use std::ops::Range;
@@ -105,6 +108,13 @@ fn on_window(placement: &Placement, at: (u16, u16)) -> (u16, u16) {
     (col.saturating_add(left), row.saturating_add(top))
 }
 
+/// `event`, on a terminal shown a frame laid out by `placement`, moved to
+/// the window cell under it (see [`on_window`]).
+fn placed(placement: &Placement, event: MouseEvent) -> MouseEvent {
+    let (col, row) = on_window(placement, (event.col, event.row));
+    MouseEvent { col, row, ..event }
+}
+
 /// The rows of `rect` among the window rows `seen`, or `None` when the two
 /// share no row.
 fn seen_rows(rect: Rect, seen: &Range<u16>) -> Option<Range<u16>> {
@@ -155,9 +165,12 @@ impl State {
     /// was last, unless it is the release of a button the client's grab
     /// belongs to: that ends the grab as usual, a program's release placed
     /// inside its pane, as one off the pane is.
-    /// A press or the wheel on the bar's row acts on the window entries of
-    /// that same frame. A failure is logged, as a pointer that misses has no one to tell, except a failed
-    /// copy, which the client is shown in a message, as a failed key is.
+    /// While the mouse option is off, an event that is placed is only told
+    /// to programs that asked for the mouse: see [`Self::pass_mouse`].
+    /// With it on, a press or the wheel on the bar's row acts on the window
+    /// entries of that same frame. A failure is logged, as a pointer that
+    /// misses has no one to tell, except a failed copy, which the client is
+    /// shown in a message, as a failed key is.
     /// The program that heard a press hears its release, even when its pane
     /// went into copy mode meanwhile, as long as its pane is still on show to
     /// the client. A release is not sent when the pane was hidden, closed or
@@ -181,11 +194,14 @@ impl State {
                 return;
             }
         };
+        if !self.config.keys.mouse() {
+            self.pass_mouse(client, focus, event, &placement);
+            return;
+        }
         if self.on_bar(client, focus, event, &placement) {
             return;
         }
-        let (col, row) = on_window(&placement, pointer);
-        let event = MouseEvent { col, row, ..event };
+        let event = placed(&placement, event);
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button, pointer),
             MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button, pointer),
@@ -213,27 +229,6 @@ impl State {
         let rows = entry.size.rows.saturating_sub(bar);
         let top = placement.offset.1;
         ClientView::Current(placement, top..top.saturating_add(rows))
-    }
-
-    /// Whether `client`'s terminal should report all pointer motion: the
-    /// mouse option is on and a program on show in its session's active
-    /// window asked for all motion (1003).
-    pub(crate) fn wants_host_motion(&self, client: ClientId) -> bool {
-        if !self.config.keys.mouse() {
-            return false;
-        }
-        let Some(window) = self
-            .focus(client)
-            .and_then(|focus| self.focused_window(focus))
-        else {
-            return false;
-        };
-        window.visible_rects().into_iter().any(|(id, _)| {
-            window
-                .panes
-                .get(&id)
-                .is_some_and(|pane| pane.screen.pane_modes().mouse == MouseReport::Motion)
-        })
     }
 
     /// The window `focus` names.
@@ -300,6 +295,13 @@ impl State {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = grab;
         }
+    }
+
+    /// Leaves `client` the grab a press of `button` that made `pressed`
+    /// does, given the grab it holds: see [`joined`].
+    fn join_grab(&mut self, client: ClientId, pressed: Option<Grab>, button: Button) {
+        let held = self.clients.get(&client).and_then(|c| c.grab);
+        self.set_grab(client, joined(held, pressed, button));
     }
 
     /// `client`'s grab, if `button` is one of the buttons it belongs to:
@@ -399,8 +401,7 @@ impl State {
                 } else {
                     None
                 };
-                let held = self.clients.get(&client).and_then(|c| c.grab);
-                self.set_grab(client, joined(held, grab, button));
+                self.join_grab(client, grab, button);
             }
             Hit::Border(pane, axis) if button == Button::Left => {
                 self.set_grab(client, Some(Grab::Border { pane, axis }));
@@ -470,8 +471,9 @@ impl State {
     }
 
     /// Tells the program under the pointer that it moved, if it asked for all
-    /// motion, or that the wheel turned sideways, if it asked for the mouse.
-    /// Neither selects a pane nor touches a grab.
+    /// motion, or that the wheel turned, if it asked for the mouse: sideways,
+    /// or either way while the mouse option is off. Neither selects a pane
+    /// nor touches a grab.
     fn tell_under_pointer(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
         if let Hit::Pane(pane, _) = self.hit(focus, &event) {
             self.forward_mouse(client, focus, pane, event);
@@ -602,11 +604,10 @@ impl State {
 mod select_tests;
 #[cfg(test)]
 mod tests {
-    use crate::outbox::OutboxReceiver;
-    use flummux_protocol::{ServerMessage, Size};
+    use flummux_protocol::Size;
 
     use super::super::harness::{
-        Harness, P0, P1, PaneRequest, WindowId, human, panned, respawn_restarted, side_by_side,
+        Harness, P0, P1, PaneRequest, human, panned, respawn_restarted, side_by_side,
         viewed_by_largest,
     };
     use super::*;
@@ -639,11 +640,6 @@ mod tests {
     impl Harness {
         fn mouse(&mut self, kind: MouseKind, col: u16, row: u16) {
             self.state.mouse(CLIENT, event(kind, col, row));
-        }
-
-        fn zoom(&mut self) {
-            let window = WindowId(0);
-            self.run(human(1), Command::ZoomPane { window }).unwrap();
         }
 
         fn wants_mouse(&mut self, pane: PaneId) {
@@ -842,67 +838,6 @@ mod tests {
         assert_reaches_only_a_program_that_asked(&mut h, MOVE, b"\x1b[?1003h", report);
     }
 
-    /// The `HostModes` messages waiting in `rx`; every other message is
-    /// dropped.
-    fn host_modes(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
-        std::iter::from_fn(|| rx.try_recv().ok())
-            .filter(|msg| matches!(msg, ServerMessage::HostModes { .. }))
-            .collect()
-    }
-
-    /// The `HostModes` the client is sent with the mouse option on.
-    fn mouse_on(motion: bool) -> Vec<ServerMessage> {
-        vec![ServerMessage::HostModes {
-            mouse: true,
-            focus_events: false,
-            motion,
-        }]
-    }
-
-    /// `side_by_side` with the mouse option on and `%1` asking for all
-    /// motion, once the client has been told to report it.
-    fn showing_a_pane_that_wants_motion() -> (Harness, OutboxReceiver) {
-        let (mut h, mut rx) = side_by_side();
-        h.state
-            .apply_config(config_from("[options]\nmouse = true\n"));
-        host_modes(&mut rx);
-        h.state.pane_output(P1, b"\x1b[?1003h");
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), mouse_on(true));
-        (h, rx)
-    }
-
-    #[test]
-    fn host_motion_follows_the_panes_on_show() {
-        let (mut h, mut rx) = showing_a_pane_that_wants_motion();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), [], "sent only when it changes");
-        h.zoom();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), mouse_on(false), "%1 is hidden");
-        h.zoom();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), mouse_on(true), "%1 is back");
-
-        let (mut h, mut rx) = side_by_side();
-        h.state.pane_output(P1, b"\x1b[?1003h");
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), [], "the mouse option is off");
-        assert!(!h.state.wants_host_motion(CLIENT));
-    }
-
-    #[test]
-    fn a_detached_client_is_not_sent_host_modes_for_motion() {
-        let (mut h, mut rx) = showing_a_pane_that_wants_motion();
-        let detach = Command::DetachClient {
-            client: CLIENT,
-            from: None,
-        };
-        h.run(human(1), detach).unwrap();
-        h.state.render_dirty();
-        assert_eq!(host_modes(&mut rx), []);
-    }
-
     fn scrolled(h: &Harness, pane: u32) -> usize {
         h.pane(pane).screen.scroll_position().0
     }
@@ -966,13 +901,10 @@ mod tests {
         assert_eq!(scrolled(&h, 1), 0, "the app scrolls, not flummux");
     }
 
-    /// `side_by_side` with the mouse option on and `%1`'s program having
-    /// written `asks`, and what that program is told when client 1's
-    /// terminal sends each of `reports`.
+    /// What `%1`'s program, having written `asks`, is told when client 1's
+    /// terminal sends each of `reports` to [`side_by_side`].
     fn told_of(asks: &[u8], reports: &[&[u8]]) -> Vec<Vec<u8>> {
         let (mut h, _rx) = side_by_side();
-        h.state
-            .apply_config(config_from("[options]\nmouse = true\n"));
         h.state.pane_output(P1, asks);
         for report in reports {
             h.input(1, report);
@@ -1122,7 +1054,7 @@ mod tests {
 
     #[test]
     fn a_border_between_stacked_panes_drags_vertically() {
-        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::TopBottom, false)]);
+        let (mut h, _rx) = Harness::viewing_split_with_mouse(&[(0, Axis::TopBottom, false)]);
         let height = |h: &Harness| h.window_of(0).layout.rect_of(P0).unwrap().rows;
         assert_eq!(height(&h), 12);
         h.mouse(PRESS, 7, 12);
@@ -1132,7 +1064,7 @@ mod tests {
 
     #[test]
     fn an_inner_border_moves_instead_of_the_outer_one() {
-        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+        let (mut h, _rx) = Harness::viewing_split_with_mouse(&[(0, Axis::LeftRight, false)]);
         h.split(0, Axis::LeftRight, false);
         let rects = h.window_of(0).layout.rects();
         let width = |h: &Harness, pane: PaneId| h.window_of(0).layout.rect_of(pane).unwrap().cols;

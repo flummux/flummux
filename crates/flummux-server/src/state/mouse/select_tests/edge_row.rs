@@ -13,11 +13,11 @@ use crate::model::ClientId;
 use crate::state::harness::{Harness, INPUT_BACKLOG, P0, drain, human};
 use crate::testing::config_from;
 
-/// [`with_history`] under `mode-keys = keys`.
+/// [`with_history`] under `mode-keys = keys`, the mouse still on.
 fn with_history_under(keys: &str) -> Harness {
     let mut h = with_history();
-    h.state
-        .apply_config(config_from(&format!("[options]\nmode-keys = \"{keys}\"\n")));
+    let config = format!("[options]\nmouse = true\nmode-keys = \"{keys}\"\n");
+    h.state.apply_config(config_from(&config));
     h
 }
 
@@ -51,7 +51,8 @@ fn a_drag_along_the_bottom_row_of_a_scrolled_view_selects_only_what_it_passed() 
 
 #[test]
 fn a_drag_along_the_only_row_of_a_pane_selects_from_it() {
-    let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(80, 1));
+    let config = config_from("[options]\nmouse = true\n");
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 1));
     h.print_lines(0, 60);
     h.state.pane_output(P0, b"hello world");
     drag_along(&mut h, 0);

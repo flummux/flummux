@@ -588,7 +588,8 @@ one: a press of one joins or replaces a program's grab, and selects, focuses
 and pastes nothing. A sideways turn of the wheel is told to the program
 under the pointer, as motion is, and touches no grab. Straight after the
 prefix, or as the first key in a table entered with `switch-client -T`, the
-decoder swallows a sideways turn and a press of buttons 8 to 11, because tmux
+decoder, while the option is on, swallows a sideways turn and a press of
+buttons 8 to 11, because tmux
 drops a mouse key that nothing binds there; in a repeat window either one ends
 the window and is delivered, as in tmux. The release of a
 button the grab does not belong to ends
@@ -647,6 +648,25 @@ output that scrolls the pane in between moves the anchor with it, in sight
 of the person before anything is copied. `CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
+
+How much of the mouse a client's host terminal is asked to report is one level
+for each client, off, clicks, drags or all motion (`MouseReport`), sent in
+`HostModes` whenever it changes. With the `mouse` option on it is drags, or all
+motion while a program on show to the client asked for that. With it off, the
+default, it is what the program in the active pane of the client's session asked
+for, and off while that pane is in copy mode, or while the pane numbers or a box
+that takes input are on that client's screen, as tmux asks. A report then does
+one thing: it is told to the program under the pointer, if that program asked,
+under the same ownership rule, so a program that heard a press hears the rest of
+the gesture wherever the pointer goes. It selects no pane or window, moves no
+border, scrolls and copies nothing. A client's decoder reads mouse reports from
+the first time its host is asked until the client leaves, not only while it is
+asked: reports sent before the host heard that it was to stop are still on their
+way when a program exits, and would be typed into its shell. For the same reason
+a report that has arrived only in part when a reload or `switch-client -T`
+resets the decoder is held for its rest. A client whose host was never asked has its bytes forwarded as before. With the option off no report
+touches the prefix, a key table or a repeat window, since tmux hands an event to
+a program before it looks at its key tables.
 
 **Boxes over the panes.** The server can draw a bordered box over one client's
 panes, to show that client a message or to ask it something. The box is drawn
@@ -840,25 +860,26 @@ redrawing. The window is fitted to the client's *window area*, its terminal less
 the bar's row (a 1-row terminal keeps its row and has no bar), and the session
 is sized from its attached clients' areas under `window-size`, not their
 terminals, so the session has one size and the layout never shrinks after
-sizing. A message line takes the bar's row while the bar is on. With the mouse
-on and the bar at the top, pointer positions are moved up a row before they are
-acted on. Each frame's placement also keeps the columns of each window's entry
-on its bar (none while a message line covers it, and none of the columns a box
-covers), so a left press on one dispatches `select-window` for it as the person
-at the client, and the wheel over one `previous-window` or `next-window`; an
-event placed with a frame of another window is dropped first, as anywhere. The
-bar's expansions share a budget of 65,536 steps (16 times less than a listing's)
-and 262,144 bytes, so a session with thousands of windows or a costly format
-cannot hold the state task for long. With the defaults and 10 windows one
-expansion takes about 4 µs and laying the line out at 80 columns about 3 µs; a
-bar that spends the whole budget, about 0.9 ms (Apple M2, release build, best of
-ten, without session options). A tick every `status-interval` seconds, while the
-bar is on and a client is attached, starts the `#()` commands; it is a deadline
-of the state task, like a message's timer, and neither it nor what it reports is
-a `Command`, since they change nothing a front end asked for and only redraw.
-Agents see nothing of the bar. Each tick also reads the local time for the bar's
-`%` conversions, off the state task (a time zone lookup can read files), with
-`jiff` named only in `local_time.rs`; until the first reading arrives the
+sizing. A message line takes the bar's row while the bar is on. With the bar at
+the top, pointer positions are moved up a row before they are acted on, whether
+the mouse option is on or off. Each frame's placement also keeps the columns of
+each window's entry on its bar (none while a message line covers it, and none
+of the columns a box covers), so with the option on a left press on one
+dispatches `select-window` for it as the person at the client, and the wheel
+over one `previous-window` or `next-window`; an event placed with a frame of
+another window is dropped first, as anywhere. The bar's expansions share a
+budget of 65,536 steps (16 times less than a listing's) and 262,144 bytes, so a
+session with thousands of windows or a costly format cannot hold the state task
+for long. With the defaults and 10 windows one expansion takes about 4 µs and
+laying the line out at 80 columns about 3 µs; a bar that spends the whole
+budget, about 0.9 ms (Apple M2, release build, best of ten, without session
+options). A tick every `status-interval` seconds, while the bar is on and a
+client is attached, starts the `#()` commands; it is a deadline of the state
+task, like a message's timer, and neither it nor what it reports is a
+`Command`, since they change nothing a front end asked for and only redraw.
+Agents see nothing of the bar. Each tick also reads the local time for the
+bar's `%` conversions, off the state task (a time zone lookup can read files),
+with `jiff` named only in `local_time.rs`; until the first reading arrives the
 conversions expand to nothing.
 
 Each client's outbox has an ordered queue for everything that is not a frame
