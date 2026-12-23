@@ -437,6 +437,15 @@ async fn foreground_none_after_exit() {
     assert_eq!(probe.group(), None);
 }
 
+#[tokio::test]
+async fn a_probe_does_not_keep_the_master_open() {
+    let (pty, mut child) = spawn(&command(&["/bin/cat"]), SIZE).unwrap();
+    let probe = pty.foreground();
+    drop(pty.split());
+    wait(&mut child).await;
+    assert_eq!(probe.group(), None);
+}
+
 /// `_POSIX_VDISABLE`, which differs between the platforms.
 #[cfg(target_os = "macos")]
 const DISABLED: u8 = 0xff;

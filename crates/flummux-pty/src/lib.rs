@@ -102,14 +102,13 @@ pub struct Pty {
 
 impl Pty {
     /// A probe for the name of the process in the PTY's foreground. Take it
-    /// before [`Pty::split`]; it keeps the master open.
+    /// before [`Pty::split`]; it does not keep the master open.
     pub fn foreground(&self) -> ForegroundProbe {
-        ForegroundProbe::new(Arc::clone(&self.master))
+        ForegroundProbe::new(&self.master)
     }
 
     /// Splits the master into a reader and a writer. The master closes, which
-    /// hangs up the child, once both halves and every [`ForegroundProbe`] are
-    /// dropped.
+    /// hangs up the child, once both halves are dropped.
     pub fn split(self) -> (PtyReader, PtyWriter) {
         io::split(self.master)
     }

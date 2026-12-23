@@ -15,7 +15,7 @@ impl State {
         match target.handle.input.write(bytes) {
             Ok(()) => Ok(()),
             Err(Refused::Full) => Err(CommandError::PaneBusy(pane)),
-            Err(Refused::Gone) => Err(CommandError::PaneNotFound(pane)),
+            Err(Refused::Gone) => Err(CommandError::TerminalClosed(pane)),
         }
     }
 
@@ -309,7 +309,7 @@ mod tests {
         h.receivers.lock().unwrap().clear();
         assert!(matches!(
             h.run(human(0), type_bytes(b"e")),
-            Err(CommandError::PaneNotFound(P0))
+            Err(CommandError::TerminalClosed(P0))
         ));
     }
 
@@ -835,7 +835,7 @@ mod tests {
         }
     }
 
-    fn typed_into_a_gone_pane(keys: &[u8]) -> (Harness, Result<(), CommandError>) {
+    fn typed_into_a_closed_terminal(keys: &[u8]) -> (Harness, Result<(), CommandError>) {
         let (mut h, _outbox) = Harness::viewing_under(Policy::safe(), 1, Size::new(80, 24));
         h.receivers.lock().unwrap().remove(&P0);
         let result = type_keys(&mut h, keys);
@@ -843,15 +843,16 @@ mod tests {
     }
 
     #[test]
-    fn typing_into_a_pane_that_is_gone_still_reports_the_failure() {
-        let (h, result) = typed_into_a_gone_pane(b"y");
-        assert!(matches!(result, Err(CommandError::PaneNotFound(P0))));
+    fn typing_into_a_pane_whose_terminal_is_closed_says_so() {
+        let (h, result) = typed_into_a_closed_terminal(b"y");
+        let refused = result.unwrap_err().to_string();
+        assert_eq!(refused, "the terminal of pane %0 is closed");
         assert_eq!(h.shown(1), None);
     }
 
     #[test]
-    fn a_failed_binding_outranks_typing_into_a_gone_pane() {
-        let (h, result) = typed_into_a_gone_pane(b"y\x02;");
+    fn a_failed_binding_outranks_typing_into_a_closed_terminal() {
+        let (h, result) = typed_into_a_closed_terminal(b"y\x02;");
         assert!(matches!(result, Err(CommandError::NoLastPane)));
         assert_eq!(h.shown(1).as_deref(), Some("no last pane"));
     }

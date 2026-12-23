@@ -317,6 +317,10 @@ pub enum CommandError {
     /// what is typed into it.
     #[error("pane {0} is dead")]
     PaneDead(PaneId),
+    /// Nothing takes what is typed into the pane: reading or writing its
+    /// terminal failed, which closed it, though its process may still run.
+    #[error("the terminal of pane {0} is closed")]
+    TerminalClosed(PaneId),
     /// A respawn without `kill` of a pane whose process runs.
     #[error("pane {0} is still running")]
     PaneStillRunning(PaneId),

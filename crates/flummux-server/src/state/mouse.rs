@@ -588,6 +588,7 @@ impl State {
             Err(
                 err @ (CommandError::Denied(_)
                 | CommandError::PaneDead(_)
+                | CommandError::TerminalClosed(_)
                 | CommandError::WindowNotFound(_)),
             ) => {
                 tracing::debug!(%client, "mouse action refused: {err}");
