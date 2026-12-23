@@ -193,7 +193,7 @@ impl State {
     }
 
     /// Where a command aimed at no pane runs: the active pane of the active
-    /// window of the most recently used session.
+    /// window of the session a person created or attached to last.
     pub(crate) fn default_focus(&self) -> Option<Focus> {
         let session = self.sessions.get(self.usage.last()?)?;
         let window = session.active_window()?;

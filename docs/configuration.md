@@ -749,8 +749,8 @@ while output streams in.
 
 `-t` names a session, a window or a pane, from where the command runs. For a
 key, that is the pane of the client that pressed it. For `flummux <command
-line>`, it is the pane `$FLUMMUX_PANE` names, else the most recently used
-session.
+line>`, it is the pane `$FLUMMUX_PANE` names, else the session you created or
+attached to last.
 
 | Target | Names |
 |---|---|
@@ -1073,7 +1073,7 @@ status formats that is not still running from an earlier tick. A command runs
 with `/bin/sh -c`, in the server's working directory and environment plus
 `FLUMMUX` (as in panes; there is no `FLUMMUX_PANE`: one the server was started
 with is removed, so a `flummux` command there that names no target acts on the
-most recently used session), with its input and its
+session you created or attached to last), with its input and its
 errors on `/dev/null`, in a process group of its own, without holding up the
 server. Its output is read up to 64 KiB. The last line is kept: a final
 newline ends it, and a final line without one counts once the output ends. At
@@ -2328,10 +2328,10 @@ focus report and the pointer motion its terminal reports, and does not count
 already. `display-message`, `display-panes` and `choose-tree`
 look in the target session (the session of `display-message`'s `-t` pane, if it
 has one). `switch-client -t` looks in the session the command runs in (the
-session of `$FLUMMUX_PANE`, else the most recently used one), whichever session
-`-t` names. These four, `display-message` with `-p` excepted, fail with
-`no client attached` if the session they look in has no client. A key always
-acts on the client that pressed it. `flummux kill-server` stops the server even
+session of `$FLUMMUX_PANE`, else the one you created or attached to last),
+whichever session `-t` names. These four, `display-message` with `-p`
+excepted, fail with `no client attached` if the session they look in has no
+client. A key always acts on the client that pressed it. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and
@@ -2357,7 +2357,8 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 and starts a server if none runs.
 `-A` uses the session named `NAME` if there is one, compared whole and not as
 a target, else creates it. The server decides in one step, so launchers that
-race get one session. Without `-s` it is the most recently used session.
+race get one session. Without `-s` it is the session you created or attached to
+last.
 `COMMAND` is ignored for an existing session. With `-d` an existing session is
 left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
 stdout with `-d`, for a session found by `-A` too; without `-d` on the client,

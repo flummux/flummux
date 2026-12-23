@@ -38,8 +38,8 @@ enum CommandLineFailure {
 
 impl State {
     /// Runs the command line `args` as the human, for the command-line client
-    /// `client`, aimed at `pane` or, without one, at the most recently used
-    /// session.
+    /// `client`, aimed at `pane` or, without one, at the session a person
+    /// created or attached to last.
     ///
     /// The result is the reply to send, except for a `source-file`, which
     /// replies once the file has been read, and a command that creates a

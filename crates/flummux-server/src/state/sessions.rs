@@ -97,10 +97,10 @@ impl State {
     }
 
     /// The session `new -A` uses instead of creating one, if there is one:
-    /// the one called `name`, or the one used last without a name. `name` is
-    /// not a target: it is compared whole, as creating a session compares it
-    /// to refuse a duplicate, so `$0` is no id and `wor` does not find
-    /// `work`.
+    /// the one called `name`, or without a name the one a person created or
+    /// attached to last. `name` is not a target: it is compared whole, as
+    /// creating a session compares it to refuse a duplicate, so `$0` is no id
+    /// and `wor` does not find `work`.
     pub(crate) fn session_to_reuse(&self, name: Option<&str>) -> Option<&Session> {
         match name {
             Some(name) => self.session_named(name),
@@ -118,10 +118,10 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// Shows the session `target` names, or the one used last when it is
-    /// `None`, on `client`, which counts as a use of the session and of the
-    /// client. Only if it showed another session or none are its pane numbers
-    /// taken down and its screen redrawn whole.
+    /// Shows the session `target` names, or the one a person created or
+    /// attached to last when it is `None`, on `client`, which counts as a use
+    /// of the session and of the client. Only if it showed another session or
+    /// none are its pane numbers taken down and its screen redrawn whole.
     pub(super) fn attach_client(
         &mut self,
         client: ClientId,
@@ -161,7 +161,8 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// The session `target` names, or the one used last when it is `None`.
+    /// The session `target` names, or the one a person created or attached to
+    /// last when it is `None`.
     pub(super) fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
         if self.sessions.is_empty() {
             return Err(CommandError::NoSessions);

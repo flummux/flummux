@@ -576,7 +576,7 @@ impl State {
         }
     }
 
-    /// Marks `id` as the most recently used session.
+    /// Marks `id` as the session a person created or attached to last.
     fn touch(&mut self, id: SessionId) {
         self.usage.retain(|used| *used != id);
         self.usage.push(id);
