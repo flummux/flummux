@@ -222,6 +222,7 @@ fn questioned_over_a_tree() -> (Harness, OutboxReceiver) {
 fn a_tree_pauses_after_a_question_over_it_goes_however_it_ended() {
     let answered = |h: &mut Harness| {
         h.input(1, b"1");
+        h.state.render_dirty();
         h.input(1, b"\r");
     };
     let dismissed = |h: &mut Harness| h.input(1, b"\x07");

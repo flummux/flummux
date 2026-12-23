@@ -9,7 +9,7 @@ use flummux_protocol::TermModes;
 
 use super::{
     ANSWER_GUARD, Body, BoxSize, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice,
-    QuietGuard, Screen, Scroll, Shown, Take, Typed, panel_for,
+    QuietGuard, Screen, Scroll, SeenLines, Shown, Take, Typed, panel_for,
 };
 use crate::bindings::TableId;
 use crate::floating::tree::Tree;
@@ -161,6 +161,15 @@ impl Boxes {
     /// [`Boxes::top_taking_keys`], to change.
     pub(crate) fn top_taking_keys_mut(&mut self) -> Option<&mut Shown> {
         self.shown.iter_mut().rfind(|up| takes_keys(up))
+    }
+
+    /// Notes that the client was sent a frame with these boxes on it, for a
+    /// question that has the keys, as [`Shown::note_drawn`] says. One that
+    /// something covers may not be seen.
+    pub(crate) fn note_drawn(&mut self) {
+        if let Some(up) = self.top_taking_keys_mut() {
+            up.note_drawn();
+        }
     }
 
     /// The `nth` of the boxes and messages shown to the client, while it is
@@ -474,6 +483,7 @@ impl Boxes {
             paused_until: None,
             quiet: QuietGuard::new(now),
             has_keys: false,
+            seen: SeenLines::default(),
         };
         self.shown.insert(at, up);
         self.note_who_has_keys(now);

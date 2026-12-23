@@ -327,6 +327,7 @@ fn send_frame(
         };
         client.offsets.queue(placement, replaced);
         client.needs_full = false;
+        client.boxes.note_drawn();
     }
     delivery
 }

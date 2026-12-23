@@ -3,6 +3,8 @@
 
 mod shown;
 
+pub(super) use shown::SeenLines;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 

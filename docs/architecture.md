@@ -986,10 +986,12 @@ yet. It differs from the boxes above in what keeps a person from answering by
 accident. It ignores keys until they have paused for 0.5 s (`QuietGuard`),
 everything typed in the pause starting it again, be it a prefix, part of a key
 or a paste, as does a box over it going away. Enter answers only when nothing
-else came in its read, only when there is something to answer, and only with the
-whole highlighted option in view, or the last line of one taller than the box;
-otherwise it scrolls there, a view at a time: an option taller than the box is
-shown from its start when the highlight moves to it. The mouse highlights and
+else came in its read, only when there is something to answer, and only once a
+frame has shown the person every option it answers with, to its end, each line
+after the one before (`SeenLines`). Until then Enter highlights the first such
+option and scrolls on through it, a view at a time. An option taller than the
+box is shown from its start when the highlight moves to it, and when a resize
+wraps it again, which forgets what was seen of it. The mouse highlights and
 scrolls but never answers. A paste goes into its text row, if that was
 highlighted and the pause over when the paste began, and never answers either.
 It is the one box that scrolls (`BoxSize::Scroll`), down to a screen of 24x5.

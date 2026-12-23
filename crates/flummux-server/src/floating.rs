@@ -24,6 +24,7 @@ pub(crate) use boxes::{Boxes, Ended, Unshown};
 pub(crate) use entry::LineEntry;
 use entry::Typed;
 pub(crate) use notice::{NOTICE_TITLE, Notice};
+use question::SeenLines;
 pub(crate) use question::{Answer, Asker, Question, QuietGuard};
 #[cfg(test)]
 pub(crate) use question::{Choice, QuestionText};
@@ -586,6 +587,8 @@ pub(crate) struct Shown {
     quiet: QuietGuard,
     /// Whether it is the topmost box that takes keys.
     has_keys: bool,
+    /// What the person has seen of a question's options.
+    seen: SeenLines,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
     /// For a tree, until when it does nothing with keys, once a prompt or a
@@ -644,10 +647,14 @@ impl ReadSoFar {
 impl Shown {
     /// Shows it laid out as `panel`, from the line it was scrolled to if
     /// that leaves the view full, and with the highlighted row of a question
-    /// in view.
+    /// in view. At another width its lines are others, so that what was seen
+    /// of them is [forgotten](Shown::forget_rewrapped).
     fn lay_out_as(&mut self, panel: Panel) {
-        self.panel = panel;
+        let before = std::mem::replace(&mut self.panel, panel);
         self.scroll_by(0);
+        if before.body_size().cols != self.panel.body_size().cols {
+            self.forget_rewrapped(&before);
+        }
         self.reveal_highlight();
     }
 
@@ -822,6 +829,7 @@ pub(crate) mod tests {
             since,
             quiet: QuietGuard::new(since),
             has_keys: true,
+            seen: SeenLines::default(),
             due: None,
             paused_until: None,
             nth: 1,

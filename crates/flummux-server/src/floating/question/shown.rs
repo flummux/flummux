@@ -6,15 +6,78 @@ use std::time::Instant;
 
 use flummux_config::BoxPosition;
 
-use super::{Pressed, Question};
+use super::{Answer, Pressed, Question};
 use crate::bindings::TableId;
 use crate::floating::{Body, BoxMouse, Ending, ReadSoFar, Screen, Shown, Take, panel_for};
 use crate::keys::InputAction;
+use crate::render::Panel;
 
 /// How many lines one notch of the wheel scrolls.
 const WHEEL_LINES: i32 = 3;
 
+/// How many lines of each option of a question, from its first on, the person
+/// was shown, each after the one before it: lines scrolled past undrawn, or
+/// reached from below, are not among them.
+#[derive(Debug, Clone, Default)]
+pub(in crate::floating) struct SeenLines(Vec<usize>);
+
+impl SeenLines {
+    /// How many of option `at`.
+    fn of(&self, at: usize) -> usize {
+        self.0.get(at).copied().unwrap_or(0)
+    }
+}
+
 impl Shown {
+    /// Notes that the client was sent a frame with this box on it as it is
+    /// now, so that a question's options in view count as seen as far as they
+    /// were shown.
+    pub(in crate::floating) fn note_drawn(&mut self) {
+        let view = self.view();
+        self.seen = self.options_seen(|lines, seen| {
+            if view.contains(&(lines.start + seen)) {
+                view.end.min(lines.end) - lines.start
+            } else {
+                seen
+            }
+        });
+    }
+
+    /// Forgets what was seen of a question's options now that its lines are
+    /// wrapped otherwise than in `before`, but for those seen to their end
+    /// that fit in view, and shows a highlighted option that does not from
+    /// its first line.
+    pub(in crate::floating) fn forget_rewrapped(&mut self, before: &Panel) {
+        let rows = self.rows_in_view();
+        let mut old = (0..).map(|at| before.lines_of_row(at).map_or(0, |lines| lines.len()));
+        self.seen = self.options_seen(|lines, seen| {
+            let was_whole = old.next() == Some(seen);
+            if was_whole && lines.len() <= rows {
+                lines.len()
+            } else {
+                0
+            }
+        });
+        self.start_tall_option();
+    }
+
+    /// What `now` makes of the lines of each option of a question and of how
+    /// many of them were seen.
+    fn options_seen(&self, mut now: impl FnMut(Range<usize>, usize) -> usize) -> SeenLines {
+        let options = self.question().map_or(0, |question| question.choices.len());
+        let seen = (0..options).map(|at| {
+            let lines = self.panel.lines_of_row(at).unwrap_or_default();
+            now(lines, self.seen.of(at))
+        });
+        SeenLines(seen.collect())
+    }
+
+    /// Whether the person was shown option `at` to its end.
+    fn is_option_seen(&self, at: usize) -> bool {
+        let lines = self.panel.lines_of_row(at);
+        lines.is_none_or(|lines| self.seen.of(at) >= lines.len())
+    }
+
     /// Notes that the person typed at each of `times`, while this box had the
     /// keys: in a question's pause that starts it again
     /// ([`QuietGuard`](super::QuietGuard)), even where no action came of it,
@@ -33,9 +96,9 @@ impl Shown {
     /// everything else, and acts on a key typed without the prefix once the
     /// person has paused ([`QuietGuard`](super::QuietGuard)), in a read with
     /// no paste. Enter answers it only when it is [alone](ReadSoFar::alone) in
-    /// its read, so that no burst of typing can, and only once the highlighted
-    /// row [is seen](Shown::highlight_is_seen), to which it scrolls first, a
-    /// view at a time.
+    /// its read, so that no burst of typing can, and only once the person was
+    /// shown all it answers with: until then it
+    /// [goes on](Shown::go_on_to_answer) towards that instead.
     pub(crate) fn press_question(
         &mut self,
         action: &InputAction,
@@ -63,10 +126,9 @@ impl Shown {
         match question.press(*key) {
             Pressed::Dismiss => return Some(Take::End(Ending::Dismissed)),
             Pressed::Submit(answer) if read.alone => {
-                if self.highlight_is_seen() {
+                if !self.go_on_to_answer(&answer, screen.into(), position) {
                     return Some(Take::End(Ending::Chosen(answer)));
                 }
-                self.scroll_on_to_highlight_end();
             }
             Pressed::Scroll(views) => {
                 let rows = i32::try_from(self.rows_in_view()).unwrap_or(i32::MAX);
@@ -116,10 +178,7 @@ impl Shown {
         screen: impl Into<Screen>,
         position: BoxPosition,
     ) {
-        let Body::Question { question, .. } = &mut self.float.body else {
-            return;
-        };
-        if !self.quiet.has_passed(at) {
+        if self.question().is_none() || !self.quiet.has_passed(at) {
             return;
         }
         match input {
@@ -127,13 +186,41 @@ impl Shown {
             BoxMouse::Wheel { back: false } => self.scroll_by(WHEEL_LINES),
             BoxMouse::Press { row } => {
                 if let Some(row) = self.panel.row_of_line(self.scroll.top + row) {
-                    let before = question.highlighted();
-                    question.highlight(row);
-                    self.lay_out_again(screen.into(), position);
-                    self.start_highlight_moved_from(before);
+                    self.highlight(row, screen.into(), position);
                 }
             }
         }
+    }
+
+    /// Highlights row `row` of a question and brings it into view.
+    fn highlight(&mut self, row: usize, screen: Screen, position: BoxPosition) {
+        if let Body::Question { question, .. } = &mut self.float.body {
+            let before = question.highlighted();
+            question.highlight(row);
+            self.lay_out_again(screen, position);
+            self.start_highlight_moved_from(before);
+        }
+    }
+
+    /// Goes one step on towards having shown the person all that `answer`
+    /// holds, if anything is left of it, and says whether it did: to the
+    /// first option of it not seen to its end, then on through that. Then the
+    /// row highlighted must be in view, to its end if it is in `answer`.
+    /// Drawn after each step, a question runs out of them.
+    fn go_on_to_answer(&mut self, answer: &Answer, screen: Screen, position: BoxPosition) -> bool {
+        let highlighted = self.question().and_then(Question::highlighted);
+        let mut chosen = answer.chosen.iter().map(|&at| usize::from(at));
+        let holds_highlighted = chosen.clone().any(|at| Some(at) == highlighted);
+        match chosen.find(|&at| !self.is_option_seen(at)) {
+            Some(unseen) if Some(unseen) != highlighted => {
+                self.highlight(unseen, screen, position);
+            }
+            Some(_) => self.scroll_on_to_highlight_end(),
+            None if self.highlight_is_in_view(holds_highlighted) => return false,
+            None if holds_highlighted => self.scroll_on_to_highlight_end(),
+            None => self.reveal_highlight(),
+        }
+        true
     }
 
     /// Lays it out again on `screen` at `position` for what changed in it.
@@ -186,40 +273,54 @@ impl Shown {
     /// Shows an option with more lines than fit from its start if the
     /// highlight has just moved to it from `before`.
     fn start_highlight_moved_from(&mut self, before: Option<usize>) {
-        let now = self.question().and_then(Question::highlighted);
-        if let Some(lines) = self.tall_option_lines()
-            && now != before
-        {
+        if self.question().and_then(Question::highlighted) != before {
+            self.start_tall_option();
+        }
+    }
+
+    /// Shows the option highlighted from its start if it has more lines than
+    /// fit.
+    fn start_tall_option(&mut self) {
+        if let Some(lines) = self.tall_option_lines() {
             self.scroll.top = lines.start;
             self.panel.scroll_to(self.scroll);
         }
     }
 
-    /// Scrolls towards having the highlighted row
-    /// [seen](Shown::highlight_is_seen): to all of it or, for an option with
-    /// more lines than fit, one view further down it, from its start if that
-    /// is below.
+    /// Scrolls towards having the highlighted row in view: all of it or, for
+    /// an option with more lines than fit, one view further down it but past
+    /// no line not seen yet, from its start if the view begins outside it.
     fn scroll_on_to_highlight_end(&mut self) {
-        let Some(lines) = self.tall_option_lines() else {
+        let highlighted = self.question().and_then(Question::highlighted);
+        let (Some(lines), Some(at)) = (self.tall_option_lines(), highlighted) else {
             self.reveal_highlight();
             return;
         };
-        let (top, rows) = (self.scroll.top, self.rows_in_view());
-        self.scroll.top = if (lines.start..lines.end).contains(&top) {
-            (top + rows).min(lines.end - rows)
+        let view = self.view();
+        self.scroll.top = if lines.contains(&view.start) {
+            let unseen = lines.start + self.seen.of(at);
+            view.end.min(unseen).min(lines.end - view.len())
         } else {
             lines.start
         };
         self.panel.scroll_to(self.scroll);
     }
 
-    /// Whether all lines of a question's highlighted row are in view or, when
-    /// they are more than fit, the last is.
-    fn highlight_is_seen(&self) -> bool {
-        let (top, rows) = (self.scroll.top, self.rows_in_view());
+    /// Whether a question's highlighted row is in view: any line of it or,
+    /// `to_its_end`, all of them, or the last when they are more than fit.
+    fn highlight_is_in_view(&self, to_its_end: bool) -> bool {
+        let view = self.view();
         self.highlight_lines().is_none_or(|lines| {
-            let ends_in_view = (top + 1..=top + rows).contains(&lines.end);
-            ends_in_view && (lines.start >= top || lines.len() > rows)
+            if !to_its_end && !self.question().is_some_and(Question::is_typing) {
+                return lines.start < view.end && view.start < lines.end;
+            }
+            let ends_in_view = lines.end > view.start && lines.end <= view.end;
+            ends_in_view && (lines.start >= view.start || lines.len() > view.len())
         })
+    }
+
+    /// The lines in view, the last not included.
+    fn view(&self) -> Range<usize> {
+        self.scroll.top..self.scroll.top + self.rows_in_view()
     }
 }

@@ -80,9 +80,21 @@ fn keys_are_ignored_until_a_pause() {
         h.input(1, b"2");
         assert_eq!(highlighted(&h), acts, "{wait} ms later");
     }
+    h.state.render_dirty();
     h.input(1, b"\r");
     assert!(question(&h).is_none(), "keys act at once from then on");
     assert_pane_untouched(&h);
+}
+
+#[test]
+fn enter_answers_only_with_an_option_that_was_drawn() {
+    let (mut h, _rx) = answerable(&colours(false, false));
+    h.input(1, b"1");
+    h.input(1, b"\r");
+    assert_eq!(highlighted(&h), Some(0), "no frame has it");
+    h.state.render_dirty();
+    h.input(1, b"\r");
+    assert!(question(&h).is_none());
 }
 
 #[test]
@@ -212,6 +224,7 @@ fn a_prefix_in_the_pause_starts_it_again() {
     let uncovered = h.state.now();
     for (ms, typed) in [(490, b"\x02"), (505, b"x"), (510, b"\r"), (1009, b"\r")] {
         advance_to(&mut h, uncovered, ms);
+        h.state.render_dirty();
         h.input(1, typed);
         assert_eq!(highlighted(&h), Some(0), "{ms} ms");
     }

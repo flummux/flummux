@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::floating::question::tests::{DOWN, UP, answer, asks, colours, question_box};
-use crate::floating::{Asker, Body, Opener, Question, QuestionText, ReadSoFar};
+use crate::floating::{Answer, Asker, Body, Opener, Question, QuestionText, ReadSoFar};
 use crate::keys::{Key, KeyCode, Mods};
 use crate::layout::Rect;
 
@@ -15,10 +15,13 @@ fn alone(at: Instant) -> ReadSoFar {
     }
 }
 
-/// Types `action` alone at `at` into the topmost box of a client of `size`.
+/// Types `action` alone at `at` into the topmost box of a client of `size`,
+/// which is then drawn.
 fn type_alone(boxes: &mut Boxes, action: &InputAction, at: Instant, size: Size) -> Option<Take> {
     let up = boxes.top_taking_keys_mut()?;
-    up.press_question(action, alone(at), size, CENTER)
+    let take = up.press_question(action, alone(at), size, CENTER);
+    boxes.note_drawn();
+    take
 }
 
 /// The key `code` with nothing held, typed without the prefix.
@@ -38,12 +41,13 @@ fn tall() -> QuestionText {
     }
 }
 
-/// `text` asked on a client of `size` for long enough to be answered at the
-/// moment returned.
+/// `text` asked on a client of `size` and drawn, for long enough to be
+/// answered at the moment returned.
 fn asked(text: &QuestionText, size: Size) -> (Boxes, Instant) {
     let t0 = Instant::now();
     let mut boxes = Boxes::default();
     assert_eq!(boxes.open(question_box(text), size, CENTER, t0), NOTHING);
+    boxes.note_drawn();
     (boxes, t0 + ANSWER_GUARD)
 }
 
@@ -180,6 +184,179 @@ fn a_tall_option_stays_where_it_was_scrolled_to_until_the_highlight_moves() {
     up.scroll_by(-100);
     assert_eq!(boxes.resize(size, CENTER, at).ended, NOTHING);
     assert_eq!(in_view(&boxes).start, 31, "none of it was in view");
+}
+
+/// Several answers are allowed to 30 lines of text with an option of each of
+/// `lines` lines, the first of which is on line 31.
+fn several(lines: &[usize]) -> QuestionText {
+    let mut text = QuestionText {
+        multiple: true,
+        ..asks(&vec!["a"; lines.len()])
+    };
+    text.text = ["x"; 30].join("\n");
+    for (option, &lines) in text.options.iter_mut().zip(lines) {
+        option.description = (lines > 1).then(|| vec!["d"; lines - 1].join("\n"));
+    }
+    text
+}
+
+/// Types Enter, drawing the box after each, until it answers, and returns
+/// what with and the first line in view after each Enter before that.
+fn enter_until_answered(boxes: &mut Boxes, at: Instant, size: Size) -> (Answer, Vec<usize>) {
+    let enter = plain(KeyCode::Char('\r'));
+    let mut tops = Vec::new();
+    for _ in 0..100 {
+        if let Some(Take::End(Ending::Chosen(answer))) = type_alone(boxes, &enter, at, size) {
+            return (answer, tops);
+        }
+        tops.push(in_view(boxes).start);
+    }
+    panic!("no answer after 100 Enters: {tops:?}");
+}
+
+/// Types each of `keys` alone, as [`type_alone`] does.
+fn type_each(boxes: &mut Boxes, keys: &str, at: Instant, size: Size) {
+    for key in keys.chars() {
+        type_alone(boxes, &plain(KeyCode::Char(key)), at, size);
+    }
+}
+
+#[test]
+fn enter_answers_only_once_every_toggled_option_was_shown_to_its_end() {
+    let size = Size::new(80, 12);
+    let (mut boxes, at) = asked(&several(&[21, 21, 1]), size);
+    type_each(&mut boxes, "1", at, size);
+    assert_eq!(in_view(&boxes), 31..41);
+    type_each(&mut boxes, "3", at, size);
+    assert_eq!(in_view(&boxes), 64..74);
+    type_each(&mut boxes, "\r", at, size);
+    assert_eq!(question(&boxes).highlighted(), Some(0));
+    let (answered, tops) = enter_until_answered(&mut boxes, at, size);
+    assert_eq!((answered, tops), (answer(&[0, 2], None), vec![41, 42]));
+}
+
+#[test]
+fn an_option_untoggled_need_not_be_shown() {
+    let size = Size::new(80, 12);
+    for keys in ["113", "311"] {
+        let (mut boxes, at) = asked(&several(&[21, 21, 1]), size);
+        type_each(&mut boxes, keys, at, size);
+        let (answered, tops) = enter_until_answered(&mut boxes, at, size);
+        assert_eq!((answered, tops), (answer(&[2], None), vec![]), "{keys}");
+    }
+}
+
+#[test]
+fn repeated_enter_shows_all_that_is_toggled_and_then_answers() {
+    let lines = [21, 3, 35, 1, 12, 10, 11];
+    for rows in [5, 6, 9, 12, 13, 40] {
+        let size = Size::new(80, rows);
+        for (toggled, scrolled) in [("1357", 0), ("1234567", 40), ("35", -7), ("7", -1000)] {
+            let (mut boxes, at) = asked(&several(&lines), size);
+            let mut drawn = vec![in_view(&boxes)];
+            for key in toggled.chars() {
+                type_alone(&mut boxes, &plain(KeyCode::Char(key)), at, size);
+                drawn.push(in_view(&boxes));
+            }
+            let up = boxes.top_taking_keys_mut().expect("up");
+            up.scroll_by(scrolled);
+            boxes.note_drawn();
+            drawn.push(in_view(&boxes));
+            let (answered, tops) = enter_until_answered(&mut boxes, at, size);
+            let view = in_view(&boxes).len();
+            drawn.extend(tops.iter().map(|&top| top..top + view));
+            let chosen: Vec<u8> = toggled.bytes().map(|key| key - b'1').collect();
+            assert_eq!(answered, answer(&chosen, None), "{rows} {tops:?}");
+            let panel = &boxes.shown().expect("up").panel;
+            for at in chosen {
+                let mut lines = panel.lines_of_row(at.into()).expect("an option");
+                let all = lines.all(|line| drawn.iter().any(|view| view.contains(&line)));
+                assert!(all, "{rows} rows, option {at}: {drawn:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_option_scrolled_past_undrawn_or_from_its_middle_was_not_shown() {
+    let size = Size::new(80, 12);
+    let one = plain(KeyCode::Char('1'));
+    let enter = plain(KeyCode::Char('\r'));
+    let (mut boxes, at) = asked(&described(20), size);
+    type_alone(&mut boxes, &one, at, size);
+    let up = boxes.top_taking_keys_mut().expect("up");
+    for _ in 0..4 {
+        up.scroll_by(3);
+    }
+    boxes.note_drawn();
+    assert_eq!(in_view(&boxes), 43..53, "its last line is 51");
+    let first = type_alone(&mut boxes, &enter, at, size);
+    assert_eq!((first, in_view(&boxes)), (Some(Take::Swallow), 41..51));
+}
+
+#[test]
+fn a_covered_question_shows_nothing() {
+    let (mut boxes, at) = asked(&colours(false, false), SIZE);
+    let mut covered = Boxes::default();
+    covered.open(question_box(&colours(false, false)), SIZE, CENTER, at);
+    covered.open(float("ok?", &[Y], None), SIZE, CENTER, at);
+    covered.note_drawn();
+    covered.end(Ending::Dismissed, SIZE, CENTER, at);
+    let later = at + ANSWER_GUARD;
+    for (boxes, answers) in [(&mut boxes, true), (&mut covered, false)] {
+        let up = boxes.top_taking_keys_mut().expect("up");
+        up.press_question(&plain(KeyCode::Char('1')), alone(later), SIZE, CENTER);
+        let enter = plain(KeyCode::Char('\r'));
+        let take = up.press_question(&enter, alone(later), SIZE, CENTER);
+        assert_eq!(matches!(take, Some(Take::End(_))), answers);
+    }
+}
+
+/// [`asks`] of `labels`, with 500 characters of short words under the first.
+fn wordy(labels: &[&str]) -> QuestionText {
+    let mut text = asks(labels);
+    let words: Vec<String> = (100..230).map(|n| n.to_string()).collect();
+    text.options[0].description = Some(words.join(" ")[..500].to_owned());
+    text
+}
+
+#[test]
+fn an_option_wrapped_again_shows_from_its_start_and_must_be_shown_again() {
+    let text = wordy(&["a"]);
+    let (narrow, wide) = (Size::new(24, 9), Size::new(50, 9));
+    let (mut boxes, at) = asked(&text, narrow);
+    type_each(&mut boxes, "1\r", at, narrow);
+    assert_eq!(in_view(&boxes), 9..16);
+    assert_eq!(boxes.resize(wide, CENTER, at).ended, NOTHING);
+    boxes.note_drawn();
+    assert_eq!(in_view(&boxes), 2..9, "from its first line");
+    let (answered, tops) = enter_until_answered(&mut boxes, at, wide);
+    let last = boxes.shown().expect("up").panel.lines() - 7;
+    assert!(last < 16, "{last}");
+    assert_eq!((answered, tops), (answer(&[0], None), vec![last]));
+}
+
+#[test]
+fn an_option_seen_to_its_end_must_be_seen_again_once_wrapped_unless_it_fits() {
+    let text = QuestionText {
+        multiple: true,
+        ..wordy(&["a", "b"])
+    };
+    let narrow = Size::new(24, 9);
+    for (rows, again) in [(9, true), (40, false)] {
+        let (mut boxes, at) = asked(&text, narrow);
+        type_each(&mut boxes, "1", at, narrow);
+        let (_, tops) = enter_until_answered(&mut boxes, at, narrow);
+        assert!(tops.len() > 2, "it is taller than the view: {tops:?}");
+        type_each(&mut boxes, "2", at, narrow);
+        let wide = Size::new(50, rows);
+        assert_eq!(boxes.resize(wide, CENTER, at).ended, NOTHING);
+        boxes.note_drawn();
+        let (answered, tops) = enter_until_answered(&mut boxes, at, wide);
+        assert_eq!(answered, answer(&[0, 1], None));
+        assert_eq!(!tops.is_empty(), again, "{rows} rows: {tops:?}");
+        assert_eq!(question(&boxes).highlighted(), Some(usize::from(!again)));
+    }
 }
 
 #[test]
