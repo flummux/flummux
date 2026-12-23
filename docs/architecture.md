@@ -231,7 +231,7 @@ The client keeps no session name.
 | `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
-| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
+| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in seven blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
 | `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. It lays out the help of every command. |
 
@@ -474,7 +474,7 @@ unchanged (#37); the spread in the single-reflow rows is run-to-run noise.
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
-confined to four small blocks: three in `src/spawn.rs` and one in
+confined to seven small blocks: six in `src/spawn.rs` and one in
 `src/foreground.rs`.
 
 1. A pane's child must be a session leader with its PTY as the controlling
@@ -490,12 +490,23 @@ confined to four small blocks: three in `src/spawn.rs` and one in
    ignores `SIGINT` and `SIGQUIT`), and every pane would inherit them in turn.
    Emptying the mask goes further than tmux, which gives each pane the
    server's own mask.
-3. Registering the PTY master with tokio's reactor. Tokio deprecated the
+3. The same hook marks every descriptor above 2 close-on-exec, in three blocks,
+   so a pane never holds a file or pipe that whoever started the server left
+   open, as tmux's `closefrom` does. They are marked and not closed because std
+   reports a failed `exec` over one of them. Linux uses `close_range`, or the
+   numbers in `/proc/self/fd` before 5.11, and a pane does not start if both
+   fail. macOS marks every number below the size of the descriptor table, which
+   `proc_pidinfo` gives, because the soft limit does not bound descriptors
+   opened before it was lowered. The server keeps what it inherited, as tmux's
+   does, and so do the status bar's `#()` commands, where tmux closes them. The
+   PTY's own descriptors stay out of those commands because they are opened
+   close-on-exec.
+4. Registering the PTY master with tokio's reactor. Tokio deprecated the
    checked `AsyncFd::new` as unsound without I/O safety, and its replacement,
    `AsyncFd::register`, is `unsafe`: the descriptor must stay open and
    unchanged for the `AsyncFd`'s life. An `OwnedFd` owned by the `AsyncFd`
    meets that.
-4. Naming the foreground process of a PTY, on macOS alone: `proc_name(3)` is
+5. Naming the foreground process of a PTY, on macOS alone: `proc_name(3)` is
    the only call that names an arbitrary pid there, and it is a C function. The
    block hands it a live, writable stack buffer and its length. Linux reads
    `/proc/<pid>/comm` with `std::fs`.
