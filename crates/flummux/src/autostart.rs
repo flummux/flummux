@@ -12,6 +12,7 @@ use rustix::io::Errno;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
 
+use crate::command::{PANE_VAR, SERVER_VAR};
 use crate::config::explicit_arg;
 
 /// How often to retry while a freshly started server comes up.
@@ -134,6 +135,16 @@ fn check_config(config: &ConfigLoader) -> anyhow::Result<()> {
 /// session leader, so it outlives this process and its terminal; the handle
 /// only tells how the start went.
 fn start_server(name: &str, config: &ConfigLoader) -> anyhow::Result<Child> {
+    server_command(name, config)?
+        .spawn()
+        .context("cannot start the server")
+}
+
+/// The command that runs the server called `name` with the config file
+/// `config` was given, connected to nothing. It does not pass on the
+/// variables that name the pane this process runs in, which is no pane of
+/// that server.
+fn server_command(name: &str, config: &ConfigLoader) -> anyhow::Result<Command> {
     let exe = std::env::current_exe().context("cannot find the flummux executable")?;
     let mut command = Command::new(exe);
     command.args(["-L", name]);
@@ -142,17 +153,20 @@ fn start_server(name: &str, config: &ConfigLoader) -> anyhow::Result<Child> {
     }
     command
         .arg("server")
+        .env_remove(SERVER_VAR)
+        .env_remove(PANE_VAR)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("cannot start the server")
+        .stderr(Stdio::null());
+    Ok(command)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::os::unix::net::UnixListener;
 
+    use flummux_config::ConfigSource;
     use flummux_protocol::resolve;
     use rustix::process::{Pid, WaitOptions, waitpid};
     use tempfile::TempDir;
@@ -230,6 +244,25 @@ mod tests {
         let err = result.expect_err("nobody listens").to_string();
         let log = paths.log.display().to_string();
         (err.replace(&log, "LOG"), starts)
+    }
+
+    #[test]
+    fn a_started_server_gets_no_variables_of_the_pane_it_was_started_in() {
+        let command = server_command("work", &ConfigLoader::default()).expect("a command");
+        let changed: Vec<_> = command.get_envs().collect();
+        let removed = ["FLUMMUX", "FLUMMUX_PANE"].map(|name| (OsStr::new(name), None));
+        assert_eq!(changed, removed);
+    }
+
+    #[test]
+    fn a_started_server_gets_the_name_and_the_config_file() {
+        let config = ConfigLoader {
+            source: Some(ConfigSource::Explicit("/x.toml".into())),
+            ..ConfigLoader::default()
+        };
+        let command = server_command("work", &config).expect("a command");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["-L", "work", "-f", "/x.toml", "server"]);
     }
 
     #[tokio::test]

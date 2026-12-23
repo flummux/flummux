@@ -105,6 +105,9 @@ id_type!(
     PaneId(u32),
     "%"
 );
+/// The variable that holds a pane's [`PaneId`] in the environment of the
+/// pane's process.
+pub(crate) const PANE_VAR: &str = "FLUMMUX_PANE";
 id_type!(
     /// Identifies a window for the lifetime of the server.
     WindowId(u32),

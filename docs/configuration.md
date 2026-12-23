@@ -1061,7 +1061,9 @@ status-left: unknown time conversion %Q: write %% for a %`.
 Each tick of the [status bar](#status-bar) starts every `#()` command of the
 status formats that is not still running from an earlier tick. A command runs
 with `/bin/sh -c`, in the server's working directory and environment plus
-`FLUMMUX` (as in panes; there is no `FLUMMUX_PANE`), with its input and its
+`FLUMMUX` (as in panes; there is no `FLUMMUX_PANE`: one the server was started
+with is removed, so a `flummux` command there that names no target acts on the
+most recently used session), with its input and its
 errors on `/dev/null`, in a process group of its own, without holding up the
 server. Its output is read up to 64 KiB. The last line is kept: a final
 newline ends it, and a final line without one counts once the output ends. At
@@ -1088,7 +1090,8 @@ status-right = "#(uptime | sed 's/.*load/load/') "
 Differences from tmux: the command is run as written, where tmux first expands
 it as a format, so a program that sets its pane's title cannot put text in a
 command. Its output is not read for styles. Before its first run it shows
-nothing, where tmux shows a placeholder.
+nothing, where tmux shows a placeholder. tmux passes on a `$TMUX_PANE` that its
+server was started with, which names a pane of another server.
 
 ### Capturing a pane
 
