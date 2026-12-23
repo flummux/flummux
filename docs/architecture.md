@@ -1335,6 +1335,10 @@ an agent gets holds search text it did not supply.
   process is still running `TEARDOWN_GRACE` (1 s) later, its whole process
   group gets `SIGKILL` (the process is a session leader, so its pid names the
   group), and the process is reaped so its exit status is collected.
+  A pane that `remain-on-exit` keeps closes its master as soon as its process
+  has exited (`Pane::let_go`), so a dead pane holds no terminal and no task,
+  and a program left running on the terminal gets an error or end of file
+  rather than blocking on one that nobody reads.
   The limit, plainly: the group is signalled only while its leader is
   unreaped, because only then is its pid sure to still name the pane's group.
   So when the leader exits within the grace, members of its group that ignore
