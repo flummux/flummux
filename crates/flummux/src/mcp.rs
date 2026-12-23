@@ -32,7 +32,7 @@ pub(crate) fn run(socket_name: Option<&str>, config: Option<&Path>) -> anyhow::R
         Some(Setup::new(socket_name.map(str::to_owned), config)?)
     };
     run_then_abandon(Runtime::new()?, async {
-        let stream = greeting::connect_and_greet(|| async {
+        let stream = greeting::connect_and_greet(&socket, || async {
             match &setup {
                 None => command::connect(&socket).await,
                 Some(Setup {
