@@ -71,7 +71,8 @@ user's terminal: a server has none. The server then loads it again for itself.
 Both, and `source-file`, use the server crate's `ConfigLoader`, which holds
 where to look, the home directory and `$SHELL`. The binary fills it in once in
 each process, from `-f` and that process's environment, and the server keeps its
-own for later reloads.
+own for later reloads. The server is started without the client's `FLUMMUX` and
+`FLUMMUX_PANE`, because they name a pane of another server.
 
 The TUI client reads keys from its stdin and draws on its stdout, so attaching
 is refused when either is not a terminal, before a server is started or
@@ -1487,7 +1488,9 @@ an agent gets holds search text it did not supply.
   stopping server drops its runs and waits for them, within its 2 s grace,
   before it exits, since the runtime would not drop them in time, and
   releases its socket name only once they have ended or the grace is over,
-  since a run inherits `FLUMMUX`. A
+  since a run inherits `FLUMMUX`. A run never has `FLUMMUX_PANE`, not even
+  one that a server run by hand in a pane inherited: its `FLUMMUX` would make
+  a command trust that id, which names a pane of another server. A
   grandchild that left the group survives, as a pane's would. The line comes back to the state task as
   a message; the line of a run whose command a reload took out of the
   formats is ignored, even once a later reload names the command again (each
