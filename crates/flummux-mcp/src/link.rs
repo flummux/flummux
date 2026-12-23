@@ -3,13 +3,15 @@
 
 use crate::error::BridgeError;
 use flummux_protocol::{
-    AgentReply, AgentRequest, ClientMessage, CodecError, ServerMessage, read_message, write_message,
+    AgentReply, AgentRequest, ClientMessage, CodecError, MAX_MESSAGE_LEN, ServerMessage,
+    encode_message, read_message,
 };
 use std::collections::HashMap;
 use std::future::Future;
+use std::io;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
 
@@ -43,13 +45,14 @@ struct State {
 pub(crate) struct Link {
     state: Mutex<State>,
     origin_pane: Option<u32>,
-    outbox: mpsc::UnboundedSender<ClientMessage>,
+    /// Encoded messages, so that a failure to write one is the stream's.
+    outbox: mpsc::UnboundedSender<Vec<u8>>,
 }
 
 impl Link {
-    /// A link for an agent running in `origin_pane`, and the queue of
+    /// A link for an agent running in `origin_pane`, and the queue of encoded
     /// messages [`run`] writes to the server.
-    pub(crate) fn new(origin_pane: Option<u32>) -> (Self, mpsc::UnboundedReceiver<ClientMessage>) {
+    pub(crate) fn new(origin_pane: Option<u32>) -> (Self, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (outbox, queued) = mpsc::unbounded_channel();
         let state = State {
             next_id: 0,
@@ -117,7 +120,8 @@ impl Link {
     }
 
     /// Queues `request` under the next id, after `first` if there is one,
-    /// and registers its reply. Nothing is queued once the stream has ended.
+    /// and registers its reply. Nothing is queued once the stream has ended,
+    /// or if either message cannot be encoded.
     fn enqueue(
         &self,
         state: &mut State,
@@ -128,10 +132,13 @@ impl Link {
             return Err(text.clone());
         }
         let id = state.next_id;
-        for message in first
+        let messages = first
             .into_iter()
             .chain([ClientMessage::AgentRequest { id, request }])
-        {
+            .map(|message| encode_message(&message))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| not_sent(&error))?;
+        for message in messages {
             if self.outbox.send(message).is_err() {
                 return Err(WENT_AWAY.to_owned());
             }
@@ -203,6 +210,17 @@ impl Link {
     }
 }
 
+/// What a call gets when its message could not be encoded, so that nothing of
+/// it was sent.
+fn not_sent(error: &CodecError) -> String {
+    match error {
+        CodecError::TooLarge { len } => format!(
+            "the request is too large and was not sent: {len} bytes, at most {MAX_MESSAGE_LEN}"
+        ),
+        other => format!("the request was not sent: {other}"),
+    }
+}
+
 /// Which kind of message `message` is, for logs: its contents can be large.
 fn kind(message: &ServerMessage) -> &'static str {
     match message {
@@ -229,7 +247,7 @@ fn kind(message: &ServerMessage) -> &'static str {
 pub(crate) async fn run<S>(
     link: &Link,
     server: S,
-    mut outbox: mpsc::UnboundedReceiver<ClientMessage>,
+    mut outbox: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> BridgeError
 where
     S: AsyncRead + AsyncWrite,
@@ -238,7 +256,9 @@ where
     // `read_message` is not cancel-safe, so neither loop is resumed once the
     // other ends.
     let error = tokio::select! {
-        Err(error) = write_all(&mut writer, &mut outbox) => BridgeError::ServerFailed(error),
+        Err(error) = write_all(&mut writer, &mut outbox) => {
+            BridgeError::ServerFailed(CodecError::Io(error))
+        }
         error = link.read_all(&mut reader) => error,
     };
     link.end(&error);
@@ -249,10 +269,11 @@ where
 /// queue closes, which it cannot while the [`Link`] holding its sender lives.
 async fn write_all<W: AsyncWrite + Unpin>(
     writer: &mut W,
-    outbox: &mut mpsc::UnboundedReceiver<ClientMessage>,
-) -> Result<(), CodecError> {
+    outbox: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+) -> io::Result<()> {
     while let Some(message) = outbox.recv().await {
-        write_message(writer, &message).await?;
+        writer.write_all(&message).await?;
+        writer.flush().await?;
     }
     Ok(())
 }
@@ -260,7 +281,7 @@ async fn write_all<W: AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flummux_protocol::SplitAxis;
+    use flummux_protocol::{SplitAxis, write_message};
     use std::future::pending;
     use tokio::io::DuplexStream;
 
@@ -274,11 +295,21 @@ mod tests {
         }
     }
 
+    /// A request too large for any message: its text alone fills one.
+    fn oversized() -> AgentRequest {
+        AgentRequest::SetBuffer {
+            name: None,
+            text: "x".repeat(MAX_MESSAGE_LEN as usize),
+            append: false,
+            clipboard: false,
+        }
+    }
+
     /// A link, the queue [`run`] writes from, and the bridge's and the
     /// server's ends of the stream between them.
     struct Rig {
         link: Link,
-        queued: mpsc::UnboundedReceiver<ClientMessage>,
+        queued: mpsc::UnboundedReceiver<Vec<u8>>,
         ours: DuplexStream,
         theirs: DuplexStream,
     }
@@ -292,6 +323,37 @@ mod tests {
             ours,
             theirs,
         }
+    }
+
+    async fn receive(theirs: &mut DuplexStream) -> ClientMessage {
+        read_message(theirs)
+            .await
+            .unwrap()
+            .expect("the bridge closed its stream")
+    }
+
+    /// Reads one message, which must be the hello.
+    async fn expect_hello(theirs: &mut DuplexStream) {
+        let hello = receive(theirs).await;
+        assert!(
+            matches!(hello, ClientMessage::AgentHello { .. }),
+            "{hello:?}"
+        );
+    }
+
+    /// Reads one message, which must be request `expected`.
+    async fn expect_request(theirs: &mut DuplexStream, expected: u64) -> AgentRequest {
+        match receive(theirs).await {
+            ClientMessage::AgentRequest { id, request } if id == expected => request,
+            other => panic!("expected request {expected}, got {other:?}"),
+        }
+    }
+
+    /// Answers request `id`.
+    async fn reply(theirs: &mut DuplexStream, id: u64, result: Result<AgentReply, String>) {
+        write_message(theirs, &ServerMessage::AgentReply { id, result })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -396,41 +458,17 @@ mod tests {
             let _ = cancelled.await;
         });
         let server = async {
-            let hello: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
-            assert!(
-                matches!(hello, ClientMessage::AgentHello { .. }),
-                "{hello:?}"
-            );
-            let sent: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
-            assert!(
-                matches!(sent, ClientMessage::AgentRequest { id: 0, .. }),
-                "{sent:?}"
-            );
+            expect_hello(&mut theirs).await;
+            expect_request(&mut theirs, 0).await;
             fire.send(()).unwrap();
-            let cancel: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
-            let ClientMessage::AgentRequest { id: 1, request } = cancel else {
-                panic!("expected the cancel, got {cancel:?}");
-            };
-            assert_eq!(request, AgentRequest::Cancel { id: 0 });
-            let late = [
-                (0, Err("request cancelled".to_owned())),
-                (1, Ok(AgentReply::Done)),
-            ];
-            for (id, result) in late {
-                write_message(&mut theirs, &ServerMessage::AgentReply { id, result })
-                    .await
-                    .unwrap();
-            }
-            let next: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
-            assert!(
-                matches!(next, ClientMessage::AgentRequest { id: 2, .. }),
-                "{next:?}"
+            assert_eq!(
+                expect_request(&mut theirs, 1).await,
+                AgentRequest::Cancel { id: 0 }
             );
-            let reply = ServerMessage::AgentReply {
-                id: 2,
-                result: Ok(AgentReply::PaneCreated { pane: 4 }),
-            };
-            write_message(&mut theirs, &reply).await.unwrap();
+            reply(&mut theirs, 0, Err("request cancelled".to_owned())).await;
+            reply(&mut theirs, 1, Ok(AgentReply::Done)).await;
+            expect_request(&mut theirs, 2).await;
+            reply(&mut theirs, 2, Ok(AgentReply::PaneCreated { pane: 4 })).await;
         };
         let second = async {
             let cancelled = first.await;
@@ -443,5 +481,90 @@ mod tests {
         };
         assert_eq!(cancelled, Err(CANCELLED.to_owned()));
         assert_eq!(next, Ok(AgentReply::PaneCreated { pane: 4 }));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_call_fails_alone() {
+        let Rig {
+            link,
+            queued,
+            ours,
+            mut theirs,
+        } = rig();
+        let calls = async {
+            tokio::join!(
+                link.call(request(), None, pending()),
+                link.call(oversized(), None, pending()),
+                link.call(request(), None, pending()),
+            )
+        };
+        let server = async {
+            expect_hello(&mut theirs).await;
+            for id in 0..2 {
+                expect_request(&mut theirs, id).await;
+            }
+            for id in 0..2 {
+                reply(&mut theirs, id, Ok(AgentReply::Done)).await;
+            }
+        };
+        let ((before, refused, after), ()) = tokio::select! {
+            done = async { tokio::join!(calls, server) } => done,
+            error = run(&link, ours, queued) => panic!("the link ended: {error:?}"),
+        };
+        assert_eq!(before, Ok(AgentReply::Done));
+        assert_eq!(
+            refused,
+            Err(
+                "the request is too large and was not sent: 16777226 bytes, at most 16777216"
+                    .to_owned()
+            )
+        );
+        assert_eq!(after, Ok(AgentReply::Done));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_first_call_leaves_the_hello_to_the_next() {
+        let Rig {
+            link,
+            queued,
+            ours,
+            mut theirs,
+        } = rig();
+        let calls = async {
+            let refused = link.call(oversized(), None, pending()).await;
+            (refused, link.call(request(), None, pending()).await)
+        };
+        let server = async {
+            expect_hello(&mut theirs).await;
+            expect_request(&mut theirs, 0).await;
+            reply(&mut theirs, 0, Ok(AgentReply::Done)).await;
+        };
+        let ((refused, next), ()) = tokio::select! {
+            done = async { tokio::join!(calls, server) } => done,
+            error = run(&link, ours, queued) => panic!("the link ended: {error:?}"),
+        };
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(next, Ok(AgentReply::Done));
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_ends_the_link() {
+        let Rig {
+            link,
+            queued,
+            ours,
+            theirs: _open,
+        } = rig();
+        let (broken, peer) = tokio::io::duplex(64);
+        drop(peer);
+        let (reply, error) = tokio::join!(
+            link.call(request(), None, pending()),
+            run(&link, tokio::io::join(ours, broken), queued),
+        );
+        assert_eq!(reply, Err(UNANSWERED.to_owned()));
+        assert!(
+            matches!(error, BridgeError::ServerFailed(CodecError::Io(_))),
+            "{error:?}"
+        );
     }
 }

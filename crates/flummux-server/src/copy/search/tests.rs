@@ -79,6 +79,15 @@ fn first_match_cells(c: &CopyMode, text: &str) -> (Pos, Pos) {
 }
 
 #[test]
+fn x2_a_search_finds_a_wide_character_in_one_column() {
+    let (c, _) = vi_at_top(1, "漢字".as_bytes());
+    assert_eq!(
+        first_match_cells(&c, "漢"),
+        (Pos { line: 0, col: 0 }, Pos { line: 0, col: 1 })
+    );
+}
+
+#[test]
 fn folding_keeps_positions_for_multibyte_letters() {
     let (c, _) = vi_at_top(20, "İx ẞÜber".as_bytes());
     assert_eq!(

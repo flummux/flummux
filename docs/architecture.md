@@ -362,10 +362,19 @@ loses text:
   keeps one column, and the next character covers half of the emoji.
 - In insert mode, a cell that gets wider moves the rest of the row by one more
   column. tmux writes over the character there.
-- Nothing gets wider in the last column, because a row never holds half a wide
-  character; tmux leaves the half off the screen. U+FE0F is left out there, and
+- Nothing gets wider in the last column, nor in a pane one column wide, because
+  the row has no column for the second half; tmux leaves the half off the screen. U+FE0F is left out there, and
   any other character that needs the column is printed as one of its own, on the
   next row when wrapping is on.
+
+A pane can be one column wide, where a wide character does not fit. As in tmux
+the character is kept, in the history too, and is whole again when the pane
+widens: the emulator stores it as a cell with no second half after it, which
+exists at no other width. The server's `screen` module draws that cell as `?`
+wherever rows are copied out for display, so no frame holds half a character.
+Copy mode entered at one column shows `?` until it ends, even if the pane widens.
+Captures, copies and searches read the stored character. The alternate screen
+is cut, not reflowed, so there only a wide character in the first column is kept.
 
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
@@ -1423,6 +1432,12 @@ an agent gets holds search text it did not supply.
   the same way whether each teardown reaped its process or failed to (a
   failure is logged), so the server exiting does not prove every pane's
   process is gone.
+  A pane that `remain-on-exit` keeps closes its master when it becomes dead
+  (`Pane::let_go`), so a dead pane holds no terminal and no task, and a
+  program left running on the terminal then gets an error or end of file
+  rather than blocking on one that nobody reads. That can be later than the
+  exit: a program left behind that keeps printing keeps the pane live while
+  its output is read.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`), like an agent's request that
   creates one, is answered once the pane's process has started or failed to,
@@ -1596,6 +1611,13 @@ feature](#the-mcp-feature)).
   taken effect`. The agent should look before it repeats the call. A call
   made after the connection ended was never sent and gets `the flummux
   server went away`.
+- A request is encoded before it is queued, so one over 16 MiB
+  (`MAX_MESSAGE_LEN`) fails its own call, `the request is too large and was
+  not sent`, and the link goes on: it ends only when the stream ends or fails,
+  or the server refuses the agent. The bridge reads lines of up to 64 MiB from
+  the host, four times that, because JSON is longer than the message made from
+  it and rmcp's own limit of 16 MiB would answer first, with a bare `Invalid
+  request`.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).

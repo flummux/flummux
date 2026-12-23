@@ -1,4 +1,4 @@
-use flummux_protocol::Color;
+use flummux_protocol::{CellWidth, Color};
 
 use crate::testing::{at, cell, pads, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
@@ -149,31 +149,113 @@ fn fewer_rows_push_the_top_into_history_and_more_pull_it_back() {
     assert_eq!(at(&t), (3, 2));
 }
 
+/// X2: going by way of one column leaves what going straight there leaves.
 #[test]
-fn one_column_turns_wide_characters_into_question_marks() {
+fn x2_a_wide_character_comes_back_from_one_column() {
+    for text in [
+        "a中b",
+        "中",
+        "ab中",
+        "中文字",
+        "a中\u{301}文z",
+        "中\r\n文x",
+        "\x1b[44m中\x1b[0mb",
+    ] {
+        for cols in [2, 3, 4, 10] {
+            let mut direct = term(20, 6, text.as_bytes());
+            direct.resize(Size::new(cols, 6));
+            let mut squeezed = term(20, 6, text.as_bytes());
+            squeezed.resize(Size::new(1, 6));
+            squeezed.resize(Size::new(cols, 6));
+            let case = format!("{text:?} at {cols} columns");
+            assert_eq!(rows(&squeezed), rows(&direct), "{case}");
+            for row in 0..6 {
+                assert_eq!(squeezed.view_row(row), direct.view_row(row), "{case}");
+            }
+            let cursor = |t: &Terminal| t.emulator().cursor;
+            assert_eq!(cursor(&squeezed), cursor(&direct), "{case}");
+        }
+    }
+}
+
+#[test]
+fn x2_one_column_keeps_a_wide_character_whole_in_its_cell() {
     let mut t = term(10, 3, "\r\n\r\na中b".as_bytes());
     t.resize(Size::new(1, 3));
-    assert_eq!(rows(&t), ["a", "?", "b"]);
-    t.resize(Size::new(10, 3));
-    assert!(rows(&t).contains(&"a?b".to_owned()), "{:?}", rows(&t));
+    assert_eq!(rows(&t), ["a", "中", "b"]);
+    assert_eq!(t.view_row(1).len(), 1);
+    assert_eq!(cell(&t, 1, 0).width, CellWidth::Wide);
 }
 
 #[test]
-fn one_column_puts_a_cursor_on_a_spacer_on_the_question_mark() {
-    let mut t = term(10, 3, "\r\n\r\na中b\x1b[3;3H".as_bytes());
-    t.resize(Size::new(1, 3));
-    assert_eq!(rows(&t), ["a", "?", "b"]);
-    let (row, col) = at(&t);
-    assert_eq!(cell(&t, row, col).ch, '?');
+fn x2_a_cursor_on_either_half_of_a_wide_character_stays_on_it() {
+    for half in ["\x1b[3;2H", "\x1b[3;3H"] {
+        let mut t = term(10, 3, format!("\r\n\r\na中b{half}").as_bytes());
+        for cols in [1, 10] {
+            t.resize(Size::new(cols, 3));
+            let (row, col) = at(&t);
+            assert_eq!(cell(&t, row, col).ch, '中', "{half:?} at {cols} columns");
+        }
+    }
 }
 
 #[test]
-fn one_by_one_and_back() {
+fn x2_one_by_one_and_back() {
     let mut t = term(4, 2, "x\r\n中".as_bytes());
     t.resize(Size::new(1, 1));
-    assert_eq!(rows(&t), ["?"]);
+    assert_eq!(rows(&t), ["中"]);
     t.resize(Size::new(4, 2));
-    assert_eq!(rows(&t), ["x", "?"]);
+    assert_eq!(rows(&t), ["x", "中"]);
+}
+
+#[test]
+fn x2_the_alternate_screen_gives_back_the_wide_character_it_kept() {
+    let mut t = term(6, 2, "\x1b[?1049h\x1b[H中文\r\na中".as_bytes());
+    for cols in [1, 6] {
+        t.resize(Size::new(cols, 2));
+        assert_eq!(rows(&t), ["中", "a"], "{cols} columns");
+    }
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::WideSpacer);
+}
+
+#[test]
+fn x2_a_wide_character_printed_into_one_column_widens_too() {
+    let mut t = term(1, 4, "a中\u{301}b".as_bytes());
+    assert_eq!(rows(&t), ["a", "中", "b", ""]);
+    t.resize(Size::new(10, 4));
+    assert_eq!(rows(&t), ["a中 b", "", "", ""]);
+    assert_eq!(cell(&t, 0, 1).zerowidth.as_slice(), ['\u{301}']);
+    assert_eq!(cell(&t, 0, 2).width, CellWidth::WideSpacer);
+    assert_eq!(at(&t), (0, 4));
+}
+
+#[test]
+fn x2_a_wide_character_replaced_in_one_column_does_not_come_back() {
+    for (edit, left) in [
+        ("\x1b[Hx", "x"),
+        ("\x1b[H\x1b[K", ""),
+        ("\x1b[H\x1b[X", ""),
+        ("\x1b[H\x1b[P", ""),
+        ("\x1b[H\x1b[@", ""),
+    ] {
+        let mut t = term(1, 2, "中".as_bytes());
+        t.feed(edit.as_bytes());
+        for cols in [1, 6] {
+            t.resize(Size::new(cols, 2));
+            assert_eq!(rows(&t), [left, ""], "{edit:?} at {cols} columns");
+        }
+    }
+}
+
+#[test]
+fn x2_a_view_scrolled_back_keeps_its_wide_character_on_top() {
+    let mut t = term(1, 2, "中\r\n文\r\nc\r\nd\r\ne".as_bytes());
+    t.scroll(2);
+    for cols in [1, 6] {
+        t.resize(Size::new(cols, 2));
+        assert_eq!(rows(&t), ["文", "c"], "{cols} columns");
+    }
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::WideSpacer);
 }
 
 #[test]

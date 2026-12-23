@@ -69,21 +69,34 @@ impl fmt::Display for AttachOutcome {
     }
 }
 
-/// Errors from attaching.
+/// Errors from attaching. The text holds the whole cause, so there is no
+/// `source()`.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// Terminal or socket I/O failed.
     #[error("i/o error: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
     /// The server sent something undecodable.
     #[error("protocol error: {0}")]
-    Codec(#[from] CodecError),
+    Codec(CodecError),
     /// The server refused the request.
     #[error("{0}")]
     Server(String),
     /// Stdin or stdout is not a terminal, so there is nothing to attach.
     #[error("open terminal failed: not a terminal")]
     NotATerminal,
+}
+
+impl From<io::Error> for ClientError {
+    fn from(error: io::Error) -> ClientError {
+        ClientError::Io(error)
+    }
+}
+
+impl From<CodecError> for ClientError {
+    fn from(error: CodecError) -> ClientError {
+        ClientError::Codec(error)
+    }
 }
 
 /// Capacity of the queue between the socket reader task and the loop.

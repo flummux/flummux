@@ -11,7 +11,7 @@ mod term;
 use std::ops::Range;
 
 pub(crate) use flummux_protocol::MouseReport;
-use flummux_protocol::{Cell, Cursor, Size, TermModes};
+use flummux_protocol::{Cell, CellWidth, Cursor, Marks, Size, TermModes};
 pub(crate) use flummux_term::{char_width, joined_width};
 
 pub(crate) use frozen::FrozenLines;
@@ -32,6 +32,36 @@ pub(crate) struct Snapshot {
     pub(crate) cursor: Cursor,
     /// Input-relevant terminal modes.
     pub(crate) modes: TermModes,
+}
+
+/// What stands for a wide character in a row of one column.
+const TOO_WIDE: char = '?';
+
+/// Appends `row` to `cells` as a pane `cols` wide shows it: cut to that
+/// width, or filled up with blanks.
+///
+/// A wide character whose second column is not there to show is never drawn
+/// half. Alone in what is shown of the row, it is a `?` in its colours and
+/// attributes, without its marks (X2): the pane is one column wide, or was
+/// when copy mode copied the row. After other cells, cut by the pane's edge,
+/// it is a blank.
+pub(crate) fn push_row(cells: &mut Vec<Cell>, row: &[Cell], cols: u16) {
+    let cols = usize::from(cols);
+    let start = cells.len();
+    let shown = &row[..row.len().min(cols)];
+    cells.extend_from_slice(shown);
+    if let Some(last) = cells[start..].last_mut()
+        && last.width == CellWidth::Wide
+    {
+        if shown.len() == 1 {
+            last.ch = TOO_WIDE;
+            last.zerowidth = Marks::new();
+            last.width = CellWidth::Normal;
+        } else {
+            *last = Cell::blank();
+        }
+    }
+    cells.resize(start + cols, Cell::blank());
 }
 
 /// How many cells one turn of a pane's output may write. A turn stops after
@@ -123,7 +153,9 @@ pub(crate) trait Screen: Send {
     /// line of history: lines `0..h` are history, `h` being the second
     /// number of [`Screen::scroll_position`], and the screen's rows follow.
     /// It reads the live screen whatever the view shows. With `escapes`,
-    /// colours and attributes are written as SGR sequences.
+    /// colours and attributes are written as SGR sequences. A wide character
+    /// in a one-column screen, which [`Screen::snapshot`] shows as `?`, is
+    /// written as itself (X2).
     ///
     /// Each line counts its bytes and one for the newline it is printed
     /// with. Making lines stops at the first that takes the count past

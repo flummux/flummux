@@ -36,7 +36,7 @@ impl ConfigLoader {
         let shell = self.shell.as_deref();
         let found = match &self.source {
             Some(source) => flummux_config::load(source)
-                .map_err(|FileError { path, source }| LoadError::Config { path, source })?,
+                .map_err(|FileError { path, error }| LoadError::Config { path, error })?,
             None => None,
         };
         let Some(ConfigFile { path, config }) = found else {
@@ -50,7 +50,7 @@ impl ConfigLoader {
                 config,
                 file: Some(path),
             }),
-            Err(source) => Err(LoadError::Settings { path, source }),
+            Err(error) => Err(LoadError::Settings { path, error }),
         }
     }
 
@@ -82,32 +82,35 @@ pub struct LoadedConfig {
     pub file: Option<PathBuf>,
 }
 
-/// Why a configuration file could not be loaded.
+/// Why a configuration file could not be loaded. The text holds the whole
+/// cause, so there is no `source()`.
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
     /// The file could not be read or parsed.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {error}", path.display())]
     Config {
         /// The file.
         path: PathBuf,
         /// What is wrong with it.
-        source: ConfigError,
+        error: ConfigError,
     },
     /// The file parsed but a setting in it cannot be used.
-    #[error("{}: {source}", path.display())]
+    #[error("{}: {error}", path.display())]
     Settings {
         /// The file.
         path: PathBuf,
         /// The setting at fault.
-        source: SettingsError,
+        error: SettingsError,
     },
     /// The task reading the file panicked or was cancelled.
     #[error("the configuration loader failed: {0}")]
-    Task(#[from] tokio::task::JoinError),
+    Task(tokio::task::JoinError),
 }
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+
     use super::*;
 
     fn load_from(source: ConfigSource) -> Result<LoadedConfig, LoadError> {
@@ -155,6 +158,18 @@ mod tests {
             err.starts_with("/nonexistent/flummux.toml: cannot read: "),
             "{err}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_error_that_names_its_cause_has_no_source() {
+        let (_, syntax) = load_text("[options\n");
+        let (_, setting) = load_text("[options]\ndefault-terminal = \"\"\n");
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let cancelled = LoadError::Task(task.await.unwrap_err());
+        for err in [syntax.unwrap_err(), setting.unwrap_err(), cancelled] {
+            assert!(err.source().is_none(), "{err:?}");
+        }
     }
 
     #[test]

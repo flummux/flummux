@@ -5,12 +5,13 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Errors from reading or writing a framed message.
+/// Errors from reading or writing a framed message. The text holds the whole
+/// cause, so there is no `source()`.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecError {
     /// The underlying stream failed.
     #[error("i/o error: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
     /// The declared length exceeds [`MAX_MESSAGE_LEN`].
     #[error("message length {len} exceeds the maximum")]
     TooLarge {
@@ -28,20 +29,23 @@ pub enum CodecError {
     Truncated,
 }
 
+impl From<io::Error> for CodecError {
+    fn from(error: io::Error) -> CodecError {
+        CodecError::Io(error)
+    }
+}
+
 /// Size of the big-endian length prefix before each body.
 const LEN_PREFIX: usize = 4;
 
-/// Writes one message: a 4-byte big-endian length, then the postcard body.
+/// Encodes one message as it goes on the wire: a 4-byte big-endian length,
+/// then the postcard body.
 ///
 /// # Errors
 ///
-/// Fails if the message cannot be encoded, exceeds [`MAX_MESSAGE_LEN`], or
-/// the stream fails.
-pub async fn write_message<W, T>(w: &mut W, msg: &T) -> Result<(), CodecError>
-where
-    W: AsyncWrite + Unpin,
-    T: Serialize,
-{
+/// Fails if the message cannot be encoded or its body exceeds
+/// [`MAX_MESSAGE_LEN`].
+pub fn encode_message<T: Serialize>(msg: &T) -> Result<Vec<u8>, CodecError> {
     let mut buf = postcard::to_extend(msg, vec![0u8; LEN_PREFIX]).map_err(CodecError::Encode)?;
     let body_len = buf.len() - LEN_PREFIX;
     let len = u32::try_from(body_len)
@@ -51,6 +55,21 @@ where
             len: u32::try_from(body_len).unwrap_or(u32::MAX),
         })?;
     buf[..LEN_PREFIX].copy_from_slice(&len.to_be_bytes());
+    Ok(buf)
+}
+
+/// Writes one message: the bytes [`encode_message`] returns for it.
+///
+/// # Errors
+///
+/// Fails if [`encode_message`] does, before anything is written, or if the
+/// stream fails.
+pub async fn write_message<W, T>(w: &mut W, msg: &T) -> Result<(), CodecError>
+where
+    W: AsyncWrite + Unpin,
+    T: Serialize,
+{
+    let buf = encode_message(msg)?;
     w.write_all(&buf).await?;
     w.flush().await?;
     Ok(())

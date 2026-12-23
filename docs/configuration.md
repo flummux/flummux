@@ -608,7 +608,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   key (from the command line, the client `display-message` would show on),
   unless `set-clipboard = "off"`. Rows joined by wrapping are joined without a
   newline, blanks past the end of a line are left out, and a wide character is
-  written once. As in tmux, a line selection ends with a newline under vi keys
+  written once, as itself even where a pane one column wide shows `?`.
+  As in tmux, a line selection ends with a newline under vi keys
   and without one under emacs keys, so a command copied by a triple click does
   not run when it is pasted; a blank line alone then copies nothing. A
   rectangle's rows are joined by newlines, with none at the end. A copy with no
@@ -1103,7 +1104,8 @@ screen, and `capture-pane -p -S -10 -E -1` the last ten lines of history.
 As in tmux, trailing spaces are dropped, and a long line the pane wrapped is
 printed as the rows it fills, not joined. A wide character is printed once,
 and combining marks follow their character, as do the further characters of an
-emoji.
+emoji. A pane one column wide shows a wide character as `?`, but it is printed
+as itself.
 
 `-e` adds the escape sequences for colours and attributes. At each change of
 style it writes one SGR sequence that resets, then sets the whole style:
@@ -1440,7 +1442,7 @@ for at least 1 ms, as with `mouse`.
 | `allow-rename` | Whether a program in a pane may name its window with `ESC k` (default `false`) |
 | `set-titles` | Whether each client's terminal title is set (default `false`) |
 | `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), since with `automatic-rename` on `#{window_name}` follows the active pane's command |
-| `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). It keeps its session alive and counts against its agent's `pane-limit`. Typing or pasting into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run, and a paste from the terminal is typing), and `paste-buffer`, which is not a key, does not. `respawn-pane` starts a program in it again (one that cannot start leaves it dead, with why on its last row); `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
+| `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). Its terminal is closed, as when a pane closes, so a program left running in the background can no longer read or write it. It keeps its session alive and counts against its agent's `pane-limit`. Typing or pasting into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run, and a paste from the terminal is typing), and `paste-buffer`, which is not a key, does not. `respawn-pane` starts a program in it again (one that cannot start leaves it dead, with why on its last row); `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
 | `bell-action` | Which windows' bells reach the session's clients: `any` (default) every window's, `none` no window's, `current` only the active window's, `other` every window's but the active one. However many bells ring, each client is alerted at most once per frame; bells in a session no client is attached to are dropped |
 | `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` as a [message](#messages) instead, `both` does both |
 | `pane-base-index` | Number of the first pane of each window, in layout order (at most 2147483647; default 0): what `pane_index` and `display-panes` show |

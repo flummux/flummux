@@ -19,6 +19,72 @@ fn text_row(s: &Snapshot, row: u16) -> String {
         .to_owned()
 }
 
+#[test]
+fn a_row_is_shown_at_the_width_of_the_pane() {
+    let of = |ch, width| Cell {
+        ch,
+        width,
+        bg: Color::Indexed(4),
+        ..Cell::blank()
+    };
+    let x = of('x', CellWidth::Normal);
+    let wide = of('中', CellWidth::Wide);
+    let spacer = of(' ', CellWidth::WideSpacer);
+    let row = [x.clone(), wide.clone(), spacer.clone()];
+    let shown = |row: &[Cell], cols| {
+        let mut cells = vec![Cell::blank()];
+        push_row(&mut cells, row, cols);
+        cells.split_off(1)
+    };
+    assert_eq!(shown(&row, 3), row);
+    assert_eq!(
+        shown(&row, 4),
+        [x.clone(), wide.clone(), spacer.clone(), Cell::blank()]
+    );
+    assert_eq!(shown(&row, 2), [x.clone(), Cell::blank()]);
+    assert_eq!(shown(&row, 1), [x]);
+    let marked = Cell {
+        zerowidth: vec!['\u{301}'].into(),
+        ..wide
+    };
+    let whole = [marked, spacer];
+    let lone = &whole[..1];
+    assert_eq!(shown(&whole, 1), [of('?', CellWidth::Normal)]);
+    assert_eq!(shown(lone, 1), [of('?', CellWidth::Normal)]);
+    assert_eq!(
+        shown(lone, 3),
+        [of('?', CellWidth::Normal), Cell::blank(), Cell::blank()]
+    );
+}
+
+#[test]
+fn x2_a_wide_character_shows_as_a_question_mark_in_one_column() {
+    let output = "\r\n\r\na\x1b[1;41m中\u{301}\x1b[0mb";
+    let (mut s, _) = screen(10, 3, output.as_bytes());
+    let before = s.snapshot();
+    s.resize(Size::new(1, 3));
+    let one = s.snapshot();
+    assert_eq!([0, 1, 2].map(|row| cell(&one, row, 0).ch), ['a', '?', 'b']);
+    let expected = Cell {
+        ch: '?',
+        bg: Color::Indexed(1),
+        attrs: Attrs::BOLD,
+        ..Cell::blank()
+    };
+    assert_eq!(cell(&one, 1, 0), &expected);
+    s.resize(Size::new(10, 3));
+    assert_eq!(s.snapshot(), before);
+}
+
+#[test]
+fn x2_a_capture_of_one_column_gives_the_wide_character() {
+    let (s, _) = screen(1, 2, "\x1b[31m中\u{301}".as_bytes());
+    let captured = |escapes| s.capture(0..1, escapes, 100);
+    assert_eq!(captured(false), Ok(vec!["中\u{301}".to_owned()]));
+    let styled = "\x1b[0;38;5;1m中\u{301}\x1b[0m".to_owned();
+    assert_eq!(captured(true), Ok(vec![styled]));
+}
+
 /// A 10 by 3 screen with room for history.
 fn small_screen() -> Box<dyn Screen> {
     new_screen(Size::new(10, 3), 2000)

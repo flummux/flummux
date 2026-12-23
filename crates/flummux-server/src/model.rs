@@ -165,13 +165,14 @@ pub(crate) struct Pane {
     /// other agent may zoom in while the zoom would hide it or it is the
     /// window's only pane, nor zoom out while it is the zoomed pane.
     pub(crate) owner: Option<AgentId>,
-    /// The way to talk to the running process.
+    /// The way to talk to the running process, with nothing behind it once
+    /// the process is let go ([`Pane::let_go`]).
     pub(crate) handle: PaneHandle,
     /// What the pane currently shows.
     pub(crate) screen: Box<dyn Screen>,
-    /// The size its PTY and screen last accepted; it catches up with the
-    /// layout at the next render while its window is on show, and when the
-    /// window is next shown otherwise.
+    /// The size its screen, and its PTY while it has one, last accepted; it
+    /// catches up with the layout at the next render while its window is on
+    /// show, and when the window is next shown otherwise.
     pub(crate) size: Size,
     /// When its mark last started: when an agent created the pane or last
     /// typed into it. An agent's own pane keeps the mark; any other pane
@@ -336,6 +337,13 @@ impl Drop for DroppedReplies {
 }
 
 impl Pane {
+    /// Lets go of its process. Its terminal closes, as when a pane closes,
+    /// which hangs up whatever still runs on it, and input not yet written
+    /// to it is dropped.
+    pub(crate) fn let_go(&mut self) {
+        self.handle = PaneHandle::unconnected(self.size);
+    }
+
     /// Whether its process exited and the pane was kept.
     pub(crate) fn is_dead(&self) -> bool {
         self.exit().is_some()

@@ -6,7 +6,8 @@
 //! comes back onto the screen with it (X27). A view scrolled back keeps the
 //! line at its top as far as the history allows (X26). The alternate screen
 //! is cut or padded instead; widening it moves a cursor waiting to wrap to
-//! the column after the old edge, as reflow does (X30).
+//! the column after the character it is on, as reflow does (X30), unless a
+//! wide character widened from one column fills the row (X2).
 //! Both keep the cursor's row on screen as rows go, pushing lines into
 //! history or pulling them back. Only lines that left the screen after it
 //! was last cleared, by ED 2, a reset or ED 0 from the top left (X41), come
@@ -188,7 +189,7 @@ fn slots(row: Row) -> Vec<Slot> {
 }
 
 /// `slots` as a row, each cell keeping its slot's ends. A wide character
-/// left without its spacer is blanked.
+/// left without its spacer is blanked, unless it is the row's only cell (X2).
 fn row(slots: Vec<Slot>) -> Row {
     let mut row = Row::of(Vec::with_capacity(slots.len()));
     for (col, slot) in slots.into_iter().enumerate() {

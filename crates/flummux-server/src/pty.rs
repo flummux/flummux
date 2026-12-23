@@ -194,6 +194,12 @@ impl PaneHandle {
             },
         )
     }
+
+    /// A handle with no process behind it, for a pane at `size` whose process
+    /// is let go: what is typed into it is refused and its sizes go nowhere.
+    pub(crate) fn unconnected(size: Size) -> PaneHandle {
+        PaneHandle::starting(size, 0).0
+    }
 }
 
 /// The ends of a pane's channels that its process is started with: the
@@ -711,11 +717,10 @@ mod tests {
     use std::task::{Context, Poll, Waker};
     use std::time::Duration;
 
-    use tokio::net::unix::pipe;
     use tokio::sync::mpsc::error::TryRecvError;
     use tokio::task::JoinHandle;
 
-    use super::fifo::{closed, fifo};
+    use super::fifo::{closed, fifo, reading_end};
     use super::*;
 
     /// Only a guard against hangs: every wait below ends on a condition.
@@ -1445,11 +1450,7 @@ mod tests {
     async fn closing_a_pane_kills_the_process_group_of_a_leader_that_ignores_hangup() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = fifo(dir.path());
-        let held = pipe::OpenOptions::new()
-            .open_receiver(&path)
-            .expect("open the FIFO")
-            .into_blocking_fd()
-            .expect("make the FIFO blocking");
+        let held = reading_end(&path);
         // The background job stays in the leader's group (no job control in
         // `sh -c`) and inherits the ignored SIGHUP. It prints `R` only once its
         // redirection holds the FIFO, and only its death closes it.

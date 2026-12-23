@@ -502,6 +502,26 @@ impl Harness {
             .collect()
     }
 
+    /// Whether the handle `%n`'s process was last started with is gone, which
+    /// closes the terminal of a real pane.
+    pub(super) fn let_go(&self, n: u32) -> bool {
+        self.receivers.lock().unwrap()[&PaneId(n)].let_go()
+    }
+
+    /// Asserts that `%n` and its screen take the size its layout gives them
+    /// once client 1 is resized to 40x10.
+    pub(super) fn assert_follows_its_layout(&mut self, n: u32) {
+        assert!(self.resize(1, Size::new(40, 10)).is_ok());
+        self.settle();
+        let fitted = self
+            .window_of(n)
+            .layout
+            .rect_of(PaneId(n))
+            .map(crate::layout::Rect::size);
+        assert_eq!(Some(self.pane(n).size), fitted);
+        assert_eq!(Some(self.pane(n).screen.snapshot().size), fitted);
+    }
+
     /// Asserts that `bytes` alone were typed into `%n` since the last look,
     /// and that `%n` keeps none of its output: no agent was handed a cursor
     /// on it.

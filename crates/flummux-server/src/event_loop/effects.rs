@@ -42,7 +42,7 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
             Effect::LoadConfig { seq, loader } => {
                 let report = move |loaded: Result<_, JoinError>| StateMsg::ConfigLoaded {
                     seq,
-                    result: Box::new(loaded.map_err(LoadError::from).and_then(|result| result)),
+                    result: Box::new(loaded.map_err(LoadError::Task).and_then(|result| result)),
                 };
                 tokio::spawn(off_the_state_task(move || loader.load(), report, inbox));
             }

@@ -29,7 +29,7 @@ pub(crate) use select::Selection;
 
 use self::select::Span;
 use crate::render::{BorderStyle, Look};
-use crate::screen::{FrozenLines, Snapshot};
+use crate::screen::{FrozenLines, Snapshot, push_row};
 
 /// A place in the copy: a line, numbered from the oldest line of history,
 /// and a column.
@@ -196,21 +196,14 @@ impl CopyMode {
         look: &Look,
         keys: ModeKeys,
     ) -> Snapshot {
-        let cols = usize::from(size.cols);
         let span = self.span(keys);
         let marks = self.marks_on_show(size);
         let mut marks = marks.as_slice();
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..usize::from(size.rows) {
             let line = self.top + row;
-            let shown = self.lines.cells(line);
-            let shown = &shown[..shown.len().min(cols)];
             let start = cells.len();
-            cells.extend_from_slice(shown);
-            cells.resize(start + cols, Cell::blank());
-            if let Some(last) = cells.last_mut().filter(|c| c.width == CellWidth::Wide) {
-                *last = Cell::blank();
-            }
+            push_row(&mut cells, self.lines.cells(line), size.cols);
             search::paint_marks(&mut cells[start..], line, &mut marks, look);
             if let Some(span) = &span {
                 self.paint(&mut cells[start..], line, span, &look.mode);

@@ -3,9 +3,9 @@
 
 use std::iter::once;
 
-use flummux_protocol::{Cell, CellWidth, Marks};
+use flummux_protocol::CellWidth;
 
-use crate::cell::push_mark;
+use crate::cell::{push_mark, spacer_after};
 use crate::print::{advance, make_room, write_cell};
 use crate::terminal::Emulator;
 use crate::width::{EMOJI_SELECTOR, char_width, joined_width};
@@ -14,7 +14,7 @@ use crate::width::{EMOJI_SELECTOR, char_width, joined_width};
 /// Returns whether `c` is dealt with, so that it is not to be printed.
 ///
 /// While a wrap is pending the cell is taken as the last of its row and gets no
-/// wider, since a row never holds half a wide character: [`EMOJI_SELECTOR`]
+/// wider, since the row has no column for a second half: [`EMOJI_SELECTOR`]
 /// is then left out, and anything else that would widen it is left to be
 /// printed.
 pub(crate) fn join(emu: &mut Emulator, c: char) -> bool {
@@ -76,12 +76,7 @@ fn widen(emu: &mut Emulator, col: u16) {
         return;
     };
     cell.width = CellWidth::Wide;
-    let spacer = Cell {
-        ch: ' ',
-        zerowidth: Marks::new(),
-        width: CellWidth::WideSpacer,
-        ..*cell
-    };
+    let spacer = spacer_after(cell);
     write_cell(emu, spacer);
     advance(emu);
 }
@@ -219,5 +214,21 @@ mod tests {
         let t = term(1, 3, "\u{26a0}\u{fe0f}🇫🇷".as_bytes());
         assert_eq!(rows(&t), ["\u{26a0}", "🇫", "🇷"]);
         assert_eq!(cell(&t, 0, 0).zerowidth.len(), 0);
+    }
+
+    /// X43 with X2: an emoji too wide for the screen is still one cell, and
+    /// is whole once the screen is wide enough.
+    #[test]
+    fn x43_a_wide_emoji_is_joined_in_one_column() {
+        let mut t = term(1, 3, "👍🏽👨\u{200d}👩".as_bytes());
+        for (row, marks) in [(0, &['🏽'][..]), (1, &['\u{200d}', '👩'])] {
+            assert_eq!(cell(&t, row, 0).zerowidth.as_slice(), marks);
+            assert_eq!(cell(&t, row, 0).width, CellWidth::Wide);
+        }
+        t.resize(Size::new(4, 3));
+        assert_eq!(rows(&t)[0], "👍 👨");
+        assert_eq!(cell(&t, 0, 0).zerowidth.as_slice(), ['🏽']);
+        assert_eq!(cell(&t, 0, 1).width, CellWidth::WideSpacer);
+        assert_eq!(cell(&t, 0, 2).zerowidth.as_slice(), ['\u{200d}', '👩']);
     }
 }

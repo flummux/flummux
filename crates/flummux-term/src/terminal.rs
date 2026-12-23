@@ -421,9 +421,10 @@ impl Terminal {
     /// line keeps cells and there is no blank row at the bottom of the
     /// screen to make room, its character stays in history and the cursor
     /// goes to the top left instead. The alternate screen is cut or padded
-    /// at the right; widening it moves a cursor waiting to wrap at the old
-    /// last column to the column after it, so the next character lands there
-    /// as on the primary screen (X30). Rows go from the top into history, or
+    /// at the right; widening it moves a cursor waiting to wrap to the column
+    /// after the character it is on, so the next character lands there as on
+    /// the primary screen (X30), unless a wide character widened from one
+    /// column fills the row (X2). Rows go from the top into history, or
     /// come back from it, to keep the cursor's row on screen. Only lines that
     /// left the screen after it was last cleared, by ED 2, a reset or ED 0
     /// from the top left (X41), come back; the lines in history by then stay
@@ -435,6 +436,13 @@ impl Terminal {
     /// live screen when too few rows are left under it. A new size ends a
     /// freeze of the view; a resize to the size it already has changes
     /// nothing, so it leaves one open.
+    ///
+    /// Wide characters are kept in a screen of one column, each in a single
+    /// cell, and get their second column back when the screen widens (X2).
+    /// The alternate screen, cut and not reflowed, keeps only those that
+    /// were in its first column.
+    /// On either screen, one that fills a row of two columns then leaves no
+    /// column after it, so a cursor waiting to wrap there goes on waiting.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));
     }
@@ -463,6 +471,9 @@ impl Terminal {
     /// a default blank or that carries an end, so its slice can be shorter
     /// than the width: the cells it leaves out, up to the width, are default
     /// blanks.
+    ///
+    /// In a screen of one column a wide character is a `Wide` cell with no
+    /// spacer after it (X2). At any other width the spacer is there.
     pub fn view_row(&self, row: u16) -> &[Cell] {
         if row >= self.emu.grid.rows() {
             return &[];
