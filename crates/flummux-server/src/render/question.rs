@@ -413,7 +413,7 @@ fn caret(
 #[cfg(test)]
 mod tests {
     use flummux_config::BoxPosition;
-    use flummux_protocol::{Attrs, Size};
+    use flummux_protocol::{Attrs, CellWidth, Size};
 
     use super::super::tests::{at, snapshot, text};
     use super::super::{Grid, Look, View, compose, overlay_float};
@@ -849,6 +849,91 @@ mod tests {
         question.paste("w".repeat(20).as_bytes());
         let (g, col, row) = drawn(&question, Size::new(24, 20));
         assert_eq!((g.cursor.col, g.cursor.row), (col + 2 + 2 + 7, row + 7));
+    }
+
+    /// A flag, an emoji with a skin tone and a family, each as a terminal
+    /// sends it, then as a box shows it and the columns that takes.
+    const EMOJI: [(&str, &str, u16); 3] = [
+        ("🇫🇷", "🇫🇷", 2),
+        ("👍🏽", "👍🏽", 2),
+        ("👨\u{200d}👩\u{200d}👧", "👨\u{FFFD}👩\u{FFFD}👧", 8),
+    ];
+
+    /// The text of each line of the body of `panel`, marks included, drawn on
+    /// a client of `size`. Each must end at the frame.
+    #[track_caller]
+    fn body_lines(panel: &Panel, size: Size) -> Vec<String> {
+        let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
+        overlay_float(&mut g, panel, &Look::default());
+        let rect = panel.rect;
+        let line = |row| {
+            assert_eq!(at(&g, row, rect.right() - 1).ch, '│', "{row}");
+            let cells = (rect.col + 2..rect.right() - 2).map(|col| at(&g, row, col));
+            let cells = cells.filter(|cell| cell.width != CellWidth::WideSpacer);
+            let chars =
+                cells.flat_map(|cell| [cell.ch].into_iter().chain(cell.zerowidth.iter().copied()));
+            chars.collect::<String>().trim_end().to_owned()
+        };
+        (rect.row + 1..rect.bottom() - 1).map(line).collect()
+    }
+
+    #[test]
+    fn a_box_is_as_wide_as_the_emoji_it_shows() {
+        let size = Size::new(120, 20);
+        let asker = Asker::new("agent 0", "", None);
+        for (emoji, shown, cols) in EMOJI {
+            let mut text = asks(&[&emoji.repeat(usize::from(80 / cols))]);
+            text.multiple = true;
+            let mut question = new(&text);
+            question.press(ONE);
+            let answer = Answer {
+                chosen: vec![0],
+                text: Some("🇫🇷👍🏽".to_owned()),
+            };
+            let position = BoxPosition::Center;
+            let summary = lay_out_summary(&asker, &question, &answer, size.into(), position);
+            let summary = summary.expect("fits");
+            let shows = body_lines(&summary, size);
+            assert_eq!(shows.last().unwrap(), "> 🇫🇷👍🏽");
+            for panel in [centred(&question, size).expect("fits"), summary] {
+                let label = format!("1. [x] {}", shown.repeat(usize::from(80 / cols)));
+                let lines = body_lines(&panel, size);
+                assert!(lines.contains(&label), "{lines:#?}");
+                assert_eq!(panel.rect.cols, 2 + 7 + 80 + 2, "{emoji}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_line_breaks_inside_an_emoji() {
+        let size = Size::new(24, 40);
+        for (emoji, shown, _) in EMOJI {
+            let question = new(&asks(&[&emoji.repeat(15)]));
+            let lines = body_lines(&centred(&question, size).expect("fits"), size);
+            let label: Vec<&str> = lines[2..].iter().map(|line| &line[3..]).collect();
+            assert!(label.len() > 1, "{lines:#?}");
+            assert_eq!(label.concat(), shown.repeat(15));
+            let starts = |line: &&str| line.starts_with(['🇫', '👍', '👨', '👩', '👧', '\u{FFFD}']);
+            assert!(label.iter().all(starts), "{lines:#?}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_stands_after_an_emoji_typed() {
+        for (emoji, cols) in [("🇫🇷", 2), ("👍🏽", 2), ("👨\u{200d}👩\u{200d}👧", 6)]
+        {
+            let mut question = new(&asks(&[]));
+            question.paste(emoji.as_bytes());
+            let (g, col, _) = drawn(&question, SIZE);
+            assert_eq!(g.cursor.col, col + 2 + 2 + cols, "{emoji}");
+            question.paste(emoji.repeat(9).as_bytes());
+            let (g, col, row) = drawn(&question, Size::new(24, 20));
+            let (last, end) = (g.cursor.row, g.cursor.col);
+            assert!(last > row + 3, "wrapped");
+            assert_eq!(at(&g, last, end).ch, ' ');
+            assert_eq!(at(&g, last, end - 1).width, CellWidth::WideSpacer);
+            assert!(end > col + 4);
+        }
     }
 
     #[test]

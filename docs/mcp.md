@@ -524,6 +524,9 @@ typed nothing for 0.5 s, so that what you were typing answers nothing.
   must move to it first, as it says while it is empty: `move here to type an
   answer`. While it is highlighted, letters, digits and Space are text. A paste
   goes there only then, with its line breaks as spaces, and never answers.
+  Control, bidirectional formatting and zero-width characters are never
+  inserted, so an emoji joined by U+200D, such as a family, becomes its members.
+  Nor is a combining mark that the box could not show.
 - Enter answers. If a chosen option was not yet shown to its end, Enter scrolls
   on through it first. Under `multiple` it shows a [summary](#the-summary) and
   sends nothing yet.

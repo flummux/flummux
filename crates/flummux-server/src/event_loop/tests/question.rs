@@ -278,6 +278,34 @@ fn a_question_without_options_takes_text() {
 }
 
 #[test]
+fn an_emoji_typed_or_pasted_reaches_the_agent_as_its_box_shows_it() {
+    for (emoji, sent) in [
+        ("🇫🇷", "🇫🇷"),
+        ("👍🏽", "👍🏽"),
+        ("❤\u{fe0f}", "❤\u{fe0f}"),
+        ("👨\u{200d}👩\u{200d}👧", "👨👩👧"),
+    ] {
+        for multiple in [false, true] {
+            let mut s = Scene::new(ALLOW);
+            let asks = Ask {
+                multiple,
+                allow_text: true,
+                ..Ask::new("a")
+            };
+            s.send(AGENT, 1, asks.request());
+            let paste = format!("\x1b[200~{emoji}\x1b[201~");
+            s.press(PERSON, &[b"\x1b[A", emoji.as_bytes(), paste.as_bytes()]);
+            s.press(PERSON, &[b"\r"]);
+            if multiple {
+                s.wire.state.render_dirty();
+                s.press(PERSON, &[b"\r"]);
+            }
+            s.assert_over(&[answered(1, &[], Some(&sent.repeat(2)))]);
+        }
+    }
+}
+
+#[test]
 fn a_dismissal_is_the_reply() {
     let mut s = Scene::questioned();
     s.dismiss(1);

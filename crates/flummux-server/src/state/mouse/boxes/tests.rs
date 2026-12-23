@@ -108,6 +108,23 @@ fn a_click_highlights_a_row_and_never_toggles_or_submits() {
 }
 
 #[test]
+fn a_click_on_any_line_of_a_wrapped_emoji_label_highlights_its_option() {
+    for (emoji, times, lines) in [
+        ("🇫🇷", 50, 2),
+        ("👍🏽", 50, 2),
+        ("👨\u{200d}👩\u{200d}👧", 20, 3),
+    ] {
+        let label = emoji.repeat(times);
+        let (mut h, _rx, rect) = asked(&asks(&[&label, "b"]));
+        let (col, row) = first_option(rect);
+        for (line, highlighted) in [(0, 0), (lines, 1), (lines - 1, 0), (lines, 1)] {
+            report(&mut h, LEFT, (col + 9, row + line), 'M');
+            assert_eq!(seen(&h).0, Some(highlighted), "{emoji} {line}");
+        }
+    }
+}
+
+#[test]
 fn in_a_summary_the_wheel_scrolls_and_a_click_does_nothing() {
     let (mut h, _rx, _) = asked(&QuestionText {
         multiple: true,

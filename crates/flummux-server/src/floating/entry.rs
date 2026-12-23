@@ -9,7 +9,7 @@
 use flummux_protocol::MAX_ZEROWIDTH;
 
 use crate::model::is_hidden;
-use crate::render::text_width;
+use crate::render::{clusters, text_width};
 
 const ESC: char = '\x1b';
 const BACKSPACE: char = '\x08';
@@ -47,12 +47,13 @@ enum Takes {
 }
 
 impl Takes {
-    /// Whether `c` may follow `text`.
-    fn takes(self, c: char, text: &str) -> bool {
+    /// Whether `c` may follow a text that ends in the characters `last`,
+    /// which share a cell.
+    fn takes(self, c: char, last: &str) -> bool {
         match self {
             Takes::Visible => !is_hidden(c),
             Takes::Text => !c.is_control(),
-            Takes::Shown => !is_hidden(c) && (!is_mark(c) || has_room_for_mark(text)),
+            Takes::Shown => !is_hidden(c) && (!is_mark(c) || has_room_for_mark(last)),
         }
     }
 }
@@ -62,10 +63,16 @@ fn is_mark(c: char) -> bool {
     text_width(c.encode_utf8(&mut [0; 4])) == 0
 }
 
-/// Whether the cell of the last character of `text` shows one more mark.
-fn has_room_for_mark(text: &str) -> bool {
-    let last = text.chars().rev().take(MAX_ZEROWIDTH);
-    !text.is_empty() && last.take_while(|&c| is_mark(c)).count() < MAX_ZEROWIDTH
+/// Whether the cell that `last` share shows one more mark. The further
+/// characters of an emoji take the room of marks.
+fn has_room_for_mark(last: &str) -> bool {
+    (1..=MAX_ZEROWIDTH).contains(&last.chars().count())
+}
+
+/// Where the characters that share the last cell of `text` start.
+fn last_cell(text: &str) -> usize {
+    let last = clusters(text).last();
+    text.len() - last.map_or(0, |last| last.text.len())
 }
 
 /// The line of text a box takes, at most `max_bytes` bytes: with no hidden
@@ -73,6 +80,8 @@ fn has_room_for_mark(text: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LineEntry {
     text: String,
+    /// The [`last_cell`] of the text.
+    last_cell: usize,
     max_bytes: usize,
     takes: Takes,
 }
@@ -96,6 +105,7 @@ impl LineEntry {
     pub(crate) fn new(text: &str, max_bytes: usize) -> LineEntry {
         let mut entry = LineEntry {
             text: String::new(),
+            last_cell: 0,
             max_bytes,
             takes: Takes::Visible,
         };
@@ -109,6 +119,7 @@ impl LineEntry {
     pub(crate) fn for_search(max_bytes: usize) -> LineEntry {
         LineEntry {
             text: String::new(),
+            last_cell: 0,
             max_bytes,
             takes: Takes::Text,
         }
@@ -119,6 +130,7 @@ impl LineEntry {
     pub(super) fn for_answer(max_bytes: usize) -> LineEntry {
         LineEntry {
             text: String::new(),
+            last_cell: 0,
             max_bytes,
             takes: Takes::Shown,
         }
@@ -134,7 +146,7 @@ impl LineEntry {
     pub(super) fn add(&mut self, text: &str) -> bool {
         let before = self.text.len();
         for c in text.chars() {
-            if self.takes.takes(c, &self.text) && !self.append(c) {
+            if self.takes(c) && !self.append(c) {
                 break;
             }
         }
@@ -162,9 +174,13 @@ impl LineEntry {
                 },
                 BACKSPACE | DELETE => {
                     self.text.pop();
+                    self.last_cell = last_cell(&self.text);
                 }
-                CLEAR_LINE => self.text.clear(),
-                c if self.takes.takes(c, &self.text) => {
+                CLEAR_LINE => {
+                    self.text.clear();
+                    self.last_cell = 0;
+                }
+                c if self.takes(c) => {
                     self.append(c);
                 }
                 _ => {}
@@ -177,11 +193,17 @@ impl LineEntry {
         }
     }
 
+    /// Whether `c` may follow the text.
+    fn takes(&self, c: char) -> bool {
+        self.takes.takes(c, &self.text[self.last_cell..])
+    }
+
     /// Adds `c` if the text stays within its bound.
     fn append(&mut self, c: char) -> bool {
         let fits = self.text.len() + c.len_utf8() <= self.max_bytes;
         if fits {
             self.text.push(c);
+            self.last_cell += last_cell(&self.text[self.last_cell..]);
         }
         fits
     }

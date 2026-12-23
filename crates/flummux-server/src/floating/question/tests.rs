@@ -273,6 +273,36 @@ fn marks_that_would_not_show_are_not_taken() {
     assert_eq!(press(&mut question(&asks(&[])), mark), Pressed::Ignored);
 }
 
+#[test]
+fn marks_past_those_the_cell_of_an_emoji_shows_are_not_taken() {
+    let mark = "\u{301}";
+    for emoji in ["👍🏽", "🇫🇷", "❤\u{fe0f}"] {
+        let joined = emoji.chars().count() - 1;
+        let kept = format!("世{emoji}{}", mark.repeat(MAX_ZEROWIDTH - joined));
+        let over = format!("{kept}{mark}{mark}");
+        assert_eq!(pasted(&[over.as_bytes()]), kept);
+        let mut q = question(&asks(&[]));
+        press(&mut q, &over);
+        assert_eq!(typed(&q), kept);
+        press(&mut q, &format!("\x7f{mark}{mark}"));
+        assert_eq!(typed(&q), kept, "there is room again");
+        assert!(Question::new(&asks(&[&kept])).is_ok());
+        assert_eq!(Question::new(&asks(&[&over])), Err(TooLong));
+    }
+}
+
+#[test]
+fn backspace_takes_the_last_character_of_an_emoji_as_in_a_name() {
+    for (emoji, left) in [("🇫🇷", "🇫"), ("👍🏽", "👍"), ("👨\u{200d}👩", "👨")]
+    {
+        let mut q = question(&asks(&[]));
+        press(&mut q, &format!("{emoji}\x7f"));
+        let mut name = LineEntry::new("", MAX_ENTRY_BYTES);
+        name.type_bytes(format!("{emoji}\x7f").as_bytes());
+        assert_eq!((typed(&q), name.text()), (left, left));
+    }
+}
+
 /// The text row of a question with only that after a paste that arrives as
 /// `parts`.
 fn pasted(parts: &[&[u8]]) -> String {
@@ -404,6 +434,23 @@ fn a_title_too_long_gives_up_the_name_before_the_place() {
     assert_eq!(title("世界", place, 28), "agent 0 世… in work:1.2 asks");
     assert_eq!(title("世界", place, 27), "agent 0 in work:1.2 asks");
     assert_eq!(title(long, None, 20), "agent 0 claude… asks");
+}
+
+#[test]
+fn a_title_never_cuts_an_emoji_in_two() {
+    for emoji in ["🇫🇷", "👍🏽"] {
+        let name = emoji.repeat(3);
+        let whole = format!("agent 0 {name} asks");
+        assert_eq!(title(&name, None, 19), whole);
+        assert_eq!(
+            title(&name, None, 18),
+            format!("agent 0 {emoji}{emoji}… asks")
+        );
+        assert_eq!(title(&name, None, 17), format!("agent 0 {emoji}… asks"));
+    }
+    let family = "👨\u{200d}👩";
+    assert_eq!(title(family, None, 18), "agent 0 👨\u{FFFD}👩 asks");
+    assert_eq!(title(family, None, 17), "agent 0 👨\u{FFFD}… asks");
 }
 
 #[test]
