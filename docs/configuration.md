@@ -904,7 +904,8 @@ inserts that one as text, as `#{@name}` does.
 
 **Cutting and padding.** `#{=N:NAME}` is the first `N` cells of the value of
 `NAME`, a variable's full name or a user option's `@name`, and `#{=-N:NAME}`
-its last `N` cells; a wide character that would cross the limit is left out.
+its last `N` cells; a wide character that would cross the limit is left out,
+and an emoji made of several characters counts as one.
 `#{pN:NAME}` pads the value with spaces on the right to at least `N` cells, and
 `#{p-N:NAME}` on the left, as tmux 3.8 does. `N` is 1 to 65535, else `a width
 is 1 to 65535: #{=0:pane_title}`. `#{=21:pane_title}` keeps a long title from
@@ -1099,7 +1100,8 @@ screen, and `capture-pane -p -S -10 -E -1` the last ten lines of history.
 
 As in tmux, trailing spaces are dropped, and a long line the pane wrapped is
 printed as the rows it fills, not joined. A wide character is printed once,
-and combining marks follow their character.
+and combining marks follow their character, as do the further characters of an
+emoji.
 
 `-e` adds the escape sequences for colours and attributes. At each change of
 style it writes one SGR sequence that resets, then sets the whole style:
@@ -1411,7 +1413,7 @@ for at least 1 ms, as with `mouse`.
 | `escape-time` | See above |
 | `mouse` | See above |
 | `focus-events` | See above |
-| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history with [`mouse = true`](#mouse), and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
+| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history with [`mouse = true`](#mouse), and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks or the further characters of an emoji costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
 | `message.type` | `type` under `[options.message]`: `"box"` (default) shows a [message](#messages) in a box over the panes, `"line"` on one row, as in tmux |
 | `message.position` | `position` under `[options.message]`: where a message's box goes: `"top-left"`, `"top"`, `"top-right"` (default), `"center"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. It is checked but not used when `type` is `"line"` |
 | `message.display-time` | `display-time` under `[options.message]`: milliseconds a message stays on a client's screen (default 750, at most 4294967295); `0` keeps it until that client types a key. A key takes a line down sooner, as in tmux, but not a box. Warnings ignore it |
