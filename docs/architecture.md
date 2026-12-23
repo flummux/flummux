@@ -1106,7 +1106,10 @@ at the right edge, and on the last row scroll the whole screen. The host
 remembers the user's own setting: the client has it saved (`CSI ? 7 s`) before
 the first cells and restored (`CSI ? 7 r`) once, on exit. After a paint it only
 turns wrapping on, because VTE (GNOME Terminal) gives a saved mode back only
-once and turns it off at the next restore. The host is asked nothing.
+once and turns it off at the next restore. For the same reason the client leaves
+the restore out where it cannot know that one is due: after a first paint that
+was not written whole, and when it tries a failed teardown again. The host is
+asked nothing.
 
 A cell that ends in the last column and holds plain marks, such as an accent, a
 Thai vowel or the letters of a decomposed Hangul syllable, is printed with
@@ -1130,7 +1133,8 @@ JetBrains, the Linux console, GNU screen, Zellij, mosh, tmux and flummux itself.
 st ignores the restore and takes the save for "save cursor", which does no harm
 on the alternate screen. Such a host ends with wrapping on, also for a user who
 had turned it off.
-So does any host after a client killed with SIGKILL between two paints.
+So does any host after a client killed with SIGKILL between two paints, and
+after a failed write where the restore is left out.
 
 The client paints on a dedicated thread that is the only writer to the host
 terminal. The loop that forwards input hands it work in slots (`Slots` in

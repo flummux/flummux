@@ -512,6 +512,7 @@ fn serve<W: Write>(
                     buf.push(BEL);
                 }
                 write_out(out, buf)?;
+                painter.paint_written();
             }
             Work::Close(closing) => {
                 queue_teardown(painter, buf, closing.exit_line.as_ref())?;
@@ -1079,6 +1080,38 @@ mod tests {
         let out = probe.output();
         assert!(out.contains("\x1b]0;t\x07"), "{out:?}");
         assert_eq!(out.matches("\x1b[23;0t").count(), 1, "{out:?}");
+    }
+
+    /// All that is written by the time the thread, one of whose writes failed,
+    /// has tried once to restore the terminal.
+    async fn restored_after_a_failure(r: &mut Renderer, probe: &mut Probe) -> String {
+        probe.blocked().await;
+        probe.release();
+        r.ended().await;
+        probe.output()
+    }
+
+    #[tokio::test]
+    async fn the_hosts_wrapping_is_restored_once_and_only_after_a_written_save() {
+        const RESTORE: &str = "\x1b[?7r";
+        let (mut r, mut probe) = spawn(TestTerminal::open());
+        r.frame(full_frame("x"));
+        probe.written(2).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        assert_eq!(out.matches(RESTORE).count(), 1, "{out:?}");
+
+        let (mut r, mut probe) = spawn(TestTerminal::failing_at_then_gated(1));
+        r.frame(full_frame("x"));
+        let out = restored_after_a_failure(&mut r, &mut probe).await;
+        assert!(out.contains("\x1b[?7h"), "the paint failed: {out:?}");
+        assert!(!out.contains(RESTORE), "the paint failed: {out:?}");
+
+        let (mut r, mut probe) = spawn(TestTerminal::failing_at_then_gated(2));
+        r.frame(full_frame("x"));
+        probe.written(2).await;
+        r.close(CloseWait::Unbounded, Some(&detached()));
+        let out = restored_after_a_failure(&mut r, &mut probe).await;
+        assert!(!out.contains(RESTORE), "the teardown failed: {out:?}");
     }
 
     #[tokio::test]
