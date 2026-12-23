@@ -363,9 +363,9 @@ loses text:
 - In insert mode, a cell that gets wider moves the rest of the row by one more
   column. tmux writes over the character there.
 - Nothing gets wider in the last column, nor in a pane one column wide, because
-  the row has no column for the second half; tmux leaves the half off the screen. U+FE0F is left out there, and
-  any other character that needs the column is printed as one of its own, on the
-  next row when wrapping is on.
+  the row has no column for the second half; tmux leaves the half off the
+  screen. U+FE0F is left out there, and any other character that needs the
+  column is printed as one of its own, on the next row when wrapping is on.
 
 A pane can be one column wide, where a wide character does not fit. As in tmux
 the character is kept, in the history too, and is whole again when the pane
