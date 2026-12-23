@@ -881,9 +881,11 @@ fn a_prompt_over_a_warning_and_a_tree_takes_the_keys_first() {
     assert_eq!((prompt(&h), boxes(&h)), (None, vec!["w".to_owned()]));
     h.input(1, b"k");
     assert_eq!(boxes(&h), [""; 0], "the next key is the warning's");
-    assert_eq!((selected(&h), panes(&h)), (Some(3), 2));
     h.input(1, b"k");
-    assert_eq!(selected(&h), Some(2), "the one after it is the tree's");
+    assert_eq!((selected(&h), panes(&h)), (Some(3), 2), "the tree pauses");
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"k");
+    assert_eq!(selected(&h), Some(2), "then the keys are the tree's");
     assert_eq!((windows(&h), h.typed(0)), (1, vec![]));
 }
 

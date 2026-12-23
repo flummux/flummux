@@ -4,6 +4,7 @@ use flummux_protocol::Size;
 
 use super::{active_window, choose, selected, trees, under_a_tree};
 use crate::command::Axis;
+use crate::floating::ANSWER_GUARD;
 use crate::floating::tests::{Y, float};
 use crate::model::{ClientId, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
@@ -133,6 +134,20 @@ fn the_mouse_does_nothing_in_a_tree_while_a_box_over_it_has_the_keys() {
     h.input(1, b"x");
     report(&mut h, LEFT, 5, FIRST_LINE + 4);
     assert_eq!(selected(&mut h), 4, "the warning is gone");
+}
+
+#[test]
+fn the_mouse_moves_the_selection_while_a_trees_keys_pause() {
+    let (mut h, _rx) = pointing();
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"y");
+    h.input(1, b"k");
+    assert_eq!(selected(&mut h), 2, "keys pause");
+    report(&mut h, LEFT, 5, FIRST_LINE + 4);
+    assert_eq!(selected(&mut h), 4, "a click");
+    report(&mut h, WHEEL_DOWN, 5, FIRST_LINE);
+    assert_eq!(selected(&mut h), 5, "the wheel");
 }
 
 #[test]

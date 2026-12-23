@@ -34,6 +34,7 @@ pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandEr
 
 mod choice;
 mod mouse;
+mod pause;
 
 /// Client 1 viewing a session, under a tree it opened.
 fn tree_on_one_pane() -> (Harness, OutboxReceiver) {
@@ -334,7 +335,9 @@ fn a_confirmation_shows_over_a_tree_and_the_tree_keeps_its_selection() {
     assert_eq!(h.state.floats_on(ClientId(1)).len(), 2, "both are up");
     h.input(1, b"y");
     assert_eq!(h.state.floats_on(ClientId(1)).len(), 1, "y answered");
-    assert_eq!(selected(&mut h), 3);
+    h.input(1, b"j");
+    assert_eq!(selected(&mut h), 3, "the tree pauses");
+    h.clock.advance(ANSWER_GUARD);
     h.input(1, b"j");
     assert_eq!(selected(&mut h), 4, "the tree has the keys again");
 }
@@ -487,12 +490,12 @@ fn prompt_over_a_tree() -> (Harness, OutboxReceiver) {
 }
 
 #[test]
-fn keys_after_the_key_that_ends_a_prompt_reach_the_tree_it_uncovers() {
+fn keys_after_the_key_that_ends_a_prompt_do_nothing_to_the_tree_it_uncovers() {
     let (mut h, _rx) = prompt_over_a_tree();
     h.input(1, b"j\rj");
     assert_eq!(prompt_text(&h), None);
     assert_eq!(h.window_of(0).name, "shj");
-    assert_eq!(selected(&mut h), 3, "one j was the prompt's");
+    assert_eq!(selected(&mut h), 2, "neither j moved the selection");
 }
 
 #[test]

@@ -16,7 +16,7 @@ use crate::testing::{config_from, test_config};
 /// Client 1 viewing `a` (`$0`): `@0` split into `%0` and `%1`, and `@1`
 /// with `%2`; and session `b` (`$1`), `@2` with `%3`. Its tree, once open,
 /// has the lines `$0 @0 %0 %1 @1 %2 $1 @2 %3`.
-fn two_sessions(config: ServerConfig) -> (Harness, OutboxReceiver) {
+pub(super) fn two_sessions(config: ServerConfig) -> (Harness, OutboxReceiver) {
     let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
     h.split(0, Axis::LeftRight, false);
     h.new_window(0, false);
@@ -25,7 +25,7 @@ fn two_sessions(config: ServerConfig) -> (Harness, OutboxReceiver) {
 }
 
 /// Opens a tree on client 1 as `actor`, running `template` on a choice.
-fn open(h: &mut Harness, actor: Actor, template: Option<&str>) {
+pub(super) fn open(h: &mut Harness, actor: Actor, template: Option<&str>) {
     let template = template.map(|text| Template::parse(text).unwrap());
     let base = options(Collapsed::Nothing);
     let options = TreeOptions::new(Collapsed::Nothing, base.format().clone(), template);
