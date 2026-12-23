@@ -682,12 +682,7 @@ fn x36_deleting_every_cell_of_a_row_ends_the_line_that_wrapped_onto_it() {
 /// X36 on the top row: the line above is the newest line of history.
 #[test]
 fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
-    for edit in [
-        "\x1b[1;1H\x1b[2K",
-        "\x1b[1;1H\x1b[J",
-        "\x1b[2;1H\x1b[1J",
-        "\x1b[?3h",
-    ] {
+    for edit in ["\x1b[1;1H\x1b[2K", "\x1b[2;1H\x1b[1J", "\x1b[?3h"] {
         let bytes = format!("abcdefghijKLM\r\nx\r\ny{edit}\x1b[1;1Hnew\x1b[3;1Hend");
         let mut t = term(10, 3, bytes.as_bytes());
         assert_eq!(t.scroll_position(), (0, 1), "{edit:?}");
@@ -709,16 +704,19 @@ fn x36_clearing_part_of_the_top_row_leaves_the_history_joined() {
     assert_eq!(rows(&t), ["abcdefghijnew", "x", "end"]);
 }
 
-/// X36: ED 2 moves the rows in use into history and clears what is left, so
-/// a line that wrapped onto blanks ends there.
+/// X36: a clear moves the rows in use into history and blanks what is left,
+/// so a line that wrapped onto blanks ends there.
 #[test]
-fn x36_ed_2_ends_the_line_it_moves_into_history() {
-    let mut t = term(10, 3, b"abcdefghij     \x1b[2J\x1b[Hnew\x1b[3;1Hend");
-    assert_eq!(t.scroll_position(), (0, 1));
-    t.resize(Size::new(20, 3));
-    assert_eq!(rows(&t), ["new", "", "end"]);
-    t.scroll(1);
-    assert_eq!(rows(&t), ["abcdefghij", "new", ""]);
+fn x36_a_clear_ends_the_line_it_moves_into_history() {
+    for clear in ["\x1b[2J\x1b[H", "\x1b[H\x1b[J"] {
+        let bytes = format!("abcdefghij     {clear}new\x1b[3;1Hend");
+        let mut t = term(10, 3, bytes.as_bytes());
+        assert_eq!(t.scroll_position(), (0, 1), "{clear:?}");
+        t.resize(Size::new(20, 3));
+        assert_eq!(rows(&t), ["new", "", "end"], "{clear:?}");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["abcdefghij", "new", ""], "{clear:?}");
+    }
 }
 
 /// X36: the clear also ends a wrap that DCH moved along its row, which

@@ -205,12 +205,17 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_leaves_the_output_before_it_to_capture() {
-        let mut h = Harness::with_session();
-        h.state.pane_output(P0, b"one\r\ntwo\r\nthree\x1bcprompt");
-        assert_eq!(p0(&mut h, CaptureRange::default()).unwrap()[0], "prompt");
-        let everything = p0(&mut h, from(LineBound::Edge)).unwrap();
-        assert_eq!(everything[..4], ["one", "two", "three", "prompt"]);
+    fn a_clear_leaves_the_output_before_it_to_capture() {
+        for clear in ["\x1bc", "\x1b[H\x1b[J"] {
+            let mut h = Harness::with_session();
+            let output = format!("one\r\ntwo\r\nthree{clear}prompt");
+            h.state.pane_output(P0, output.as_bytes());
+            let screen = p0(&mut h, CaptureRange::default()).unwrap();
+            assert_eq!(screen[0], "prompt", "{clear:?}");
+            let everything = p0(&mut h, from(LineBound::Edge)).unwrap();
+            let kept = ["one", "two", "three", "prompt"];
+            assert_eq!(everything[..4], kept, "{clear:?}");
+        }
     }
 
     #[test]

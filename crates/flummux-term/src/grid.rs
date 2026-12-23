@@ -767,6 +767,58 @@ mod tests {
         assert_eq!(rows(&t), ["a", "b", ""]);
     }
 
+    /// Every sequence that clears the primary screen into history.
+    const CLEARS: [&str; 3] = ["\x1b[2J", "\x1bc", "\x1b[H\x1b[J"];
+
+    /// X41: alacritty blanks these rows without keeping them.
+    #[test]
+    fn x41_ed_0_from_the_top_left_moves_the_rows_in_use_into_history() {
+        for clear in ["\x1b[H\x1b[J", "\x1b[1;1f\x1b[0J"] {
+            let mut t = with_history(100, format!("a\r\nb{clear}").as_bytes());
+            assert_live(&t, 2, ["", "", ""]);
+            t.scroll(2);
+            assert_eq!(rows(&t), ["a", "b", ""], "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn x41_ed_0_from_anywhere_else_moves_nothing_into_history() {
+        for (clear, left) in [
+            ("\x1b[1;2H\x1b[J", ["a", "", ""]),
+            ("\x1b[2;1H\x1b[J", ["aa", "", ""]),
+            ("\x1b[2;3r\x1b[?6h\x1b[H\x1b[J", ["aa", "", ""]),
+            ("\x1b[H\x1b[?J", ["aa", "bb", "cc"]),
+        ] {
+            let t = with_history(100, format!("aa\r\nbb\r\ncc{clear}").as_bytes());
+            assert_eq!(t.scroll_position(), (0, 0), "{clear:?}");
+            assert_eq!(rows(&t), left, "{clear:?}");
+        }
+    }
+
+    #[test]
+    fn x41_ed_0_moves_every_row_whatever_the_scroll_region() {
+        let t = with_history(100, b"a\r\nb\r\nc\x1b[2;3r\x1b[H\x1b[J");
+        assert_live(&t, 3, ["", "", ""]);
+    }
+
+    #[test]
+    fn x41_ed_0_keeps_a_scrolled_view_on_its_lines() {
+        let mut t = with_history(100, TEN);
+        t.scroll(3);
+        let before = rows(&t);
+        t.feed(b"\x1b[H\x1b[J");
+        assert_eq!(t.scroll_position(), (6, 10));
+        assert_eq!(rows(&t), before);
+    }
+
+    #[test]
+    fn x41_ed_0_with_a_wrap_pending_at_the_top_left_is_no_clear() {
+        let mut t = Terminal::new(Size::new(1, 3), Config { history: 100 });
+        t.feed(b"a\r\nb\x1b[Hx\x1b[J");
+        assert_eq!(t.scroll_position(), (0, 0));
+        assert_eq!(rows(&t), ["", "", ""]);
+    }
+
     /// X38: alacritty adds a blank line to an empty history, and counts a row
     /// of spaces that wrapped, or that were printed in a colour.
     #[test]
@@ -784,7 +836,7 @@ mod tests {
             ("\x1b[2;1H\x1b[41m ", 2),
             ("\x1b[2;1H \u{301}", 2),
         ] {
-            for clear in ["\x1b[2J", "\x1bc"] {
+            for clear in CLEARS {
                 let t = with_history(100, format!("{bytes}{clear}").as_bytes());
                 assert_eq!(t.scroll_position(), (0, lines), "{bytes:?} {clear:?}");
             }
@@ -794,7 +846,7 @@ mod tests {
     #[test]
     fn x38_rows_that_show_nothing_never_push_lines_out_of_a_full_history() {
         for spaces in ["", " ", "             ", "\x1b[32m             "] {
-            for clear in ["\x1b[2J", "\x1bc"] {
+            for clear in CLEARS {
                 let bytes = format!("old\r\n\r\n\r\n\x1b[H{spaces}{clear}");
                 let mut t = with_history(1, bytes.as_bytes());
                 t.scroll(1);
@@ -810,7 +862,7 @@ mod tests {
         t.feed(b"\x1b[?1049h");
         assert_eq!(t.scroll_position(), (0, 0));
         assert!(t.cursor().visible);
-        t.feed(b"x\r\ny\r\nz\r\n\x1b[2J\x1b[3J");
+        t.feed(b"x\r\ny\r\nz\r\n\x1b[2J\x1b[H\x1b[J\x1b[3J");
         t.scroll(1);
         t.reset_scroll();
         assert_eq!(t.scroll_position(), (0, 0));
