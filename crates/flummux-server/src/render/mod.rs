@@ -25,7 +25,6 @@ use crate::screen::Snapshot;
 pub(crate) use compose::{PaneView, View, compose, compose_window, fit_window};
 pub(crate) use floating::{
     NoticeLabels, Panel, draw_panel, full_panel, lay_out, lay_out_notice, overlay_float,
-    take_cursor,
 };
 pub(crate) use highlight::{Cue, PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
 pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at};

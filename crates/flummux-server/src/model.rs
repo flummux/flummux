@@ -12,7 +12,7 @@ use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
-use crate::floating::{Boxes, Layer, Unshown};
+use crate::floating::{Boxes, MessageLayer, Unshown};
 use crate::format::Span;
 use crate::keys::{Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
@@ -947,7 +947,7 @@ impl Message {
             cells: styled_cells(&notice.line, cols),
             spans: notice.line,
             expiry,
-            warning: layer == Layer::Warning,
+            warning: layer == MessageLayer::Warning,
             nth,
         }
     }

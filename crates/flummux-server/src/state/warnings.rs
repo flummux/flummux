@@ -9,7 +9,7 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use crate::command::{CommandError, Outcome, Requester};
-use crate::floating::{Layer, Notice};
+use crate::floating::{MessageLayer, Notice};
 use crate::model::ClientId;
 
 /// `lead` (if any) followed by `warning: W` for each warning, joined by
@@ -48,9 +48,9 @@ pub(super) fn reload_text(source: &ConfigSource, file: Option<&Path>) -> String 
 
 impl State {
     /// Shows `text` to `client` as [`State::display_message`] does, but it
-    /// is a warning, which stays until the client types a key, whatever `display-time` is. That
-    /// key closes a box and does nothing else; one that clears a line acts as
-    /// it would without it.
+    /// is a warning, which stays until the client types a key, whatever
+    /// `display-time` is. That key closes a box and does nothing else; one
+    /// that clears a line acts as it would without it.
     ///
     /// # Errors
     ///
@@ -64,7 +64,7 @@ impl State {
             lasts: None,
             ..self.text_notice(text)
         };
-        self.show_in_layer(client, lasting, Layer::Warning)
+        self.show_in_layer(client, lasting, MessageLayer::Warning)
     }
 
     /// Logs `warnings`, what the configuration the server started with warns

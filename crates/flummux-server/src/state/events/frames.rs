@@ -6,15 +6,14 @@ use std::ops::Range;
 
 use crate::floating::Layer;
 use crate::model::{
-    Cause, ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
-    WindowId,
+    Cause, ClientEntry, ClientId, HostModesSent, Message, Pane, Placement, Session, SessionId,
+    StatusEntry, WindowId,
 };
 use crate::outbox::FrameDelivery;
 use crate::render::{
     Bar, Cue, Grid, Look, Numbered, PaneView, Panel, Pulse, PulseOptions, View, bar_row,
     compose_window, diff, draw_panel, fit_window, frame_with_status, overlay_float,
-    overlay_message, overlay_message_at, overlay_pane_numbers, status_row, take_cursor,
-    window_area,
+    overlay_message, overlay_message_at, overlay_pane_numbers, status_row, window_area,
 };
 use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
@@ -278,22 +277,25 @@ fn send_frame(
         }
     }
     if let Some(tree) = tree {
-        overlay_float(&mut grid, tree, look);
+        draw_box(&mut grid, (Layer::Tree, tree), look);
     }
+    let boxes = client
+        .boxes
+        .panels()
+        .filter(|(layer, _)| *layer > Layer::Tree);
+    let (messages, over): (Vec<_>, Vec<_>) = boxes.partition(|(layer, _)| *layer <= Layer::Warning);
     let mut in_sight = |grid: &Grid, panel: &Panel| {
         if let Some(covered) = bar_at.and_then(|row| panel.columns_on(grid, row)) {
             entries = uncovered(std::mem::take(&mut entries), &covered);
         }
     };
-    for (_, panel) in message_panels(client) {
+    for (_, panel) in &messages {
         in_sight(&grid, panel);
     }
-    overlay_messages(&mut grid, client, bar_at, look);
-    for (layer, panel) in client.boxes.panels() {
-        if layer == Layer::Prompt {
-            in_sight(&grid, panel);
-            overlay_float(&mut grid, panel, look);
-        }
+    overlay_messages(&mut grid, client.message.as_ref(), &messages, bar_at, look);
+    for boxed in over {
+        in_sight(&grid, boxed.1);
+        draw_box(&mut grid, boxed, look);
     }
     let waiting = client.tx.frame_waiting();
     if waiting {
@@ -322,20 +324,28 @@ fn send_frame(
     delivery
 }
 
-/// The boxes of `client`'s messages and warnings, each with its layer, in the
-/// order they are drawn.
-fn message_panels(client: &ClientEntry) -> impl Iterator<Item = (Layer, &Panel)> {
-    let panels = client.boxes.panels();
-    panels.filter(|(layer, _)| layer.holds_messages())
+/// Draws `panel`, a box in `layer`, over `grid`. Every box that takes keys
+/// takes the cursor too.
+fn draw_box(grid: &mut Grid, (layer, panel): (Layer, &Panel), look: &Look) {
+    match layer {
+        Layer::Message => draw_panel(grid, panel, look),
+        Layer::Tree | Layer::Warning | Layer::Prompt => overlay_float(grid, panel, look),
+    }
 }
 
-/// Draws `client`'s messages over `grid`: its boxes, and its line, under them
-/// or, when it is a warning, over them, so that no message hides a warning on
-/// the line. The line takes the bar's row, `bar_at`, while there is one, else
-/// the last.
-fn overlay_messages(grid: &mut Grid, client: &ClientEntry, bar_at: Option<u16>, look: &Look) {
+/// Draws a client's messages over `grid`: `boxes`, those up to a warning's,
+/// and `message`, its line, under them or, when it is a warning, over them, so
+/// that no message hides a warning on the line. The line takes the bar's row,
+/// `bar_at`, while there is one, else the last.
+fn overlay_messages(
+    grid: &mut Grid,
+    message: Option<&Message>,
+    boxes: &[(Layer, &Panel)],
+    bar_at: Option<u16>,
+    look: &Look,
+) {
     let draw_line = |grid: &mut Grid, warning: bool| {
-        let line = client.message.as_ref().filter(|m| m.warning == warning);
+        let line = message.filter(|m| m.warning == warning);
         match (bar_at, line) {
             (Some(row), Some(line)) => {
                 overlay_message_at(&mut grid.cells, grid.size, row, &line.cells);
@@ -345,11 +355,8 @@ fn overlay_messages(grid: &mut Grid, client: &ClientEntry, bar_at: Option<u16>, 
         }
     };
     draw_line(grid, false);
-    for (layer, panel) in message_panels(client) {
-        draw_panel(grid, panel, look);
-        if layer == Layer::Warning {
-            take_cursor(grid);
-        }
+    for &boxed in boxes {
+        draw_box(grid, boxed, look);
     }
     draw_line(grid, true);
 }

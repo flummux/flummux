@@ -276,8 +276,8 @@ impl State {
     /// began, at the bytes that hold its start bracket (`starts`), while a
     /// box that takes keys or the pane numbers were on the client's screen,
     /// even once they have gone; none of one that began without them, even
-    /// once they are up. A paste never answers a box nor closes
-    /// one, and one that begins at the numbers takes them down.
+    /// once they are up. A paste never answers a box nor closes one, and
+    /// one that begins at the numbers takes them down.
     pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
         if starts {
             let taker = self.taker(client);

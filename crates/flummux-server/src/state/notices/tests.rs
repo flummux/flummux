@@ -7,7 +7,7 @@ use super::*;
 use crate::bindings::TableId;
 use crate::command::{Axis, Command, MessageOverrides};
 use crate::floating::tests::{Y, float, line_box};
-use crate::floating::{ANSWER_GUARD, Ending, Layer};
+use crate::floating::{ANSWER_GUARD, Ending};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, StatusEntry, WindowId};
 use crate::outbox::OutboxReceiver;
@@ -945,7 +945,7 @@ fn warn_on_the_line(h: &mut Harness, text: &str) {
         ..h.state.text_notice(text.to_owned())
     };
     h.state
-        .show_in_layer(ClientId(1), warning, Layer::Warning)
+        .show_in_layer(ClientId(1), warning, MessageLayer::Warning)
         .unwrap();
 }
 

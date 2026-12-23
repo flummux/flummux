@@ -417,9 +417,9 @@ Calls overlap. A capture or a listing holds the connection until its reply is
 written, even while a prompt asks to confirm it (under
 `request = ["pane.read"]`), so a cancel sent behind it is not read until the
 prompt ends: answer it, or wait for `confirm-timeout`. That timeout runs only
-once the prompt shows: a prompt queued behind another prompt
-has no timeout until then. Other replies that wait (a pane's start, a wait, a
-confirmation of another kind) do not hold it.
+once the prompt shows: a prompt queued behind another prompt has no timeout
+until then. Other replies that wait (a pane's start, a wait, a confirmation of
+another kind) do not hold it.
 
 When a host cancels a call (MCP `notifications/cancelled`), the waiting request
 is answered `request cancelled`, and its prompt, if it had one, is taken down

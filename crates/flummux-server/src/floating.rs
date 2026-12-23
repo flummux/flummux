@@ -230,12 +230,36 @@ pub(crate) enum Layer {
 }
 
 impl Layer {
+    /// It as a layer of messages, unless it holds boxes that wait their turn.
+    fn of_messages(self) -> Option<MessageLayer> {
+        match self {
+            Layer::Message => Some(MessageLayer::Message),
+            Layer::Warning => Some(MessageLayer::Warning),
+            Layer::Tree | Layer::Prompt => None,
+        }
+    }
+
     /// Whether messages and warnings go in it, rather than boxes that wait
     /// their turn.
     pub(crate) fn holds_messages(self) -> bool {
-        match self {
-            Layer::Message | Layer::Warning => true,
-            Layer::Tree | Layer::Prompt => false,
+        self.of_messages().is_some()
+    }
+}
+
+/// The layers a [`Notice`] can go in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MessageLayer {
+    /// [`Layer::Message`].
+    Message,
+    /// [`Layer::Warning`].
+    Warning,
+}
+
+impl From<MessageLayer> for Layer {
+    fn from(layer: MessageLayer) -> Layer {
+        match layer {
+            MessageLayer::Message => Layer::Message,
+            MessageLayer::Warning => Layer::Warning,
         }
     }
 }
@@ -278,18 +302,17 @@ impl Float {
         }
     }
 
-    /// The box of `notice` in `layer`: [`Layer::Warning`], where any key
-    /// closes it, or [`Layer::Message`], where it takes none.
-    fn message(notice: Notice, layer: Layer) -> Float {
+    /// The box of `notice` in `layer`: any key closes a warning's, and a
+    /// message's takes none.
+    fn message(notice: Notice, layer: MessageLayer) -> Float {
         Float {
             lasts: notice.lasts,
             body: Body::Message(notice),
-            keys: if layer == Layer::Warning {
-                KeyRule::AnyCloses
-            } else {
-                KeyRule::Nothing
+            keys: match layer {
+                MessageLayer::Warning => KeyRule::AnyCloses,
+                MessageLayer::Message => KeyRule::Nothing,
             },
-            layer,
+            layer: layer.into(),
             opener: Opener::Nobody,
         }
     }
@@ -475,12 +498,13 @@ impl Shown {
     /// The mouse and host focus reports pass. So does a paste: it never
     /// answers or closes a box, and is judged by where it began, in
     /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). Any
-    /// key closes a warning, at once. Any other box is answered only by an action that is exactly one of its keys, a
-    /// root key or the bytes the pane's modes give it, typed at least
-    /// [`ANSWER_GUARD`] after it was shown; it swallows every other key, the
-    /// key after the prefix included, so a burst of typing that arrives in one
-    /// read cannot answer it. Whether part of another key came after `action`
-    /// in its read is for the caller to judge.
+    /// key closes a warning, at once. Any other box is answered only by an
+    /// action that is exactly one of its keys, a root key or the bytes the
+    /// pane's modes give it, typed at least [`ANSWER_GUARD`] after it was
+    /// shown; it swallows every other key, the key after the prefix included,
+    /// so a burst of typing that arrives in one read cannot answer it.
+    /// Whether part of another key came after `action` in its read is for the
+    /// caller to judge.
     pub(crate) fn takes(&self, action: &InputAction, modes: TermModes, now: Instant) -> Take {
         if matches!(
             action,

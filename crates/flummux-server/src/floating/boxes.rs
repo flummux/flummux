@@ -8,7 +8,8 @@ use flummux_config::BoxPosition;
 use flummux_protocol::TermModes;
 
 use super::{
-    Body, Ending, Float, KeyRule, Layer, MAX_FLOATS, Notice, Screen, Shown, Take, Typed, panel_for,
+    Body, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice, Screen, Shown, Take,
+    Typed, panel_for,
 };
 use crate::bindings::TableId;
 use crate::floating::tree::Tree;
@@ -28,9 +29,8 @@ pub(crate) type Ended = Vec<(Float, Ending)>;
 pub(crate) struct Unshown {
     /// The message.
     pub(crate) notice: Notice,
-    /// The layer of the box it would have: [`Layer::Warning`] or
-    /// [`Layer::Message`].
-    pub(crate) layer: Layer,
+    /// The layer of the box it would have.
+    pub(crate) layer: MessageLayer,
     /// The moment the line should go by itself, if it does.
     pub(crate) expiry: Option<Instant>,
     /// Which of the boxes and messages shown to the client it is, counting
@@ -83,16 +83,15 @@ impl Boxes {
         self.bring_forward(screen.into(), position, now)
     }
 
-    /// Shows `notice` in a box in `layer`, [`Layer::Warning`] or
-    /// [`Layer::Message`], on `screen` from `now`, and gives back what must
-    /// go on the line instead: `notice` itself when its box does not fit, or
-    /// when it is no warning and warnings leave it no room. Past
-    /// [`MAX_NOTICES`] the oldest message's box makes room, or for a warning,
-    /// failing that the oldest warning's.
+    /// Shows `notice` in a box in `layer`, on `screen` from `now`, and gives
+    /// back what must go on the line instead: `notice` itself when its box
+    /// does not fit, or when it is no warning and warnings leave it no room.
+    /// Past [`MAX_NOTICES`] the oldest message's box makes room, or for a
+    /// warning, failing that the oldest warning's.
     pub(crate) fn show_message(
         &mut self,
         notice: Notice,
-        layer: Layer,
+        layer: MessageLayer,
         screen: impl Into<Screen>,
         now: Instant,
     ) -> Vec<Unshown> {
@@ -107,8 +106,12 @@ impl Boxes {
             .filter(|up| up.float.layer.holds_messages());
         if messages.count() >= MAX_NOTICES {
             let oldest = |layer| self.shown.iter().position(|up| up.float.layer == layer);
-            let warning = || oldest(layer).filter(|_| layer == Layer::Warning);
-            let Some(replaced) = oldest(Layer::Message).or_else(warning) else {
+            let message = oldest(Layer::Message);
+            let replaced = match layer {
+                MessageLayer::Message => message,
+                MessageLayer::Warning => message.or_else(|| oldest(Layer::Warning)),
+            };
+            let Some(replaced) = replaced else {
                 return vec![self.on_the_line(notice, layer, now)];
             };
             self.shown.remove(replaced);
@@ -119,7 +122,12 @@ impl Boxes {
 
     /// `notice`, first shown at `now`, for the line rather than a box in
     /// `layer`.
-    pub(crate) fn on_the_line(&mut self, notice: Notice, layer: Layer, now: Instant) -> Unshown {
+    pub(crate) fn on_the_line(
+        &mut self,
+        notice: Notice,
+        layer: MessageLayer,
+        now: Instant,
+    ) -> Unshown {
         Unshown {
             expiry: notice.expiry(now),
             notice,
@@ -258,10 +266,12 @@ impl Boxes {
         for up in std::mem::take(&mut self.shown) {
             if let Some(panel) = panel_for(&up.float, screen, position) {
                 self.shown.push(Shown { panel, ..up });
-            } else if let Body::Message(notice) = up.float.body {
+            } else if let Some(layer) = up.float.layer.of_messages()
+                && let Body::Message(notice) = up.float.body
+            {
                 squeezed.unshown.push(Unshown {
                     notice,
-                    layer: up.float.layer,
+                    layer,
                     expiry: up.due,
                     nth: up.nth,
                 });

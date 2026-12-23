@@ -316,7 +316,7 @@ const SECOND: Duration = Duration::from_secs(1);
 const NO_LINE: [Unshown; 0] = [];
 
 /// A message, and the layer its box goes in.
-type Said = (Notice, Layer);
+type Said = (Notice, MessageLayer);
 
 /// An ordinary message saying `text` for `lasts`.
 fn ordinary(text: &str, lasts: Option<Duration>) -> Said {
@@ -335,12 +335,12 @@ fn ordinary(text: &str, lasts: Option<Duration>) -> Said {
         title: NOTICE_TITLE.to_owned(),
         title_needs: 0,
     };
-    (notice, Layer::Message)
+    (notice, MessageLayer::Message)
 }
 
 /// A warning saying `text`, which any key closes.
 fn warning(text: &str) -> Said {
-    (ordinary(text, None).0, Layer::Warning)
+    (ordinary(text, None).0, MessageLayer::Warning)
 }
 
 /// Shows `said` on `boxes`, on a screen of `size`, and gives back what must
@@ -505,7 +505,7 @@ fn each_way_to_close_picks_its_own_kind_of_box() {
 #[test]
 fn only_a_box_a_key_closes_says_so() {
     let timed = || ordinary("x", Some(SECOND));
-    let timed_warning = (timed().0, Layer::Warning);
+    let timed_warning = (timed().0, MessageLayer::Warning);
     for ((notice, layer), says) in [
         (timed(), false),
         (ordinary("x", None), true),

@@ -313,7 +313,7 @@ pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
 /// Hides the cursor of `grid` and asks the host to bracket pastes, as for
 /// any box that takes the client's keys: nothing typed goes to the pane, and
 /// a paste cannot pass for a key.
-pub(crate) fn take_cursor(grid: &mut Grid) {
+fn take_cursor(grid: &mut Grid) {
     grid.cursor.visible = false;
     grid.modes.bracketed_paste = true;
 }

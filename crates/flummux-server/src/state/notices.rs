@@ -8,7 +8,7 @@ use crate::command::{
     Actor, Command, CommandError, DisplayText, InSession, MessageOverrides, Outcome, PaneFields,
     Shown,
 };
-use crate::floating::{Layer, NOTICE_TITLE, Notice, Unshown};
+use crate::floating::{MessageLayer, NOTICE_TITLE, Notice, Unshown};
 use crate::format::{Context, Span};
 #[cfg(test)]
 use crate::layout::Rect;
@@ -110,11 +110,11 @@ impl State {
         client: ClientId,
         notice: Notice,
     ) -> Result<Outcome, CommandError> {
-        self.show_in_layer(client, notice, Layer::Message)
+        self.show_in_layer(client, notice, MessageLayer::Message)
     }
 
     /// Shows `notice` to `client` as [`State::show_notice`] does, as a message
-    /// or, in [`Layer::Warning`], as a warning: any key closes its box and
+    /// or, in [`MessageLayer::Warning`], as a warning: any key closes its box and
     /// does nothing else.
     ///
     /// # Errors
@@ -124,7 +124,7 @@ impl State {
         &mut self,
         client: ClientId,
         notice: Notice,
-        layer: Layer,
+        layer: MessageLayer,
     ) -> Result<Outcome, CommandError> {
         let now = self.clock.now();
         let bar = self.config.status.position;
@@ -262,7 +262,7 @@ pub(in crate::state) fn move_to_the_line(entry: &mut ClientEntry, message: Unsho
     let is_free = |line: &Message| line.yields_to(&message);
     if entry.message.as_ref().is_none_or(is_free) {
         put_on_the_line(entry, message);
-    } else if message.layer == Layer::Warning {
+    } else if message.layer == MessageLayer::Warning {
         entry.boxes.wait_for_the_line(message);
     }
 }

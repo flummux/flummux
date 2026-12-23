@@ -157,44 +157,44 @@ Consequences:
   a request never hides typing or another pane's mark, and may itself
   be partly hidden next to a marked pane.
 
-A client's key table is state too. Which table its next key is looked up in
-(the prefix table after the prefix, a table declared under `[key-tables]`, or
-the root table between keys) is switched by `switch-client -T`, a `Command` of
-kind `client.switch`, so a binding in a branch of an `if-pane-command` can
-switch it as a key can. A client's read is therefore decoded one action at a
-time. `State::taker` says what takes the client's keys now (`Taker`: the pane, a
-dead pane a key closes, the pane numbers or a box), decodes one action, acts on it, then decodes the next. So
-whatever a key changes (a table, a box or the numbers, copy mode, the focus)
-holds for the next key, however the client's input is split into reads: the key
-after `C-b r` in one read is read in the table `r` entered, and the keys after
-`C-b s` reach the tree it opened. A run of typing for a live pane is one action
-however long, as nothing it does changes what takes the next key, so a read
-costs time in proportion to its size. The decoder dispatches nothing. Copy
-mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a client's
-active pane is in copy mode, `State::base_table` makes the one `mode-keys` picks
-the decoder's **base table** (the root table while a prompt, a tree, a
-warning's box or the pane numbers are shown, since they take keys before
-any binding; a `choose-tree` tree is a box, and its keys-only decoding makes
-every key typed without the prefix a root key for it, so it comes before the
-copy table of the pane under it), which takes the place of the root table: every
-byte is decoded, a key it does not bind is dropped rather than typed, the prefix
-still wins, and a repeat window falls back to it (a one-shot table does not: its
-unbound key does nothing). The base is set before each action is decoded. A new
-base takes effect only between sequences, so every byte is read in the table its
-sequence began in. A key begun in the old base ends there. A start bracket begun
-under the root table, whose bytes were forwarded as they came, keeps the root
-table until it completes, when the pane has it whole (typed, then pasted), or a
-byte breaks it off; that byte is the first read in the new base. A bracket held
-because its `ESC`, or its `ESC [`, was a key, or because its first part was
-swallowed, has reached nothing, so it goes whole to the pane as a paste or, once
-given back, is decoded as if typed then, in the base in force and in the state
-each byte leaves, and can no longer complete. If a box or the pane numbers go
-away while such bytes are held, the bytes held by then are not given back, since
-they were not typed for what comes after. A bracket whose bytes were read as
-keys of a copy table is over when that key ends. The cost: copy mode entered
-from the command line while the client's latest input is the forwarded start of a
-bracket, most often a lone Escape, leaves the bytes that carry that bracket on
-to the program.
+A client's key table is state too. Which table its next key is looked up in (the
+prefix table after the prefix, a table declared under `[key-tables]`, or the
+root table between keys) is switched by `switch-client -T`, a `Command` of kind
+`client.switch`, so a binding in a branch of an `if-pane-command` can switch it
+as a key can. A client's read is therefore decoded one action at a time. The
+server asks `State::taker` what takes the client's keys now (`Taker`: the pane,
+a dead pane a key closes, the pane numbers or a box), decodes one action, acts
+on it, then decodes the next. So whatever a key changes (a table, a box or the
+numbers, copy mode, the focus) holds for the next key, however the client's
+input is split into reads: the key after `C-b r` in one read is read in the
+table `r` entered, and the keys after `C-b s` reach the tree it opened. A run of
+typing for a live pane is one action however long, as nothing it does changes
+what takes the next key, so a read costs time in proportion to its size. The
+decoder dispatches nothing. Copy mode's tables, `copy-mode` and `copy-mode-vi`,
+are built in. While a client's active pane is in copy mode, `State::base_table`
+makes the one `mode-keys` picks the decoder's **base table** (the root table
+while a prompt, a tree, a warning's box or the pane numbers are shown, since
+they take keys before any binding; a `choose-tree` tree is a box, and its
+keys-only decoding makes every key typed without the prefix a root key for it,
+so it comes before the copy table of the pane under it), which takes the place
+of the root table: every byte is decoded, a key it does not bind is dropped
+rather than typed, the prefix still wins, and a repeat window falls back to it
+(a one-shot table does not: its unbound key does nothing). The base is set
+before each action is decoded. A new base takes effect only between sequences,
+so every byte is read in the table its sequence began in. A key begun in the old
+base ends there. A start bracket begun under the root table, whose bytes were
+forwarded as they came, keeps the root table until it completes, when the pane
+has it whole (typed, then pasted), or a byte breaks it off; that byte is the
+first read in the new base. A bracket held because its `ESC`, or its `ESC [`,
+was a key, or because its first part was swallowed, has reached nothing, so it
+goes whole to the pane as a paste or, once given back, is decoded as if typed
+then, in the base in force and in the state each byte leaves, and can no longer
+complete. If a box or the pane numbers go away while such bytes are held, the
+bytes held by then are not given back, since they were not typed for what comes
+after. A bracket whose bytes were read as keys of a copy table is over when that
+key ends. The cost: copy mode entered from the command line while the client's
+latest input is the forwarded start of a bracket, most often a lone Escape,
+leaves the bytes that carry that bracket on to the program.
 
 `switch-client -t` moves the client to another session instead of switching its
 key table: it dispatches the `AttachClient` that choosing a session in
