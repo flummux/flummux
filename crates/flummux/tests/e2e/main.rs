@@ -9,6 +9,7 @@ mod cursor;
 mod directories;
 mod handshake;
 mod harness;
+mod help;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod messages;
