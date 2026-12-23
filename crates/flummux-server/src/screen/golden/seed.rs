@@ -152,11 +152,12 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// DECRC out would change most streams, so the seeds that reach it run
 /// without a golden file (`X24_COMPOSED`), as X21's do.
 ///
-/// X42, a wrap pending putting the cursor past the last column, is reached:
-/// feeds leave a wrap pending or the cursor in the last column, and later
-/// ones tab, or tab back, there. Keeping those feeds out would change every
-/// stream, so the seeds that reach it run without a golden file
-/// (`X42_COMPOSED`), as X21's do.
+/// X42, a wrap pending putting the cursor past the last column, is reached.
+/// In 20 columns, feeds of the cases `cbt`, `tbc`, `tab stops` and `tabs past
+/// the last stop` print in the last column and then tab, or tab back, by
+/// themselves; others can tab where an earlier feed left the cursor. Keeping
+/// them out would change every stream, so the seeds whose answer it changes
+/// run without a golden file (`X42_COMPOSED`), as X21's do.
 ///
 /// X37, RIS keeping the history, is not reached: a feed may hold RIS only
 /// with `CSI 3 J` straight after it, ending the feed, which leaves the state
