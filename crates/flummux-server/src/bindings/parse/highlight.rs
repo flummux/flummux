@@ -3,13 +3,18 @@
 use flummux_protocol::HIGHLIGHT_MS_RANGE;
 
 use super::{Build, CommandLineError, Spec, optional_target, plain};
+use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Binding, HighlightBinding};
 
 /// The commands that highlight panes.
 pub(super) const SPECS: [Spec; 1] = [Spec {
     valued: &["-d", "-t"],
-    ..plain("highlight-pane", Build::Fallible(build_highlight))
+    ..plain(
+        "highlight-pane",
+        &help::panes::HIGHLIGHT_PANE,
+        Build::Fallible(build_highlight),
+    )
 }];
 
 /// `highlight-pane [-d DURATION] [-t PANE]`, `DURATION` in whole

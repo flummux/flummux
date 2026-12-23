@@ -2,6 +2,7 @@
 //! `next-layout`, `previous-layout`, `swap-pane` and `rotate-window`.
 
 use super::{Build, CommandLineError, Spec, aliased, optional_target, plain};
+use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Arrange, Binding, PaneRef, SwapSource, WindowRef};
 use crate::command::{LayoutChoice, Preset};
@@ -14,7 +15,11 @@ pub(super) const SPECS: [Spec; 5] = [
             switches: &["-n", "-p"],
             valued: &["-t"],
             positionals: 1,
-            ..plain("select-layout", Build::Fallible(build_select_layout))
+            ..plain(
+                "select-layout",
+                &help::windows::SELECT_LAYOUT,
+                Build::Fallible(build_select_layout),
+            )
         },
     ),
     aliased(
@@ -23,6 +28,7 @@ pub(super) const SPECS: [Spec; 5] = [
             valued: &["-t"],
             ..plain(
                 "next-layout",
+                &help::windows::NEXT_LAYOUT,
                 Build::Fallible(|_, scanned| stepped(scanned, LayoutChoice::Next)),
             )
         },
@@ -33,6 +39,7 @@ pub(super) const SPECS: [Spec; 5] = [
             valued: &["-t"],
             ..plain(
                 "previous-layout",
+                &help::windows::PREVIOUS_LAYOUT,
                 Build::Fallible(|_, scanned| stepped(scanned, LayoutChoice::Previous)),
             )
         },
@@ -42,7 +49,11 @@ pub(super) const SPECS: [Spec; 5] = [
         Spec {
             switches: &["-d", "-U", "-D"],
             valued: &["-s", "-t"],
-            ..plain("swap-pane", Build::Fallible(build_swap))
+            ..plain(
+                "swap-pane",
+                &help::panes::SWAP_PANE,
+                Build::Fallible(build_swap),
+            )
         },
     ),
     aliased(
@@ -50,7 +61,11 @@ pub(super) const SPECS: [Spec; 5] = [
         Spec {
             switches: &["-U", "-D"],
             valued: &["-t"],
-            ..plain("rotate-window", Build::Fallible(build_rotate))
+            ..plain(
+                "rotate-window",
+                &help::windows::ROTATE_WINDOW,
+                Build::Fallible(build_rotate),
+            )
         },
     ),
 ];

@@ -32,7 +32,7 @@ mod state;
 #[cfg(test)]
 mod testing;
 
-pub use bindings::TargetError;
+pub use bindings::{CommandGroup, CommandHelp, HelpText, TargetError, command_help, command_helps};
 pub use buffers::BufferError;
 pub use command::BufferPin;
 pub use command::{

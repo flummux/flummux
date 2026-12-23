@@ -137,10 +137,18 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::super::Binding;
+    use super::super::help::{CommandGroup, HelpText};
     use super::super::lex;
     use super::super::parse::Build;
     use super::*;
 
+    const PROBE_HELP: HelpText = HelpText {
+        group: CommandGroup::Panes,
+        summary: "Probe",
+        usage: &[""],
+        arguments: &[],
+        details: "",
+    };
     const PROBE: Spec = Spec {
         name: "probe",
         alias: None,
@@ -148,6 +156,7 @@ mod tests {
         valued: &["-t", "-F"],
         directions: false,
         positionals: 2,
+        help: &PROBE_HELP,
         build: Build::Infallible(|_| Binding::KillPane(None)),
     };
 
