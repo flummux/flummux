@@ -93,6 +93,20 @@ pub(crate) fn goto_origin(emu: &mut Emulator, row: usize, col: usize) {
     goto(emu, row + usize::from(origin_row(emu)), col);
 }
 
+/// CUP and HVP: moves to (`row`, `col`) as [`goto_origin`] does, and notes
+/// whether that is the top left.
+pub(crate) fn address(emu: &mut Emulator, row: u16, col: u16) {
+    goto_origin(emu, usize::from(row), usize::from(col));
+    let home = emu.cursor == CursorState::default();
+    emu.homed_at = home.then_some(emu.cells_written);
+}
+
+/// Whether the last CUP or HVP went to the top left and no cell has been
+/// written since.
+pub(crate) fn drew_nothing_since_home(emu: &Emulator) -> bool {
+    emu.homed_at == Some(emu.cells_written)
+}
+
 /// The row that row numbers count from: the scroll region's top in origin
 /// mode, the screen's first row otherwise.
 pub(crate) fn origin_row(emu: &Emulator) -> u16 {

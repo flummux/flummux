@@ -269,12 +269,18 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     }
 }
 
-/// Whether ED 0 would clear the whole primary screen: the cursor is at its
-/// top left, with no wrap pending. As in tmux, and not in alacritty, that
-/// keeps the screen in history as ED 2 does (X41), because `ESC [ H ESC [ J`
-/// is how the `tmux-256color` and `screen-256color` terminal types clear.
+/// Whether ED 0 is a clear of the primary screen: the cursor is at its top
+/// left, with no wrap pending, and CUP or HVP put it there with nothing drawn
+/// since. As in tmux, and not in alacritty, that keeps the screen in history
+/// as ED 2 does (X41), because `ESC [ H ESC [ J` is how the `tmux-256color`
+/// and `screen-256color` terminal types clear. A shell that draws its prompt
+/// again on the top row, as at every resize, gets there by CR or a relative
+/// move after writing cells: tmux takes that for a clear too, and adds a copy
+/// of the prompt to history each time.
 fn clears_from_home(emu: &Emulator) -> bool {
-    !emu.modes.alt_screen && emu.cursor == CursorState::default()
+    !emu.modes.alt_screen
+        && emu.cursor == CursorState::default()
+        && cursor::drew_nothing_since_home(emu)
 }
 
 /// What RIS, and on the primary screen ED 2 and an ED 0 that

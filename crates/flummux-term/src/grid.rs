@@ -819,6 +819,36 @@ mod tests {
         assert_eq!(rows(&t), ["", "", ""]);
     }
 
+    #[test]
+    fn x41_ed_0_after_a_cup_or_hvp_home_is_a_clear_until_a_cell_is_written() {
+        for home in [
+            "\x1b[H",
+            "\x1b[1;1f",
+            "\x1b[H\x1b(B\x1b[0;44m\x0f",
+            "\x1b[H\x1b[?25l\x1b[2 q",
+            "\x1b[H\x1b]2;title\x07",
+            "\x1b[H\x1b]2;title\x1b\\",
+            "\x1b[H\r",
+        ] {
+            let t = with_history(100, format!("a\r\nb{home}\x1b[J").as_bytes());
+            assert_eq!(t.scroll_position(), (0, 2), "{home:?}");
+        }
+        for other in [
+            "\x1b[A\r",
+            "\x1b[1G\x1b[1d",
+            "\x1b[Hx\r",
+            "\x1b[H\x1b[K",
+            "\x1b[H\x1b#8",
+            "\x1b[H\x1b[2;1H\x1b[A",
+            "\x1b[2;2H\x1b[?6l",
+            "\x1b[H\x1b7\x1b[?1049h\x1b[3;1H\x1b[?1049l\x1b8",
+        ] {
+            let t = with_history(100, format!("a\r\nb{other}\x1b[J").as_bytes());
+            assert_eq!(t.scroll_position(), (0, 0), "{other:?}");
+            assert_eq!(rows(&t), ["", "", ""], "{other:?}");
+        }
+    }
+
     /// X38: alacritty adds a blank line to an empty history, and counts a row
     /// of spaces that wrapped, or that were printed in a colour.
     #[test]

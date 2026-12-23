@@ -194,8 +194,14 @@ pub(crate) struct Emulator {
     /// repeats a value a reader has seen.
     pub(crate) bells: u64,
     /// Cells written since the terminal was made: what a feed's budget is
-    /// charged.
+    /// charged. [`Emulator::homed_at`] is compared with it, so only what
+    /// writes cells may add to it.
     pub(crate) cells_written: u64,
+    /// What [`Emulator::cells_written`] was when CUP or HVP last moved the
+    /// cursor, if that was to the top left. While the two are equal nothing
+    /// was drawn since, which tells a program's clear from a prompt drawn
+    /// again on the top row (X41).
+    pub(crate) homed_at: Option<u64>,
     /// The title the program last set with OSC 0 or 2.
     pub(crate) title: String,
     /// The text the program last put on the clipboard with OSC 52, until
@@ -245,6 +251,7 @@ impl Emulator {
             freezes: 0,
             bells: 0,
             cells_written: 0,
+            homed_at: None,
             title: String::new(),
             clipboard: None,
             naming: None,
