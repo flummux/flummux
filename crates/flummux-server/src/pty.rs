@@ -469,8 +469,10 @@ impl PaneWriter for PtyWriter {
 /// the child once both let go. Whatever ends the typing, this task lets go of
 /// the writer at once. A failed write is reported with [`InputFailed`], and a
 /// dropped handle by dropping `hangup`, and either makes the reader let go
-/// too. After a failed read the reader already has, and this task stays only
-/// to drop `hangup` once the handle is dropped.
+/// too. After a failed read the reader already has, and this task stays until
+/// the handle is dropped, for two reasons: only then may it drop `hangup`, and
+/// the state takes a pane whose sizes nobody receives for one that is gone, so
+/// a pane whose process runs on would no longer be fitted to its layout.
 async fn write_task<W: PaneWriter>(
     writer: W,
     io: PaneIo,
@@ -479,13 +481,13 @@ async fn write_task<W: PaneWriter>(
 ) {
     let PaneIo {
         input,
-        sizes,
+        mut sizes,
         alive: mut handle_dropped,
     } = io;
     tokio::select! {
         biased;
         Ok(OutputFailed) = read_failed => {}
-        typed = type_queued(writer, input, sizes, &mut handle_dropped) => {
+        typed = type_queued(writer, input, &mut sizes, &mut handle_dropped) => {
             if let Err(err) = typed {
                 tracing::warn!(%err, "writing to the pane failed; hanging up its process");
                 let _ = hangup.send(InputFailed);
@@ -508,7 +510,7 @@ async fn write_task<W: PaneWriter>(
 async fn type_queued<W: PaneWriter>(
     mut writer: W,
     mut input: Drain,
-    mut sizes: watch::Receiver<Size>,
+    sizes: &mut watch::Receiver<Size>,
     handle_dropped: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
     loop {
@@ -518,12 +520,12 @@ async fn type_queued<W: PaneWriter>(
             biased;
             _ = &mut *handle_dropped => return Ok(()),
             Ok(()) = sizes.changed() => {
-                apply_size(&writer, &mut sizes);
+                apply_size(&writer, sizes);
                 continue;
             }
             bytes = input.recv() => {
                 let Some(bytes) = bytes else { return Ok(()) };
-                write_through(&mut writer, &bytes, &mut sizes, handle_dropped).await?
+                write_through(&mut writer, &bytes, sizes, handle_dropped).await?
             }
         };
         match delivery {

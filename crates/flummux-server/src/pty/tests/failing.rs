@@ -184,6 +184,8 @@ async fn after_a_read_error_a_process_that_ignores_the_hang_up_runs_until_its_pa
     assert!(waited.is_err(), "the pane is still open: {waited:?}");
     let typed = handle.input.write(b"x".to_vec());
     assert_eq!(typed, Err(input::Refused::Gone), "nothing takes input");
+    let resized = handle.size.send(Size::new(100, 30));
+    assert!(resized.is_ok(), "the pane still takes its sizes");
     let closed = Instant::now();
     drop(handle);
     let last = rx.recv().await;
