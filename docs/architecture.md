@@ -46,7 +46,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question, waiting for it again and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -1795,7 +1795,7 @@ feature](#the-mcp-feature)).
   request`.
 
 - Arguments a tool cannot accept are a protocol error (`Invalid params`). For
-  `prompt-user` and `withdraw-prompt` they are a tool error, as what the server
+  `prompt-user`, `await-prompt` and `withdraw-prompt` they are a tool error, as what the server
   refuses is (`Tool::INVALID_IS_TOOL_ERROR`), so that a plugin has one kind of
   failure to handle wherever a rule is checked.
 - A question's text and its answer are never logged. rmcp writes every call and

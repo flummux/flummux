@@ -266,6 +266,19 @@ pub(crate) mod test_support {
         (route::<T>().prepare)(args.as_object().cloned().unwrap())
     }
 
+    /// The schema of the arguments of the tool `T`, as `tools/list` gives it.
+    pub(crate) fn schema<T: Tool>() -> Value {
+        Value::Object((*route::<T>().tool.input_schema).clone())
+    }
+
+    /// Why the tool `T` refuses a call with `args`.
+    pub(crate) fn refusal<T: Tool>(args: &Value) -> String {
+        match prepare::<T>(args) {
+            Err(InvalidParams(message)) => message,
+            Ok(_) => panic!("{args} was accepted"),
+        }
+    }
+
     /// The request a valid call to the tool `T` makes.
     pub(crate) fn request<T: Tool>(args: &Value) -> AgentRequest {
         match prepare::<T>(args) {
@@ -461,6 +474,7 @@ mod tests {
             ("rotate-window", Hints::CHANGES),
             ("highlight-pane", Hints::CHANGES),
             ("prompt-user", Hints::CHANGES),
+            ("await-prompt", Hints::CHANGES),
             ("withdraw-prompt", Hints::CHANGES),
             ("select-window", Hints::SETS),
             ("rename-session", Hints::SETS),

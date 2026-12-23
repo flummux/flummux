@@ -416,9 +416,14 @@ async fn invalid_parameters_are_an_error_and_send_nothing() {
     let untimely = json!({"id": "q", "text": "t", "timeout": 0});
     let refused = rig.client.call("prompt-user", untimely).await.unwrap();
     assert_tool_error(&refused, "timeout must be between 1 and 86400 seconds");
-    let withdrawing = json!({"id": "q", "all": true});
-    let refused = rig.client.call("withdraw-prompt", withdrawing).await;
-    assert_eq!(refused.unwrap().is_error, Some(true));
+    for (tool, unknown_field) in [
+        ("prompt-user", json!({"id": "q", "text": "t", "all": true})),
+        ("await-prompt", json!({"id": "q", "wait": 1, "all": true})),
+        ("withdraw-prompt", json!({"id": "q", "all": true})),
+    ] {
+        let refused = rig.client.call(tool, unknown_field).await;
+        assert_eq!(refused.unwrap().is_error, Some(true), "{tool}");
+    }
     let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_first(1));
     assert_pane(&result, "%1");
 }

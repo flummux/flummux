@@ -1,15 +1,11 @@
 //! `prompt-user`: asks the person a question and waits for the answer.
 
+use super::{PROMPT_MS, seconds_to_wait};
 use crate::tools::seconds::millis;
 use crate::tools::{InvalidParams, ReplyKind, Tool};
 use flummux_protocol::{AgentRequest, MAX_PROMPT_OPTIONS, PromptOption};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
-use std::ops::RangeInclusive;
-
-/// The milliseconds a question may stay: the server's
-/// [`PROMPT_MS_RANGE`](flummux_protocol::PROMPT_MS_RANGE).
-const TIMEOUT_MS: RangeInclusive<u32> = 1_000..=86_400_000;
 
 /// The `prompt-user` tool.
 pub(crate) struct PromptUser;
@@ -19,7 +15,7 @@ pub(crate) struct PromptUser;
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Params {
-    /// Your name for the question, for `withdraw-prompt`: 1 to 64 bytes, with
+    /// Your name for the question, for `await-prompt` and `withdraw-prompt`: 1 to 64 bytes, with
     /// no control, bidirectional or zero-width character. Use a new one for
     /// every question and never one used before.
     id: String,
@@ -44,6 +40,11 @@ pub(crate) struct Params {
     /// limit.
     #[schemars(range(min = 1, max = 86_400))]
     timeout: Option<f64>,
+    /// Seconds this call waits before it returns `pending` and leaves the
+    /// question open for `await-prompt`, counted from the call: 1 to 86400,
+    /// fractions allowed. Without it the call waits until the question ends.
+    #[schemars(range(min = 1, max = 86_400))]
+    wait: Option<f64>,
 }
 
 /// One option of a question.
@@ -63,8 +64,12 @@ impl Tool for PromptUser {
     const DESCRIPTION: &'static str = "Asks the person a question in a box over their flummux \
         panes, on the attached terminal used most recently, and returns their answer. The call \
         stays pending until the person answers or the question ends otherwise, which can take \
-        as long as they like: set `timeout` if you cannot wait, and make other calls meanwhile, \
-        as it blocks none. Ask only what you need the person to decide: the box takes their \
+        as long as they like; make other calls meanwhile, as it blocks none. If your host ends \
+        long calls or moves them to the background, set `wait`: a question still open after \
+        that many seconds makes the call return {\"result\": \"pending\"}. The question stays, so \
+        call `await-prompt` with its `id` straight away, and again after every `pending`: a \
+        question for which no call has waited for 30 seconds is taken down. `timeout` ends the \
+        question itself instead. Ask only what you need the person to decide: the box takes their \
         keys. Always use a new `id` for every question and never reuse one: an id given to \
         `withdraw-prompt` is remembered, even if its question had already ended, and the next \
         question with that id ends `withdrawn` without showing. Returns {\"result\": \
@@ -98,7 +103,7 @@ impl Tool for PromptUser {
         }
         let timeout_ms = params
             .timeout
-            .map(|seconds| millis("timeout", seconds, &TIMEOUT_MS))
+            .map(|seconds| millis("timeout", seconds, &PROMPT_MS))
             .transpose()?;
         let option = |choice: Choice| PromptOption {
             label: choice.label,
@@ -113,7 +118,7 @@ impl Tool for PromptUser {
             multiple: params.multiple,
             allow_text: params.allow_text,
             timeout_ms: timeout_ms.map(u64::from),
-            wait_ms: None,
+            wait_ms: params.wait.map(seconds_to_wait).transpose()?,
         })
     }
 }
@@ -121,18 +126,9 @@ impl Tool for PromptUser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::route;
-    use crate::tools::test_support::{prepare, request};
+    use crate::tools::test_support::{assert_invalid, prepare, refusal, request, schema};
     use flummux_protocol::{MAX_PROMPT_ID, PROMPT_MS_RANGE};
     use serde_json::{Value, json};
-
-    /// Why a call with `args` is refused.
-    fn refusal(args: &Value) -> String {
-        match prepare::<PromptUser>(args) {
-            Err(InvalidParams(message)) => message,
-            Ok(_) => panic!("{args} was accepted"),
-        }
-    }
 
     #[test]
     fn a_question_needs_only_an_id_and_a_text() {
@@ -161,6 +157,7 @@ mod tests {
             "multiple": true,
             "allow_text": true,
             "timeout": 1.5,
+            "wait": 2.25,
         });
         let option = |label: &str, description: Option<&str>| PromptOption {
             label: label.into(),
@@ -176,7 +173,7 @@ mod tests {
                 multiple: true,
                 allow_text: true,
                 timeout_ms: Some(1_500),
-                wait_ms: None,
+                wait_ms: Some(2_250),
             }
         );
     }
@@ -206,53 +203,59 @@ mod tests {
         assert!(prepare::<PromptUser>(&asks(json!({"options": options(9)}))).is_ok());
         for count in [0, 10] {
             assert_eq!(
-                refusal(&asks(json!({ "options": options(count) }))),
+                refusal::<PromptUser>(&asks(json!({ "options": options(count) }))),
                 format!("options must hold 1 to 9 options, not {count}")
             );
         }
         assert_eq!(
-            refusal(&asks(json!({"multiple": true}))),
+            refusal::<PromptUser>(&asks(json!({"multiple": true}))),
             "multiple needs options"
         );
     }
 
     #[test]
-    fn a_timeout_is_one_second_to_a_day() {
-        let timeout = |timeout: Value| json!({"id": "q", "text": "t", "timeout": timeout});
+    fn a_timeout_and_a_wait_are_one_second_to_a_day() {
+        let both =
+            |seconds: &Value| json!({"id": "q", "text": "t", "timeout": seconds, "wait": seconds});
         for (seconds, ms) in [(json!(1), 1_000), (json!(86_400), 86_400_000)] {
-            let AgentRequest::PromptUser { timeout_ms, .. } =
-                request::<PromptUser>(&timeout(seconds))
+            let AgentRequest::PromptUser {
+                timeout_ms,
+                wait_ms,
+                ..
+            } = request::<PromptUser>(&both(&seconds))
             else {
                 panic!("another request");
             };
-            assert_eq!(timeout_ms, Some(ms));
+            assert_eq!((timeout_ms, wait_ms), (Some(ms), Some(ms)));
         }
         for seconds in [json!(0), json!(0.5), json!(86_401), json!(-1), json!(1e300)] {
-            assert_eq!(
-                refusal(&timeout(seconds)),
-                "timeout must be between 1 and 86400 seconds"
-            );
+            for field in ["timeout", "wait"] {
+                let mut args = json!({"id": "q", "text": "t"});
+                args[field] = seconds.clone();
+                assert_eq!(
+                    refusal::<PromptUser>(&args),
+                    format!("{field} must be between 1 and 86400 seconds")
+                );
+            }
         }
     }
 
     #[test]
     fn unknown_and_missing_fields_are_refused() {
-        for args in [
+        assert_invalid::<PromptUser>(&[
             json!({"id": "q", "text": "t", "question": "t"}),
             json!({"id": "q", "text": "t", "options": [{"label": "a", "value": 1}]}),
             json!({"id": "q", "text": "t", "options": [{"description": "a"}]}),
             json!({"id": "q"}),
             json!({"text": "t"}),
-        ] {
-            refusal(&args);
-        }
+        ]);
     }
 
     #[test]
     fn the_numbers_the_tool_quotes_are_the_servers() {
-        assert_eq!(u64::from(*TIMEOUT_MS.start()), *PROMPT_MS_RANGE.start());
-        assert_eq!(u64::from(*TIMEOUT_MS.end()), *PROMPT_MS_RANGE.end());
-        let schema = Value::Object((*route::<PromptUser>().tool.input_schema).clone());
+        assert_eq!(u64::from(*PROMPT_MS.start()), *PROMPT_MS_RANGE.start());
+        assert_eq!(u64::from(*PROMPT_MS.end()), *PROMPT_MS_RANGE.end());
+        let schema = schema::<PromptUser>();
         assert_eq!(schema["required"], json!(["id", "text"]));
         assert_eq!(schema["additionalProperties"], json!(false));
         let properties = &schema["properties"];
@@ -260,10 +263,12 @@ mod tests {
         let id = properties["id"]["description"].as_str().unwrap();
         assert!(id.contains("1 to 64 bytes"), "{id}");
         let (timeout, options) = (&properties["timeout"], &properties["options"]);
-        assert_eq!(
-            (&timeout["minimum"], &timeout["maximum"]),
-            (&json!(1), &json!(86_400))
-        );
+        for seconds in [timeout, &properties["wait"]] {
+            assert_eq!(
+                (&seconds["minimum"], &seconds["maximum"]),
+                (&json!(1), &json!(86_400))
+            );
+        }
         assert_eq!(
             (&options["minItems"], &options["maxItems"]),
             (&json!(1), &json!(MAX_PROMPT_OPTIONS))
@@ -279,6 +284,8 @@ mod tests {
             "only 5 seconds later",
             "counts only from when the question shows",
             "client.prompt: denied by default",
+            "call `await-prompt` with its `id` straight away",
+            "no call has waited for 30 seconds",
         ] {
             let says = PromptUser::DESCRIPTION;
             assert!(says.contains(part), "{part}: {says}");

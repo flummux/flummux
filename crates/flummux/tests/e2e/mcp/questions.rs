@@ -1,6 +1,7 @@
-//! `prompt-user` and `withdraw-prompt` end to end: what the person's keys
-//! answer, how a question ends without an answer, who the box says asks, and
-//! that no log holds what was asked or answered.
+//! `prompt-user`, `await-prompt` and `withdraw-prompt` end to end: what the
+//! person's keys answer, how a question ends without an answer or outlives the
+//! call that asked it, who the box says asks, and that no log holds what was
+//! asked or answered.
 
 use tokio::time::timeout;
 
@@ -12,6 +13,12 @@ const MAY_ASK: &str =
     "[options]\nmouse = true\n[agents]\nallow = [\"client.prompt\"]\nwarning = false\n";
 /// A question with options, of which several may be chosen, and a text row.
 const QUESTION: &str = r#"{"id":"q1","text":"Which colours?","options":[{"label":"red"},{"label":"green"},{"label":"blue"}],"multiple":true,"allow_text":true}"#;
+/// What waits a minute for [`QUESTION`].
+const AWAIT: &str = r#"{"id":"q1","wait":60}"#;
+/// What [`AWAIT`] gets without that question, as JSON text.
+const UNKNOWN: &str = r#"no question \"q1\" to wait for: it was never asked on this connection, was withdrawn, or its result was already given or dropped"#;
+/// What a call returns whose question is still open.
+const PENDING: &str = r#"{"result":"pending"}"#;
 /// What the text row says while it is not highlighted.
 const TEXT_ROW: &str = "> move here to type an answer";
 /// What the title of an agent's question ends in.
@@ -33,7 +40,19 @@ async fn person_and_agent(h: &Harness) -> (Terminal, Bridge) {
 
 /// Asks [`QUESTION`], waits until `term` shows it and returns the call's id.
 async fn ask(bridge: &mut Bridge, term: &mut Terminal) -> u64 {
-    let asking = bridge.start_call("prompt-user", QUESTION).await;
+    ask_with(bridge, term, QUESTION).await
+}
+
+/// Asks [`QUESTION`] in a call that waits a second, and lets that pass.
+async fn ask_and_leave(bridge: &mut Bridge, term: &mut Terminal) {
+    let waiting = QUESTION.replacen('{', r#"{"wait":1,"#, 1);
+    let asking = ask_with(bridge, term, &waiting).await;
+    assert_result(&bridge.response(asking).await, PENDING);
+}
+
+/// Asks with `arguments`, those of [`QUESTION`] and more, as [`ask`] does.
+async fn ask_with(bridge: &mut Bridge, term: &mut Terminal, arguments: &str) -> u64 {
+    let asking = bridge.start_call("prompt-user", arguments).await;
     term.read_until_screen(|rows| shows(rows, "Which colours?") && shows(rows, TEXT_ROW))
         .await;
     asking
@@ -67,6 +86,39 @@ fn text_row(rows: &[String]) -> Option<(usize, usize)> {
     let at = |row: &String| row.find(TEXT_ROW).map(|at| row[..at].chars().count());
     let (row, col) = (1..).zip(rows).find_map(|(n, row)| Some((n, at(row)?)))?;
     Some((col + 1, row))
+}
+
+/// Withdraws [`QUESTION`], which call `waiting` waits for, and asserts that
+/// this ends the call and takes the question off `term`.
+async fn withdraw_from(bridge: &mut Bridge, term: &mut Terminal, waiting: u64) {
+    let withdrawn = bridge.call("withdraw-prompt", r#"{"id":"q1"}"#).await;
+    assert_result(&withdrawn, "{}");
+    assert_unanswered(&bridge.response(waiting).await, "withdrawn");
+    term.read_until_screen(|rows| !shows(rows, ASKS)).await;
+}
+
+/// Makes two calls that wait for [`QUESTION`], asserts that one is refused
+/// because the other waits, and returns the other's id. Calls can overtake each
+/// other in the bridge, so the refusal is what shows that a call waits.
+async fn await_twice(bridge: &mut Bridge) -> u64 {
+    let first = bridge.start_call("await-prompt", AWAIT).await;
+    let second = bridge.start_call("await-prompt", AWAIT).await;
+    let refusal = async {
+        while !bridge.answered(first) && !bridge.answered(second) {
+            assert_ok(&bridge.call("list-sessions", "{}").await);
+        }
+    };
+    timeout(GUARD, refusal)
+        .await
+        .expect("one of two calls is refused");
+    let (refused, waiting) = if bridge.answered(first) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let why = r#"another call already waits for question \"q1\""#;
+    assert_tool_error(&bridge.response(refused).await, why);
+    waiting
 }
 
 /// Asserts that `response` is a tool result of `result`, a JSON object, both
@@ -183,10 +235,51 @@ async fn an_agent_withdraws_a_question_while_its_call_waits() {
     let h = Harness::new("mcp-q-withdraw");
     let (mut term, mut bridge) = person_and_agent(&h).await;
     let asking = ask(&mut bridge, &mut term).await;
-    let withdrawn = bridge.call("withdraw-prompt", r#"{"id":"q1"}"#).await;
-    assert_result(&withdrawn, "{}");
-    assert_unanswered(&bridge.response(asking).await, "withdrawn");
+    withdraw_from(&mut bridge, &mut term, asking).await;
+}
+
+#[tokio::test]
+async fn a_question_left_pending_is_answered_through_await_prompt() {
+    let h = Harness::new("mcp-q-await");
+    let (mut term, mut bridge) = person_and_agent(&h).await;
+    ask_and_leave(&mut bridge, &mut term).await;
+    let again = bridge.call("await-prompt", r#"{"id":"q1","wait":1}"#).await;
+    assert_result(&again, PENDING);
+    let awaiting = bridge.start_call("await-prompt", AWAIT).await;
+    answer(&h, &mut term, "or teal").await;
+    let result = r#"{"chosen":[0,2],"result":"answered","text":"or teal"}"#;
+    assert_result(&bridge.response(awaiting).await, result);
+    let given = bridge.call("await-prompt", AWAIT).await;
+    assert_tool_error(&given, UNKNOWN);
+}
+
+#[tokio::test]
+async fn an_answer_between_two_calls_reaches_the_next() {
+    let h = Harness::new("mcp-q-between");
+    let (mut term, mut bridge) = person_and_agent(&h).await;
+    ask_and_leave(&mut bridge, &mut term).await;
+    answer(&h, &mut term, "teal").await;
     term.read_until_screen(|rows| !shows(rows, ASKS)).await;
+    let result = r#"{"chosen":[0,2],"result":"answered","text":"teal"}"#;
+    assert_result(&bridge.call("await-prompt", AWAIT).await, result);
+}
+
+#[tokio::test]
+async fn a_question_is_withdrawn_while_awaited() {
+    let h = Harness::new("mcp-q-await-withdraw");
+    let (mut term, mut bridge) = person_and_agent(&h).await;
+    ask_and_leave(&mut bridge, &mut term).await;
+    let waiting = await_twice(&mut bridge).await;
+    withdraw_from(&mut bridge, &mut term, waiting).await;
+}
+
+#[tokio::test]
+async fn awaiting_an_unknown_question_is_an_error() {
+    let h = Harness::new("mcp-q-await-unknown");
+    let _term = super::attached_session(&h).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    assert_tool_error(&bridge.call("await-prompt", AWAIT).await, UNKNOWN);
 }
 
 #[tokio::test]
@@ -234,9 +327,10 @@ async fn no_log_holds_what_was_asked_or_answered() {
     term.read_until("READY").await;
     let mut bridge = h.logging_bridge(EVERYTHING.1);
     bridge.initialize().await;
-    let asking = ask(&mut bridge, &mut term).await;
+    ask_and_leave(&mut bridge, &mut term).await;
     answer(&h, &mut term, "teal").await;
-    assert_ok(&bridge.response(asking).await);
+    let answered = bridge.call("await-prompt", AWAIT).await;
+    assert!(answered.contains("teal"), "{answered}");
     bridge.close_input();
     let (_, _, bridge_log) = bridge.finish().await;
     let server_log = h.server_log();

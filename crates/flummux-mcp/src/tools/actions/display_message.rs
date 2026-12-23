@@ -103,7 +103,7 @@ mod tests {
     use super::*;
     use crate::tools::InvalidParams;
     use crate::tools::actions::tests::{prepare, request};
-    use crate::tools::route;
+    use crate::tools::test_support::schema;
     use serde_json::{Value, json};
 
     const TYPES: [&str; 2] = ["box", "line"];
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn the_schema_lists_the_values_and_requires_only_the_text() {
-        let schema = Value::Object((*route::<DisplayMessage>().tool.input_schema).clone());
+        let schema = schema::<DisplayMessage>();
         assert_eq!(schema["required"], json!(["text"]));
         assert_eq!(listed(&schema, "Kind"), TYPES);
         assert_eq!(listed(&schema, "Position"), POSITIONS);

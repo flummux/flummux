@@ -18,8 +18,9 @@ params_tool!(
     "withdraw-prompt",
     Params,
     "Takes back a question you asked with `prompt-user`, as \
-        when you no longer need the answer: its box goes and its call returns `unanswered` with \
-        reason `withdrawn`. Only your own questions can be taken back. Returns {}, also when no \
+        when you no longer need the answer: its box goes and the call that waits for it, if one \
+        does, returns `unanswered` with reason `withdrawn`. A result that `await-prompt` has \
+        not fetched yet is dropped. Only your own questions can be taken back. Returns {}, also when no \
         unfinished question has that id. The id is then remembered, even if its question had \
         already ended, and the next question with it ends `withdrawn` without showing, so a \
         withdrawal that overtakes its question still works: use a new `id` for every question \

@@ -212,7 +212,8 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text`, `type`, `position`, `display_time` | Denied: text on your screen could pass for flummux's own |
-| `prompt-user` | `client.prompt` | `id`, `text`, `title`, `options`, `multiple`, `allow_text`, `timeout` (seconds) | Denied: a question takes your keys. See [Asking you a question](#asking-you-a-question) |
+| `prompt-user` | `client.prompt` | `id`, `text`, `title`, `options`, `multiple`, `allow_text`, `timeout` (seconds), `wait` (seconds) | Denied: a question takes your keys. See [Asking you a question](#asking-you-a-question) |
+| `await-prompt` | none | `id`, `wait` (seconds) | Always allowed: it only waits for the agent's own question. See [A question that outlives its call](#a-question-that-outlives-its-call) |
 | `withdraw-prompt` | none | `id` | Always allowed: it only takes back the agent's own question |
 | `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
@@ -456,11 +457,13 @@ you can trust in the box.
 | `multiple` | Whether you may choose several options. Default `false`; needs `options` |
 | `allow_text` | Whether you may type an answer too. Default `false`; without `options` you always can |
 | `timeout` | Seconds until the question goes away, from 1 to 86400, fractions allowed. It counts from when the question first shows. Without it there is no limit |
+| `wait` | Seconds the call waits before it returns `pending` and leaves the question open, from 1 to 86400, fractions allowed. It counts from the call. Without it the call waits until the question ends. See [below](#a-question-that-outlives-its-call) |
 
 Line breaks in `text` and in a description are kept. Any other hidden character
 shows as U+FFFD, as does a line break in `title` or a label.
 
-The call stays pending until the question ends, and holds back no other call.
+The call stays pending until the question ends or its `wait` runs out, and holds
+back no other call.
 Its result is structured content, and the same JSON as text. An answer is
 
 ```json
@@ -492,19 +495,20 @@ These are tool errors instead:
   that no longer allows `client.prompt` outright ends the questions already
   asked with one too
 - a call that breaks a rule above, or whose `id` an unfinished question of the
-  agent's still has. A title, text, label or description that is too long is
+  agent's still has, or one whose result is kept. A title, text, label or description that is too long is
   `cannot-show` instead
 - a call that the host cancelled, and a server that stops
 - a 33rd request waiting for a reply, as for [any tool](#cancelling-and-waiting)
 
-`withdraw-prompt` takes the `id` of a question and ends it: its call returns
-`withdrawn`. It returns `{}`, also when no unfinished question has that `id`.
+`withdraw-prompt` takes the `id` of a question and ends it: the call that waits
+for it, if one does, returns `withdrawn`. A result that no call has fetched yet
+is dropped. It returns `{}`, also when no unfinished question has that `id`.
 The `id` is then remembered (the last 32 of a connection are), and the next
 question with it ends `withdrawn` without showing, so that a withdrawal which
 overtakes its question still works. The server cannot tell that from a question
 that had already ended. So an agent should use a new `id` for every question and
-never reuse one. Cancelling the call or closing the connection takes the
-question down as well.
+never reuse one. Cancelling the `prompt-user` call or closing the connection
+takes the question down as well.
 
 The question goes to the attached client you used last. A client shows one at a
 time, and the others wait their turn in the order they reached the server or,
@@ -544,6 +548,49 @@ question is too tall. On the `>` row, or with a single option, it says
 them. On a narrower one the keys that choose are left out first, then Space,
 then PgDn, then Enter.
 
+#### A question that outlives its call
+
+You may take minutes to answer, and some hosts end a call that takes that long
+or move it to the background, where a hook has no result to read. That is what
+`wait` is for. A `prompt-user` whose question is still open after `wait` seconds
+returns
+
+```json
+{"result": "pending"}
+```
+
+Nothing changes on your screen: the question stays where it was, or in the queue,
+or waits for your permission, and what you typed stays. The agent then calls
+`await-prompt` with the same `id`, straight away, and again after every
+`pending`:
+
+```
+prompt-user  {"id": "deploy-1", "text": "Deploy?", "wait": 90}   -> {"result": "pending"}
+await-prompt {"id": "deploy-1", "wait": 90}                      -> {"result": "pending"}
+await-prompt {"id": "deploy-1", "wait": 90}                      -> {"result": "answered", "chosen": [], "text": "yes"}
+```
+
+`await-prompt` takes `id` and `wait`, both required, and returns what
+`prompt-user` would, or `pending` again. `timeout` is something else: it ends the
+question, on your screen too.
+
+- When no call has waited for a question for 30 seconds, it is taken down, so
+  that an agent that stopped leaves no box. The next question then shows 5
+  seconds later, if this one had been on your screen.
+- If you answer between two calls, or the question ends otherwise, an error of
+  the policy included, the result is kept for the next call for what is left of
+  those 30 seconds. It is given once. An agent has at most 4 kept results; a
+  fifth drops the oldest.
+- One call waits for a question at a time. A second is a tool error, as is an
+  `id` that is not known: never asked on this connection, withdrawn, or its
+  result already given or dropped.
+- A question that is still open counts towards the 4 an agent may have, and
+  towards its [32 waiting requests](#cancelling-and-waiting) until an
+  `await-prompt` takes its place. A kept result counts towards neither.
+- Cancelling an `await-prompt` ends that call alone, and the 30 seconds start.
+
+An older flummux refuses `wait` as an unknown field, with a tool error.
+
 #### The summary
 
 Under `multiple`, Enter first shows your answer once more in the same box: the
@@ -581,7 +628,8 @@ another kind) do not hold it.
 
 When a host cancels a call (MCP `notifications/cancelled`), the waiting request
 is answered `request cancelled`, and its prompt, if it had one, is taken down
-(except a capture's prompt, which cannot be cancelled).
+(except a capture's prompt, which cannot be cancelled). A cancelled
+`await-prompt` leaves its question open.
 Nothing is undone: a pane that was starting still starts. Each agent may have
 at most 32 requests waiting. The 33rd fails with `too many requests waiting
 for a reply, at most 32 at once: cancel one or wait for one to be answered`.

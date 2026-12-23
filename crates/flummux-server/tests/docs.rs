@@ -203,7 +203,7 @@ fn the_guides_tools_name_real_kinds() {
     );
     for row in &rows {
         let kind = row.get(1).map_or("", |cell| cell.trim_matches('`'));
-        if row[0] == "`withdraw-prompt`" {
+        if ["`await-prompt`", "`withdraw-prompt`"].contains(&row[0].as_str()) {
             assert_eq!(kind, "none", "it needs no permission");
             continue;
         }
