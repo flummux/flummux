@@ -198,9 +198,10 @@ pub(crate) struct Emulator {
     /// writes cells may add to it.
     pub(crate) cells_written: u64,
     /// What [`Emulator::cells_written`] was when CUP or HVP last moved the
-    /// cursor, if that was to the top left. While the two are equal nothing
-    /// was drawn since, which tells a program's clear from a prompt drawn
-    /// again on the top row (X41).
+    /// cursor, if that was to the top left. While the two are equal no cell
+    /// was written since, which tells a program's clear from a prompt drawn
+    /// again on the top row (X41). A combining mark added to a cell is not
+    /// counted, so it may have come since.
     pub(crate) homed_at: Option<u64>,
     /// The title the program last set with OSC 0 or 2.
     pub(crate) title: String,

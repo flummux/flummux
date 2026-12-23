@@ -102,8 +102,8 @@ pub(crate) fn address(emu: &mut Emulator, row: u16, col: u16) {
 }
 
 /// Whether the last CUP or HVP went to the top left and no cell has been
-/// written since.
-pub(crate) fn drew_nothing_since_home(emu: &Emulator) -> bool {
+/// written since, as [`Emulator::homed_at`] tells it.
+pub(crate) fn wrote_no_cell_since_home(emu: &Emulator) -> bool {
     emu.homed_at == Some(emu.cells_written)
 }
 
