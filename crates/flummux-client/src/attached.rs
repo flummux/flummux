@@ -47,7 +47,7 @@ pub enum AttachOutcome {
     },
     /// The server is shutting down.
     ServerExiting,
-    /// The connection to the server went away.
+    /// The connection to the server went away without the server saying why.
     LostServer,
     /// The client was told to terminate (SIGTERM).
     Terminated,
@@ -125,8 +125,8 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 /// # Errors
 ///
 /// Fails if the signal handlers cannot be registered, the terminal cannot
-/// enter raw mode or be written to, the connection breaks while the request
-/// is sent, or the server refuses it or sends an undecodable message.
+/// enter raw mode or be written to, or the server refuses the request or
+/// sends an undecodable message.
 pub async fn attach(
     stream: UnixStream,
     target: AttachTarget,
@@ -206,7 +206,8 @@ impl Drop for ServerReader {
     }
 }
 
-/// Sends one message; `false` means the server is gone.
+/// Sends one message; `false` means the connection is closed. What the server
+/// sent before that may still be unread.
 async fn send<W: AsyncWrite + Unpin>(
     write: &mut W,
     msg: &ClientMessage,
@@ -332,7 +333,9 @@ fn terminal_failed(renderer: &mut Renderer) -> ClientError {
 /// Sends `request` once the paint thread has entered the alternate screen,
 /// then runs the attachment until it ends. A terminal that fails that first
 /// write fails the attachment before the request goes out, so the server
-/// never starts a session for a client that cannot show it.
+/// never starts a session for a client that cannot show it. A request that
+/// finds the connection closed is no error by itself: as in [`event_loop`],
+/// what the server said before it closed decides.
 async fn request_and_run<S, I>(
     conn: S,
     request: &ClientMessage,
@@ -349,11 +352,15 @@ where
         return Err(terminal_failed(renderer));
     }
     let (read, mut write) = tokio::io::split(conn);
-    write_message(&mut write, request).await?;
+    send(&mut write, request).await?;
     event_loop(ServerReader::spawn(read), write, input, size, renderer).await
 }
 
 /// Runs the attachment over the connection's two directions until it ends.
+///
+/// A message that finds the connection closed ends the sending, not the
+/// attachment: what the server said before it closed is still read, and its
+/// `Detached` or the end of the stream gives the outcome.
 async fn event_loop<W, I>(
     mut reader: ServerReader,
     mut write: W,
@@ -375,6 +382,7 @@ where
     let mut last_error = None;
     let mut buf = [0u8; 4096];
     let mut resizes_open = true;
+    let mut sending = true;
     loop {
         let outgoing = tokio::select! {
             msg = reader.next() => match msg? {
@@ -386,11 +394,11 @@ where
                     continue;
                 }
             },
-            n = input.read(&mut buf) => match n? {
+            n = input.read(&mut buf), if sending => match n? {
                 0 => return Ok(AttachOutcome::LostTty),
                 n => ClientMessage::Input(buf[..n].to_vec()),
             },
-            changed = size.changed(), if resizes_open => if changed.is_ok() {
+            changed = size.changed(), if sending && resizes_open => if changed.is_ok() {
                 ClientMessage::Resize(*size.borrow_and_update())
             } else {
                 resizes_open = false;
@@ -398,13 +406,10 @@ where
             },
             () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
-        let sent = tokio::select! {
+        sending = tokio::select! {
             sent = send(&mut write, &outgoing) => sent?,
             () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
-        if !sent {
-            return Ok(AttachOutcome::LostServer);
-        }
     }
 }
 
@@ -421,6 +426,8 @@ mod tests {
     use std::task::{Context, Poll};
     use tokio::io::{AsyncWriteExt, DuplexStream, ReadBuf};
     use tokio::sync::{oneshot, watch};
+
+    mod closed_connection;
 
     /// Long enough that a test never sees it run out.
     const GRACE: Duration = Duration::from_secs(10);

@@ -1182,6 +1182,10 @@ an agent gets holds search text it did not supply.
 - Each PTY reader and each client connection is a separate task that sends
   messages to the state task. What a client sent before it hung up is still
   read, even when writing to it fails first.
+  The same holds the other way: what the server queued for a client before it
+  stopped is still written when the client's next message finds the state task
+  gone, and a client that finds the connection closed as it sends still reads
+  what the server said before, so its exit line gives the server's reason.
 - The state task never waits. Work that can block (reading a configuration
   file, checking a directory, starting a pane's process: fork, `chdir`,
   `exec`) is queued as an effect, run on tokio's blocking pool, and its
