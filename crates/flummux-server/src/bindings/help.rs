@@ -2,6 +2,7 @@
 //! texts are part of the parser's table, so no command is without one.
 
 use super::parse::{Spec, spec_named, specs};
+use super::scan::is_help_word;
 
 pub(super) mod buffers;
 pub(super) mod panes;
@@ -100,4 +101,19 @@ pub fn command_helps() -> impl Iterator<Item = CommandHelp> {
 #[must_use]
 pub fn command_help(word: &str) -> Option<CommandHelp> {
     spec_named(word).map(CommandHelp::from)
+}
+
+/// Whether `args`, a command word and its arguments as a shell passed them,
+/// ask for the command's help: `--help` or `-h` where the command would read
+/// a flag, unless it has that flag. For a word that names no command, only the
+/// first argument counts.
+#[must_use]
+pub fn asks_for_help(args: &[String]) -> bool {
+    let Some((name, args)) = args.split_first() else {
+        return false;
+    };
+    match spec_named(name) {
+        Some(spec) => spec.asks_for_help(args),
+        None => args.first().is_some_and(|word| is_help_word(word)),
+    }
 }

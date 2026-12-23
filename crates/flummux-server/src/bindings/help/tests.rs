@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::parse::{DIRECTIONS, Spec, specs};
-use super::{HelpText, command_help, command_helps};
+use super::super::parse::{DIRECTIONS, Spec, parse_command, specs, words};
+use super::{HelpText, asks_for_help, command_help, command_helps};
 
 /// The flags named in `usage`, a form of a command's usage.
 fn flags_in(usage: &str) -> BTreeSet<String> {
@@ -150,4 +150,52 @@ fn the_configuration_reference_lists_the_same_commands_and_flags() {
             "{alias} is not documented"
         );
     }
+}
+
+#[test]
+fn a_help_word_asks_for_help_where_a_flag_is_read() {
+    for line in [
+        &["list-panes", "--help"][..],
+        &["lsp", "-h"],
+        &["list-panes", "-a", "--help"],
+        &["list-panes", "-F", "x", "-h"],
+        &["split-window", "--help"],
+        &["split-window", "-h", "--help"],
+        &["send-keys", "--help"],
+        &["kill-server", "-h"],
+        &["nonsense", "--help"],
+        &["nonsense", "-h"],
+    ] {
+        assert!(asks_for_help(&words(line)), "{line:?}");
+    }
+}
+
+#[test]
+fn a_help_word_elsewhere_is_what_it_was() {
+    for line in [
+        &["split-window", "-h"][..],
+        &["join-pane", "-h"],
+        &["move-pane", "-dh"],
+        &["send-keys", "less", "--help"],
+        &["send-keys", "--", "--help"],
+        &["respawn-pane", "-k", "ls", "--help"],
+        &["list-panes", "-F", "--help"],
+        &["rename-window", "-t", "-h"],
+        &["list-panes", "-x", "--help"],
+        &["list-panes", "-ah"],
+        &["list-panes", "--helpful"],
+        &["lsp", "-?"],
+        &["nonsense", "-?"],
+        &["list-panes"],
+        &["nonsense", "x", "--help"],
+        &[],
+    ] {
+        assert!(!asks_for_help(&words(line)), "{line:?}");
+    }
+}
+
+#[test]
+fn a_key_cannot_ask_for_help() {
+    let err = parse_command("list-panes --help").expect_err("no command");
+    assert_eq!(err.to_string(), "unknown flag -- for list-panes");
 }
