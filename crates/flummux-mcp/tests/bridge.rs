@@ -3,8 +3,8 @@
 
 use flummux_mcp::{BridgeError, Options, serve};
 use flummux_protocol::{
-    AgentReply, AgentRequest, ClientMessage, CodecError, ServerMessage, SplitAxis, read_message,
-    write_message,
+    AgentReply, AgentRequest, ClientMessage, CodecError, MAX_MESSAGE_LEN, ServerMessage, SplitAxis,
+    read_message, write_message,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ErrorCode,
@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 /// Only guards against a hang; no test waits on it to make progress.
-const GUARD: Duration = Duration::from_secs(10);
+const GUARD: Duration = Duration::from_secs(60);
 
 /// What a call in flight gets when the server's stream ends or fails.
 const UNANSWERED: &str =
@@ -260,6 +260,43 @@ async fn an_err_reply_is_a_tool_error_with_the_servers_text() {
     let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_next(2));
     assert_pane(&result, "%2");
     assert!(!rig.bridge.is_finished());
+}
+
+#[tokio::test]
+async fn an_oversized_call_is_a_tool_error_and_the_bridge_goes_on() {
+    let mut rig = start(None).await;
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_first(1));
+    assert_pane(&result, "%1");
+
+    let text = "x".repeat(20 * 1024 * 1024);
+    let args = json!({ "name": "big", "text": text });
+    let refused = rig.client.call("set-buffer", args).await.unwrap();
+    assert_tool_error(
+        &refused,
+        "the request is too large and was not sent: 20971534 bytes, at most 16777216",
+    );
+
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_next(2));
+    assert_pane(&result, "%2");
+}
+
+#[tokio::test]
+async fn escaped_text_that_fits_a_message_reaches_the_server() {
+    let mut rig = start(None).await;
+    // Two bytes of JSON for each byte of text.
+    let text = "\n".repeat(MAX_MESSAGE_LEN as usize / 2 + 1);
+    let args = json!({ "target": "%1", "keys": [{ "text": text }] });
+    let peer = async {
+        rig.peer.expect_hello().await;
+        let (id, request) = rig.peer.expect_request().await;
+        assert!(
+            matches!(request, AgentRequest::SendKeys { .. }),
+            "not send-keys"
+        );
+        rig.peer.reply(id, Err("busy".to_owned())).await;
+    };
+    let (result, ()) = tokio::join!(rig.client.call("send-keys", args), peer);
+    assert_tool_error(&result.unwrap(), "busy");
 }
 
 #[tokio::test]

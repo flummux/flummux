@@ -3,15 +3,23 @@
 use crate::error::BridgeError;
 use crate::link::{self, Link};
 use crate::tools::{self, Route};
+use flummux_protocol::MAX_MESSAGE_LEN;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{MaybeSendFuture, QuitReason, RequestContext, ServerInitializeError};
+use rmcp::transport::async_rw::AsyncRwTransport;
 use rmcp::{RoleServer, ServerHandler, ServiceExt};
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tracing::warn;
+
+/// The longest line, and so the largest JSON-RPC message, the bridge reads
+/// from the host. It is a multiple of [`MAX_MESSAGE_LEN`] because a call's
+/// JSON is longer than the message made from it: a call too large for a
+/// message must still reach the link, which tells the agent so.
+const MAX_LINE_LEN: usize = 4 * MAX_MESSAGE_LEN as usize;
 
 /// How the bridge presents its agent to the server.
 #[derive(Debug, Clone, Default)]
@@ -48,9 +56,10 @@ where
         link: Arc::clone(&link),
         routes: tools::routes(),
     };
+    let host = AsyncRwTransport::new(mcp_in, mcp_out).with_max_line_length(MAX_LINE_LEN);
     let running = tokio::select! {
         error = &mut ended => return Err(error),
-        running = bridge.serve((mcp_in, mcp_out)) => match running {
+        running = bridge.serve(host) => match running {
             Ok(running) => running,
             Err(ServerInitializeError::ConnectionClosed(_)) => return Ok(()),
             Err(error) => return Err(BridgeError::Initialize(Box::new(error))),
