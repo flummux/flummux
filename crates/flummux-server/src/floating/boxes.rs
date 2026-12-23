@@ -9,7 +9,7 @@ use flummux_protocol::TermModes;
 
 use super::{
     ANSWER_GUARD, Body, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice, Screen,
-    Shown, Take, Typed, panel_for,
+    Scroll, Shown, Take, Typed, panel_for,
 };
 use crate::bindings::TableId;
 use crate::floating::tree::Tree;
@@ -278,9 +278,10 @@ impl Boxes {
     ) -> Squeezed {
         let screen = screen.into();
         let mut squeezed = Squeezed::default();
-        for up in std::mem::take(&mut self.shown) {
+        for mut up in std::mem::take(&mut self.shown) {
             if let Some(panel) = panel_for(&up.float, screen, position) {
-                self.shown.push(Shown { panel, ..up });
+                up.lay_out_as(panel);
+                self.shown.push(up);
             } else if let Some(layer) = up.float.layer.of_messages()
                 && let Body::Message(notice) = up.float.body
             {
@@ -434,6 +435,7 @@ impl Boxes {
             due: float.lasts.map(|lasts| now + lasts),
             float,
             panel,
+            scroll: Scroll::default(),
             since: now,
             paused_until: None,
         };

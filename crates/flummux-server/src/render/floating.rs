@@ -11,7 +11,7 @@ use super::glyphs::{Neighbours, float_glyph};
 use super::message::{joined_text, spans_of, styled_chars, wrap_spans};
 use super::style::{BorderStyle, Look};
 use super::text::{Wrap, padded_row, text_width, wrap};
-use crate::floating::{Content, Screen};
+use crate::floating::{Content, Screen, Scroll};
 use crate::format::Span;
 use crate::layout::Rect;
 
@@ -27,6 +27,10 @@ const LABEL_COL: usize = 3;
 /// The columns a message's box may take, its frame included, on a client
 /// too narrow for half its width to be as many.
 const MIN_NOTICE_COLS: u16 = 24;
+/// The smallest area a box that scrolls is laid out in, its frame included.
+const MIN_SCROLL: Size = Size { cols: 24, rows: 5 };
+/// What the footer of a box starts with while not all its lines are in sight.
+const SCROLL_FOOTER: &str = "PgUp/PgDn scroll";
 
 /// A box laid out for one client: where it goes and its cells.
 #[derive(Debug, Clone)]
@@ -37,11 +41,13 @@ pub(crate) struct Panel {
     title: Vec<Cell>,
     /// One row per body line, none wider than the text width.
     body: Vec<Vec<Cell>>,
+    /// The body line on the first row inside the frame.
+    top: usize,
     /// The footer's cells, without trailing blanks.
     footer: Vec<Cell>,
     /// Where the cursor shows, for a box that takes a line of text: the
-    /// client's row and column just after its last character.
-    pub(crate) caret: Option<(u16, u16)>,
+    /// body line and the column of it just after its last character.
+    caret: Option<(usize, u16)>,
 }
 
 /// Lays `content` out on `screen` at `position`. `None` when the box cannot
@@ -50,20 +56,42 @@ pub(crate) struct Panel {
 /// character in one column, or more combining marks on one character than a
 /// cell holds).
 pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) -> Option<Panel> {
+    lay_out_in(frame, content, screen, position)
+}
+
+/// Lays `content` out as [`lay_out`] does, but with more lines than there is
+/// room for in a box as tall as `position` allows, which shows its first ones
+/// until [`Panel::scroll_to`] moves them. `None` below [`MIN_SCROLL`].
+pub(crate) fn lay_out_scrolling(
+    content: &Content,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
+    lay_out_in(scrolling_frame, content, screen, position)
+}
+
+/// Makes the box around so many rows of so many columns, as [`frame`] and
+/// [`scrolling_frame`] do.
+type Framing = fn(&Content, u16, usize, Screen, BoxPosition) -> Option<Panel>;
+
+/// Lays `content` out on `screen` at `position` in the box `framing` makes.
+fn lay_out_in(
+    framing: Framing,
+    content: &Content,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
     let cols = text_cols(content, widest_box(screen, position))?;
     let mut lines = wrap(&content.body, cols, content.wrap);
     if lines.is_empty() {
         lines.push(String::new());
     }
-    let framed = frame(content, cols, lines.len(), screen, position)?;
+    let framed = framing(content, cols, lines.len(), screen, position)?;
     let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, cols)).collect();
     if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
         return None;
     }
-    let caret = content
-        .caret
-        .then(|| caret_after(framed.rect, &lines))
-        .flatten();
+    let caret = content.caret.then(|| caret_after(&lines)).flatten();
     Some(Panel {
         body,
         caret,
@@ -145,9 +173,40 @@ fn frame(
         rect: place(size, screen, position)?,
         title: label(&content.title, label_cols),
         body: Vec::new(),
+        top: 0,
         footer: label(content.footer.as_deref().unwrap_or(""), label_cols),
         caret: None,
     })
+}
+
+/// The box around `lines` rows as [`frame`] makes it, or, when they are more
+/// than fit, around as many as do, its footer then starting with
+/// [`SCROLL_FOOTER`]. `None` when the area it is placed in is smaller than
+/// [`MIN_SCROLL`].
+fn scrolling_frame(
+    content: &Content,
+    text_cols: u16,
+    lines: usize,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
+    let area = screen.area(position);
+    if area.cols < MIN_SCROLL.cols || area.rows < MIN_SCROLL.rows {
+        return None;
+    }
+    let rows = usize::from(area.rows - 2);
+    if lines <= rows {
+        return frame(content, text_cols, lines, screen, position);
+    }
+    let footer = match &content.footer {
+        Some(footer) => format!("{SCROLL_FOOTER}, {footer}"),
+        None => SCROLL_FOOTER.to_owned(),
+    };
+    let scrolls = Content {
+        footer: Some(footer),
+        ..content.clone()
+    };
+    frame(&scrolls, text_cols, rows, screen, position)
 }
 
 /// Where a box of `size`, its frame included, goes on `screen` at `position`.
@@ -174,13 +233,10 @@ fn place(size: Size, screen: Screen, position: BoxPosition) -> Option<Rect> {
     })
 }
 
-/// The client's row and column just after the last of `lines`, which are
-/// drawn inside `rect`.
-fn caret_after(rect: Rect, lines: &[String]) -> Option<(u16, u16)> {
+/// The last of `lines`, by index, and the column just after its text.
+fn caret_after(lines: &[String]) -> Option<(usize, u16)> {
     let last = lines.last()?;
-    let row = rect.row + 1 + u16::try_from(lines.len() - 1).ok()?;
-    let col = rect.col + 2 + u16::try_from(text_width(last)).ok()?;
-    Some((row, col))
+    Some((lines.len() - 1, u16::try_from(text_width(last)).ok()?))
 }
 
 /// The smallest screen a full-screen box is laid out on.
@@ -203,12 +259,37 @@ pub(crate) fn full_panel(content: &Content, client: Size) -> Option<Panel> {
         },
         title: label(&content.title, label_cols),
         body: Vec::new(),
+        top: 0,
         footer: label(content.footer.as_deref().unwrap_or(""), label_cols),
         caret: None,
     })
 }
 
 impl Panel {
+    /// How many lines the body has, those out of sight included.
+    pub(crate) fn lines(&self) -> usize {
+        self.body.len()
+    }
+
+    /// Shows the body from the line `scroll` says.
+    pub(crate) fn scroll_to(&mut self, scroll: Scroll) {
+        self.top = scroll.top;
+    }
+
+    /// The body lines in sight.
+    fn in_sight(&self) -> &[Vec<Cell>] {
+        let below = self.body.get(self.top..).unwrap_or_default();
+        &below[..below.len().min(usize::from(self.body_size().rows))]
+    }
+
+    /// The client's row and column where the cursor shows, for a box that
+    /// takes a line of text; `None` while that line is out of sight.
+    fn caret(&self) -> Option<(u16, u16)> {
+        let (line, col) = self.caret?;
+        let row = u16::try_from(line.checked_sub(self.top)?).ok()?;
+        (row < self.body_size().rows).then_some((self.rect.row + 1 + row, self.rect.col + 2 + col))
+    }
+
     /// This panel with `body` inside its frame, one row of cells per line,
     /// cut to [`Panel::body_size`].
     pub(crate) fn with_body(self, mut body: Vec<Vec<Cell>>) -> Panel {
@@ -298,7 +379,7 @@ pub(crate) fn draw_panel(grid: &mut Grid, panel: &Panel, look: &Look) {
         look.active_border,
         Attrs::EMPTY,
     );
-    draw_body(grid, rect, &panel.body);
+    draw_body(grid, rect, panel.in_sight());
 }
 
 /// Draws `panel` as [`draw_panel`] does, and hides the cursor, or for a box
@@ -309,7 +390,7 @@ pub(crate) fn draw_panel(grid: &mut Grid, panel: &Panel, look: &Look) {
 pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     draw_panel(grid, panel, look);
     take_cursor(grid);
-    if let Some((row, col)) = panel.caret.filter(|_| panel.fits(grid.size)) {
+    if let Some((row, col)) = panel.caret().filter(|_| panel.fits(grid.size)) {
         grid.cursor = Cursor {
             row,
             col,
@@ -413,7 +494,7 @@ fn draw_label(
     }
 }
 
-/// Copies the body's rows into the box, inside the frame and one blank.
+/// Copies `body`, the rows in sight, into the box, inside the frame and one blank.
 fn draw_body(grid: &mut Grid, rect: Rect, body: &[Vec<Cell>]) {
     for (n, cells) in body.iter().enumerate() {
         let start = index(
@@ -433,7 +514,7 @@ mod tests {
     use super::super::tests::{RED, at, snapshot, span, text};
     use super::super::{MESSAGE_STYLE, View, compose};
     use super::*;
-    use crate::floating::MAX_BODY_CHARS;
+    use crate::floating::{MAX_BODY_CHARS, Scroll};
 
     /// A grid of `size` with `rows` of pane text, the box drawn over it.
     fn drawn(size: Size, rows: &[&str], panel: &Panel, look: &Look) -> Grid {
@@ -597,9 +678,12 @@ mod tests {
             (panel.rect.row + 1, panel.rect.col + 2 + 3)
         );
         let empty = centred(&content.with_body(""), size).unwrap();
-        assert_eq!(empty.caret, Some((empty.rect.row + 1, empty.rect.col + 2)));
+        assert_eq!(
+            empty.caret(),
+            Some((empty.rect.row + 1, empty.rect.col + 2))
+        );
         let plain = centred(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
-        assert_eq!(plain.caret, None);
+        assert_eq!(plain.caret(), None);
         let g = drawn(Size::new(10, 3), &[], &plain, &Look::default());
         assert!(!g.cursor.visible);
     }
@@ -629,7 +713,7 @@ mod tests {
         let panel = centred(&content, size).unwrap();
         assert_eq!(panel.rect.cols, 14 + SIDES);
         assert_eq!(
-            panel.caret,
+            panel.caret(),
             Some((panel.rect.row + 2, panel.rect.col + 2 + 6)),
             "twenty characters in fourteen columns end six into the second line"
         );
@@ -717,6 +801,85 @@ mod tests {
         for row in [2, 3] {
             assert_eq!(wide_cells(&g, row), 2, "row {row}");
         }
+    }
+
+    /// Thirty numbered lines, `line 0` to `line 29`.
+    fn thirty_lines() -> Content {
+        let lines: Vec<String> = (0..30).map(|n| format!("line {n}")).collect();
+        Content::new("Long", &lines.join("\n"), Some("Enter answers"))
+    }
+
+    /// The lines of `content` in sight on a client of `size`, scrolled as
+    /// `scroll` says in a box that scrolls.
+    fn window(content: &Content, size: Size, scroll: Scroll) -> Vec<String> {
+        let mut panel = lay_out_scrolling(content, size.into(), BoxPosition::Center).expect("fits");
+        panel.scroll_to(scroll);
+        let g = drawn(size, &[], &panel, &Look::default());
+        let rows = panel.rect.row + 1..panel.rect.bottom() - 1;
+        let edge = |c: char| c == '│' || c == ' ';
+        rows.map(|row| text(&g, row).trim_matches(edge).to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_tall_scrolling_box_shows_a_window_of_its_lines() {
+        let size = Size::new(80, 12);
+        let content = thirty_lines();
+        let panel = lay_out_scrolling(&content, size.into(), BoxPosition::Center).unwrap();
+        assert_eq!((panel.lines(), panel.rect.rows), (30, 12));
+        let (total, rows) = (panel.lines(), usize::from(panel.body_size().rows));
+        let mut scroll = Scroll::default();
+        for (lines, top) in [(0, 0), (3, 3), (100, 20), (-1, 19), (-100, 0)] {
+            scroll.by(lines, total, rows);
+            let expected: Vec<String> = (top..top + 10).map(|n| format!("line {n}")).collect();
+            assert_eq!(window(&content, size, scroll), expected, "by {lines}");
+        }
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert!(text(&g, 11).contains("─ PgUp/PgDn "), "{}", text(&g, 11));
+    }
+
+    #[test]
+    fn a_box_that_fits_never_scrolls() {
+        let size = Size::new(80, 24);
+        let content = Content::new("Short", "a\nb\nc", Some("Enter answers"));
+        let panel = lay_out_scrolling(&content, size.into(), BoxPosition::Center).unwrap();
+        let fitted = centred(&content, size).unwrap();
+        assert_eq!((panel.rect, &panel.footer), (fitted.rect, &fitted.footer));
+        let mut scroll = Scroll::default();
+        scroll.by(5, panel.lines(), 3);
+        assert_eq!(scroll, Scroll { top: 0 });
+        scroll.reveal(2, panel.lines(), 3);
+        assert_eq!(scroll, Scroll { top: 0 });
+    }
+
+    #[test]
+    fn a_resize_keeps_the_revealed_line_in_view() {
+        let content = thirty_lines();
+        let mut scroll = Scroll::default();
+        for (rows, top) in [(24, 0), (12, 11), (5, 18), (24, 8), (32, 0)] {
+            let size = Size::new(80, rows);
+            let panel = lay_out_scrolling(&content, size.into(), BoxPosition::Center).unwrap();
+            scroll.reveal(20, panel.lines(), usize::from(panel.body_size().rows));
+            assert_eq!(scroll, Scroll { top }, "{rows} rows");
+            let shown = window(&content, size, scroll);
+            assert!(shown.contains(&"line 20".to_owned()), "{shown:?}");
+        }
+        scroll.by(100, 30, 10);
+        scroll.reveal(4, 30, 10);
+        assert_eq!(scroll, Scroll { top: 4 }, "up to a line above");
+    }
+
+    #[test]
+    fn a_scrolling_box_has_a_least_screen() {
+        let shows = |cols, rows| {
+            [thirty_lines(), Content::new("", "hi", None)].map(|content| {
+                let screen = Size::new(cols, rows).into();
+                lay_out_scrolling(&content, screen, BoxPosition::Center).is_some()
+            })
+        };
+        assert_eq!(shows(24, 5), [true, true]);
+        assert_eq!(shows(23, 24), [false, false]);
+        assert_eq!(shows(80, 4), [false, false]);
     }
 
     /// The text a panel's body rows show, row by row joined, without the

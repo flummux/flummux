@@ -532,6 +532,29 @@ fn only_a_box_a_key_closes_says_so() {
 
 // How big a box is.
 
+/// A box of 30 lines that scrolls where it is too tall.
+fn scrolling_box() -> Float {
+    Float {
+        size: BoxSize::Scroll,
+        ..float(&["x"; 30].join("\n"), &[Y], None)
+    }
+}
+
+#[test]
+fn a_box_that_scrolls_shows_down_to_its_least_screen() {
+    let t0 = Instant::now();
+    let least = Size::new(24, 5);
+    for small in [Size::new(23, 24), Size::new(80, 4)] {
+        let mut f = Boxes::default();
+        let refused = f.open(scrolling_box(), small, CENTER, t0);
+        assert_eq!(refused, [(scrolling_box(), Ending::CannotShow)]);
+        assert_eq!(f.open(scrolling_box(), least, CENTER, t0), NOTHING);
+        assert_eq!(f.resize(SIZE, CENTER, t0).ended, NOTHING);
+        let squeezed = f.resize(small, CENTER, t0).ended;
+        assert_eq!(squeezed, [(scrolling_box(), Ending::CannotShow)]);
+    }
+}
+
 #[test]
 fn a_confirmation_too_tall_is_still_refused() {
     let asking = |lines: usize| {

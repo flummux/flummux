@@ -12,7 +12,7 @@ use crate::copy::SearchDirection;
 use crate::keys::{BoxKind, Button, InputAction, Key, MouseEvent, MouseKind, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
-use crate::render::{Panel, Wrap, full_panel, lay_out};
+use crate::render::{Panel, Wrap, full_panel, lay_out, lay_out_scrolling};
 
 mod boxes;
 mod entry;
@@ -258,8 +258,40 @@ impl BoxMouse {
 pub(crate) enum BoxSize {
     /// As big as what it says needs.
     Fit,
+    /// As big as what it says needs, or as tall as there is room for: the
+    /// lines that do not fit are reached by scrolling.
+    Scroll,
     /// The whole of its client's window area.
     Fill,
+}
+
+/// How far down a box that scrolls is.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Scroll {
+    /// The line on its first row.
+    pub(crate) top: usize,
+}
+
+impl Scroll {
+    /// Moves down by `lines`, or up when they are negative, in a box of
+    /// `total` lines that shows `rows` at once: no further than the first
+    /// line or the last full view.
+    pub(crate) fn by(&mut self, lines: i32, total: usize, rows: usize) {
+        let distance = usize::try_from(lines.unsigned_abs()).unwrap_or(usize::MAX);
+        let moved = if lines < 0 {
+            self.top.saturating_sub(distance)
+        } else {
+            self.top.saturating_add(distance)
+        };
+        self.top = moved.min(total.saturating_sub(rows));
+    }
+
+    /// Moves no further than it takes to have `line` in view, in a box as
+    /// [`Scroll::by`] says.
+    pub(crate) fn reveal(&mut self, line: usize, total: usize, rows: usize) {
+        self.top = self.top.clamp((line + 1).saturating_sub(rows.max(1)), line);
+        self.by(0, total, rows);
+    }
 }
 
 /// Which boxes a box belongs over, bottom to top.
@@ -436,7 +468,8 @@ impl From<Size> for Screen {
 
 /// `float` laid out on `screen`: a message at its own position; any other box
 /// over the whole of the window area if it fills that ([`BoxSize::Fill`]),
-/// else at `position`, or centred on the terminal when it does not fit there.
+/// else at `position`, or centred on the terminal when it does not fit there,
+/// or for one that scrolls ([`BoxSize::Scroll`]) has too little room there.
 /// `None` when it does not fit.
 fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Panel> {
     let content = match &float.body {
@@ -452,6 +485,8 @@ fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Pan
         }
         BoxSize::Fit => lay_out(content, screen, position)
             .or_else(|| lay_out(content, screen, BoxPosition::Center)),
+        BoxSize::Scroll => lay_out_scrolling(content, screen, position)
+            .or_else(|| lay_out_scrolling(content, screen, BoxPosition::Center)),
     }
 }
 
@@ -500,6 +535,8 @@ pub(crate) struct Shown {
     pub(crate) float: Float,
     /// Its layout for the client's size.
     pub(crate) panel: Panel,
+    /// How far down it is, if it scrolls.
+    pub(crate) scroll: Scroll,
     /// When it was shown.
     pub(crate) since: Instant,
     /// When its time runs out, if it has a time.
@@ -554,6 +591,21 @@ impl ReadSoFar {
 }
 
 impl Shown {
+    /// Shows it laid out as `panel`, from the line it was scrolled to if
+    /// that leaves the view full.
+    fn lay_out_as(&mut self, panel: Panel) {
+        self.panel = panel;
+        self.scroll_by(0);
+    }
+
+    /// Scrolls it down by `lines`, or up when they are negative, as far as
+    /// [`Scroll::by`] lets it.
+    fn scroll_by(&mut self, lines: i32) {
+        let rows = usize::from(self.panel.body_size().rows);
+        self.scroll.by(lines, self.panel.lines(), rows);
+        self.panel.scroll_to(self.scroll);
+    }
+
     /// What `action`, typed at `now` into a pane in `modes`, does to this box.
     ///
     /// The mouse, which is for
@@ -704,6 +756,7 @@ pub(crate) mod tests {
         Shown {
             float,
             panel,
+            scroll: Scroll::default(),
             since,
             due: None,
             paused_until: None,
