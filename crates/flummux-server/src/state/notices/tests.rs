@@ -240,6 +240,22 @@ fn assert_only_line(h: &Harness, line: Option<&str>) {
 }
 
 #[test]
+fn ordinary_lines_cannot_displace_a_warning() {
+    let (mut h, _rx) = viewing("");
+    h.resize(1, TINY).unwrap();
+    warn_on_the_line(&mut h, "w");
+    for _ in 0..10 {
+        show_line(&mut h, "explicit", None);
+        assert_only_line(&h, Some("w"));
+        h.show_message(1, "fallback");
+        assert_only_line(&h, Some("w"));
+    }
+    h.input(1, b"x");
+    assert_only_line(&h, None);
+    assert_eq!(h.typed(0).concat(), b"x");
+}
+
+#[test]
 fn a_box_that_becomes_a_line_leaves_a_newer_warning_there() {
     let by_resize: fn(&mut Harness) = |h| {
         h.resize(1, TINY).unwrap();

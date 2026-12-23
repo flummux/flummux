@@ -875,15 +875,13 @@ A client has one box for its messages and warnings together (`MAX_NOTICES`). A
 new one replaces a message's; only a warning replaces a warning's. A message
 goes on the client's message line instead when its type is `line`, when its box
 does not fit, when a warning's box leaves it no room, or when a resize leaves
-its box no room, for the rest of its time. The line is a field of its own beside
-`Boxes`: a new line replaces the old one, a key or paste that no warning's box
-takes clears it and goes on, and neither a box nor a line takes the other down.
-A message that loses its box is not a new line: it takes the line only if that
-is free or has an older message that is no warning. Otherwise a warning waits in
-`Boxes` until the line is free, so that a resize never takes a warning down
-unread, and any other message is dropped. A warning on the line takes no keys:
-it is only marked as one (`Message::warning`), by which it is drawn over the
-message boxes, whether its type, its size or a resize put it there.
+its box no room, for the rest of its time. The line is a field of its own
+beside `Boxes`. Fresh and displaced notices use the same admission rule. A
+notice takes the line if it is free or holds an older ordinary message. A
+blocked warning waits in the bounded queue in `Boxes`, and a blocked
+ordinary message is dropped. A key or paste that reaches the line clears it
+and goes on. A waiting warning then takes the free line. The
+`Message::warning` flag draws a warning line over the message boxes.
 
 **Boxes that ask.** A tree or a prompt asks: for one of its keys, for a line of
 text, or for a choice from a tree. (An agent's question has rules of its own,

@@ -301,7 +301,13 @@ fn a_start_warning_is_not_replaced_by_the_line() {
     let shown = bottom_row_after(&mut wire, printing("x", "made #S"));
     assert_eq!(shown.as_deref(), Some("warning: careful"));
     let next = bottom_row_after(&mut wire, printing("y", "made #S"));
-    assert_eq!(next.as_deref(), Some("made y"), "the warning is shown once");
+    assert_eq!(next.as_deref(), Some("warning: careful"));
+    assert!(sessions(&mut wire).lines().any(|row| row == "$2=y (1)"));
+    wire.request(1, ClientMessage::Input(b"a".to_vec()));
+    assert_eq!(wire.shown(1).0, None, "the key took the warning down");
+
+    let next = bottom_row_after(&mut wire, printing("z", "made #S"));
+    assert_eq!(next.as_deref(), Some("made z"), "the warning is shown once");
 }
 
 #[test]

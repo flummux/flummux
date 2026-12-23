@@ -97,10 +97,9 @@ impl State {
 
     /// Shows `notice` to `client`: in a box, or on its message line when the
     /// message is a [`MessageType::Line`], there is no room for its box, or
-    /// the client is attached to nothing. Neither a box nor a line takes the
-    /// other down; a line replaces the line before it, and which boxes a box
-    /// replaces is for
-    /// [`Boxes::show_message`](crate::floating::Boxes::show_message) to say.
+    /// the client is attached to nothing. A [line's admission](move_to_the_line)
+    /// protects a visible warning. Box admission is handled by
+    /// [`Boxes::show_message`](crate::floating::Boxes::show_message).
     ///
     /// # Errors
     ///
@@ -114,8 +113,8 @@ impl State {
     }
 
     /// Shows `notice` to `client` as [`State::show_notice`] does, as a message
-    /// or, in [`MessageLayer::Warning`], as a warning: any key closes its box and
-    /// does nothing else.
+    /// or, in [`MessageLayer::Warning`], as a warning. A warning box consumes
+    /// its dismissal key. A warning line passes the key through.
     ///
     /// # Errors
     ///
@@ -136,7 +135,7 @@ impl State {
                 entry.boxes.show_message(notice, layer, screen, now)
             };
             for message in unshown {
-                put_on_the_line(entry, message);
+                move_to_the_line(entry, message);
             }
         })
     }
@@ -255,7 +254,7 @@ fn put_on_the_line(entry: &mut ClientEntry, message: Unshown) {
     entry.message = Some(Message::new(message, entry.size.cols));
 }
 
-/// Puts `message`, which lost its box, on `entry`'s message line if the line
+/// Puts a fresh or displaced notice on `entry`'s message line if the line
 /// is free or [yields to it](Message::yields_to). Otherwise a warning waits
 /// for the line, and any other message is dropped.
 pub(in crate::state) fn move_to_the_line(entry: &mut ClientEntry, message: Unshown) {

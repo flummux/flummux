@@ -233,8 +233,9 @@ milliseconds, at most 60000 (a longer time is an error), where `0` keeps the
 message until you type a key. Each one left out comes from your config. An
 agent's message never takes your keys: what you type under it still reaches your
 pane. While a warning's box is up it shows as a line, and prompts are drawn over
-it, so it cannot cover either. A warning shown as a line is drawn over its box
-too, though a new line replaces that warning, as it does any line.
+it, so it cannot cover either. A warning shown as a line is drawn over
+ordinary message boxes and keeps the line until you dismiss it. Its dismissal
+key still reaches the pane or runs its binding.
 
 The message says which agent sent it, with the id flummux gave the agent and the
 name the agent gave itself: its box is titled `From agent 0 claude` instead of

@@ -1535,14 +1535,15 @@ reverse video, cut at the terminal's width. The row is the status bar's, or the
 bottom one when there is no bar. `position` is then ignored. The next key or
 paste takes the line down, even before `display-time` is over, and still does
 what it does without the line. Escape and the prefix count as keys; host focus
-reports and mouse events do not, for a box or a line. A new line replaces the
-one before it.
+reports and mouse events do not, for a box or a line. A new line can replace
+an older ordinary line. A visible warning keeps the line until it is
+dismissed.
 
 **When there is no room.** A message whose box does not fit the terminal shows
-as a line. So does one whose box no longer fits after a resize or a reload, for
-the rest of its time, unless the line has a newer message or a warning: that one
-stays. A warning whose box goes then waits, and shows once the line is free;
-any other message is dropped.
+as a line if the line is free or holds an older ordinary message. The same
+rule applies after a resize or reload, and the message keeps the rest of its
+display time. A blocked warning waits until the line is free. A blocked
+ordinary message is dropped.
 
 **One box at a time.** A new message's box replaces the one on screen, except a
 warning's: while a warning's box is up, a message that is not a warning shows as
@@ -1558,8 +1559,8 @@ warning's box takes that key: it closes the box and does nothing else, so
 neither a pane nor a binding gets it. The prefix alone leaves the box up, and
 the key after it closes the box without running its binding. A paste is
 swallowed whole and leaves the box up; the mouse passes. A warning shown as a
-line takes nothing: the key that takes it down still reaches the pane, and a new
-line replaces it like any other.
+line lets its dismissal key through to the pane or binding. Another warning
+that needs the line waits until it is free.
 
 **Prompts.** The confirmation, rename and search prompts are drawn over messages
 and get what you type first, so a message neither hides a prompt nor holds one
