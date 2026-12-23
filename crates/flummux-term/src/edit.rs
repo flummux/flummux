@@ -43,19 +43,30 @@ fn scroll_region(emu: &mut Emulator, lines: u16, up: bool) {
     let region = emu.region;
     let lines = lines.min(region.bottom - region.top);
     if up {
-        lift(emu, region.top, region.bottom, lines);
+        lift(emu, region.top, region.bottom, lines, Lifted::Scrolled);
     } else {
         lower(emu, region.top, region.bottom, lines);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
 }
 
+/// Why [`lift`] takes rows off the top, which decides whether they are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lifted {
+    /// Output scrolled away, or the screen was cleared.
+    Scrolled,
+    /// A program deleted them.
+    Deleted,
+}
+
 /// Moves rows `top..bottom` up by `lines`, filling the bottom with blank
-/// rows in the pen's background. On the primary screen, rows moved off the
-/// top row go to history, whatever the region's bottom.
-fn lift(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
+/// rows in the pen's background. On the primary screen, rows
+/// [`Lifted::Scrolled`] off the top row go to history, whatever the region's
+/// bottom. Any others are dropped, which ends the line that wrapped onto the
+/// first of them.
+fn lift(emu: &mut Emulator, top: u16, bottom: u16, lines: u16, lifted: Lifted) {
     let blank = blank(emu);
-    if top == 0 && !emu.modes.alt_screen {
+    if lifted == Lifted::Scrolled && top == 0 && !emu.modes.alt_screen {
         let history = &mut emu.history;
         emu.grid
             .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
@@ -83,9 +94,9 @@ fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
     cut_wrap(emu, first_dropped);
 }
 
-/// X17, X36: the row the line above `row` wrapped onto was scrolled away or
-/// cleared, so that line no longer wraps, and a later, unrelated row never
-/// joins it on a resize.
+/// X17, X36: the row the line above `row` wrapped onto was scrolled away,
+/// deleted or cleared, so that line no longer wraps, and a later, unrelated
+/// row never joins it on a resize.
 /// Its padding goes too, where alacritty keeps it and narrowing then wraps
 /// the line again (X31).
 fn cut_wrap(emu: &mut Emulator, row: u16) {
@@ -155,7 +166,8 @@ pub(crate) fn insert_lines(emu: &mut Emulator, count: u16) {
 
 /// DL: deletes `count` rows from the cursor's down, pulling the rows below
 /// them up and filling the bottom of the region with blank rows. Outside
-/// the region it does nothing.
+/// the region it does nothing. The deleted rows never go to history, as in
+/// tmux and not in alacritty (X44).
 pub(crate) fn delete_lines(emu: &mut Emulator, count: u16) {
     shift_lines(emu, count, false);
 }
@@ -172,7 +184,7 @@ fn shift_lines(emu: &mut Emulator, count: u16, insert: bool) {
     if insert {
         lower(emu, row, region.bottom, lines);
     } else {
-        lift(emu, row, region.bottom, lines);
+        lift(emu, row, region.bottom, lines, Lifted::Deleted);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
 }
@@ -298,7 +310,7 @@ fn clears_from_home(emu: &Emulator) -> bool {
 /// grows (X39). It is charged one screen of cell writes.
 pub(crate) fn retire_screen(emu: &mut Emulator) {
     let rows = emu.grid.rows();
-    lift(emu, 0, rows, emu.grid.rows_in_use());
+    lift(emu, 0, rows, emu.grid.rows_in_use(), Lifted::Scrolled);
     reset_rows(emu, 0, rows);
     emu.history.settle(emu.history.len());
 }
