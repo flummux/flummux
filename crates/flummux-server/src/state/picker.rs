@@ -400,13 +400,24 @@ mod tests {
     }
 
     #[test]
-    fn attach_and_detach_take_the_numbers_down() {
+    fn moving_to_another_session_and_detaching_take_the_numbers_down() {
         let (mut h, _rx) = numbered("");
-        h.attach(1, Some("a")).unwrap();
+        h.create(Some("b"));
+        h.attach(1, Some("b")).unwrap();
         assert!(!numbers_up(&h));
         show_numbers(&mut h);
         h.detach(1);
         assert!(!numbers_up(&h));
+    }
+
+    #[test]
+    fn attaching_to_the_session_shown_leaves_the_numbers_up_for_their_time() {
+        let (mut h, _rx) = numbered("");
+        let until = h.state.next_deadline();
+        h.clock.advance(Duration::from_millis(500));
+        h.attach(1, Some("a")).unwrap();
+        assert!(numbers_up(&h));
+        assert_eq!(h.state.next_deadline(), until);
     }
 
     #[test]

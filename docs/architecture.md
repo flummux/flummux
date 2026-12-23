@@ -217,7 +217,7 @@ key table: it dispatches the `AttachClient` that choosing a session in
 `choose-tree` does, of kind `client.attach`, both built by
 `Command::show_session`. The command always dispatches it, so naming the session
 the client shows already is a use of that session, as in tmux, but
-`State::attach_client` then has nothing drawn again unless pane numbers go down.
+`State::attach_client` then draws nothing again and leaves pane numbers up.
 A choice in a tree goes through `State::move_to_session`, which leaves the step
 out for the session shown: the key that made the choice is a use already. A read
 stops after the command too, since the new session's pane may be in copy mode.
