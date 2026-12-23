@@ -21,6 +21,17 @@ pub(crate) fn clear_wide(cell: &mut Cell) {
     cell.zerowidth = Marks::new();
 }
 
+/// The second half of the wide character `wide`, as printing it writes one:
+/// a space in its colours and attributes.
+pub(crate) fn spacer_after(wide: &Cell) -> Cell {
+    Cell {
+        ch: ' ',
+        zerowidth: Marks::new(),
+        width: CellWidth::WideSpacer,
+        ..*wide
+    }
+}
+
 /// The colours and attributes printed characters take. Erasing and
 /// scrolling use only the background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

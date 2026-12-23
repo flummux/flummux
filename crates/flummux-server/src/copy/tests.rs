@@ -504,3 +504,25 @@ fn an_emacs_word_selection_ending_a_wrapped_row_keeps_its_last_character() {
     assert_eq!(c.cursor(), Pos { line: 1, col: 0 });
     assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "abcd");
 }
+
+/// X2: what copy mode shows, and what a copy gives.
+#[test]
+fn x2_one_column_shows_a_question_mark_and_copies_the_character() {
+    let top_row = |c: &CopyMode, cols| {
+        let look = Look::default();
+        let size = Size::new(cols, 3);
+        row_text(
+            &c.snapshot(size, TermModes::default(), &look, ModeKeys::Vi),
+            0,
+        )
+    };
+    let (mut c, vi) = vi_at_top(1, "漢b".as_bytes());
+    for cols in [1, 2, 10] {
+        assert_eq!(top_row(&c, cols), "?", "shown at {cols} columns");
+    }
+    c.begin_selection();
+    c.motion(Motion::CursorDown, &vi);
+    assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "漢b");
+    let (squeezed_later, _) = vi_at_top(10, "漢b".as_bytes());
+    assert_eq!(top_row(&squeezed_later, 1), "?");
+}

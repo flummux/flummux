@@ -2,10 +2,12 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, Cursor, Size, TermModes};
+use flummux_protocol::{Cursor, Size, TermModes};
 use flummux_term as term;
 
-use super::{Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
+use super::{
+    Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot, push_row,
+};
 
 /// The most bytes of a title a pane keeps.
 #[cfg(test)]
@@ -85,9 +87,7 @@ impl Screen for TermScreen {
         let size = self.size();
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..size.rows {
-            let start = cells.len();
-            cells.extend_from_slice(self.term.view_row(row));
-            cells.resize(start + usize::from(size.cols), Cell::default());
+            push_row(&mut cells, self.term.view_row(row), size.cols);
         }
         Snapshot {
             size,
@@ -176,6 +176,8 @@ impl Screen for TermScreen {
 
 #[cfg(test)]
 mod tests {
+    use flummux_protocol::Cell;
+
     use super::*;
 
     #[test]

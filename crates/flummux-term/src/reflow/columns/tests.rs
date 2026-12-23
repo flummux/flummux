@@ -1,3 +1,5 @@
+use flummux_protocol::{Attrs, Cell, Color, Marks};
+
 use super::*;
 use crate::reflow::view_top;
 use crate::testing::{at, cell, rows, scrolled_back_under_two_full_lines, term};
@@ -453,4 +455,59 @@ fn x30_leaving_the_alternate_screen_after_widening() {
     t.feed(b"\x1b[?1049lw");
     assert_eq!(rows(&t), ["xyzw", "", ""]);
     assert_eq!(at(&t), (0, 4));
+}
+
+/// Every character of the history and the screen that is not a space.
+fn letters(t: &Terminal) -> String {
+    let text: String = t.lines_text(0..usize::MAX, false).collect();
+    text.replace(' ', "")
+}
+
+#[test]
+fn x2_one_column_and_back_keeps_every_character() {
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut wide = 0;
+    for case in 0..2000 {
+        let (cols, rows) = (rng.range(2, 41), rng.range(1, 12));
+        let size = Size::new(to_u16(cols), to_u16(rows));
+        let mut t = Terminal::new(size, Config { history: 100_000 });
+        t.feed(&output(&mut rng, cols, rows));
+        let before = letters(&t);
+        wide += usize::from(before.contains('中'));
+        t.resize(Size::new(1, size.rows));
+        assert_eq!(letters(&t), before, "at one column, case {case}");
+        t.resize(Size::new(to_u16(rng.range(2, 41)), size.rows));
+        assert_eq!(letters(&t), before, "widened, case {case}");
+    }
+    assert!(wide > 1000, "only {wide} cases had a wide character");
+}
+
+/// X2, on a cell that holds an emoji of several characters as marks.
+#[test]
+fn x2_the_spacer_dropped_for_one_column_is_restored() {
+    let wide = Cell {
+        ch: '👨',
+        zerowidth: vec!['\u{200d}', '👩', '\u{200d}', '👧'].into(),
+        width: CellWidth::Wide,
+        fg: Color::Indexed(3),
+        bg: Color::Rgb(1, 2, 3),
+        attrs: Attrs::BOLD,
+    };
+    let spacer = Cell {
+        ch: ' ',
+        zerowidth: Marks::new(),
+        width: CellWidth::WideSpacer,
+        ..wide
+    };
+    let slot = |cell: &Cell, wrap| Slot {
+        cell: cell.clone(),
+        wrap,
+        padding: false,
+    };
+    let whole = vec![slot(&wide, false), slot(&spacer, true)];
+    let mut line = whole.clone();
+    assert_eq!(drop_spacers(&mut line, 1), 1);
+    assert_eq!(line, [slot(&wide, true)]);
+    assert!(restore_spacer(&mut line));
+    assert_eq!(line, whole);
 }

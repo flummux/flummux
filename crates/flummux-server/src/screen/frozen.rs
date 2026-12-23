@@ -36,7 +36,8 @@ impl FrozenLines {
     /// The cells of line `line`, none past the end. A line may be shorter
     /// than [`FrozenLines::cols`]: the cells it leaves out are blanks, and a
     /// last cell of padding before a wide character on the next line is
-    /// left out.
+    /// left out. In a copy of a one-column screen a wide character is a
+    /// `Wide` cell with no spacer after it (X2).
     pub(crate) fn cells(&self, line: usize) -> &[Cell] {
         self.0.cells(line)
     }

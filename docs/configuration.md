@@ -608,7 +608,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   key (from the command line, the client `display-message` would show on),
   unless `set-clipboard = "off"`. Rows joined by wrapping are joined without a
   newline, blanks past the end of a line are left out, and a wide character is
-  written once. As in tmux, a line selection ends with a newline under vi keys
+  written once, as itself even where a pane one column wide shows `?`.
+  As in tmux, a line selection ends with a newline under vi keys
   and without one under emacs keys, so a command copied by a triple click does
   not run when it is pasted; a blank line alone then copies nothing. A
   rectangle's rows are joined by newlines, with none at the end. A copy with no
@@ -1099,7 +1100,8 @@ screen, and `capture-pane -p -S -10 -E -1` the last ten lines of history.
 
 As in tmux, trailing spaces are dropped, and a long line the pane wrapped is
 printed as the rows it fills, not joined. A wide character is printed once,
-and combining marks follow their character.
+and combining marks follow their character. A pane one column wide shows a wide
+character as `?`, but it is printed as itself.
 
 `-e` adds the escape sequences for colours and attributes. At each change of
 style it writes one SGR sequence that resets, then sets the whole style:
