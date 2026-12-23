@@ -24,8 +24,8 @@ pub(crate) use boxes::{Boxes, Ended, Unshown};
 pub(crate) use entry::LineEntry;
 use entry::Typed;
 pub(crate) use notice::{NOTICE_TITLE, Notice};
-use question::SeenLines;
 pub(crate) use question::{Answer, Asker, Question, QuietGuard};
+use question::{SeenLines, Summary};
 use tree::Tree;
 
 /// The most trees and prompts one client holds, counting those on screen. A
@@ -589,6 +589,9 @@ pub(crate) struct Shown {
     has_keys: bool,
     /// What the person has seen of a question's options.
     seen: SeenLines,
+    /// The summary of its answer, while it shows that in place of the
+    /// question.
+    summary: Option<Box<Summary>>,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
     /// For a tree, until when it does nothing with keys, once a prompt or a
@@ -830,6 +833,7 @@ pub(crate) mod tests {
             quiet: QuietGuard::new(since),
             has_keys: true,
             seen: SeenLines::default(),
+            summary: None,
             due: None,
             paused_until: None,
             nth: 1,

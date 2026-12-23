@@ -1030,6 +1030,17 @@ shortened first, since the agent chose it and could imitate a place, and a box
 too narrow for the id does not fit. What flummux writes before a row is bold,
 which no text of the agent's is, so that no text passes for a row.
 
+**A question's summary.** Enter does not send an answer of several options but
+shows it once more in the same box (`floating/question/summary.rs`), since what
+is toggled may be out of view. The box on screen (`Shown`) holds the `Summary`:
+the answer, fixed when it shows, and the question as it was left, its layout,
+scroll position and what was seen of it, which Escape puts back. The question
+itself does not change, so whatever ends or covers it does so to the summary
+too. The summary begins a pause of its own, so that a held Enter sends nothing,
+and Enter sends only once a frame with its last line was queued for the client.
+A resize lays out both, and one that wraps the summary again forgets that its
+end was seen. It is drawn as the question is, `Your answer:` in bold.
+
 **Questions.** `prompt-user` is `Command::PromptUser`, which the policy judges
 as `client.prompt`; it changes nothing itself. The reply is held in the registry
 of late replies (`state/pending/question.rs`) until the question ends, and every

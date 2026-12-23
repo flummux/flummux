@@ -192,14 +192,16 @@ An agent you allow `client.prompt` can ask you a question in a box
   place in its title, so a name such as `claude in work:1.2` can imitate one.
   The number cannot be imitated.
 - Inside the box, the bold marks before a row (`1.`, `[x]`, `>`) are flummux's
-  own, and so is the dim text on the `>` row while that row is empty: `move here
-  to type an answer`, or `type an answer` once it is highlighted. What you type
-  shows on that row too. Everything else inside is the agent's text: its title
-  line, the question, the options and what they say. It can claim to come from
-  flummux or from someone else. Do not type a password there: the answer goes to
-  the agent.
+  own, as is the bold line `Your answer:` in the summary that shows before
+  several choices are sent, and so is the dim text on the `>` row while that row
+  is empty: `move here to type an answer`, or `type an answer` once it is
+  highlighted. What you type shows on that row too. Everything else inside is
+  the agent's text: its title line, the question, the options and what they say.
+  It can claim to come from flummux or from someone else. Do not type a password
+  there: the answer goes to the agent.
 - The line on the bottom edge, which names keys, is flummux's own too. On a
-  narrow terminal it names fewer, but always `Esc dismisses`.
+  narrow terminal it names fewer, but always `Esc dismisses`, or in the summary
+  `Esc goes back`.
 - Hidden characters show as U+FFFD, and nothing is cut: a question that is too
   long or does not fit is not shown.
 
@@ -207,12 +209,12 @@ An agent you allow can put a box in front of you whenever it likes, and hold
 back your keys while it does. The box takes every key, the prefix included, so
 you cannot detach with a key until you have answered or dismissed it. It ignores
 keys until you have typed nothing for 0.5 s, so to be rid of it, pause that long
-and press Escape. A question that goes by itself, as when the agent withdraws
-it, holds your keys back until you have paused for 0.5 s once more. So each
-question can cost you about 0.5 s from when you stop typing, and longer if you
-type on. That is bounded by a gap: after a question that was not answered, none
-shows on that client for 5 s, whichever agent asks and however often it
-reconnects. An answer starts no gap.
+and press Escape, or in the summary of your answer Escape twice. A question that
+goes by itself, as when the agent withdraws it, holds your keys back until you
+have paused for 0.5 s once more. So each question can cost you about 0.5 s from
+when you stop typing, and longer if you type on. That is bounded by a gap: after
+a question that was not answered, none shows on that client for 5 s, whichever
+agent asks and however often it reconnects. An answer starts no gap.
 
 Neither a key typed before that pause nor a paste ever answers a question. The
 server logs that a question was put up and how it ended. Neither the server nor

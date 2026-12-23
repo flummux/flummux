@@ -108,6 +108,30 @@ fn a_click_highlights_a_row_and_never_toggles_or_submits() {
 }
 
 #[test]
+fn in_a_summary_the_wheel_scrolls_and_a_click_does_nothing() {
+    let (mut h, _rx, _) = asked(&QuestionText {
+        multiple: true,
+        ..tall()
+    });
+    for key in [b"1", b"\r"] {
+        h.input(1, key);
+        h.state.render_dirty();
+    }
+    h.clock.advance(ANSWER_GUARD);
+    let boxes = &h.state.clients[&ClientId(1)].boxes;
+    let up = boxes.shown_question().expect("up");
+    assert!(up.shows_summary());
+    let rect = up.panel.rect;
+    let inside = (rect.col + 2, rect.row + 1);
+    report(&mut h, WHEEL_DOWN, inside, 'M');
+    assert_eq!(seen(&h), (Some(0), 3));
+    for row in 0..rect.rows {
+        report(&mut h, LEFT, (rect.col + 2, rect.row + row), 'M');
+        assert_eq!(seen(&h), (Some(0), 3), "{row}");
+    }
+}
+
+#[test]
 fn a_click_in_a_scrolled_question_highlights_the_row_drawn_there() {
     let (mut h, _rx, rect) = asked(&QuestionText {
         text: ["x"; 40].join("\n"),

@@ -2,6 +2,7 @@
 //! answered once however it ends, and taken down with whatever it was for.
 
 mod gap;
+mod summary;
 mod withdraw;
 
 use flummux_protocol::{AgentReply, AgentRequest, PromptEnd, PromptOption};
@@ -259,6 +260,8 @@ fn several_options_and_text_are_one_answer() {
     };
     s.send(AGENT, 1, asks.request());
     s.press(PERSON, &[b"3", b"1", b"\x1b[A", b"x", b"\r"]);
+    s.wire.state.render_dirty();
+    s.press(PERSON, &[b"\r"]);
     s.assert_over(&[answered(1, &[0, 2], Some("x"))]);
 }
 

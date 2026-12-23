@@ -1,5 +1,7 @@
 //! What a person's keys and pastes do to a question on their screen.
 
+mod summary;
+
 use std::time::{Duration, Instant};
 
 use flummux_protocol::Size;

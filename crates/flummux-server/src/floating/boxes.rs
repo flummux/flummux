@@ -325,8 +325,7 @@ impl Boxes {
         let mut unshown = Vec::new();
         let mut gone = Vec::new();
         for mut up in std::mem::take(&mut self.shown) {
-            if let Some(panel) = panel_for(&up.float, screen, position) {
-                up.lay_out_as(panel);
+            if up.lay_out_on(screen, position) {
                 self.shown.push(up);
             } else if let Some(layer) = up.float.layer.of_messages()
                 && let Body::Message(notice) = up.float.body
@@ -546,6 +545,7 @@ impl Boxes {
             quiet: QuietGuard::new(now),
             has_keys: false,
             seen: SeenLines::default(),
+            summary: None,
         };
         self.shown.insert(at, up);
         self.note_who_has_keys(now);

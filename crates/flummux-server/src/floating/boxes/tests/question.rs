@@ -17,10 +17,11 @@ fn alone(at: Instant) -> ReadSoFar {
 }
 
 /// Types `action` alone at `at` into the topmost box of a client of `size`,
-/// which is then drawn.
+/// which is then drawn. The pause of a summary that shows is over at `at`.
 fn type_alone(boxes: &mut Boxes, action: &InputAction, at: Instant, size: Size) -> Option<Take> {
     let up = boxes.top_taking_keys_mut()?;
-    let take = up.press_question(action, alone(at), size, CENTER);
+    let long_since = at.checked_sub(ANSWER_GUARD)?;
+    let take = up.press_question(action, alone(at), long_since, size, CENTER);
     boxes.note_drawn();
     take
 }
@@ -202,15 +203,20 @@ fn several(lines: &[usize]) -> QuestionText {
 }
 
 /// Types Enter, drawing the box after each, until it answers, and returns
-/// what with and the first line in view after each Enter before that.
+/// what with and the first line in view after each Enter before that. For
+/// several answers those are the Enters before the summary, from which it then
+/// goes back to the question.
 fn enter_until_answered(boxes: &mut Boxes, at: Instant, size: Size) -> (Answer, Vec<usize>) {
     let enter = plain(KeyCode::Char('\r'));
     let mut tops = Vec::new();
     for _ in 0..100 {
         if let Some(Take::End(Ending::Chosen(answer))) = type_alone(boxes, &enter, at, size) {
+            type_alone(boxes, &plain(KeyCode::Escape), at, size);
             return (answer, tops);
         }
-        tops.push(in_view(boxes).start);
+        if !boxes.shown().expect("a box is up").shows_summary() {
+            tops.push(in_view(boxes).start);
+        }
     }
     panic!("no answer after 100 Enters: {tops:?}");
 }
@@ -306,9 +312,15 @@ fn a_covered_question_shows_nothing() {
     let later = at + ANSWER_GUARD;
     for (boxes, answers) in [(&mut boxes, true), (&mut covered, false)] {
         let up = boxes.top_taking_keys_mut().expect("up");
-        up.press_question(&plain(KeyCode::Char('1')), alone(later), SIZE, CENTER);
+        up.press_question(
+            &plain(KeyCode::Char('1')),
+            alone(later),
+            later,
+            SIZE,
+            CENTER,
+        );
         let enter = plain(KeyCode::Char('\r'));
-        let take = up.press_question(&enter, alone(later), SIZE, CENTER);
+        let take = up.press_question(&enter, alone(later), later, SIZE, CENTER);
         assert_eq!(matches!(take, Some(Take::End(_))), answers);
     }
 }

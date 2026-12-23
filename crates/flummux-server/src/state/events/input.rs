@@ -286,9 +286,10 @@ impl State {
         modes: TermModes,
         read: ReadSoFar,
     ) -> Option<Take> {
+        let now = self.now();
         let (boxes, screen, position) = self.boxes_and_place(client)?;
         let top = boxes.top_taking_keys_mut()?;
-        let take = match top.press_question(action, read, screen, position) {
+        let take = match top.press_question(action, read, now, screen, position) {
             Some(take) => take,
             None if read.pasted => return None,
             None => boxes.type_into(action, modes, screen, position)?,

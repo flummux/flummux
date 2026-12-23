@@ -87,7 +87,7 @@ fn assert_unanswered(response: &str, reason: &str) {
 }
 
 /// Answers the question on `term` with its first and last options and the
-/// text `typed`.
+/// text `typed`, and sends that from its summary.
 async fn answer(h: &Harness, term: &mut Terminal, typed: &str) {
     listens(h, term).await;
     term.write(typed.as_bytes()).await;
@@ -98,6 +98,19 @@ async fn answer(h: &Harness, term: &mut Terminal, typed: &str) {
     })
     .await;
     term.write(b"\r").await;
+    term.read_until_screen(|rows| shows(rows, "Your answer:") && shows(rows, &row))
+        .await;
+    outlast_the_pause(h, term).await;
+    term.write(b"\r").await;
+}
+
+/// Has the server show a message that stays longer than the pause of the box
+/// on `term`, and waits until it has gone.
+async fn outlast_the_pause(h: &Harness, term: &mut Terminal) {
+    let message = ["display-message", "-T", "line", "-d", "600", "pausing"];
+    h.script_ok(&message).await;
+    term.read_until_screen(|rows| shows(rows, "pausing")).await;
+    term.read_until_screen(|rows| !shows(rows, "pausing")).await;
 }
 
 #[tokio::test]

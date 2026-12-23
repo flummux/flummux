@@ -2,8 +2,10 @@
 //! its rows is highlighted, and what the person's keys and pastes make of it.
 
 mod shown;
+mod summary;
 
 pub(super) use shown::SeenLines;
+pub(super) use summary::Summary;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -51,7 +53,7 @@ pub(crate) enum Pressed {
     Ignored,
     /// It scrolls down by this many views, or up when negative.
     Scroll(i32),
-    /// Enter answered it, with this.
+    /// Enter answers it with this, once the person was shown all of that.
     Submit(Answer),
     /// The person closed it without an answer.
     Dismiss,

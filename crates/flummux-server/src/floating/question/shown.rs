@@ -31,8 +31,11 @@ impl SeenLines {
 impl Shown {
     /// Notes that the client was sent a frame with this box on it as it is
     /// now, so that a question's options in view count as seen as far as they
-    /// were shown.
+    /// were shown, or its summary as seen to its end if that is in view.
     pub(in crate::floating) fn note_drawn(&mut self) {
+        if self.note_summary_drawn() {
+            return;
+        }
         let view = self.view();
         self.seen = self.options_seen(|lines, seen| {
             if view.contains(&(lines.start + seen)) {
@@ -98,17 +101,19 @@ impl Shown {
     /// no paste. Enter answers it only when it is [alone](ReadSoFar::alone) in
     /// its read, so that no burst of typing can, and only once the person was
     /// shown all it answers with: until then it
-    /// [goes on](Shown::go_on_to_answer) towards that instead.
+    /// [goes on](Shown::go_on_to_answer) towards that instead. An answer to a
+    /// question with several options is not sent but
+    /// [shown once more](Shown::show_summary) from `now`, and the keys after
+    /// that are [the summary's](Shown::press_summary).
     pub(crate) fn press_question(
         &mut self,
         action: &InputAction,
         read: ReadSoFar,
+        now: Instant,
         screen: impl Into<Screen>,
         position: BoxPosition,
     ) -> Option<Take> {
-        let Body::Question { question, .. } = &mut self.float.body else {
-            return None;
-        };
+        self.question()?;
         if !action.is_typed() || matches!(action, InputAction::Paste { .. }) {
             return Some(Take::Pass);
         }
@@ -122,18 +127,26 @@ impl Shown {
         else {
             return Some(Take::Swallow);
         };
+        if self.shows_summary() {
+            return Some(self.press_summary(*key, read.alone));
+        }
+        let Body::Question { question, .. } = &mut self.float.body else {
+            return None;
+        };
         let before = question.highlighted();
+        let multiple = question.multiple;
         match question.press(*key) {
             Pressed::Dismiss => return Some(Take::End(Ending::Dismissed)),
             Pressed::Submit(answer) if read.alone => {
-                if !self.go_on_to_answer(&answer, screen.into(), position) {
-                    return Some(Take::End(Ending::Chosen(answer)));
+                let screen = screen.into();
+                if !self.go_on_to_answer(&answer, screen, position) {
+                    if !multiple {
+                        return Some(Take::End(Ending::Chosen(answer)));
+                    }
+                    self.show_summary(answer, screen, position, now);
                 }
             }
-            Pressed::Scroll(views) => {
-                let rows = i32::try_from(self.rows_in_view()).unwrap_or(i32::MAX);
-                self.scroll_by(views.saturating_mul(rows));
-            }
+            Pressed::Scroll(views) => self.scroll_views(views),
             Pressed::Redraw => {
                 self.lay_out_again(screen.into(), position);
                 self.start_highlight_moved_from(before);
@@ -143,10 +156,17 @@ impl Shown {
         Some(Take::Swallow)
     }
 
+    /// Scrolls it down by `views` views, or up when they are negative.
+    pub(super) fn scroll_views(&mut self, views: i32) {
+        let rows = i32::try_from(self.rows_in_view()).unwrap_or(i32::MAX);
+        self.scroll_by(views.saturating_mul(rows));
+    }
+
     /// Gives `bytes` of a paste typed at `at`, which `starts` says hold its
     /// start bracket, to this box if it is a question. One that starts before
     /// the person has paused is dropped, all of it, and each part of it starts
-    /// the pause again, as [`Shown::note_typed`] was told of it.
+    /// the pause again, as [`Shown::note_typed`] was told of it. A summary
+    /// takes none.
     pub(crate) fn paste_into_question(
         &mut self,
         (bytes, starts): (&[u8], bool),
@@ -154,6 +174,9 @@ impl Shown {
         screen: impl Into<Screen>,
         position: BoxPosition,
     ) {
+        if self.shows_summary() {
+            return;
+        }
         let Body::Question { question, .. } = &mut self.float.body else {
             return;
         };
@@ -170,7 +193,8 @@ impl Shown {
 
     /// Does what `input`, the mouse in this box at `at`, asks if it is a
     /// question: the wheel scrolls it and a press highlights the row it is
-    /// on. Nothing until the person has paused, which the mouse never delays.
+    /// on, but in a summary nothing. Nothing at all until the person has
+    /// paused, which the mouse never delays.
     pub(crate) fn point_in_question(
         &mut self,
         input: BoxMouse,
@@ -184,6 +208,7 @@ impl Shown {
         match input {
             BoxMouse::Wheel { back: true } => self.scroll_by(-WHEEL_LINES),
             BoxMouse::Wheel { back: false } => self.scroll_by(WHEEL_LINES),
+            BoxMouse::Press { .. } if self.shows_summary() => {}
             BoxMouse::Press { row } => {
                 if let Some(row) = self.panel.row_of_line(self.scroll.top + row) {
                     self.highlight(row, screen.into(), position);
@@ -320,7 +345,7 @@ impl Shown {
     }
 
     /// The lines in view, the last not included.
-    fn view(&self) -> Range<usize> {
+    pub(super) fn view(&self) -> Range<usize> {
         self.scroll.top..self.scroll.top + self.rows_in_view()
     }
 }

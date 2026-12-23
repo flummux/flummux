@@ -1,5 +1,6 @@
 //! A question's box: its title and text, then its numbered options and the
-//! row its answer is typed on.
+//! row its answer is typed on; and the summary that shows an answer of several
+//! options there before it is sent.
 //!
 //! What flummux writes before a row (an option's number and tick, the mark of
 //! the text row) is bold, which nothing the agent wrote ever is, and every
@@ -15,7 +16,7 @@ use super::floating::{LABEL_PADDING, Panel, frame, rows_in_sight, text_cols, wid
 use super::style::BorderStyle;
 use super::text::{Wrap, text_width, wrap};
 use super::tree::line_cells;
-use crate::floating::{Asker, Content, LineEntry, Question, Screen};
+use crate::floating::{Answer, Asker, Content, LineEntry, Question, Screen};
 use crate::format::Span;
 
 /// What stands on the text row while it is highlighted and nothing is typed
@@ -23,6 +24,8 @@ use crate::format::Span;
 const TYPE_HERE: &str = "type an answer";
 /// What stands there while it is not highlighted, so that keys are not text.
 const MOVE_HERE: &str = "move here to type an answer";
+/// What stands over the answer in a summary.
+const ANSWER_HEADING: &str = "Your answer:";
 
 /// Some of a question's text, laid out on lines of its own.
 struct Block<'a> {
@@ -106,35 +109,43 @@ fn prose(question: &Question) -> Vec<Block<'_>> {
     title.into_iter().chain(rest).collect()
 }
 
-/// The option of `question` numbered from 0 by `at`: its label, then its
-/// description under it.
-fn option_row(question: &Question, at: usize) -> Vec<Block<'_>> {
-    let choice = &question.choices[at];
+/// The label of the option of `question` numbered from 0 by `at`, behind its
+/// number and tick.
+fn option_label(question: &Question, at: usize) -> Block<'_> {
     let tick = match (question.multiple, question.is_toggled(at)) {
         (false, _) => "",
         (true, false) => "[ ] ",
         (true, true) => "[x] ",
     };
-    let head = format!("{}. {tick}", at + 1);
-    let indent = " ".repeat(text_width(&head));
-    let description = choice
+    Block::new(format!("{}. {tick}", at + 1), &question.choices[at].label)
+}
+
+/// The option of `question` numbered from 0 by `at`: its label, then its
+/// description under it.
+fn option_row(question: &Question, at: usize) -> Vec<Block<'_>> {
+    let label = option_label(question, at);
+    let indent = " ".repeat(text_width(&label.head));
+    let description = question.choices[at]
         .description
         .as_deref()
         .filter(|text| !text.is_empty());
     let description = description.map(|text| Block::new(indent, text));
-    std::iter::once(Block::new(head, &choice.label))
-        .chain(description)
-        .collect()
+    std::iter::once(label).chain(description).collect()
+}
+
+/// `text`, which a person typed, behind the mark of the text row.
+fn typed_text(text: &str) -> Block<'_> {
+    Block {
+        wrap: Wrap::Width,
+        ..Block::new("> ".to_owned(), text)
+    }
 }
 
 /// The text row of `question`, on which `entry` is typed.
 fn text_row<'a>(question: &Question, entry: &'a LineEntry) -> Vec<Block<'a>> {
     let head = "> ".to_owned();
     vec![if !entry.text().is_empty() {
-        Block {
-            wrap: Wrap::Width,
-            ..Block::new(head, entry.text())
-        }
+        typed_text(entry.text())
     } else if question.is_typing() {
         let stands_in = if question.choices.is_empty() {
             ""
@@ -193,8 +204,13 @@ fn key_hints(question: &Question, highlighted: Option<usize>, scrolls: bool) -> 
     .into_iter()
     .chain(toggling)
     .chain(choosing.map(|choosing| (Need::Choose, choosing)))
-    .chain(scrolls.then(|| (Need::Scroll, "PgDn scrolls".to_owned())))
+    .chain(scroll_hint(scrolls))
     .collect()
+}
+
+/// How to see the rest of a box that `scrolls`.
+fn scroll_hint(scrolls: bool) -> Option<Hint> {
+    scrolls.then(|| (Need::Scroll, "PgDn scrolls".to_owned()))
 }
 
 /// The footer that names all of `hints`.
@@ -213,12 +229,38 @@ fn footer(mut hints: Vec<Hint>, cols: usize) -> String {
     joined(&hints)
 }
 
-/// The columns the longest footer of `question` takes, whichever row is
-/// highlighted, in a box that `scrolls` or not.
-fn widest_footer(question: &Question, scrolls: bool) -> usize {
+/// What a question's box shows and how its keys are named.
+struct Page<'a> {
+    /// Who asks.
+    asker: &'a Asker,
+    /// The question.
+    question: &'a Question,
+    /// What comes over the rows.
+    prose: Vec<Block<'a>>,
+    /// The rows of the question that can be highlighted.
+    rows: Vec<Vec<Block<'a>>>,
+    /// The footer it has in a box that scrolls or not, and then any other it
+    /// may get at the same size.
+    footers: fn(&Question, bool) -> Vec<Vec<Hint>>,
+}
+
+/// The footer of `question` in a box that `scrolls` or not, then those it has
+/// with each other row highlighted.
+fn question_footers(question: &Question, scrolls: bool) -> Vec<Vec<Hint>> {
     let rows = (0..=question.choices.len()).map(Some).chain([None]);
-    let widths = rows.map(|row| text_width(&joined(&key_hints(question, row, scrolls))));
-    widths.max().unwrap_or(0)
+    std::iter::once(question.highlighted())
+        .chain(rows)
+        .map(|row| key_hints(question, row, scrolls))
+        .collect()
+}
+
+/// The footer of a summary in a box that `scrolls` or not.
+fn summary_footers(_: &Question, scrolls: bool) -> Vec<Vec<Hint>> {
+    let keys = [
+        (Need::Leave, "Esc goes back".to_owned()),
+        (Need::Enter, "Enter sends".to_owned()),
+    ];
+    vec![keys.into_iter().chain(scroll_hint(scrolls)).collect()]
 }
 
 /// Lays `question`, which `asker` asks, out on `screen` at `position`, in a
@@ -231,36 +273,90 @@ pub(crate) fn lay_out_question(
     screen: Screen,
     position: BoxPosition,
 ) -> Option<Panel> {
-    let prose = prose(question);
     let options = (0..question.choices.len()).map(|at| option_row(question, at));
     let entry = question.entry.as_ref();
-    let rows: Vec<Vec<Block<'_>>> = options
-        .chain(entry.map(|entry| text_row(question, entry)))
-        .collect();
-    let widths = prose.iter().chain(rows.iter().flatten()).map(Block::width);
-    let widest = widths.max().unwrap_or(0);
-    let title = Content::framing(asker.title(usize::MAX), "");
-    let lay = |scrolls: bool| {
-        let widest = widest.max(widest_footer(question, scrolls) + LABEL_PADDING);
-        let cols = text_cols(&title, widest, widest_box(screen, position))?;
+    let page = Page {
+        asker,
+        question,
+        prose: prose(question),
+        rows: options
+            .chain(entry.map(|entry| text_row(question, entry)))
+            .collect(),
+        footers: question_footers,
+    };
+    page.lay_out(screen, position)
+}
+
+/// Lays the summary of `answer` to `question`, which `asker` asks, out as
+/// [`lay_out_question`] does the question: what it asks, then the options
+/// chosen, without their descriptions, and the text typed. The heading over
+/// those is bold, as is all that flummux writes.
+pub(crate) fn lay_out_summary(
+    asker: &Asker,
+    question: &Question,
+    answer: &Answer,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
+    let heading = Block::new(ANSWER_HEADING.to_owned(), "");
+    let chosen = answer.chosen.iter().map(|&at| usize::from(at));
+    let page = Page {
+        asker,
+        question,
+        prose: prose(question)
+            .into_iter()
+            .chain([heading])
+            .chain(chosen.map(|at| option_label(question, at)))
+            .chain(answer.text.as_deref().map(typed_text))
+            .collect(),
+        rows: Vec::new(),
+        footers: summary_footers,
+    };
+    page.lay_out(screen, position)
+}
+
+impl Page<'_> {
+    /// The columns its longest footer takes in a box that `scrolls` or not.
+    fn widest_footer(&self, scrolls: bool) -> usize {
+        let footers = (self.footers)(self.question, scrolls);
+        let widths = footers.iter().map(|hints| text_width(&joined(hints)));
+        widths.max().unwrap_or(0)
+    }
+
+    /// Lays it out on `screen` at `position`, in a box that scrolls when it is
+    /// too tall. `None` when it does not fit, as [`lay_out_question`] says.
+    fn lay_out(&self, screen: Screen, position: BoxPosition) -> Option<Panel> {
+        let blocks = self.prose.iter().chain(self.rows.iter().flatten());
+        let widest = blocks.map(Block::width).max().unwrap_or(0);
+        let title = Content::framing(self.asker.title(usize::MAX), "");
+        let lay = |scrolls: bool| {
+            let widest = widest.max(self.widest_footer(scrolls) + LABEL_PADDING);
+            let cols = text_cols(&title, widest, widest_box(screen, position))?;
+            self.lay_out_at(cols, screen, position)
+        };
+        let panel = lay(false)?;
+        if panel.lines() <= usize::from(panel.body_size().rows) {
+            return Some(panel);
+        }
+        lay(true)
+    }
+
+    /// Lays it out as [`Page::lay_out`] does, with `cols` columns of text.
+    fn lay_out_at(&self, cols: u16, screen: Screen, position: BoxPosition) -> Option<Panel> {
         let label_cols = usize::from(cols).saturating_sub(LABEL_PADDING);
-        let title = asker.title(label_cols);
-        if !asker.is_named_in(&title) {
+        let title = self.asker.title(label_cols);
+        if !self.asker.is_named_in(&title) {
             return None;
         }
-        let (body, row_lines) = body_cells(question, &prose, &rows, cols);
+        let (body, row_lines) = body_cells(self.question, &self.prose, &self.rows, cols);
         let in_sight = rows_in_sight(body.len(), screen, position)?;
-        let hints = key_hints(question, question.highlighted(), in_sight < body.len());
+        let footers = (self.footers)(self.question, in_sight < body.len());
+        let hints = footers.into_iter().next().unwrap_or_default();
         let content = Content::framing(title, &footer(hints, label_cols));
-        let caret = caret(question, &rows, body.len(), cols);
+        let caret = caret(self.question, &self.rows, body.len(), cols);
         let framed = frame(&content, cols, in_sight, screen, position)?;
         Some(framed.with_rows(body, row_lines, caret))
-    };
-    let panel = lay(false)?;
-    if panel.lines() <= usize::from(panel.body_size().rows) {
-        return Some(panel);
     }
-    lay(true)
 }
 
 /// The cells of `prose` and then `rows` of `question`, a row for each line,

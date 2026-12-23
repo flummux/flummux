@@ -525,7 +525,8 @@ typed nothing for 0.5 s, so that what you were typing answers nothing.
   answer`. While it is highlighted, letters, digits and Space are text. A paste
   goes there only then, with its line breaks as spaces, and never answers.
 - Enter answers. If a chosen option was not yet shown to its end, Enter scrolls
-  on through it first.
+  on through it first. Under `multiple` it shows a [summary](#the-summary) and
+  sends nothing yet.
 - Escape, `C-c` and `C-g` dismiss the question.
 - PageUp and PageDown scroll a question too tall for the terminal. With
   `mouse = true` the wheel scrolls it and a click highlights a row; neither
@@ -538,6 +539,24 @@ question is too tall. On the `>` row, or with a single option, it says
 `Up/Down choose` in place of the digits. A terminal of 80 columns has room for
 all of them. On a narrower one the keys that choose are left out first, then
 Space, then PgDn, then Enter.
+
+#### The summary
+
+Under `multiple`, Enter first shows your answer once more in the same box: the
+question, `Your answer:`, the label of each option you ticked, and the text you
+typed, if any. The box again ignores your keys until you have typed nothing for
+0.5 s, so a second Enter typed at once sends nothing.
+
+- Enter sends the answer. If the end of the summary was not yet in view, Enter
+  scrolls on towards it first.
+- Escape goes back to the question as you left it, and there dismisses it.
+- PageUp, PageDown and the wheel scroll. Other keys, pastes and clicks do
+  nothing.
+
+The bottom edge says `Esc goes back`, `Enter sends` and, when the summary is too
+tall, `PgDn scrolls`. The question's `timeout` runs on meanwhile.
+
+#### When a question goes away
 
 If a question that has your keys goes away by itself, what you type next goes
 nowhere until you have paused for 0.5 s, so the rest of an answer never runs in
