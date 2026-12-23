@@ -84,13 +84,13 @@ impl CopyMode {
         marks
     }
 
-    /// The match a copy with no selection takes on a view of `rows` rows,
-    /// as its first cell and the cell just past its last: the current match,
-    /// or else the one that ends just before the cursor. `agent` is who
-    /// copies, `None` for a person; an agent that may not repeat the search
-    /// gets none. The view is read at the copy's own width, where
-    /// [`highlight_budget`] never runs out, so a match is found also on a
-    /// row that a narrowed pane draws unmarked.
+    /// The match a copy of the selection takes when nothing is selected, on
+    /// a view of `rows` rows, as its first cell and the cell just past its
+    /// last: the current match, or else the one that ends just before the
+    /// cursor. `agent` is who copies, `None` for a person; an agent that may
+    /// not repeat the search gets none. The view is read at
+    /// the copy's own width, where [`highlight_budget`] never runs out, so a
+    /// match is found also on a row that a narrowed pane draws unmarked.
     pub(in crate::copy) fn match_to_copy(
         &self,
         rows: u16,

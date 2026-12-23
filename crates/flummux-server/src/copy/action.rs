@@ -95,8 +95,9 @@ impl CopyWhat {
 /// What bounds a copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CopyLimits {
-    /// The agent that asks for it, or `None` for a person. An agent copies
-    /// no match of a search it did not type.
+    /// The agent that asks for it, or `None` for a person. With no
+    /// selection, [`CopySource::Selection`] gives an agent no match of a
+    /// search it did not type.
     pub(crate) agent: Option<AgentId>,
     /// The bytes past which its text is built no further.
     pub(crate) bytes: usize,
