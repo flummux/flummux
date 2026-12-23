@@ -26,8 +26,6 @@ use entry::Typed;
 pub(crate) use notice::{NOTICE_TITLE, Notice};
 use question::SeenLines;
 pub(crate) use question::{Answer, Asker, Question, QuietGuard};
-#[cfg(test)]
-pub(crate) use question::{Choice, QuestionText};
 use tree::Tree;
 
 /// The most trees and prompts one client holds, counting those on screen. A

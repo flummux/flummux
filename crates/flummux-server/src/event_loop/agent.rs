@@ -2,11 +2,10 @@
 //! and the typed requests it sends after. Each request is first admitted
 //! against the registry of pending replies (`state/pending.rs`): one reusing
 //! the id of a request still waiting, or sent while its agent has the most
-//! replies waiting, is refused, and `Cancel` is answered here. Any other is
-//! routed to the child module for its group (`input` types, `read` captures
-//! and lists, `buffers` keeps paste buffers, `actions` changes everything
-//! else), which runs it as a
-//! [`Command`] through [`State::dispatch`], as the agent, and gives one
+//! replies waiting, is refused, and `Cancel` and `WithdrawPrompt` are answered
+//! here. Any other is routed to the child module for its group (`input`
+//! types, `read` captures and lists, `buffers` keeps paste buffers, `actions`
+//! changes everything else), which runs it as a [`Command`] through [`State::dispatch`], as the agent, and gives one
 //! [`Reply`]. That reply is delivered here, carrying the request's id, now or
 //! later, through the registry: a split's, for example, once the pane it
 //! created has started or failed to start, and a command the policy asks the
@@ -32,7 +31,7 @@ mod read;
 
 use flummux_protocol::{AgentReply, AgentRequest, ServerMessage};
 
-use crate::command::{Actor, Ask, Command, CommandError, CommandKind, Outcome};
+use crate::command::{Actor, Ask, Command, CommandError, CommandKind, Outcome, check_question_id};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
 use crate::state::{Awaiting, State, Then, Ticket};
@@ -79,13 +78,15 @@ struct Confirming {
     commands: Vec<Command>,
     /// The kinds the policy asked about.
     kinds: Vec<CommandKind>,
+    /// The id of the agent's question the command asks, if it asks one.
+    question: Option<String>,
     /// The reply to the commands' outcomes, once they have run.
     map: Map,
 }
 
 /// How the outcomes of confirmed commands, one per command in order, become
 /// the reply.
-type Map = Box<dyn FnOnce(&State, Vec<Outcome>) -> Reply + Send>;
+type Map = Box<dyn FnOnce(&mut State, Vec<Outcome>) -> Reply + Send>;
 
 /// A group's answer to a request that is not its own: that this server does
 /// not support it. A match over every [`AgentRequest`] needs the arm, and
@@ -128,10 +129,13 @@ impl State {
     /// `client`, whose origin pane is `origin`.
     ///
     /// A request whose id is still waiting for its reply is refused, and so
-    /// is every request but `Cancel` while the agent has the most replies
-    /// waiting it may have (`MAX_PENDING`), before it runs. `Cancel`
-    /// ends the waiting reply it names, if there is one, and is answered
-    /// `Done`. Every other request is [`route`](Self::route)d.
+    /// is every request but `Cancel` and `WithdrawPrompt` while the agent has
+    /// the most replies waiting it may have (`MAX_PENDING`), before it runs.
+    /// `Cancel` ends the waiting reply it names, if there is one, and
+    /// `WithdrawPrompt` the agent's own question it names; each is answered
+    /// `Done`, whether or not there was one, and needs no permission, since
+    /// it only gives up what the agent asked for. Every other request is
+    /// [`route`](Self::route)d.
     fn admit(
         &mut self,
         client: ClientId,
@@ -140,13 +144,23 @@ impl State {
         origin: Option<PaneId>,
         request: AgentRequest,
     ) -> Reply {
-        let bounded = !matches!(request, AgentRequest::Cancel { .. });
+        let bounded = !matches!(
+            request,
+            AgentRequest::Cancel { .. } | AgentRequest::WithdrawPrompt { .. }
+        );
         if let Err(err) = self.pending.check(Ticket::agent(client, id), bounded) {
             return Reply::Now(Err(err.to_string()));
         }
         match request {
             AgentRequest::Cancel { id: cancelled } => {
                 self.cancel_request(Ticket::agent(client, cancelled));
+                Reply::Now(Ok(AgentReply::Done))
+            }
+            AgentRequest::WithdrawPrompt { id } => {
+                if let Err(err) = check_question_id(&id) {
+                    return Reply::Now(Err(err.to_string()));
+                }
+                self.withdraw_question(client, actor, id);
                 Reply::Now(Ok(AgentReply::Done))
             }
             request => self.route(actor, origin, request),
@@ -161,9 +175,9 @@ impl State {
     /// (`WaitPane`) to [`read::answer`], the paste buffer requests to
     /// [`buffers::answer`], and every other request, the actions, to
     /// [`actions::answer`], whose `match` names every request.
-    /// `Cancel` never comes here: [`State::admit`] answers it. Each group
-    /// maps every request it is handed, so none reaches [`unmapped`] through
-    /// here.
+    /// `Cancel` and `WithdrawPrompt` never come here: [`State::admit`] answers
+    /// them. Each group maps every request it is handed, so none reaches
+    /// [`unmapped`] through here.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
@@ -229,6 +243,7 @@ impl State {
             actor,
             commands,
             kinds,
+            question,
             map,
         } = confirming;
         let then: Then = Box::new(move |state, answer| {
@@ -241,7 +256,8 @@ impl State {
             };
             state.deliver_agent_reply(client, id, reply, answered);
         });
-        self.confirm_later(Ticket::agent(client, id), actor, commands, kinds, then);
+        let ticket = Ticket::agent(client, id);
+        self.confirm_later(ticket, actor, commands, kinds, question, then);
     }
 
     /// Logs that request `id` from `client` failed with `err`, naming the
@@ -292,9 +308,9 @@ impl State {
         &mut self,
         actor: &Actor,
         cmd: Result<Command, CommandError>,
-        reply: impl FnOnce(&State, Outcome) -> Result<Reply, Outcome> + Send + 'static,
+        reply: impl FnOnce(&mut State, Outcome) -> Result<Reply, Outcome> + Send + 'static,
     ) -> Reply {
-        let one = |state: &State, outcome| reply(state, outcome).unwrap_or(Reply::Internal);
+        let one = |state: &mut State, outcome| reply(state, outcome).unwrap_or(Reply::Internal);
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
             Err(CommandError::NeedsConfirmation(ask)) => {
                 let Ask { command, kinds } = *ask;
@@ -302,6 +318,7 @@ impl State {
                     actor: *actor,
                     commands: vec![command],
                     kinds,
+                    question: None,
                     map: Box::new(move |state, outcomes| {
                         match <[Outcome; 1]>::try_from(outcomes) {
                             Ok([outcome]) => one(state, outcome),
@@ -319,9 +336,9 @@ impl State {
 /// for an outcome, and for an error the error in the tools' terms
 /// ([`in_tool_terms`]).
 fn replied<T>(
-    state: &State,
+    state: &mut State,
     result: Result<T, CommandError>,
-    map: impl FnOnce(&State, T) -> Reply,
+    map: impl FnOnce(&mut State, T) -> Reply,
 ) -> Reply {
     match result {
         Ok(outcome) => map(state, outcome),

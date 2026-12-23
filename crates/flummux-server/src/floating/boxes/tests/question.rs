@@ -2,8 +2,9 @@
 //! it, and how it ends.
 
 use super::*;
+use crate::command::QuestionText;
 use crate::floating::question::tests::{DOWN, UP, answer, asks, colours, question_box};
-use crate::floating::{Answer, Asker, Body, Opener, Question, QuestionText, ReadSoFar};
+use crate::floating::{Answer, Asker, Body, Opener, Question, ReadSoFar};
 use crate::keys::{Key, KeyCode, Mods};
 use crate::layout::Rect;
 

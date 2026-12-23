@@ -8,11 +8,10 @@ pub(super) use shown::SeenLines;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use flummux_protocol::MAX_ZEROWIDTH;
-use flummux_protocol::TermModes;
+use flummux_protocol::{MAX_PROMPT_OPTIONS, MAX_ZEROWIDTH, TermModes};
 
 use super::{ANSWER_GUARD, Body, BoxSize, Float, KeyRule, Layer, LineEntry, Opener, Typed};
-use crate::command::Direction;
+use crate::command::{Choice, Direction, QuestionText};
 use crate::keys::{Key, KeyCode, Mods, PASTE_END, PASTE_START, encode_key};
 use crate::model::{hidden_marked, is_hidden};
 use crate::render::{clusters, text_width};
@@ -21,39 +20,12 @@ use crate::render::{clusters, text_width};
 const MAX_TITLE: usize = 64;
 /// The most characters its text has.
 const MAX_TEXT: usize = 2000;
-/// The most options it has: each has a digit for a key.
-const MAX_CHOICES: usize = 9;
 /// The most characters an option's label has.
 const MAX_LABEL: usize = 100;
 /// The most characters an option's description has.
 const MAX_DESCRIPTION: usize = 500;
 /// The most bytes a person types as an answer.
 const MAX_ENTRY_BYTES: usize = 4096;
-
-/// What an agent asks, as it wrote it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct QuestionText {
-    /// The line over the text, if any.
-    pub(crate) title: Option<String>,
-    /// The question; `\n` starts a line.
-    pub(crate) text: String,
-    /// The options to choose from.
-    pub(crate) options: Vec<Choice>,
-    /// Whether several options may be chosen.
-    pub(crate) multiple: bool,
-    /// Whether the person may type an answer. Without options they always
-    /// may.
-    pub(crate) allow_text: bool,
-}
-
-/// An option of a question.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Choice {
-    /// Its name, on one line.
-    pub(crate) label: String,
-    /// What is said under it; `\n` starts a line.
-    pub(crate) description: Option<String>,
-}
 
 /// A part of a question is over its limit. None is ever cut, so the question
 /// cannot be shown.
@@ -179,7 +151,7 @@ impl Question {
     ///
     /// [`TooLong`] if a part of it is over its limit.
     pub(crate) fn new(asks: &QuestionText) -> Result<Question, TooLong> {
-        if asks.options.len() > MAX_CHOICES {
+        if asks.options.len() > MAX_PROMPT_OPTIONS {
             return Err(TooLong);
         }
         let title = asks.title.as_deref();

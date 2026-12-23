@@ -67,17 +67,11 @@ use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, ExitWatch, Outcome, WaitFor};
 use crate::model::{PaneId, Since};
 use crate::plain::Plain;
-use crate::policy::Denied;
 use crate::pty::ProcessProbe;
 use crate::state::{Effect, State};
 use matcher::{Feed, Found, MatcherId};
 pub(crate) use matcher::{Matcher, WaitReport};
 use seen::Kept;
-
-/// Why a running wait is ended by a reload whose policy would ask the user
-/// about it. It is not asked: the agent calls again to be asked.
-const NOW_ASKS: &str =
-    "the policy changed and now needs the user's confirmation, so call again to ask them";
 
 /// How often a wait that ends on an exit reads the pane's foreground.
 pub(super) const EXIT_CHECK: Duration = Duration::from_millis(100);
@@ -431,41 +425,14 @@ impl State {
     }
 
     /// Judges every running wait again under the policy now in force, as
-    /// the actor that started it, and keeps only one the policy plainly
-    /// allows. One it refuses is answered with the denial a new wait would
-    /// get; one it would ask the user about is answered with a denial that
-    /// says so ([`NOW_ASKS`]), without asking. Either way the text it had
-    /// kept is discarded.
+    /// [`State::take_denied`] does, and answers each it no longer plainly
+    /// allows with the denial. The text that wait had kept is discarded.
     pub(in crate::state) fn rejudge_waits(&mut self) {
-        let asked: Vec<_> = self
-            .pending
-            .each_mut::<Wait>()
-            .map(|wait| (wait.actor, wait.pane, wait.until.clone()))
-            .collect();
-        let mut denials: Vec<Option<String>> = asked
-            .into_iter()
-            .map(|(actor, pane, until)| {
-                let wait = Command::WaitPane { pane, until };
-                let denial = match self.authorize(&actor, &wait) {
-                    Ok(asks) => asks.first().map(|&kind| {
-                        CommandError::Denied(Denied {
-                            kind,
-                            reason: NOW_ASKS,
-                        })
-                    }),
-                    Err(denial) => Some(denial),
-                };
-                denial.map(|denial| denial.to_string())
-            })
-            .rev()
-            .collect();
-        let mut refused = Vec::new();
-        let ended = self.pending.take_each::<Wait>(|_| {
-            let denial = denials.pop().flatten();
-            refused.extend(denial.clone());
-            denial.is_some()
+        let denied = self.take_denied(|wait: &Wait| {
+            let (pane, until) = (wait.pane, wait.until.clone());
+            (wait.actor, Command::WaitPane { pane, until })
         });
-        for ((ticket, _), denial) in ended.into_iter().zip(refused) {
+        for (ticket, _, denial) in denied {
             self.reply_to_agent(ticket, Err(denial));
         }
     }

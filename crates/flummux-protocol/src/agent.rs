@@ -388,6 +388,74 @@ pub enum AgentRequest {
         /// The new value; `None` unsets the option.
         value: Option<String>,
     },
+    /// Asks a person a question in a box on the attached client used most
+    /// recently. Answered [`AgentReply::Prompted`] once the question ends; a
+    /// question that waits its turn holds back no other request. The server
+    /// refuses a question that breaks a bound said to be refused below.
+    PromptUser {
+        /// The agent's name for the question, for
+        /// [`AgentRequest::WithdrawPrompt`]: 1 to [`MAX_PROMPT_ID`] bytes
+        /// with no hidden character, and of none of the agent's questions
+        /// that have not ended. Any other is refused.
+        id: String,
+        /// A line over the text.
+        title: Option<String>,
+        /// What is asked. An empty one is refused.
+        text: String,
+        /// What to choose from. More than [`MAX_PROMPT_OPTIONS`] are refused.
+        options: Vec<PromptOption>,
+        /// Whether several options may be chosen; refused without options.
+        multiple: bool,
+        /// Whether the person may type an answer. Without options they always
+        /// may.
+        allow_text: bool,
+        /// Ends the question this many milliseconds after it first shows,
+        /// within [`PROMPT_MS_RANGE`]. The server refuses any other value.
+        /// `None` leaves it until it is answered.
+        timeout_ms: Option<u64>,
+    },
+    /// Takes back the agent's own question `id`, which then ends
+    /// [`PromptEnd::Withdrawn`]. Answered `Done` whether or not there is one;
+    /// one that arrives after this never shows.
+    WithdrawPrompt {
+        /// The `id` its [`AgentRequest::PromptUser`] gave.
+        id: String,
+    },
+}
+
+/// An option of an [`AgentRequest::PromptUser`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptOption {
+    /// Its name. An empty one is refused.
+    pub label: String,
+    /// What is said under it.
+    pub description: Option<String>,
+}
+
+/// How an [`AgentRequest::PromptUser`] ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PromptEnd {
+    /// The person answered it.
+    Answered {
+        /// The options chosen, counted from 0, in ascending order.
+        chosen: Vec<u8>,
+        /// The text typed, if it is part of the answer.
+        text: Option<String>,
+    },
+    /// The person closed it without an answer.
+    Dismissed,
+    /// Its time ran out.
+    Timeout,
+    /// The agent took it back.
+    Withdrawn,
+    /// The client it was on detached.
+    ClientGone,
+    /// No client is attached to ask.
+    NoClient,
+    /// A part of it is too long, or it does not fit the client's screen.
+    CannotShow,
+    /// The agent has the most unfinished questions it may have.
+    TooMany,
 }
 
 /// What [`AgentRequest::DisplayMessage`] shows its message as.
@@ -476,6 +544,14 @@ pub const MAX_MESSAGE_MS: u32 = 60_000;
 pub const MAX_WAIT_TEXT: usize = 65_536;
 /// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.
 pub const MAX_WAIT_PATTERN: usize = 1_024;
+/// The milliseconds an [`AgentRequest::PromptUser`]'s `timeout_ms` may be, a
+/// second to a day. The server refuses a value outside this range; it never
+/// clamps one.
+pub const PROMPT_MS_RANGE: RangeInclusive<u64> = 1_000..=86_400_000;
+/// The most options an [`AgentRequest::PromptUser`] may have.
+pub const MAX_PROMPT_OPTIONS: usize = 9;
+/// The most bytes of an [`AgentRequest::PromptUser`]'s `id`.
+pub const MAX_PROMPT_ID: usize = 64;
 
 /// What ended an [`AgentRequest::WaitPane`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -661,6 +737,11 @@ pub enum AgentReply {
         /// the agent may not read the pane outright (`pane.read` denied, or
         /// asking the user first).
         output_at: Option<u64>,
+    },
+    /// An [`AgentRequest::PromptUser`] ended.
+    Prompted {
+        /// How.
+        end: PromptEnd,
     },
 }
 
@@ -1206,6 +1287,80 @@ mod tests {
         for (request, expected) in table {
             assert_eq!(bytes(&request), expected, "{request:?}");
         }
+    }
+
+    #[test]
+    fn the_prompt_request_encodings_are_frozen() {
+        let option = |label: &str, description: Option<&str>| PromptOption {
+            label: label.into(),
+            description: description.map(str::to_owned),
+        };
+        let table: Table<AgentRequest> = vec![
+            (
+                AgentRequest::PromptUser {
+                    id: "q".into(),
+                    title: Some("t".into()),
+                    text: "x?".into(),
+                    options: vec![option("a", Some("d")), option("b", None)],
+                    multiple: true,
+                    allow_text: false,
+                    timeout_ms: Some(1_000),
+                },
+                b"\x25\x01q\x01\x01t\x02x?\x02\x01a\x01\x01d\x01b\x00\x01\x00\x01\xe8\x07",
+            ),
+            (
+                AgentRequest::PromptUser {
+                    id: "q".into(),
+                    title: None,
+                    text: "x".into(),
+                    options: vec![],
+                    multiple: false,
+                    allow_text: true,
+                    timeout_ms: None,
+                },
+                b"\x25\x01q\x00\x01x\x00\x00\x01\x00",
+            ),
+            (
+                AgentRequest::WithdrawPrompt { id: "q".into() },
+                b"\x26\x01q",
+            ),
+        ];
+        for (request, expected) in table {
+            assert_eq!(bytes(&request), expected, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn the_prompt_reply_encodings_are_frozen() {
+        let answered = |chosen: &[u8], text: Option<&str>| PromptEnd::Answered {
+            chosen: chosen.to_vec(),
+            text: text.map(str::to_owned),
+        };
+        let table: Table<PromptEnd> = vec![
+            (
+                answered(&[0, 2], Some("x")),
+                b"\x0d\x00\x02\x00\x02\x01\x01x",
+            ),
+            (answered(&[1], None), b"\x0d\x00\x01\x01\x00"),
+            (PromptEnd::Dismissed, b"\x0d\x01"),
+            (PromptEnd::Timeout, b"\x0d\x02"),
+            (PromptEnd::Withdrawn, b"\x0d\x03"),
+            (PromptEnd::ClientGone, b"\x0d\x04"),
+            (PromptEnd::NoClient, b"\x0d\x05"),
+            (PromptEnd::CannotShow, b"\x0d\x06"),
+            (PromptEnd::TooMany, b"\x0d\x07"),
+        ];
+        for (end, expected) in table {
+            let reply = AgentReply::Prompted { end };
+            assert_eq!(bytes(&reply), expected, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn prompt_bounds_are_pinned() {
+        assert_eq!(PROMPT_MS_RANGE, 1_000..=86_400_000);
+        assert_eq!(MAX_PROMPT_OPTIONS, 9);
+        assert_eq!(MAX_PROMPT_ID, 64);
     }
 
     #[test]

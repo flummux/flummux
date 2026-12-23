@@ -2,7 +2,9 @@
 //! in display form (`%5`, `@2`, `$0`).
 
 use crate::tools::IdKind;
-use flummux_protocol::{AgentReply, BufferInfo, PaneInfo, SessionInfo, WaitEnd, WindowInfo};
+use flummux_protocol::{
+    AgentReply, BufferInfo, PaneInfo, PromptEnd, SessionInfo, WaitEnd, WindowInfo,
+};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 
@@ -52,6 +54,8 @@ reply_kinds! {
     Pasted,
     /// [`AgentReply::Typed`].
     Typed,
+    /// [`AgentReply::Prompted`].
+    Prompted,
 }
 
 /// What a tool returns when the request succeeded and has nothing to say.
@@ -100,6 +104,7 @@ pub(crate) fn result(reply: AgentReply) -> Value {
             json!({ "typed": typed, "output_at": output_at })
         }
         AgentReply::Typed { output_at } => json!({ "output_at": output_at }),
+        AgentReply::Prompted { end } => prompt_end(end),
     }
 }
 
@@ -111,6 +116,23 @@ fn wait_end(ended: WaitEnd) -> &'static str {
         WaitEnd::Timeout => "timeout",
         WaitEnd::PaneClosed => "pane-closed",
     }
+}
+
+/// How a question ended, with the answer if it was answered.
+fn prompt_end(end: PromptEnd) -> Value {
+    let reason = match end {
+        PromptEnd::Answered { chosen, text } => {
+            return json!({ "result": "answered", "chosen": chosen, "text": text });
+        }
+        PromptEnd::Dismissed => "dismissed",
+        PromptEnd::Timeout => "timeout",
+        PromptEnd::Withdrawn => "withdrawn",
+        PromptEnd::ClientGone => "client-gone",
+        PromptEnd::NoClient => "no-client",
+        PromptEnd::CannotShow => "cannot-show",
+        PromptEnd::TooMany => "too-many",
+    };
+    json!({ "result": "unanswered", "reason": reason })
 }
 
 /// What the agent gets back: the text itself for a string, so a capture is
@@ -183,6 +205,31 @@ mod tests {
 
     fn size() -> Size {
         Size { cols: 80, rows: 24 }
+    }
+
+    #[test]
+    fn a_questions_end_is_an_answer_or_a_reason() {
+        let answered = PromptEnd::Answered {
+            chosen: vec![0, 2],
+            text: None,
+        };
+        let unanswered = |reason| json!({ "result": "unanswered", "reason": reason });
+        let table = [
+            (
+                answered,
+                json!({ "result": "answered", "chosen": [0, 2], "text": null }),
+            ),
+            (PromptEnd::Dismissed, unanswered("dismissed")),
+            (PromptEnd::Timeout, unanswered("timeout")),
+            (PromptEnd::Withdrawn, unanswered("withdrawn")),
+            (PromptEnd::ClientGone, unanswered("client-gone")),
+            (PromptEnd::NoClient, unanswered("no-client")),
+            (PromptEnd::CannotShow, unanswered("cannot-show")),
+            (PromptEnd::TooMany, unanswered("too-many")),
+        ];
+        for (end, expected) in table {
+            assert_eq!(result(AgentReply::Prompted { end }), expected);
+        }
     }
 
     fn pane_info(command: Option<&str>) -> PaneInfo {
@@ -362,6 +409,12 @@ mod tests {
                 ReplyKind::Pasted,
             ),
             (AgentReply::Typed { output_at: None }, ReplyKind::Typed),
+            (
+                AgentReply::Prompted {
+                    end: PromptEnd::Dismissed,
+                },
+                ReplyKind::Prompted,
+            ),
             (
                 AgentReply::Waited {
                     ended: WaitEnd::Timeout,

@@ -172,9 +172,7 @@ impl State {
                         self.search_entered(client, searching, text);
                     }
                 }
-                Opener::Question(number) => {
-                    tracing::debug!(%client, number, %ending, "question closed");
-                }
+                Opener::Question(number) => self.question_ended(number, ending),
                 Opener::Nobody => {}
             }
         }

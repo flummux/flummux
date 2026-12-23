@@ -4,6 +4,8 @@
 //! Taking a seat is connection bookkeeping, like registering a client. It
 //! changes nothing in the multiplexer, so it is not a command.
 
+use std::collections::VecDeque;
+
 use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::State;
@@ -65,6 +67,7 @@ impl State {
             id,
             origin_pane,
             label,
+            withdrawn: VecDeque::new(),
         });
         Ok(id)
     }

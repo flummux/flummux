@@ -219,8 +219,9 @@ mod tests {
     use super::super::tests::{at, snapshot, text};
     use super::super::{Grid, Look, View, compose, overlay_float};
     use super::*;
+    use crate::command::{Choice, QuestionText};
     use crate::floating::question::tests::{DOWN, UP, asks, colours};
-    use crate::floating::{Asker, Choice, Question, QuestionText};
+    use crate::floating::{Asker, Question};
     use crate::keys::{Key, KeyCode, Mods};
 
     const SIZE: Size = Size { cols: 60, rows: 20 };

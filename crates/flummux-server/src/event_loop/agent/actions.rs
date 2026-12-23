@@ -1,9 +1,10 @@
 //! The action requests an agent sends (issue #16): splitting, creating,
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
 //! renaming panes, windows and sessions, respawning and highlighting a pane,
-//! setting an option of a session, showing a message, detaching clients,
-//! stopping the server and sourcing a file. Each maps to the [`Command`] it
-//! stands for, and its outcome to the reply the agent gets.
+//! setting an option of a session, showing a message, asking a person a
+//! question, detaching clients, stopping the server and sourcing a file. Each
+//! maps to the [`Command`] it stands for, and its outcome to the reply the
+//! agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
@@ -82,8 +83,8 @@ pub(super) fn answer(
 }
 
 /// The command `request` stands for, or, as the error, the reply to a
-/// request answered without one: a message shown, clients detached, or a
-/// request that is not an action.
+/// request answered without one: a message shown, clients detached, a question
+/// asked, or a request that is not an action.
 ///
 /// The match names every request, so one added to the wire must be mapped
 /// here to compile. Those that are not actions are answered by [`unmapped`].
@@ -157,7 +158,9 @@ fn command(
                 path,
                 requester: None,
             }),
-            request @ (AgentRequest::DisplayMessage { .. } | AgentRequest::DetachClient { .. }) => {
+            request @ (AgentRequest::DisplayMessage { .. }
+            | AgentRequest::DetachClient { .. }
+            | AgentRequest::PromptUser { .. }) => {
                 return Err(clients::answer(state, actor, origin, request));
             }
             request @ (AgentRequest::SendKeys { .. }
@@ -166,6 +169,7 @@ fn command(
             | AgentRequest::ListWindows { .. }
             | AgentRequest::ListPanes { .. }
             | AgentRequest::WaitPane { .. }
+            | AgentRequest::WithdrawPrompt { .. }
             | AgentRequest::Cancel { .. }) => return Err(unmapped(state, actor, origin, request)),
             request @ buffer_request!() => return Err(unmapped(state, actor, origin, request)),
         }

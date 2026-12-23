@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 
 use flummux_protocol::Size;
 
+use crate::command::QuestionText;
 use crate::floating::question::tests::{asks, colours, question_box};
 use crate::floating::tests::{Y, float};
-use crate::floating::{ANSWER_GUARD, Body, Question, QuestionText};
+use crate::floating::{ANSWER_GUARD, Body, Question};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::state::harness::{Harness, INPUT_BACKLOG};

@@ -118,7 +118,8 @@ impl State {
     /// its process exited or failed to start. Then, if no confirmation
     /// prompt is up, the next waiting is put up: an answer, a timeout, a
     /// cancel or a client going is followed by the next prompt once the
-    /// message is done, never from inside the ending.
+    /// message is done, never from inside the ending. So is the next question
+    /// an agent asks, if the client now used most recently shows none.
     ///
     /// [`Flow::Stop`] once the state is stopping, whatever stopped it: a
     /// signal, or a `kill-server` from a command line, a key press or an
@@ -128,6 +129,7 @@ impl State {
         let flow = self.handle_message(msg);
         self.settle_closed_panes();
         self.ask_next_confirmation();
+        self.ask_next_question();
         if self.is_stopping() { Flow::Stop } else { flow }
     }
 

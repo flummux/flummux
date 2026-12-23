@@ -991,8 +991,7 @@ person's authority. Keys after the key that closes the tree act on what is there
 then.
 
 **A question's box.** `Question` holds what an agent asks and the answer so far:
-a highlighted row, the options toggled and a line of text. Nothing opens one
-yet. It differs from the boxes above in what keeps a person from answering by
+a highlighted row, the options toggled and a line of text. It differs from the boxes above in what keeps a person from answering by
 accident. It ignores keys until they have paused for 0.5 s (`QuietGuard`),
 everything typed in the pause starting it again, be it a prefix, part of a key
 or a paste, as does a box over it going away. Enter answers only when nothing
@@ -1011,6 +1010,24 @@ then the place of its pane. The name is shortened first, since the agent chose
 it and could imitate a place, and a box too narrow for the id does not fit. What
 flummux writes before a row is bold, which no text of the agent's is, so that no
 text passes for a row.
+
+**Questions.** `prompt-user` is `Command::PromptUser`, which the policy judges
+as `client.prompt`; it changes nothing itself. The reply is held in the
+registry of late replies (`state/pending/question.rs`) until the question ends,
+and every way it can end is a result (`PromptEnd`); only a request that breaks a
+rule, a refusal, a cancel and a stopping server are errors.
+`State::ask_next_question` runs after every message: it puts the oldest waiting
+question on the attached client used most recently, if that client shows none, so
+another client that comes into use is asked the next. The box is built then, as
+its title says where the agent's pane is now, and its time counts from then,
+covered or not. An agent has at most four unfinished questions, and with no
+client attached every waiting one ends. `withdraw-prompt` ends the agent's own
+question by the id it chose, also while the person is still asked to allow it.
+An id that names no question is remembered, the last 32 of a connection, so a
+question that comes after its withdrawal never shows. The server does not tell
+that from a question long over, so withdrawing one makes the next with that id
+end `withdrawn`. A reload judges the questions again as it does waits, and ends
+those it would refuse or ask about.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
@@ -1389,7 +1406,7 @@ or audit line an agent gets holds search text it did not supply.
   same way, and several clients can wait for one
   start), an agent's `source-file` once its file has been applied or has
   failed (a newer `source-file` answers it as superseded), and an agent's
-  wait or confirmation. One registry in the state
+  wait, question or confirmation. One registry in the state
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
@@ -1684,7 +1701,8 @@ feature](#the-mcp-feature)).
 - Calls overlap: each reply carries its request's id. Only a capture or a
   listing holds the connection, until its reply is written, even while a
   prompt asks to confirm it. Any other request whose reply waits (a new
-  pane's start, a wait for a pane's output, a confirmation) does not, so
+  pane's start, a wait for a pane's output, a question, a confirmation) does
+  not, so
   other calls and cancels get through, and a wait of minutes holds neither
   the connection nor the reader.
 - When the agent host cancels a call, the bridge sends `Cancel` with its id.
@@ -1692,7 +1710,8 @@ feature](#the-mcp-feature)).
   request started carries on: a new pane still starts. A cancel of a request
   that is not waiting does nothing.
 - An agent may have at most 32 requests waiting for a reply. Past that, every
-  request but a cancel is refused before it runs, reads included, with `too
+  request but a cancel or a `withdraw-prompt`, which needs no permission
+  either, is refused before it runs, reads included, with `too
   many requests waiting for a reply, at most 32 at once: cancel one or wait
   for one to be answered`. A request that reuses the id of one still waiting
   is refused too.
@@ -1961,13 +1980,15 @@ killing a session.
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
-  `window.focus`, `client.message`, `server.kill` and `client.clipboard`. A
+  `window.focus`, `client.message`, `client.prompt`, `server.kill` and
+  `client.clipboard`. A
   `break-pane` that moves focus also needs `window.focus`. A `join-pane` that
   moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
   the pane it moves, not the pane it goes beside, since splitting any pane is
   safe. `rotate-window` and a `swap-pane` that makes its target active also
   need `pane.focus`. Text on a human's
-  screen could pass for flummux's own, so `client.message` is dangerous.
+  screen could pass for flummux's own, so `client.message` is dangerous, and a
+  question takes their keys as well, so `client.prompt` is.
   `if-pane-command` has no kind: the branch that runs is checked.
 - **Paste buffers are owned like panes.** A buffer carries the agent that
   wrote it, or none for a person or a pane's program. A new automatic buffer

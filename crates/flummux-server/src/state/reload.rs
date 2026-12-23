@@ -160,6 +160,7 @@ impl State {
         self.status.keep_only(&self.config.status.commands);
         self.start_status_commands();
         self.rejudge_waits();
+        self.rejudge_questions();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {
             self.recompute_size(session);

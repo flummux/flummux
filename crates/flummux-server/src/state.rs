@@ -218,6 +218,8 @@ pub(crate) struct State {
     touches: u64,
     /// The number the next confirmation prompt is given.
     next_prompt: u64,
+    /// The number the next question an agent asks is given.
+    next_question: u64,
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
@@ -283,6 +285,7 @@ impl State {
             matchers_started: 0,
             touches: 0,
             next_prompt: 0,
+            next_question: 0,
             stopping: false,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
@@ -433,6 +436,7 @@ impl State {
             } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
+            Command::PromptUser(asks) => Ok(Outcome::QuestionAllowed(asks)),
 
             Command::ListSessions => self.list_sessions(),
             Command::ListWindows { scope } => self.list_windows(scope),

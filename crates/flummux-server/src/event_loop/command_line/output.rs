@@ -59,6 +59,7 @@ pub(super) fn output<'u>(
         | Outcome::SessionFound { .. }
         | Outcome::PanesArranged
         | Outcome::WaitStarted { .. }
+        | Outcome::QuestionAllowed(_)
         | Outcome::WaitEnded { .. }
         | Outcome::BufferSet { .. }
         | Outcome::BufferRenamed

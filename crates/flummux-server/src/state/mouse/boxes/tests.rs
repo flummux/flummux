@@ -2,9 +2,10 @@
 
 use std::time::Duration;
 
+use crate::command::QuestionText;
 use crate::floating::question::tests::{asks, colours, question_box};
 use crate::floating::tests::{Y, float};
-use crate::floating::{ANSWER_GUARD, Body, QuestionText};
+use crate::floating::{ANSWER_GUARD, Body};
 use crate::layout::Rect;
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;

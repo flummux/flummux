@@ -11,6 +11,8 @@ use crate::command::{
     Axis, CaptureRange, Direction, DisplayText, LayoutChoice, LineBound, MessageOverrides,
     PaneFields, PaneScope, PaneTarget, Preset, WaitFor, WaitPattern, WindowScope, WindowTarget,
 };
+use crate::command::{Choice, QuestionText};
+use crate::floating::question::tests::{asks, colours};
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::start_dir::StartDir;
@@ -483,6 +485,39 @@ fn rows_acting() -> Vec<Row> {
             "set-option $0 \"a\": unsets \"@x\"",
         ),
     ]
+}
+
+#[test]
+fn a_question_is_described_whole() {
+    let described = Choice {
+        label: "red".into(),
+        description: Some("so \"warm\"\n".into()),
+    };
+    let mut options = colours(true, true).options;
+    options[0] = described;
+    let whole = QuestionText {
+        title: Some("Pick".into()),
+        options,
+        ..colours(true, true)
+    };
+    let rows = vec![
+        (
+            Command::PromptUser(asks(&["a", "b"])),
+            vec![],
+            "prompt-user \"Which one?\", to choose from \"a\", \"b\"",
+        ),
+        (
+            Command::PromptUser(asks(&[])),
+            vec![],
+            "prompt-user \"Which one?\", taking a typed answer",
+        ),
+        (
+            Command::PromptUser(whole),
+            vec![],
+            "prompt-user \"Which one?\", titled \"Pick\", to choose several from \"red\" (\"so \\\"warm\\\"^J\"), \"green\", \"blue\", taking a typed answer",
+        ),
+    ];
+    assert_rows_described(&setup(), rows);
 }
 
 fn rows_reading() -> Vec<Row> {

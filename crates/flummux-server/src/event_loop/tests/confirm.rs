@@ -21,13 +21,13 @@ use crate::state::Effect;
 use crate::testing::{config_from, load_error, loaded_config};
 
 /// The person's client, attached to session `w`.
-const PERSON: u64 = 1;
+pub(super) const PERSON: u64 = 1;
 /// Agent 0's client, started in `%0`.
-const AGENT: u64 = 2;
+pub(super) const AGENT: u64 = 2;
 /// A second client, connected and silent until a test uses it.
-const OTHER: u64 = 3;
+pub(super) const OTHER: u64 = 3;
 /// A client a test may make agent 1.
-const SECOND_AGENT: u64 = 4;
+pub(super) const SECOND_AGENT: u64 = 4;
 /// A screen big enough for the prompt.
 const BIG: Size = Size { cols: 80, rows: 24 };
 /// The default `[agents] confirm-timeout`.
@@ -54,15 +54,16 @@ const NO_ROOM: &str = "pane.kill denied: the prompt does not fit the user's scre
 /// A state run step by step with client 1, a person attached to session `w`
 /// at [`BIG`] whose `%0` runs `zsh`, client 2, agent 0, started in `%0`, and
 /// clients 3 and 4 connected and silent.
-struct Scene {
-    wire: Wire,
+pub(super) struct Scene {
+    /// The state and its clients.
+    pub(super) wire: Wire,
     /// The writer end of `%0`.
     pane: FakePane,
 }
 
 impl Scene {
     /// Sets the scene under the `[agents]` lines `agents`.
-    fn new(agents: &str) -> Scene {
+    pub(super) fn new(agents: &str) -> Scene {
         Scene::configured(&format!("[agents]\n{agents}\n"))
     }
 
@@ -135,14 +136,14 @@ impl Scene {
 
     /// Sends `request` as request `id` from agent client `n`, and starts the
     /// panes it queued.
-    fn send(&mut self, n: u64, id: u64, request: AgentRequest) {
+    pub(super) fn send(&mut self, n: u64, id: u64, request: AgentRequest) {
         self.wire
             .request(n, ClientMessage::AgentRequest { id, request });
         self.wire.state.start_queued_panes();
     }
 
     /// Every reply client `n` was sent since the last look, by request id.
-    fn replies(&mut self, n: u64) -> Vec<(u64, Result<AgentReply, String>)> {
+    pub(super) fn replies(&mut self, n: u64) -> Vec<(u64, Result<AgentReply, String>)> {
         self.wire
             .queued(n)
             .into_iter()
@@ -154,12 +155,12 @@ impl Scene {
     }
 
     /// Sends `bytes` as one read of client `n`'s input.
-    fn input(&mut self, n: u64, bytes: &[u8]) {
+    pub(super) fn input(&mut self, n: u64, bytes: &[u8]) {
         self.wire.request(n, ClientMessage::Input(bytes.to_vec()));
     }
 
     /// Lets [`ANSWER_GUARD`] pass, then has client `n` type `bytes`.
-    fn answer(&mut self, n: u64, bytes: &[u8]) {
+    pub(super) fn answer(&mut self, n: u64, bytes: &[u8]) {
         self.wire.clock.advance(ANSWER_GUARD);
         self.input(n, bytes);
     }
@@ -171,13 +172,13 @@ impl Scene {
     }
 
     /// Moves the clock on by `time` and delivers the deadline.
-    fn after(&mut self, time: Duration) {
+    pub(super) fn after(&mut self, time: Duration) {
         self.wire.clock.advance(time);
         self.wire.state.handle(StateMsg::Deadline);
     }
 
     /// The bodies of the prompts on client `n`, the one on screen first.
-    fn prompts(&self, n: u64) -> Vec<String> {
+    pub(super) fn prompts(&self, n: u64) -> Vec<String> {
         self.wire
             .state
             .floats_on(ClientId(n))
@@ -201,7 +202,7 @@ impl Scene {
     }
 
     /// Every byte typed into `%0` since the last look.
-    fn typed(&mut self) -> Vec<u8> {
+    pub(super) fn typed(&mut self) -> Vec<u8> {
         self.pane.take_written()
     }
 
@@ -213,14 +214,14 @@ impl Scene {
     }
 
     /// Has client [`OTHER`] make session `v` (`%1`) and attach to it.
-    fn other_in_its_own_session(&mut self) {
+    pub(super) fn other_in_its_own_session(&mut self) {
         self.wire.request(OTHER, session("v", true));
         self.wire.state.start_queued_panes();
         self.wire.queued(OTHER);
     }
 
     /// Has client [`SECOND_AGENT`] say hello as agent 1, started in `%0`.
-    fn second_agent(&mut self) {
+    pub(super) fn second_agent(&mut self) {
         self.wire.hello(SECOND_AGENT, Some(0));
         self.wire.queued(SECOND_AGENT);
     }
@@ -236,7 +237,7 @@ fn session(name: &str, attach: bool) -> ClientMessage {
 }
 
 /// Kill pane `%id`.
-fn kill(id: u32) -> AgentRequest {
+pub(super) fn kill(id: u32) -> AgentRequest {
     AgentRequest::KillPane { pane: Some(id) }
 }
 
@@ -252,7 +253,7 @@ fn capture_p0() -> AgentRequest {
 
 /// The body of the prompt asking for `action` from `agent`, labelled
 /// `test agent`.
-fn body(action: &str, agent: u64) -> String {
+pub(super) fn body(action: &str, agent: u64) -> String {
     format!("An agent asks to run:\n{action}\nAsked by agent {agent} test agent")
 }
 
@@ -262,12 +263,12 @@ fn killing(id: u32) -> String {
 }
 
 /// A denial of request `id`, reading `text`.
-fn denied(id: u64, text: &str) -> (u64, Result<AgentReply, String>) {
+pub(super) fn denied(id: u64, text: &str) -> (u64, Result<AgentReply, String>) {
     (id, Err(text.to_owned()))
 }
 
 /// Request `id` answered `Done`.
-fn done(id: u64) -> (u64, Result<AgentReply, String>) {
+pub(super) fn done(id: u64) -> (u64, Result<AgentReply, String>) {
     (id, Ok(AgentReply::Done))
 }
 

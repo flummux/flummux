@@ -19,6 +19,8 @@ pub use message::MessageOverrides;
 pub(crate) use message::Named;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
+pub use question::{Choice, QuestionText};
+pub(crate) use question::{QuestionError, check_question_id, question_lasts};
 pub(crate) use rows::InSession;
 pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
@@ -33,6 +35,7 @@ mod display;
 mod kind;
 mod message;
 mod outcome;
+mod question;
 mod rows;
 mod target;
 mod tree;
@@ -487,6 +490,9 @@ pub enum Command {
         /// The name of the key table.
         table: String,
     },
+    /// Ask a person a question in a box on the attached client used most
+    /// recently.
+    PromptUser(QuestionText),
 
     /// List every session, by name.
     ListSessions,
