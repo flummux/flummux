@@ -21,7 +21,7 @@ pub use agent::{
     PaneStep, PanesOf, PresetLayout, SessionInfo, SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd,
     WindowInfo, WindowsOf,
 };
-pub use codec::{CodecError, read_message, write_message};
+pub use codec::{CodecError, encode_message, read_message, write_message};
 pub use cursor_style::{CursorShape, CursorStyle};
 pub use excerpt::excerpt;
 pub use frame::{
