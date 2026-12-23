@@ -193,13 +193,16 @@ async fn cancelling_the_call_takes_the_question_down() {
 #[tokio::test]
 async fn the_box_says_which_agent_asks_and_from_which_pane() {
     let h = Harness::new("mcp-q-title");
-    let counting = "default-command = \"exec cat\"\nbase-index = 1\npane-base-index = 1";
+    let counting = "default-command = \"printf 'second-%s' pane; exec cat\"\n\
+        base-index = 1\npane-base-index = 1";
     let config = MAY_ASK.replace("mouse = true", counting);
     h.write_default_config(&config);
     h.new_detached_session("work", READY_THEN_CAT).await;
     let (status, stderr) = h.run_in_pane_env(&["split-window"], Some("%0")).await;
     assert!(status.success(), "{stderr}");
     let mut term = h.run(&["attach"], &[]);
+    term.read_until("READY").await;
+    term.read_until("second-pane").await;
     let mut bridge = h.bridge_in_pane("%1");
     bridge.initialize().await;
     bridge.start_call("prompt-user", QUESTION).await;

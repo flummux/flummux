@@ -507,10 +507,12 @@ never reuse one. Cancelling the call or closing the connection takes the
 question down as well.
 
 The question goes to the attached client you used last. A client shows one at a
-time, and the others wait their turn in the order they were asked. After one
-that ended in any way but an answer, the next shows on that client only 5
-seconds later, whichever agent asks. A `timeout` does not run while a question
-waits.
+time, and the others wait their turn in the order they reached the server or,
+under `request`, in which you allowed them. Calls sent back to back can swap on
+the way, so an agent that cares about the order waits for one call to end before
+it makes the next. After one that ended in any way but an answer, the next shows
+on that client only 5 seconds later, whichever agent asks. A `timeout` does not
+run while a question waits.
 
 The box takes your keys, the prefix included, but ignores them until you have
 typed nothing for 0.5 s, so that what you were typing answers nothing.
@@ -530,7 +532,8 @@ typed nothing for 0.5 s, so that what you were typing answers nothing.
 
 If a question that has your keys goes away by itself, what you type next goes
 nowhere until you have paused for 0.5 s, so the rest of an answer never runs in
-your shell.
+your shell. A warning's box or a prompt that is up meanwhile still takes its
+keys.
 
 ## Cancelling and waiting
 

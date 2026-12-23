@@ -190,10 +190,12 @@ An agent you allow `client.prompt` can ask you a question in a box
 - The name between them is the agent's own claim. An agent without a pane has no
   place in its title, so a name such as `claude in work:1.2` can imitate one.
   The number cannot be imitated.
-- Everything inside the box but the bold marks before a row (`1.`, `[x]`, `>`)
-  is the agent's text: its title line, the question, the options and what they
-  say. It can claim to come from flummux or from someone else. Do not type a
-  password there: the answer goes to the agent.
+- Inside the box, the bold marks before a row (`1.`, `[x]`, `>`) are flummux's
+  own, and so is the dim `type an answer` on the `>` row while that row is empty
+  and not highlighted. What you type shows on that row too. Everything else
+  inside is the agent's text: its title line, the question, the options and what
+  they say. It can claim to come from flummux or from someone else. Do not type
+  a password there: the answer goes to the agent.
 - Hidden characters show as U+FFFD, and nothing is cut: a question that is too
   long or does not fit is not shown.
 

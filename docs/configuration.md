@@ -1573,12 +1573,13 @@ however it ended, the tree does nothing with the keys it takes, so a key meant
 for the box above never chooses a line. Keys after the prefix, and in a table
 entered with `switch-client -T`, still run their bindings, and the mouse works
 as before. After a question that you did not end yourself, such as one the agent
-withdrew, every key goes nowhere until you have typed nothing for half a second,
-with or without a tree. A warning's box over it takes the
-next key, which does nothing in the tree; the key after that is the tree's. The
-mouse passes a prompt and a warning's box, but a tree under either still takes
-it, and does nothing with it until the box is gone. Under any other message the
-tree gets its keys and the mouse as if the message were not there.
+withdrew, what you type goes nowhere, not to a tree either, until you have typed
+nothing for half a second. A warning's box or a prompt that is up meanwhile
+still takes its keys. A warning's box over a tree takes the next key, which does
+nothing in the tree; the key after that is the tree's. The mouse passes a prompt
+and a warning's box, but a tree under either still takes it, and does nothing
+with it until the box is gone. Under any other message the tree gets its keys
+and the mouse as if the message were not there.
 
 ### Window names and titles
 
