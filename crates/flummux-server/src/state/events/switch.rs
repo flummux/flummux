@@ -6,14 +6,12 @@ use crate::model::{ClientId, SessionId};
 
 impl State {
     /// The command that shows `session` on `client`, or `None` when the
-    /// client shows it already. A choice in a tree and `switch-client -t`
-    /// both move a client with it.
+    /// client shows it already. A choice in a tree moves its client with it;
+    /// `switch-client -t` runs [`Command::show_session`] whatever the client
+    /// shows.
     pub(crate) fn move_to_session(&self, client: ClientId, session: SessionId) -> Option<Command> {
         let attached = self.clients.get(&client).and_then(|entry| entry.attached);
-        (attached != Some(session)).then(|| Command::AttachClient {
-            client,
-            target: Some(session.to_string()),
-        })
+        (attached != Some(session)).then(|| Command::show_session(client, session))
     }
 
     /// Makes the next key `client` types be looked up in the key table named

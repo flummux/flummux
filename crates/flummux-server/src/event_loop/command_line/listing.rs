@@ -166,6 +166,7 @@ mod tests {
             name: name.into(),
             windows: 1,
             attached: 1,
+            activity: 1_700_000_000,
         }
     }
 

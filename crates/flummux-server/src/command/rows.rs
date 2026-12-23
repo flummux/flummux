@@ -47,6 +47,10 @@ pub struct SessionRow {
     pub windows: usize,
     /// How many clients are attached to the session.
     pub attached: usize,
+    /// When the session was last used, in whole seconds since the Unix
+    /// epoch: when a client last attached or moved to it, or sent input while
+    /// attached to it, else when it was created.
+    pub activity: u64,
 }
 
 /// One window, as a listing describes it.

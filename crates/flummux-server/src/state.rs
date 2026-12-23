@@ -51,6 +51,7 @@ impl Default for Limits {
     }
 }
 
+mod activity;
 mod agents;
 mod aim;
 mod arrange;
@@ -185,7 +186,8 @@ pub(crate) struct State {
     /// How many ticks the state has counted: the clock that highlight
     /// pulses are timed by.
     tick: u64,
-    /// Where input arrival times come from.
+    /// Where the time comes from: of input's arrival, of timers and of a
+    /// session's last use.
     clock: Box<dyn Clock>,
     /// When each agent started its latest highlights.
     highlights: HighlightLog,

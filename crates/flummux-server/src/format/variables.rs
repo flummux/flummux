@@ -47,6 +47,7 @@ variables! {
     SessionId => "session_id", Session;
     SessionWindows => "session_windows", Session;
     SessionAttached => "session_attached", Session;
+    SessionActivity => "session_activity", Session;
     SessionFormat => "session_format", Session;
     WindowFormat => "window_format", Session;
     PaneFormat => "pane_format", Session;

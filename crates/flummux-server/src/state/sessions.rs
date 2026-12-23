@@ -63,6 +63,7 @@ impl State {
             size,
             cwd: cwd.into_path(),
             options: SessionOptions::default(),
+            activity: self.clock.unix_seconds(),
             dirty: false,
         };
         self.sessions.insert(id, session);
@@ -117,6 +118,10 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// Shows the session `target` names, or the one used last when it is
+    /// `None`, on `client`, which counts as a use of the session and of the
+    /// client. The client's screen is redrawn whole only if it showed another session, none, or
+    /// pane numbers, which this takes down.
     pub(super) fn attach_client(
         &mut self,
         client: ClientId,
@@ -127,9 +132,9 @@ impl State {
         }
         let session = self.find_session(target)?;
         let old = self.clients.get_mut(&client).and_then(|c| {
-            c.needs_full = true;
-            c.picker = None;
+            let had_numbers = c.picker.take().is_some();
             let old = c.attached.replace(session);
+            c.needs_full |= had_numbers || old != Some(session);
             c.host_focused |= old.is_none();
             old
         });
@@ -138,6 +143,7 @@ impl State {
         }
         self.recompute_size(session);
         self.touch(session);
+        self.mark_active(session);
         self.touch_client(client);
         self.start_status_commands();
         let name = self.session_name(session);
