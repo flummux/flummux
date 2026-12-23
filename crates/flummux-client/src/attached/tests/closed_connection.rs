@@ -3,6 +3,8 @@
 
 use super::*;
 
+type RunResult = Result<AttachOutcome, ClientError>;
+
 /// The server's side of a connection that takes nothing more from the client,
 /// as one the server has closed, but still delivers what the server says.
 struct Closing {
@@ -60,15 +62,26 @@ where
         .expect("attach loop hung")
 }
 
-type RunResult = Result<AttachOutcome, ClientError>;
-
-/// Runs a client whose first key finds the connection closed, against a
-/// server that had sent `last` before closing it.
-async fn outcome_of(last: Vec<ServerMessage>) -> RunResult {
-    let (terminal, _probe) = TestTerminal::open();
+/// Runs a client on `terminal` whose first key finds the connection closed,
+/// then `script`.
+async fn drive_after_a_failed_send<F, Fut>(terminal: TestTerminal, script: F) -> RunResult
+where
+    F: FnOnce(Closing) -> Fut,
+    Fut: Future<Output = ()>,
+{
     drive_closing(terminal, true, |mut server| async move {
         server.say(&[attached()]).await;
         server.fail_a_send().await;
+        script(server).await;
+    })
+    .await
+}
+
+/// The outcome of a client whose first key finds the connection closed, when
+/// the server had sent `last` before closing it.
+async fn outcome_of(last: Vec<ServerMessage>) -> RunResult {
+    let (terminal, _probe) = TestTerminal::open();
+    drive_after_a_failed_send(terminal, |mut server| async move {
         server.say(&last).await;
     })
     .await
@@ -119,9 +132,7 @@ async fn a_failed_send_with_no_reason_given_is_a_lost_server() {
 #[tokio::test]
 async fn a_failed_send_still_lets_a_stop_end_the_attachment() {
     let (terminal, _probe) = TestTerminal::open();
-    let result = drive_closing(terminal, true, |mut server| async move {
-        server.say(&[attached()]).await;
-        server.fail_a_send().await;
+    let result = drive_after_a_failed_send(terminal, |mut server| async move {
         let _ = server.stop.send(AttachOutcome::Terminated);
         until_closed(&mut server.says).await;
     })
@@ -132,9 +143,7 @@ async fn a_failed_send_still_lets_a_stop_end_the_attachment() {
 #[tokio::test]
 async fn a_failed_send_still_lets_a_failed_paint_end_the_attachment() {
     let (terminal, _probe) = TestTerminal::failing_from(1);
-    let result = drive_closing(terminal, true, |mut server| async move {
-        server.say(&[attached()]).await;
-        server.fail_a_send().await;
+    let result = drive_after_a_failed_send(terminal, |mut server| async move {
         server.say(&[hi_frame()]).await;
         until_closed(&mut server.says).await;
     })
@@ -148,9 +157,7 @@ async fn a_failed_send_still_lets_a_failed_paint_end_the_attachment() {
 #[tokio::test]
 async fn the_end_of_input_after_a_failed_send_is_not_the_outcome() {
     let (terminal, _probe) = TestTerminal::open();
-    let result = drive_closing(terminal, true, |mut server| async move {
-        server.say(&[attached()]).await;
-        server.fail_a_send().await;
+    let result = drive_after_a_failed_send(terminal, |mut server| async move {
         drop(server.typist);
         tokio::task::yield_now().await;
         let last = ended(DetachReason::ServerExiting);
