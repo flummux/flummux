@@ -261,7 +261,7 @@ mod tests {
     use super::*;
     use crate::command::{Choice, QuestionText};
     use crate::floating::question::tests::{DOWN, UP, asks, colours};
-    use crate::floating::{Asker, Question};
+    use crate::floating::{Asker, Question, Scroll};
     use crate::keys::{Key, KeyCode, Mods};
 
     const SIZE: Size = Size { cols: 60, rows: 20 };
@@ -269,9 +269,7 @@ mod tests {
     /// `question` drawn on a client of `size`, and its box's first column and
     /// row.
     fn drawn(question: &Question, size: Size) -> (Grid, u16, u16) {
-        let asker = Asker::new("agent 0", "claude", None);
-        let panel =
-            lay_out_question(&asker, question, size.into(), BoxPosition::Center).expect("fits");
+        let panel = centred(question, size).expect("fits");
         let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
         overlay_float(&mut g, &panel, &Look::default());
         (g, panel.rect.col, panel.rect.row)
@@ -420,6 +418,92 @@ mod tests {
         assert!(row(&question).starts_with("│ > x  "));
         let bare = new(&asks(&[]));
         assert!(rows(&bare, SIZE)[3].starts_with("│ > type an answer "));
+    }
+
+    /// The lines `line 0` to `line 29`, a blank line and an option.
+    fn thirty_lines() -> Question {
+        let lines: Vec<String> = (0..30).map(|n| format!("line {n}")).collect();
+        new(&QuestionText {
+            text: lines.join("\n"),
+            ..asks(&["a"])
+        })
+    }
+
+    /// `question` laid out in the middle of a client of `size`, if it fits.
+    fn centred(question: &Question, size: Size) -> Option<Panel> {
+        let asker = Asker::new("agent 0", "claude", None);
+        lay_out_question(&asker, question, size.into(), BoxPosition::Center)
+    }
+
+    /// The lines of `question` in sight on a client of `size`, scrolled as
+    /// `scroll` says.
+    fn window(question: &Question, size: Size, scroll: Scroll) -> Vec<String> {
+        let mut panel = centred(question, size).expect("fits");
+        panel.scroll_to(scroll);
+        let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
+        overlay_float(&mut g, &panel, &Look::default());
+        let rows = panel.rect.row + 1..panel.rect.bottom() - 1;
+        let edge = |c: char| c == '│' || c == ' ';
+        rows.map(|row| text(&g, row).trim_matches(edge).to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_tall_question_shows_a_window_of_its_lines() {
+        let size = Size::new(80, 12);
+        let question = thirty_lines();
+        let panel = centred(&question, size).unwrap();
+        assert_eq!((panel.lines(), panel.rect.rows), (32, 12));
+        let (total, rows) = (panel.lines(), usize::from(panel.body_size().rows));
+        let mut scroll = Scroll::default();
+        for (lines, top) in [(0, 0), (3, 3), (17, 20), (-1, 19), (-100, 0)] {
+            scroll.by(lines, total, rows);
+            let expected: Vec<String> = (top..top + 10).map(|n| format!("line {n}")).collect();
+            assert_eq!(window(&question, size, scroll), expected, "by {lines}");
+        }
+        scroll.by(100, total, rows);
+        let end = window(&question, size, scroll);
+        assert_eq!((&*end[0], &*end[9]), ("line 22", "1. a"));
+    }
+
+    #[test]
+    fn a_question_that_fits_never_scrolls() {
+        let size = Size::new(80, 24);
+        let panel = centred(&new(&asks(&["a"])), size).unwrap();
+        assert_eq!((panel.lines(), panel.body_size().rows), (3, 3));
+        let mut scroll = Scroll::default();
+        scroll.by(5, panel.lines(), 3);
+        assert_eq!(scroll, Scroll { top: 0 });
+        scroll.reveal(2, panel.lines(), 3);
+        assert_eq!(scroll, Scroll { top: 0 });
+    }
+
+    #[test]
+    fn a_resize_keeps_the_revealed_line_in_view() {
+        let question = thirty_lines();
+        let mut scroll = Scroll::default();
+        for (rows, top) in [(24, 0), (12, 11), (5, 18), (24, 10), (34, 0)] {
+            let size = Size::new(80, rows);
+            let panel = centred(&question, size).unwrap();
+            scroll.reveal(20, panel.lines(), usize::from(panel.body_size().rows));
+            assert_eq!(scroll, Scroll { top }, "{rows} rows");
+            let shown = window(&question, size, scroll);
+            assert!(shown.contains(&"line 20".to_owned()), "{shown:?}");
+        }
+        scroll.by(100, 32, 10);
+        scroll.reveal(4, 32, 10);
+        assert_eq!(scroll, Scroll { top: 4 }, "up to a line above");
+    }
+
+    #[test]
+    fn a_question_has_a_least_screen() {
+        let shows = |cols, rows| {
+            [thirty_lines(), new(&asks(&["a"]))]
+                .map(|question| centred(&question, Size::new(cols, rows)).is_some())
+        };
+        assert_eq!(shows(24, 5), [true, true]);
+        assert_eq!(shows(23, 24), [false, false]);
+        assert_eq!(shows(80, 4), [false, false]);
     }
 
     #[test]

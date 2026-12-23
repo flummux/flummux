@@ -438,7 +438,7 @@ fn a_name_that_imitates_a_place_goes_before_the_true_one() {
 fn a_question_s_box_takes_every_key_and_the_mouse_and_scrolls() {
     let float = question_box(&asks(&["a"]));
     assert_eq!(float.keys, KeyRule::Every);
-    assert_eq!((float.size, float.mouse), (BoxSize::Scroll, true));
+    assert_eq!((float.size, float.mouse), (BoxSize::Fit, true));
     assert_eq!(
         (float.layer, float.opener),
         (Layer::Question, Opener::Question(7))

@@ -29,8 +29,6 @@ const LABEL_COL: usize = 3;
 const MIN_NOTICE_COLS: u16 = 24;
 /// The smallest area a box that scrolls is laid out in, its frame included.
 const MIN_SCROLL: Size = Size { cols: 24, rows: 5 };
-/// What the footer of a box starts with while not all its lines are in sight.
-const SCROLL_FOOTER: &str = "PgUp/PgDn scroll";
 
 /// A box laid out for one client: where it goes and its cells.
 #[derive(Debug, Clone)]
@@ -58,50 +56,12 @@ pub(crate) struct Panel {
 /// character in one column, or more combining marks on one character than a
 /// cell holds).
 pub(crate) fn lay_out(content: &Content, screen: Screen, position: BoxPosition) -> Option<Panel> {
-    lay_out_in(frame, content, screen, position)
-}
-
-/// Lays `content` out as [`lay_out`] does, but with more lines than there is
-/// room for in a box as tall as `position` allows, which shows its first ones
-/// until [`Panel::scroll_to`] moves them. `None` below [`MIN_SCROLL`].
-pub(crate) fn lay_out_scrolling(
-    content: &Content,
-    screen: Screen,
-    position: BoxPosition,
-) -> Option<Panel> {
-    lay_out_in(scrolling_frame, content, screen, position)
-}
-
-/// Makes the box around so many rows of so many columns, as [`frame`] and
-/// [`scrolling_frame`] do.
-type Framing = fn(&Content, u16, usize, Screen, BoxPosition) -> Option<Panel>;
-
-/// Lays `content` out on `screen` at `position` in the box `framing` makes.
-fn lay_out_in(
-    framing: Framing,
-    content: &Content,
-    screen: Screen,
-    position: BoxPosition,
-) -> Option<Panel> {
-    let widest = widest_line(content);
-    lay_out_to_footer(content, widest, screen, position, |cols| {
-        lay_out_at(framing, content, cols, screen, position)
-    })
-}
-
-/// Lays `content` out as [`lay_out_in`] does, with `cols` columns of text.
-fn lay_out_at(
-    framing: Framing,
-    content: &Content,
-    cols: u16,
-    screen: Screen,
-    position: BoxPosition,
-) -> Option<Panel> {
+    let cols = text_cols(content, widest_line(content), widest_box(screen, position))?;
     let mut lines = wrap(&content.body, cols, content.wrap);
     if lines.is_empty() {
         lines.push(String::new());
     }
-    let framed = framing(content, cols, lines.len(), screen, position)?;
+    let framed = frame(content, cols, lines.len(), screen, position)?;
     let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, cols)).collect();
     if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
         return None;
@@ -149,36 +109,6 @@ pub(crate) fn lay_out_notice(
         let says_enough = framed.title.len() >= labels.title_needs;
         says_enough.then_some(Panel { body, ..framed })
     })
-}
-
-/// What `lay` makes of the columns of text that `content`'s labels and its
-/// `widest` line need or, when that scrolls, of those that its longer footer
-/// then needs too, in which its lines may even fit.
-fn lay_out_to_footer(
-    content: &Content,
-    widest: usize,
-    screen: Screen,
-    position: BoxPosition,
-    lay: impl Fn(u16) -> Option<Panel>,
-) -> Option<Panel> {
-    let box_cols = widest_box(screen, position);
-    let panel = lay(text_cols(content, widest, box_cols)?)?;
-    if panel.lines() <= usize::from(panel.body_size().rows) {
-        return Some(panel);
-    }
-    lay(text_cols(&scrolling(content), widest, box_cols)?)
-}
-
-/// `content` with the footer of a box that scrolls.
-fn scrolling(content: &Content) -> Content {
-    let footer = match &content.footer {
-        Some(footer) => format!("{SCROLL_FOOTER}, {footer}"),
-        None => SCROLL_FOOTER.to_owned(),
-    };
-    Content {
-        footer: Some(footer),
-        ..content.clone()
-    }
 }
 
 /// The most columns a box may take at `position`, its frame included.
@@ -233,24 +163,6 @@ fn empty_panel(content: &Content, rect: Rect) -> Panel {
         footer: label(content.footer.as_deref().unwrap_or(""), label_cols),
         caret: None,
     }
-}
-
-/// The box around `lines` rows as [`frame`] makes it, or, when they are more
-/// than fit, around as many as do, its footer then starting with
-/// [`SCROLL_FOOTER`]. `None` when the area it is placed in is smaller than
-/// [`MIN_SCROLL`].
-fn scrolling_frame(
-    content: &Content,
-    text_cols: u16,
-    lines: usize,
-    screen: Screen,
-    position: BoxPosition,
-) -> Option<Panel> {
-    let rows = rows_in_sight(lines, screen, position)?;
-    if lines <= rows {
-        return frame(content, text_cols, lines, screen, position);
-    }
-    frame(&scrolling(content), text_cols, rows, screen, position)
 }
 
 /// How many of `lines` lines a box that scrolls shows at once on `screen` at
@@ -590,7 +502,7 @@ mod tests {
     use super::super::tests::{RED, at, snapshot, span, text};
     use super::super::{MESSAGE_STYLE, View, compose};
     use super::*;
-    use crate::floating::{MAX_BODY_CHARS, Scroll};
+    use crate::floating::MAX_BODY_CHARS;
 
     /// A grid of `size` with `rows` of pane text, the box drawn over it.
     fn drawn(size: Size, rows: &[&str], panel: &Panel, look: &Look) -> Grid {
@@ -877,86 +789,6 @@ mod tests {
         for row in [2, 3] {
             assert_eq!(wide_cells(&g, row), 2, "row {row}");
         }
-    }
-
-    /// Thirty numbered lines, `line 0` to `line 29`.
-    fn thirty_lines() -> Content {
-        let lines: Vec<String> = (0..30).map(|n| format!("line {n}")).collect();
-        Content::new("Long", &lines.join("\n"), Some("Enter answers"))
-    }
-
-    /// The lines of `content` in sight on a client of `size`, scrolled as
-    /// `scroll` says in a box that scrolls.
-    fn window(content: &Content, size: Size, scroll: Scroll) -> Vec<String> {
-        let mut panel = lay_out_scrolling(content, size.into(), BoxPosition::Center).expect("fits");
-        panel.scroll_to(scroll);
-        let g = drawn(size, &[], &panel, &Look::default());
-        let rows = panel.rect.row + 1..panel.rect.bottom() - 1;
-        let edge = |c: char| c == '│' || c == ' ';
-        rows.map(|row| text(&g, row).trim_matches(edge).to_owned())
-            .collect()
-    }
-
-    #[test]
-    fn a_tall_scrolling_box_shows_a_window_of_its_lines() {
-        let size = Size::new(80, 12);
-        let content = thirty_lines();
-        let panel = lay_out_scrolling(&content, size.into(), BoxPosition::Center).unwrap();
-        assert_eq!((panel.lines(), panel.rect.rows), (30, 12));
-        let (total, rows) = (panel.lines(), usize::from(panel.body_size().rows));
-        let mut scroll = Scroll::default();
-        for (lines, top) in [(0, 0), (3, 3), (100, 20), (-1, 19), (-100, 0)] {
-            scroll.by(lines, total, rows);
-            let expected: Vec<String> = (top..top + 10).map(|n| format!("line {n}")).collect();
-            assert_eq!(window(&content, size, scroll), expected, "by {lines}");
-        }
-        let g = drawn(size, &[], &panel, &Look::default());
-        let hint = "─ PgUp/PgDn scroll, Enter answers ─";
-        assert!(text(&g, 11).contains(hint), "{}", text(&g, 11));
-    }
-
-    #[test]
-    fn a_box_that_fits_never_scrolls() {
-        let size = Size::new(80, 24);
-        let content = Content::new("Short", "a\nb\nc", Some("Enter answers"));
-        let panel = lay_out_scrolling(&content, size.into(), BoxPosition::Center).unwrap();
-        let fitted = centred(&content, size).unwrap();
-        assert_eq!((panel.rect, &panel.footer), (fitted.rect, &fitted.footer));
-        let mut scroll = Scroll::default();
-        scroll.by(5, panel.lines(), 3);
-        assert_eq!(scroll, Scroll { top: 0 });
-        scroll.reveal(2, panel.lines(), 3);
-        assert_eq!(scroll, Scroll { top: 0 });
-    }
-
-    #[test]
-    fn a_resize_keeps_the_revealed_line_in_view() {
-        let content = thirty_lines();
-        let mut scroll = Scroll::default();
-        for (rows, top) in [(24, 0), (12, 11), (5, 18), (24, 8), (32, 0)] {
-            let size = Size::new(80, rows);
-            let panel = lay_out_scrolling(&content, size.into(), BoxPosition::Center).unwrap();
-            scroll.reveal(20, panel.lines(), usize::from(panel.body_size().rows));
-            assert_eq!(scroll, Scroll { top }, "{rows} rows");
-            let shown = window(&content, size, scroll);
-            assert!(shown.contains(&"line 20".to_owned()), "{shown:?}");
-        }
-        scroll.by(100, 30, 10);
-        scroll.reveal(4, 30, 10);
-        assert_eq!(scroll, Scroll { top: 4 }, "up to a line above");
-    }
-
-    #[test]
-    fn a_scrolling_box_has_a_least_screen() {
-        let shows = |cols, rows| {
-            [thirty_lines(), Content::new("", "hi", None)].map(|content| {
-                let screen = Size::new(cols, rows).into();
-                lay_out_scrolling(&content, screen, BoxPosition::Center).is_some()
-            })
-        };
-        assert_eq!(shows(24, 5), [true, true]);
-        assert_eq!(shows(23, 24), [false, false]);
-        assert_eq!(shows(80, 4), [false, false]);
     }
 
     /// The text a panel's body rows show, row by row joined, without the

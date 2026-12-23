@@ -8,7 +8,8 @@ use flummux_protocol::Size;
 mod question;
 
 use super::*;
-use crate::command::{Actor, TreeOptions};
+use crate::command::{Actor, QuestionText, TreeOptions};
+use crate::floating::question::tests::{asks, question_box};
 use crate::floating::tests::{
     CENTER, MODES, N, SIZE, Y, float, forward, line_box, mouse_press, prefix_key, root_key,
 };
@@ -534,12 +535,12 @@ fn only_a_box_a_key_closes_says_so() {
 
 // How big a box is.
 
-/// A box of 30 lines that scrolls where it is too tall.
+/// A question of 30 lines, which scrolls where it is too tall.
 fn scrolling_box() -> Float {
-    Float {
-        size: BoxSize::Scroll,
-        ..float(&["x"; 30].join("\n"), &[Y], None)
-    }
+    question_box(&QuestionText {
+        text: ["x"; 30].join("\n"),
+        ..asks(&["a"])
+    })
 }
 
 #[test]

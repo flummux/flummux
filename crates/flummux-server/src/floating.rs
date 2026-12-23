@@ -12,7 +12,7 @@ use crate::copy::SearchDirection;
 use crate::keys::{BoxKind, Button, InputAction, Key, MouseEvent, MouseKind, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
-use crate::render::{Panel, Wrap, full_panel, lay_out, lay_out_question, lay_out_scrolling};
+use crate::render::{Panel, Wrap, full_panel, lay_out, lay_out_question};
 
 mod boxes;
 mod entry;
@@ -286,11 +286,9 @@ impl BoxMouse {
 /// How big a box is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxSize {
-    /// As big as what it says needs.
+    /// As big as what it says needs. A question that needs more rows than
+    /// there is room for takes those there are and scrolls.
     Fit,
-    /// As big as what it says needs, or as tall as there is room for: the
-    /// lines that do not fit are reached by scrolling.
-    Scroll,
     /// The whole of its client's window area.
     Fill,
 }
@@ -510,7 +508,7 @@ impl From<Size> for Screen {
 /// `float` laid out on `screen`: a message at its own position; any other box
 /// over the whole of the window area if it fills that ([`BoxSize::Fill`]),
 /// else at `position`, or centred on the terminal when it does not fit there,
-/// or for one that scrolls ([`BoxSize::Scroll`]) has too little room there.
+/// or for a question, which scrolls, has too little room there.
 /// `None` when it does not fit.
 fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Panel> {
     let content = match &float.body {
@@ -530,8 +528,6 @@ fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Pan
         }
         BoxSize::Fit => lay_out(content, screen, position)
             .or_else(|| lay_out(content, screen, BoxPosition::Center)),
-        BoxSize::Scroll => lay_out_scrolling(content, screen, position)
-            .or_else(|| lay_out_scrolling(content, screen, BoxPosition::Center)),
     }
 }
 

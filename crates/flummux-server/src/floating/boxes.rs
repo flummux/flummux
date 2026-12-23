@@ -200,7 +200,7 @@ impl Boxes {
             up.float.mouse
                 && match up.float.size {
                     BoxSize::Fill => !on_bar,
-                    BoxSize::Fit | BoxSize::Scroll => up.panel.rect.contains(col, row),
+                    BoxSize::Fit => up.panel.rect.contains(col, row),
                 }
         })?;
         let (upto, over) = self.shown.split_at(at + 1);

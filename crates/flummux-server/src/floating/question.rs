@@ -429,7 +429,7 @@ impl Float {
             },
             keys: KeyRule::Every,
             mouse: true,
-            size: BoxSize::Scroll,
+            size: BoxSize::Fit,
             layer: Layer::Question,
             lasts,
             opener: Opener::Question(number),
