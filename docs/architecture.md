@@ -1463,10 +1463,10 @@ an agent gets holds search text it did not supply.
   no hang-up. The server sends `SIGHUP` to the process group itself. After a
   failed read it then waits for the process without a limit, as tmux does, so
   a process that ignores the hang-up keeps its pane, on a screen that no
-  longer changes, until the pane is closed. After a failed write such a
-  process is killed `TEARDOWN_GRACE` later, as when its pane closes. The end
-  of the output is not a failure: a process that closes its terminal and runs
-  on is sent nothing.
+  longer changes, until it ends, its pane is closed or a write fails too.
+  After a failed write such a process is killed `TEARDOWN_GRACE` later, as
+  when its pane closes. The end of the output is not a failure: a process
+  that closes its terminal and runs on is sent nothing.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`), like an agent's request that
   creates one, is answered once the pane's process has started or failed to,

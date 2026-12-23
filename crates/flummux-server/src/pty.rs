@@ -272,8 +272,8 @@ pub(crate) enum PaneEvent {
         next: NextRead,
     },
     /// The pane's process is gone. Sent exactly once, after all output and,
-    /// unless the pane's handle was dropped first, once the last output is
-    /// fed.
+    /// unless the pane's handle was dropped or a write to the pane failed
+    /// first, once the last output is fed.
     Exited {
         /// The pane that ended.
         pane: PaneId,
