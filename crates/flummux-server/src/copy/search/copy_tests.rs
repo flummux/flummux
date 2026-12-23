@@ -71,6 +71,8 @@ fn the_text_copied_is_the_panes() {
         (1, "漢字", "漢字", "漢字"),
         (20, "x \u{2764}\u{fe0f}y", "\u{2764}", "\u{2764}\u{fe0f}"),
         (20, "x 👨\u{200d}👩y", "👨\u{200d}👩", "👨\u{200d}👩"),
+        (20, "x 👨\u{200d}👩y", "👨", "👨\u{200d}👩"),
+        (20, "x 👨\u{200d}👩y", "👩", "👨\u{200d}👩"),
     ] {
         let (mut c, vi) = landed(cols, output, text, Down, ModeKeys::Vi);
         assert_eq!(copied(&mut c, &vi), want, "{text:?} in {output:?}");
