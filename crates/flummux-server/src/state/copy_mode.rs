@@ -1,6 +1,8 @@
 //! Copy mode on a pane: entering it over a frozen copy of the pane's lines,
 //! and running its commands.
 
+use std::time::Instant;
+
 use flummux_config::ModeKeys;
 
 use super::State;
@@ -212,14 +214,14 @@ impl State {
         Some(Ok(Outcome::PaneScrolled))
     }
 
-    /// The table `client`'s keys typed without the prefix are looked up in:
+    /// The table a key `client` typed `at` without the prefix is looked up in:
     /// copy mode's table for `mode-keys` while the client's focused pane is
     /// in copy mode, and the root table otherwise. While something over the
     /// pane takes the keys ([`State::taker`]) it is the root table, as
     /// everywhere else: a copy-mode table would drop the keys it does not
     /// bind before they reached it.
-    pub(crate) fn base_table(&self, client: ClientId) -> TableId {
-        let covered = self.taker(client).covers_pane();
+    pub(crate) fn base_table(&self, client: ClientId, at: Instant) -> TableId {
+        let covered = self.taker(client, at).covers_pane();
         let in_copy_mode = !covered
             && self
                 .focus(client)

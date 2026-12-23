@@ -203,6 +203,10 @@ fn the_guides_tools_name_real_kinds() {
     );
     for row in &rows {
         let kind = row.get(1).map_or("", |cell| cell.trim_matches('`'));
+        if row[0] == "`withdraw-prompt`" {
+            assert_eq!(kind, "none", "it needs no permission");
+            continue;
+        }
         assert!(
             CommandKind::from_name(kind).is_some(),
             "docs/mcp.md: {} names {kind:?}, which is not a kind",

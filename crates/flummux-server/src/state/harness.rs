@@ -371,6 +371,19 @@ impl Harness {
         (h, rx)
     }
 
+    /// Client 1 of 80x24 viewing under the config `toml` a window drawn with
+    /// `%0`, whose program asked for clicks and drags, on the left of `%1`.
+    /// The receiver is client 1's outbox.
+    pub(super) fn pointing_beside(toml: &str) -> (Harness, OutboxReceiver) {
+        let config = config_from(toml);
+        let size = Size::new(80, 24);
+        let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, size);
+        h.split(0, Axis::LeftRight, false);
+        h.state.pane_output(P0, b"\x1b[?1002h\x1b[?1006h");
+        h.state.render_dirty();
+        (h, rx)
+    }
+
     /// Like [`Harness::viewing`], with the `[options]` table `edit` has
     /// changed from the defaults with the status bar off.
     pub(super) fn viewing_with_options(

@@ -5,8 +5,11 @@ use std::time::Duration;
 use flummux_config::MessageType;
 use flummux_protocol::Size;
 
+mod question;
+
 use super::*;
-use crate::command::{Actor, TreeOptions};
+use crate::command::{Actor, QuestionText, TreeOptions};
+use crate::floating::question::tests::{asks, question_box};
 use crate::floating::tests::{
     CENTER, MODES, N, SIZE, Y, float, forward, line_box, mouse_press, prefix_key, root_key,
 };
@@ -178,7 +181,7 @@ fn close_all_ends_every_box_as_gone() {
         [float("b", &[Y], None), float("c", &[Y], None)],
         t0,
     );
-    let ended = f.close_all();
+    let ended = f.close_all(t0);
     let gone = |text: &str| (float(text, &[Y], None), Ending::Gone);
     assert_eq!(ended, [gone("a"), gone("b"), gone("c")]);
     assert_eq!((f.len(), f.due()), (0, None));
@@ -198,7 +201,7 @@ fn an_asking_box_ends_every_way_it_can() {
     let timed_out = asking().expire(SIZE, CENTER, t0 + FIVE_SECONDS);
     assert_eq!(timed_out, [(q(), Ending::TimedOut)]);
 
-    let gone = queued(q(), [q()], t0).close_all();
+    let gone = queued(q(), [q()], t0).close_all(t0);
     assert_eq!(gone, [(q(), Ending::Gone), (q(), Ending::Gone)]);
 
     let mut full = queued(q(), std::iter::repeat_with(q).take(MAX_FLOATS - 1), t0);
@@ -510,7 +513,7 @@ fn each_way_to_close_picks_its_own_kind_of_box() {
     assert_eq!(timed.taker(), None);
     assert!(!timed.close_untimed());
     assert_eq!(timed.texts(), ["x"]);
-    timed.close_all();
+    timed.close_all(t0);
     assert_eq!(timed.panels().count(), 0);
 }
 
@@ -531,6 +534,29 @@ fn only_a_box_a_key_closes_says_so() {
 }
 
 // How big a box is.
+
+/// A question of 30 lines, which scrolls where it is too tall.
+fn scrolling_box() -> Float {
+    question_box(&QuestionText {
+        text: ["x"; 30].join("\n"),
+        ..asks(&["a"])
+    })
+}
+
+#[test]
+fn a_box_that_scrolls_shows_down_to_its_least_screen() {
+    let t0 = Instant::now();
+    let least = Size::new(24, 5);
+    for small in [Size::new(23, 24), Size::new(80, 4)] {
+        let mut f = Boxes::default();
+        let refused = f.open(scrolling_box(), small, CENTER, t0);
+        assert_eq!(refused, [(scrolling_box(), Ending::CannotShow)]);
+        assert_eq!(f.open(scrolling_box(), least, CENTER, t0), NOTHING);
+        assert_eq!(f.resize(SIZE, CENTER, t0).ended, NOTHING);
+        let squeezed = f.resize(small, CENTER, t0).ended;
+        assert_eq!(squeezed, [(scrolling_box(), Ending::CannotShow)]);
+    }
+}
 
 #[test]
 fn a_confirmation_too_tall_is_still_refused() {

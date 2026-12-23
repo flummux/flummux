@@ -10,7 +10,7 @@ use super::{
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
-const TOOLS: [&str; 35] = [
+const TOOLS: [&str; 37] = [
     "break-pane",
     "capture-pane",
     "delete-buffer",
@@ -29,6 +29,7 @@ const TOOLS: [&str; 35] = [
     "new-session",
     "new-window",
     "paste-buffer",
+    "prompt-user",
     "rename-session",
     "rename-window",
     "resize-pane",
@@ -45,6 +46,7 @@ const TOOLS: [&str; 35] = [
     "split-window",
     "swap-pane",
     "wait-for-output",
+    "withdraw-prompt",
     "zoom-pane",
 ];
 /// What the default `[agents] input` tells an agent typing into a pane it

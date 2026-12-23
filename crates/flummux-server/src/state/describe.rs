@@ -6,8 +6,9 @@ use std::time::Duration;
 use super::State;
 use super::highlight::DEFAULT_HIGHLIGHT_MS;
 use crate::command::{
-    Axis, BufferPin, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice,
-    LineBound, MessageOverrides, Named, PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
+    Axis, BufferPin, CaptureRange, Choice, Command, CommandKind, CommandTarget, Direction,
+    LayoutChoice, LineBound, MessageOverrides, Named, PaneScope, PaneTarget, QuestionText, WaitFor,
+    WindowScope, WindowTarget,
 };
 use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId};
@@ -217,6 +218,7 @@ impl State {
                 .unwrap_or_default(),
             Command::SourceFile { path, .. } => self.reload_path(path.as_deref()),
             Command::SwitchClient { table, .. } => format!(" to key table {}", quoted(table)),
+            Command::PromptUser(asks) => question(asks),
             Command::SetOption { name, value, .. } => match value {
                 Some(value) => format!(": sets {} to {}", quoted(name), quoted(value)),
                 None => format!(": unsets {}", quoted(name)),
@@ -296,6 +298,25 @@ impl State {
         };
         format!(" {}", read.join(" or "))
     }
+}
+
+/// ` "{text}"` of the question `asks`, then its title, what may be chosen and
+/// whether an answer may be typed.
+fn question(asks: &QuestionText) -> String {
+    let title = asks.title.as_ref();
+    let title = title.map(|title| format!(", titled {}", quoted(title)));
+    let option = |option: &Choice| match &option.description {
+        Some(description) => format!("{} ({})", quoted(&option.label), quoted(description)),
+        None => quoted(&option.label),
+    };
+    let options: Vec<String> = asks.options.iter().map(option).collect();
+    let several = if asks.multiple { "several " } else { "" };
+    let choice =
+        (!options.is_empty()).then(|| format!(", to choose {several}from {}", options.join(", ")));
+    let typed = asks.allow_text || options.is_empty();
+    let typed = typed.then(|| ", taking a typed answer".to_owned());
+    let more: String = [title, choice, typed].into_iter().flatten().collect();
+    format!(" {}{more}", quoted(&asks.text))
 }
 
 /// The `display-message` flags that give a message `overrides`, each after a
@@ -607,6 +628,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::RespawnPane => "respawn-pane",
         CommandKind::HighlightPane => "highlight-pane",
         CommandKind::SetOption => "set-option",
+        CommandKind::PromptUser => "prompt-user",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",

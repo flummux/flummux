@@ -14,6 +14,7 @@ use crate::command::{
     MessageOverrides, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope, tree_options,
 };
 use crate::copy::{AtCell, CopyAction, CopySearch};
+use crate::floating::question::tests::asks as question;
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 use crate::policy::{Access, HIGHLIGHT_LIMIT};
 use crate::settings::ServerConfig;
@@ -163,6 +164,7 @@ fn client_and_session_cases() -> Cases {
     };
     let unattached = |value| set_option(0, "destroy-unattached", value);
     vec![
+        (Command::PromptUser(question(&["a"])), &[Kind::PromptUser]),
         (new_session(None), &[Kind::NewSession]),
         (attach("b"), &[Kind::AttachClient, Kind::KillSession]),
         (attach("gone"), &[Kind::AttachClient, Kind::KillSession]),
@@ -405,7 +407,7 @@ fn the_policy_is_asked_every_check_of_every_command_in_order() {
         .iter()
         .map(|(cmd, _)| std::mem::discriminant(cmd))
         .collect();
-    assert_eq!(variants.len(), 46, "a case for every command");
+    assert_eq!(variants.len(), 47, "a case for every command");
     for (cmd, kinds) in cases {
         assert_eq!(asks(&h, &cmd), kinds, "{cmd:?}");
         assert_eq!(h.state.authorize(&human(1), &cmd).unwrap(), [], "{cmd:?}");

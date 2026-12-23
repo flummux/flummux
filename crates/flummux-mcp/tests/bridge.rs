@@ -400,7 +400,7 @@ async fn overlapping_calls_get_their_own_replies() {
 }
 
 #[tokio::test]
-async fn invalid_parameters_are_a_protocol_error_and_send_nothing() {
+async fn invalid_parameters_are_an_error_and_send_nothing() {
     let mut rig = start(None).await;
     for (tool, args) in [
         ("split-window", json!({"target": "@1"})),
@@ -413,6 +413,12 @@ async fn invalid_parameters_are_a_protocol_error_and_send_nothing() {
             other => panic!("{tool}: expected invalid params, got {other:?}"),
         }
     }
+    let untimely = json!({"id": "q", "text": "t", "timeout": 0});
+    let refused = rig.client.call("prompt-user", untimely).await.unwrap();
+    assert_tool_error(&refused, "timeout must be between 1 and 86400 seconds");
+    let withdrawing = json!({"id": "q", "all": true});
+    let refused = rig.client.call("withdraw-prompt", withdrawing).await;
+    assert_eq!(refused.unwrap().is_error, Some(true));
     let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_first(1));
     assert_pane(&result, "%1");
 }

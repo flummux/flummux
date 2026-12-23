@@ -11,6 +11,7 @@ mod glyphs;
 mod highlight;
 mod message;
 mod numbers;
+mod question;
 mod ripple;
 mod scroll_marker;
 mod status;
@@ -29,6 +30,7 @@ pub(crate) use floating::{
 pub(crate) use highlight::{Cue, PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
 pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
+pub(crate) use question::{lay_out_question, lay_out_summary};
 pub(crate) use ripple::MAX_RIPPLE_DEPTH;
 pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};
 pub(crate) use style::BorderStyle;

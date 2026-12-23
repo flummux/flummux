@@ -90,7 +90,7 @@ impl State {
     /// actions of `read`, when it is the one to take the client's keys
     /// ([`State::tree_has_keys`]). Keys after the prefix, and in a key table,
     /// pass; every other key goes to the tree, unless `read` held a paste or
-    /// the key was typed just after a prompt over the tree went
+    /// the key was typed just after a prompt or a question over the tree went
     /// ([`Boxes::tree_is_paused`](crate::floating::Boxes::tree_is_paused)),
     /// when it is swallowed. Bytes for the pane are swallowed. Pastes and
     /// focus reports are not a tree's, and its mouse, which never pauses, is
@@ -227,7 +227,7 @@ impl State {
     /// Tells `client` in a message that its tree did not fit its
     /// screen, or could not join a full queue; any other
     /// ending needs nothing.
-    pub(in crate::state) fn tree_ended(&mut self, client: ClientId, ending: Ending) {
+    pub(in crate::state) fn tree_ended(&mut self, client: ClientId, ending: &Ending) {
         if !self.tell_why_it_closed(client, ending, "choose-tree") {
             tracing::debug!(%client, %ending, "tree closed");
         }

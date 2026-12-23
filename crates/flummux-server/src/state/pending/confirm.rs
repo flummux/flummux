@@ -16,7 +16,7 @@ use crate::floating::{
     Body, BoxSize, Content, Ending, Float, KeyRule, Layer, MAX_BODY_CHARS, Opener,
 };
 use crate::keys::{Key, KeyCode, Mods};
-use crate::model::{ClientId, PaneId};
+use crate::model::{AgentId, ClientId, PaneId};
 use crate::policy::Denied;
 use crate::state::State;
 use crate::state::authorize::Confirmed;
@@ -76,6 +76,8 @@ struct Confirmation {
     commands: Vec<Command>,
     /// The kinds the policy asked about.
     kinds: Vec<CommandKind>,
+    /// The id of the agent's question it is about, if it is about one.
+    question: Option<String>,
     /// The number of its prompt, which the prompt's box carries.
     prompt: u64,
     /// The client whose screen holds its prompt; `None` while it waits its
@@ -91,9 +93,25 @@ impl fmt::Debug for Confirmation {
             .field("actor", &self.actor)
             .field("commands", &self.commands)
             .field("kinds", &self.kinds)
+            .field("question", &self.question)
             .field("prompt", &self.prompt)
             .field("asked", &self.asked)
             .finish_non_exhaustive()
+    }
+}
+
+impl Confirmation {
+    /// Whether it is about `agent`'s question `id`.
+    fn is_about(&self, agent: Option<AgentId>, id: &str) -> bool {
+        self.actor.agent() == agent && self.question.as_deref() == Some(id)
+    }
+
+    /// Takes its prompt down, if it is up, and logs that it ended as `how`.
+    fn take_down(&self, state: &mut State, how: &dyn fmt::Display) {
+        if let Some(client) = self.asked {
+            state.withdraw_float(client, |float| float.opener == Opener::Confirm(self.prompt));
+        }
+        log_ended(&self.actor, &self.kinds, self.asked, how);
     }
 }
 
@@ -106,23 +124,12 @@ impl Awaiting for Confirmation {
     }
 
     fn end(self: Box<Self>, state: &mut State, _: Ticket, why: End) {
-        let Confirmation {
-            actor,
-            kinds,
-            prompt,
-            asked,
-            then,
-            ..
-        } = *self;
-        if let Some(client) = asked {
-            state.withdraw_float(client, |float| float.opener == Opener::Confirm(prompt));
-        }
-        log_ended(&actor, &kinds, asked, &why);
+        self.take_down(state, &why);
         let text = match why {
             End::Gone => return,
             other => other.to_string(),
         };
-        then(state, Err(text));
+        (self.then)(state, Err(text));
     }
 }
 
@@ -165,15 +172,17 @@ fn log_ended(
 impl State {
     /// Holds `commands`, which `actor` asked for as request `ticket` and
     /// the policy asked the person about for `kinds`, until the person
-    /// answers; `then` answers the request. With no client attached to ask,
-    /// or when its prompt would not hold all of `commands`, it is denied at
-    /// once.
+    /// answers; `then` answers the request. `question` is the id of the
+    /// agent's question that they ask, if they do. With no client attached to
+    /// ask, or when its prompt would not hold all of `commands`, it is denied
+    /// at once.
     pub(crate) fn confirm_later(
         &mut self,
         ticket: Ticket,
         actor: Actor,
         commands: Vec<Command>,
         kinds: Vec<CommandKind>,
+        question: Option<String>,
         then: Then,
     ) {
         let unasked = if self.most_recent_client().is_none() {
@@ -196,12 +205,33 @@ impl State {
             actor,
             commands,
             kinds,
+            question,
             prompt,
             asked: None,
             then,
         };
         self.pending.hold(ticket, Box::new(confirmation));
         self.ask_next_confirmation();
+    }
+
+    /// Whether the person is still to allow `agent`'s question `id`.
+    pub(super) fn confirms_question(&mut self, agent: Option<AgentId>, id: &str) -> bool {
+        let about = |c: &Confirmation| c.is_about(agent, id);
+        self.pending.find_mut(about).is_some()
+    }
+
+    /// Ends, unanswered, the confirmation of `agent`'s question `id`, if the
+    /// person is still to allow it, and gives back the request it leaves for
+    /// the caller to answer.
+    pub(super) fn withdraw_confirmation(
+        &mut self,
+        agent: Option<AgentId>,
+        id: &str,
+    ) -> Option<Ticket> {
+        let about = |c: &Confirmation| c.is_about(agent, id);
+        let (ticket, confirmation) = self.pending.take_first(about)?;
+        confirmation.take_down(self, &Ending::Withdrawn);
+        Some(ticket)
     }
 
     /// Puts up the prompt of the oldest confirmation waiting its turn, when
@@ -232,7 +262,7 @@ impl State {
     /// other ending denies it, saying why, or answers `server exited` while
     /// the server stops. Nothing for a prompt whose confirmation has already
     /// ended.
-    pub(crate) fn prompt_ended(&mut self, prompt: u64, client: ClientId, ending: Ending) {
+    pub(crate) fn prompt_ended(&mut self, prompt: u64, client: ClientId, ending: &Ending) {
         let Some((_, confirmation)) = self
             .pending
             .take_first(|c: &Confirmation| c.prompt == prompt)
@@ -246,9 +276,9 @@ impl State {
             then,
             ..
         } = *confirmation;
-        log_ended(&actor, &kinds, Some(client), &ending);
+        log_ended(&actor, &kinds, Some(client), ending);
         let result = match ending {
-            Ending::Answered(key) if key == ALLOW => {
+            Ending::Answered(key) if *key == ALLOW => {
                 Ok(Confirmed::new(actor, commands, kinds, client))
             }
             Ending::Answered(_) => Err(denial(&kinds, REFUSED)),
@@ -426,7 +456,7 @@ mod tests {
         });
         let ticket = Ticket::agent(ClientId(9), id);
         h.state
-            .confirm_later(ticket, agent(7), vec![cmd], vec![kind], then);
+            .confirm_later(ticket, agent(7), vec![cmd], vec![kind], None, then);
     }
 
     /// Typing `text` into `%0`.

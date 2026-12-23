@@ -142,7 +142,7 @@ impl Aim<'_> {
 /// The reply to a read: the lines of a capture, each followed by `\n`, or
 /// the rows of a listing, each pane's creator named by its label while that
 /// agent is connected.
-fn read(state: &State, outcome: Outcome) -> Result<Reply, Outcome> {
+fn read(state: &mut State, outcome: Outcome) -> Result<Reply, Outcome> {
     let reply = match outcome {
         Outcome::PaneCaptured { lines } => AgentReply::Captured {
             text: lines.iter().flat_map(|line| [line, "\n"]).collect(),

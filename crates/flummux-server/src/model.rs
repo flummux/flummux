@@ -1,6 +1,6 @@
 //! Identifiers and the session model.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::ops::Range;
 use std::os::unix::process::ExitStatusExt;
@@ -930,6 +930,9 @@ pub(crate) struct AgentSeat {
     /// The name its MCP client gave, made safe to log and to show: it is
     /// logged and shown as the creator of the panes the agent made.
     pub(crate) label: String,
+    /// The questions the agent withdrew before they came, oldest first:
+    /// they are not to show.
+    pub(crate) withdrawn: VecDeque<String>,
 }
 
 /// A message on a client's message line, laid out once for the width it is

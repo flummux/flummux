@@ -777,6 +777,7 @@ mod options;
 mod paste;
 mod pending;
 mod pulse;
+mod question;
 mod reload;
 mod respawn_check;
 mod scripting;

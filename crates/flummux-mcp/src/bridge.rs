@@ -126,9 +126,13 @@ impl ServerHandler for Bridge {
             );
             return Err(ErrorData::invalid_params(message, None));
         };
-        let prepared = route
-            .prepare(request.arguments.unwrap_or_default())
-            .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
+        let prepared = match route.prepare(request.arguments.unwrap_or_default()) {
+            Ok(prepared) => prepared,
+            Err(error) if route.invalid_is_tool_error => {
+                return Ok(tool_error(error.to_string()).into());
+            }
+            Err(error) => return Err(ErrorData::invalid_params(error.to_string(), None)),
+        };
         let name = context.client_info().map(|info| info.name);
         let result = match self
             .link
@@ -137,8 +141,13 @@ impl ServerHandler for Bridge {
             .and_then(prepared.finish)
         {
             Ok(value) => tools::tool_result(value),
-            Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
+            Err(text) => tool_error(text),
         };
         Ok(result.into())
     }
+}
+
+/// The result of a call that failed, for the reason `text`.
+fn tool_error(text: String) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(text)])
 }

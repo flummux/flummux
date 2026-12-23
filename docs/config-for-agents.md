@@ -418,14 +418,15 @@ else its default.
 | `session.kill`, `window.kill`, `session.rename`, `window.rename`, `session.option` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
 | `pane.swap` | allowed when you created both panes, denied otherwise (a swap that makes its target active also needs `pane.focus`) |
-| `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
+| `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `client.prompt`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` (confirmed each time) and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 | `buffer.write`, `buffer.read` | allowed on paste buffers you wrote, denied on others. A new automatic buffer (`set-buffer` without a name) is not yours, since it is what the user's `prefix ]` pastes next: name your buffers. `list-buffers` needs every buffer to be yours. `paste-buffer` is `pane.input` and also needs `buffer.read` on the buffer, and `buffer.write` to delete it |
 | `client.clipboard` | denied: `set-buffer` with `clipboard` sets the user's system clipboard |
 
 Each of your tools is named after its command, plus `zoom-pane`,
-`scroll-pane` and `wait-for-output` (a `pane.read`). `source-file` always
+`scroll-pane`, `wait-for-output` (a `pane.read`), `prompt-user` (a
+`client.prompt`) and `withdraw-prompt` (always allowed). `source-file` always
 needs the user's confirmation.
 
 `pane.zoom` is judged by the panes the zoom hides or reveals, not by the pane

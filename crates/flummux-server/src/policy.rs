@@ -413,6 +413,9 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::SwapPane => {
             "agents may not move a pane they did not create unless allowed in [agents] allow"
         }
+        CommandKind::PromptUser => {
+            "agents may not ask a person questions unless allowed in [agents] allow"
+        }
         _ => "agents may not control clients unless allowed in [agents] allow",
     }
 }
@@ -424,7 +427,7 @@ mod tests {
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
-    const DANGEROUS_ONLY: [CommandKind; 9] = [
+    const DANGEROUS_ONLY: [CommandKind; 10] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
@@ -434,6 +437,7 @@ mod tests {
         CommandKind::KillServer,
         CommandKind::SwitchClient,
         CommandKind::ClientClipboard,
+        CommandKind::PromptUser,
     ];
 
     const SAFE: [CommandKind; 4] = [
@@ -611,6 +615,7 @@ mod tests {
         agent_kill_server_denied_by_default_allowed_when_listed: KillServer,
         agent_switch_client_denied_by_default_allowed_when_listed: SwitchClient,
         agent_client_clipboard_denied_by_default_allowed_when_listed: ClientClipboard,
+        agent_prompt_user_denied_by_default_allowed_when_listed: PromptUser,
     });
 
     kind_tests!(assert_own_panes_only {
@@ -914,6 +919,7 @@ mod tests {
                 "pane.respawn",
                 "pane.highlight",
                 "session.option",
+                "client.prompt",
                 "client.clipboard",
             ]
         );
@@ -921,7 +927,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.option, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.prompt, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.option, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

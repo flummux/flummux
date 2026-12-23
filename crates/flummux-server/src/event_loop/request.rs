@@ -2,6 +2,8 @@
 //! become commands run as the human. Agents' requests are mapped in
 //! `agent.rs`.
 
+use std::time::Instant;
+
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
 
 use super::agent::AGENT_ONLY;
@@ -118,7 +120,8 @@ impl State {
     /// its process exited or failed to start. Then, if no confirmation
     /// prompt is up, the next waiting is put up: an answer, a timeout, a
     /// cancel or a client going is followed by the next prompt once the
-    /// message is done, never from inside the ending.
+    /// message is done, never from inside the ending. So is the next question
+    /// an agent asks, if the client now used most recently shows none.
     ///
     /// [`Flow::Stop`] once the state is stopping, whatever stopped it: a
     /// signal, or a `kill-server` from a command line, a key press or an
@@ -128,6 +131,7 @@ impl State {
         let flow = self.handle_message(msg);
         self.settle_closed_panes();
         self.ask_next_confirmation();
+        self.ask_next_question();
         if self.is_stopping() { Flow::Stop } else { flow }
     }
 
@@ -336,14 +340,17 @@ impl State {
         let now = self.now();
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes), now);
         let mut failures = Failures::default();
+        let mut typed_before = false;
         let mut rest = bytes;
         loop {
             let step = self.decode_step(client, rest, now, &mut read);
             read.pasted |= holds_paste_action(&step.actions);
             let typed = ReadSoFar {
                 at: step.typed_at,
+                alone: step.done && !typed_before,
                 ..read
             };
+            typed_before |= step.actions.iter().any(InputAction::is_typed);
             self.act_on_read(client, step.actions, typed, &mut failures);
             if step.done {
                 break;
@@ -388,7 +395,7 @@ impl State {
             let result = match self.box_takes(client, &action, read) {
                 Boxed::Taken => continue,
                 Boxed::Chose(choice) => Some((true, self.run_choice(client, &choice))),
-                Boxed::Pass => self.run_action(client, focus, action),
+                Boxed::Pass => self.run_action(client, focus, action, read.at),
             };
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
@@ -413,27 +420,32 @@ impl State {
 
     /// What the boxes on `client`'s screen, if any, do with `action`, one of
     /// the actions of `read`. A paste is judged first, by what took the keys
-    /// when it began, as [`State::paste_swallowed`] says. A mouse event is for
-    /// the box that takes the mouse, as [`State::mouse_in_box`] says. The rest
+    /// when it began, as [`State::paste_swallowed`] says, and one that a
+    /// question took may go into it. A mouse event is for the box that takes
+    /// the mouse where it is, as [`State::mouse_in_box`] says. A key that
+    /// [`Taker::Nobody`] takes goes no further. The rest
     /// is for the box that takes the client's keys: a tree, as
     /// [`State::tree_takes`] says, or any other, as [`State::float_takes`]
     /// says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
-        if let InputAction::Paste { starts, .. } = action {
-            return if self.paste_swallowed(client, *starts) {
-                Boxed::Taken
-            } else {
-                Boxed::Pass
-            };
+        if let InputAction::Paste { bytes, starts } = action {
+            if !self.paste_swallowed(client, *starts, read.at) {
+                return Boxed::Pass;
+            }
+            self.paste_into_question(client, bytes, *starts, read.at);
+            return Boxed::Taken;
         }
         if let InputAction::Mouse(event) = action {
-            return if self.mouse_in_box(client, *event) {
+            return if self.mouse_in_box(client, *event, read.at) {
                 Boxed::Taken
             } else {
                 Boxed::Pass
             };
         }
-        if self.tree_has_keys(client) {
+        if self.taker(client, read.at) == Taker::Nobody && action.is_typed() {
+            return Boxed::Taken;
+        }
+        if self.tree_has_keys(client, read.at) {
             return match self.tree_takes(client, action, read) {
                 TreeTake::Taken => Boxed::Taken,
                 TreeTake::Chose(choice) => Boxed::Chose(choice),
@@ -447,10 +459,11 @@ impl State {
         }
     }
 
-    /// Whether a tree takes `client`'s keys, as [`State::taker`] says.
-    pub(crate) fn tree_has_keys(&self, client: ClientId) -> bool {
+    /// Whether a tree takes a key `client` typed `at`, as [`State::taker`]
+    /// says.
+    fn tree_has_keys(&self, client: ClientId, at: Instant) -> bool {
         matches!(
-            self.taker(client),
+            self.taker(client, at),
             Taker::Box {
                 kind: BoxKind::Unprefixed,
                 ..
@@ -458,19 +471,20 @@ impl State {
         )
     }
 
-    /// Runs `action` of `client`, who is looking at `focus`: the pane
-    /// numbers take it first if they take the client's keys, then a mouse
-    /// or focus report is handled, and anything else does what it stands for,
-    /// a key that repeats opening its repeat window as it runs. Returns whether
-    /// it counts as a key, with the result of what it did; `None` when it
-    /// did nothing. A digit that picked a pane counts as a key.
+    /// Runs `action`, which `client`, who is looking at `focus`, typed `at`:
+    /// the pane numbers take it first if they take the client's keys, then a
+    /// mouse or focus report is handled, and anything else does what it stands
+    /// for, a key that repeats opening its repeat window as it runs. Returns
+    /// whether it counts as a key, with the result of what it did; `None` when
+    /// it did nothing. A digit that picked a pane counts as a key.
     fn run_action(
         &mut self,
         client: ClientId,
         focus: Focus,
         action: InputAction,
+        at: Instant,
     ) -> Option<(bool, Result<(), CommandError>)> {
-        if let Some(pick) = self.picker_takes(client, &action) {
+        if let Some(pick) = self.picker_takes(client, &action, at) {
             let Pick::Pane(cmd) = pick else {
                 return None;
             };

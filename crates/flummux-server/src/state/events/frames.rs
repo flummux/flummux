@@ -245,8 +245,8 @@ fn cue(cause: Cause, owned: bool) -> Cue {
 /// the colours `picker` gives, then fits the window to the client's window
 /// area, puts `bar` on its row when the client's terminal has room for it,
 /// draws over it `tree`, the tree on its screen laid out for this frame in
-/// the rows the bar leaves, if it shows one, then the client's messages, as
-/// [`overlay_messages`] does, and its prompt, and offers it the difference
+/// the rows the bar leaves, if it shows one, then the client's messages and
+/// question, as [`overlay_messages`] does, and its prompt, and offers it the difference
 /// from its last frame. Messages are drawn over a tree, so they show while it
 /// is up, and under a prompt.
 ///
@@ -283,16 +283,23 @@ fn send_frame(
         .boxes
         .panels()
         .filter(|(layer, _)| *layer > Layer::Tree);
-    let (messages, over): (Vec<_>, Vec<_>) = boxes.partition(|(layer, _)| *layer <= Layer::Warning);
+    let (upto_warnings, over): (Vec<_>, Vec<_>) =
+        boxes.partition(|(layer, _)| *layer <= Layer::Warning);
     let mut in_sight = |grid: &Grid, panel: &Panel| {
         if let Some(covered) = bar_at.and_then(|row| panel.columns_on(grid, row)) {
             entries = uncovered(std::mem::take(&mut entries), &covered);
         }
     };
-    for (_, panel) in &messages {
+    for (_, panel) in &upto_warnings {
         in_sight(&grid, panel);
     }
-    overlay_messages(&mut grid, client.message.as_ref(), &messages, bar_at, look);
+    overlay_messages(
+        &mut grid,
+        client.message.as_ref(),
+        &upto_warnings,
+        bar_at,
+        look,
+    );
     for boxed in over {
         in_sight(&grid, boxed.1);
         draw_box(&mut grid, boxed, look);
@@ -320,6 +327,7 @@ fn send_frame(
         };
         client.offsets.queue(placement, replaced);
         client.needs_full = false;
+        client.boxes.note_drawn();
     }
     delivery
 }
@@ -329,12 +337,15 @@ fn send_frame(
 fn draw_box(grid: &mut Grid, (layer, panel): (Layer, &Panel), look: &Look) {
     match layer {
         Layer::Message => draw_panel(grid, panel, look),
-        Layer::Tree | Layer::Warning | Layer::Prompt => overlay_float(grid, panel, look),
+        Layer::Tree | Layer::Question | Layer::Warning | Layer::Prompt => {
+            overlay_float(grid, panel, look);
+        }
     }
 }
 
-/// Draws a client's messages over `grid`: `boxes`, those up to a warning's,
-/// and `message`, its line, under them or, when it is a warning, over them, so
+/// Draws a client's messages over `grid`: `boxes`, those up to a warning's, a
+/// question's between a message's and a warning's among them, and `message`,
+/// its line, under them or, when it is a warning, over them, so
 /// that no message hides a warning on the line. The line takes the bar's row,
 /// `bar_at`, while there is one, else the last.
 fn overlay_messages(

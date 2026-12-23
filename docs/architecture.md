@@ -46,7 +46,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -176,8 +176,9 @@ root table between keys) is switched by `switch-client -T`, a `Command` of kind
 `client.switch`, so a binding in a branch of an `if-pane-command` can switch it
 as a key can. A client's read is therefore decoded one action at a time. The
 server asks `State::taker` what takes the client's keys now (`Taker`: the pane,
-a dead pane a key closes, the pane numbers or a box), decodes one action, acts
-on it, then decodes the next. So whatever a key changes (a table, a box or the
+a dead pane a key closes, the pane numbers, a box, or nobody in the pause after
+a question went by itself), decodes one action, acts on it, then decodes the
+next. So whatever a key changes (a table, a box or the
 numbers, copy mode, the focus) holds for the next key, however the client's
 input is split into reads: the key after `C-b r` in one read is read in the
 table `r` entered, and the keys after `C-b s` reach the tree it opened. A run of
@@ -792,32 +793,58 @@ shows (`Body`), which keys it takes (`KeyRule`), whether it takes the mouse, how
 big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
 (`Opener`). One store per client, `Boxes`, holds them all.
 
-- **Layers.** Bottom to top: a `choose-tree` tree, a message, a warning, a
-  prompt (a confirmation, a rename or a search). The tree layer and the prompt
-  layer each show one box and queue the rest, so a prompt waits only behind
-  another prompt. A box that a higher one covers keeps its state, such as a
-  tree's selection, and has the keys again once the other goes.
-- **Pause.** For 0.5 s after a prompt goes, however it ended, a tree under it
-  still takes the keys it would otherwise act on but does nothing with them, so
-  a key meant for the prompt never chooses a line. A key counts as typed when
-  its read arrived, so one in the read of the key that ended the prompt is in
-  the pause. Keys do not extend it. Keys after the prefix, and in a table
-  entered with `switch-client -T`, run their bindings. The mouse is not paused,
-  as it never chooses.
+- **Layers.** Bottom to top: a `choose-tree` tree, a message, an agent's
+  question, a warning, a prompt (a confirmation, a rename or a search). The
+  tree, question and prompt layers each show one box and queue the rest, so a
+  prompt waits only behind another prompt. A box that a higher one covers keeps
+  its state, such as a tree's selection, and has the keys again once the other
+  goes.
+- **Pause.** For 0.5 s after a prompt or a question goes, a tree under it still
+  takes the keys it would otherwise act on but does nothing with them, so a key
+  meant for the box above never chooses a line. A key counts as typed when its
+  read arrived, so one in the read of the key that ended that box is in the
+  pause. Keys do not extend it, except after a question that went by itself, as
+  the next point says. Keys after the prefix, and in a table entered with
+  `switch-client -T`, run their bindings. The mouse is not paused, as it never
+  chooses.
+- **Pause after a question goes by itself.** An agent decides when it withdraws
+  a question, so the rest of an answer, Enter included, could run in the shell
+  beneath. When a question that has the keys goes without the person ending it
+  (its time is up, it is withdrawn, it no longer fits), nobody takes the keys
+  (`Taker::Nobody`) until the person has paused for 0.5 s, everything typed
+  starting the pause again. Chords and pastes are swallowed too, and a tree
+  beneath gets nothing. A box that comes up meanwhile takes the keys as ever.
+  The mouse works as if the question had never been there. This pause too is
+  judged at the moment a read arrived, for all of the read.
+- **Gap between questions.** A question holds back every key until the person
+  has paused, the prefix included, so an agent that asks and withdraws again and
+  again could keep them from their panes and from detaching. So once a question
+  on a client's screen ends in any way but an answer, no question shows on that
+  client for 5 s (`QUESTION_GAP`), whichever agent asks and however often it
+  connects. After an answer the next shows at once. One that never showed starts
+  no gap and changes none. The client keeps the gap through a detach
+  (`Boxes::questions_from`); a new connection of the person's starts without.
 - **Input order.** Keys go to the topmost box that takes any, else the pane
-  numbers, else the bindings and the pane. `State::taker` alone decides this:
+  numbers, else the bindings and the pane, but in the pause above to nobody
+  unless a box other than a tree is up. `State::taker` alone decides this:
   decoding, the base table, the routing of actions, the pane numbers, the paste
-  rule and the mouse reports asked of the host all use its answer. So a key that
+  rule and the mouse reports asked of the host all use its answer (the last
+  without the pause, which holds back keys alone, so a tree or pane numbers
+  still cover the pane from the mouse in it). So a key that
   closes a warning over a tree never chooses a line that the warning hides, and
   a chord typed under a tree runs though pane numbers are up beneath it.
-- **Mouse.** `State::mouse_in_box` gives a mouse event to the topmost box that
-  takes the mouse, which only a tree does. A tree fills the window area, so it
-  takes every event but those on the status bar's row, whatever is over it. It
-  acts on one only while it has the keys, so no selection moves under a
-  confirmation, and only with the `mouse` option on.
+- **Mouse.** `State::mouse_in_box` gives a mouse event to the topmost box under
+  it that takes the mouse, which a tree and a question do. A tree fills the
+  window area, so it takes every event but those on the status bar's row. A
+  question takes those inside its frame; the others go where they would without
+  it. A drag or a release that belongs to a press made before the question
+  opened goes on to whoever took the press. Neither box acts on an event while a
+  warning or a prompt is over it, so no selection moves under a confirmation,
+  nor with the `mouse` option off.
 - **Draw order.** Panes, pane numbers, the status bar, a tree, an ordinary
-  message line, message boxes, a warning's message line, a prompt: each over the
-  ones before it. So no message box hides a warning, wherever it is shown.
+  message line, a message's box, a question, a warning's box, a warning's
+  message line, a prompt: each over the ones before it. So no message box hides
+  a warning, wherever it is shown.
 - **Position.** A box goes where its `BoxPosition` says: `[options.message]`
   or the message's own for a message, `[options.prompt]` for a prompt. Every
   position but `center` is inside the rows the status bar leaves.
@@ -859,43 +886,44 @@ it is only marked as one (`Message::warning`), by which it is drawn over the
 message boxes, whether its type, its size or a resize put it there.
 
 **Boxes that ask.** A tree or a prompt asks: for one of its keys, for a line of
-text, or for a choice from a tree. Each client has at most eight, shown and
-waiting (`MAX_FLOATS`); messages and warnings do not count. A layer shows its
-oldest first. Past the bound the new box is refused, and whoever opened it is
-told, since none may be dropped unanswered. One that asks for a key is answered
-only by one decoded key that is one of its keys: a run of typed bytes that is
-exactly that key, or a bound root key that is one. In a read without a paste it
-is judged key by key, not read by read, so in one read of `y` followed by a
-prefix chord the `y` answers the box and the chord then runs. The answer must
-come at least 0.5 s after the box appears. A key inside that half second is
-swallowed and forgotten. A key counts as typed when its read arrived, so one
-that arrived before the box appeared, in the read whose earlier key uncovered
-it, never answers it, however long acting on that read takes, nor once held, as
-a lone Escape is, until its deadline. Every other key is swallowed too, the
-prefix and the key after it included, so nothing reaches the pane beneath. While
-a box that takes keys is up the host is asked to bracket pastes, and the decoder
-marks every byte of a bracketed paste as pasted, however many reads it comes in.
-Pasted bytes never answer or close a box, and nor does a key in a read that
-holds a paste, as pasted text can carry its own end and start brackets around a
-`y`: a box swallows it. A paste is judged by where it began. One begun while
-such a box is up is swallowed to its end bracket, or until it goes quiet for 5
-s, even if the box closes first. One begun before the box appeared reaches the
-pane whole. The mouse is not taken, as it cannot type an answer, but by a tree,
-whatever is over it. A prompt that does not fit the client at its position is
-centred, so that a position setting never loses a question, and ends as "cannot
-show" if it does not fit there either. Opening a prompt is not a `Command`: it
-is how a command's effect, or a question from the policy, reaches a person.
-Closing one is a client's key, decided where its input is acted on. Keys that
-come in the same read after the key that closes a box act on what is there then,
-as if typed on their own; a tree uncovered by a prompt pauses first, as above. A
-key belongs to what was taking keys when it began: if that box is gone before
-the key ends (a resize, its time running out), the rest of the key is swallowed,
-and so is a prefix typed into it, except under a tree, which lets chords pass. A
-prefix the decoder holds after the action that ends a box passes to what takes
-the keys next (`PrefixDecoder::hand_on`). The paste rule and the rule on a run
-of typed bytes are about a whole read on purpose, since they only ever refuse: a
-run answers a box that asks for a key only with no part of another key after it
-in the read.
+text, or for a choice from a tree. (An agent's question has rules of its own,
+below.) Each client has at most eight, shown and waiting (`MAX_FLOATS`);
+messages and warnings do not count. A layer shows its oldest first. Past the
+bound the new box is refused, and whoever opened it is told, since none may be
+dropped unanswered. One that asks for a key is answered only by one decoded key
+that is one of its keys: a run of typed bytes that is exactly that key, or a
+bound root key that is one. In a read without a paste it is judged key by key,
+not read by read, so in one read of `y` followed by a prefix chord the `y`
+answers the box and the chord then runs. The answer must come at least 0.5 s
+after the box appears. A key inside that half second is swallowed and forgotten.
+A key counts as typed when its read arrived, so one that arrived before the box
+appeared, in the read whose earlier key uncovered it, never answers it, however
+long acting on that read takes, nor once held, as a lone Escape is, until its
+deadline. Every other key is swallowed too, the prefix and the key after it
+included, so nothing reaches the pane beneath. While a box that takes keys is up
+the host is asked to bracket pastes, and the decoder marks every byte of a
+bracketed paste as pasted, however many reads it comes in. Pasted bytes never
+answer or close a box, and nor does a key in a read that holds a paste, as
+pasted text can carry its own end and start brackets around a `y`: a box
+swallows it. A paste is judged by where it began. One begun while such a box is
+up is swallowed to its end bracket, or until it goes quiet for 5 s, even if the
+box closes first. One begun before the box appeared reaches the pane whole. The
+mouse is not taken, as it cannot type an answer, but by a tree. A prompt that
+does not fit the client at its position is centred, so that a position setting
+never loses a question, and ends as "cannot show" if it does not fit there
+either. Opening a prompt is not a `Command`: it is how a command's effect, or a
+question from the policy, reaches a person. Closing one is a client's key,
+decided where its input is acted on. Keys that come in the same read after the
+key that closes a box act on what is there then, as if typed on their own; a
+tree uncovered by a prompt or a question pauses first, as above. A key belongs
+to what was taking keys when it began: if that box is gone before the key ends
+(a resize, its time running out), the rest of the key is swallowed, and so is a
+prefix typed into it, except under a tree, which lets chords pass. A prefix the
+decoder holds after the action that ends a box passes to what takes the keys
+next (`PrefixDecoder::hand_on`). The paste rule and the rule on a run of typed
+bytes are about a whole read on purpose, since they only ever refuse: a run
+answers a box that asks for a key only with no part of another key after it in
+the read.
 
 The second kind of box that asks takes a line of text: the rename prompt, opened
 by `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no
@@ -973,6 +1001,73 @@ the lines on screen. A choice runs as whoever opened the tree: the person on
 that client, or the agent, through the policy, so a tree never lends an agent a
 person's authority. Keys after the key that closes the tree act on what is there
 then.
+
+**A question's box.** `Question` holds what an agent asks and the answer so far:
+a highlighted row, the options toggled and a line of text. It differs from the
+boxes above in what keeps a person from answering by accident. It ignores keys
+until they have paused for 0.5 s (`QuietGuard`), everything typed in the pause
+starting it again, be it a prefix, part of a key or a paste, as does a box over
+it going away. Enter answers only when nothing else came in its read, only when
+there is something to answer, and only once every line of every option it
+answers with, each after the one before, was on a frame queued for the client
+(`SeenLines`). The server does not know when the terminal drew it, and a newer
+frame may take the place of one the client had not taken yet. Until then Enter
+highlights the first such option and scrolls on through it, a view at a time. An
+option taller than the box is shown from its start when the highlight moves to
+it, and when a resize wraps it again, which forgets what was seen of it. The
+mouse highlights and scrolls but never answers. A paste goes into its text row,
+if that was highlighted and the pause over when the paste began, and never
+answers either. With options the row is not highlighted at first, and its
+placeholder says to move there, since nothing typed before that is text and
+Enter may then answer with an option. The footer names only keys that do
+something on the highlighted row (`key_hints`), Enter only while there is an
+answer, and leaves out whole those that do not fit, the least needed first
+(`Need`); the box is wide enough for the longest footer of any row, so it keeps
+its size as the highlight moves and options are toggled. It is the one box that
+scrolls, down to a screen of 24x5. Its text is never cut: over a limit, the
+question is not shown (`TooLong`). Its frame says who asks, by the id the server
+gave the agent, then its own name, then the place of its pane. The name is
+shortened first, since the agent chose it and could imitate a place, and a box
+too narrow for the id does not fit. What flummux writes before a row is bold,
+which no text of the agent's is, so that no text passes for a row.
+
+**A question's summary.** Enter does not send an answer of several options but
+shows it once more in the same box (`floating/question/summary.rs`), since what
+is toggled may be out of view. The box on screen (`Shown`) holds the `Summary`:
+the answer, fixed when it shows, and the question as it was left, its layout,
+scroll position and what was seen of it, which Escape, `C-c` and `C-g` put back.
+The question itself does not change, so whatever ends or covers it does so to
+the summary too. Enter sends only once a frame with the summary's last line was
+queued for the client, and scrolls towards that until then. The summary begins a
+pause of its own when it shows, and again with each Enter that scrolls it, so no
+Enter within 0.5 s of either sends. An Enter held down restarts the pause with
+each repeat, so it sends nothing unless its first repeat comes later than 0.5 s.
+A resize lays out both, and one that wraps the summary again forgets that its
+end was seen. It is drawn as the question is, `Your answer:` in bold.
+
+**Questions.** `prompt-user` is `Command::PromptUser`, which the policy judges
+as `client.prompt`; it changes nothing itself. The reply is held in the registry
+of late replies (`state/pending/question.rs`) until the question ends, and every
+way it can end is a result (`PromptEnd`); only a request that breaks a rule, a
+refusal, a cancel and a stopping server are errors. `State::ask_next_question`
+runs after every message: it puts the oldest waiting question on the attached
+client used most recently, if that client shows none and has no gap running, so
+another client that comes into use is asked the next. A question held back by
+the gap is one more waiting question, and `State::next_question_due` wakes the
+server when the gap ends. The box is built then, as its title says where the
+agent's pane is now, and its time counts from then, covered or not. An agent has
+at most four unfinished questions, and with no client attached every waiting one
+ends. `withdraw-prompt` ends the agent's own question by the id it chose, also
+while the person is still asked to allow it. An id that names no question is
+remembered, the last 32 of a connection, so a question that comes after its
+withdrawal never shows. Such a question, one over a limit, or one over the four,
+ends without the person being asked to allow it, but only once the policy did
+not deny it: a denied agent gets the denial alone. A question whose confirmation
+is open does not count towards the four, so they are counted again after the
+`y`. The server does not tell a question still to come from one long over, so
+withdrawing one long over makes the next with that id end `withdrawn`. A reload
+judges the questions again as it does waits, and ends those it would refuse or
+ask about.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
@@ -1351,7 +1446,7 @@ or audit line an agent gets holds search text it did not supply.
   same way, and several clients can wait for one
   start), an agent's `source-file` once its file has been applied or has
   failed (a newer `source-file` answers it as superseded), and an agent's
-  wait or confirmation. One registry in the state
+  wait, question or confirmation. One registry in the state
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
@@ -1646,7 +1741,8 @@ feature](#the-mcp-feature)).
 - Calls overlap: each reply carries its request's id. Only a capture or a
   listing holds the connection, until its reply is written, even while a
   prompt asks to confirm it. Any other request whose reply waits (a new
-  pane's start, a wait for a pane's output, a confirmation) does not, so
+  pane's start, a wait for a pane's output, a question, a confirmation) does
+  not, so
   other calls and cancels get through, and a wait of minutes holds neither
   the connection nor the reader.
 - When the agent host cancels a call, the bridge sends `Cancel` with its id.
@@ -1654,7 +1750,8 @@ feature](#the-mcp-feature)).
   request started carries on: a new pane still starts. A cancel of a request
   that is not waiting does nothing.
 - An agent may have at most 32 requests waiting for a reply. Past that, every
-  request but a cancel is refused before it runs, reads included, with `too
+  request but a cancel or a `withdraw-prompt`, which needs no permission
+  either, is refused before it runs, reads included, with `too
   many requests waiting for a reply, at most 32 at once: cancel one or wait
   for one to be answered`. A request that reuses the id of one still waiting
   is refused too.
@@ -1673,6 +1770,14 @@ feature](#the-mcp-feature)).
   the host, four times that, because JSON is longer than the message made from
   it and rmcp's own limit of 16 MiB would answer first, with a bare `Invalid
   request`.
+
+- Arguments a tool cannot accept are a protocol error (`Invalid params`). For
+  `prompt-user` and `withdraw-prompt` they are a tool error, as what the server
+  refuses is (`Tool::INVALID_IS_TOOL_ERROR`), so that a plugin has one kind of
+  failure to handle wherever a rule is checked.
+- A question's text and its answer are never logged. rmcp writes every call and
+  its result into its records below info, so those are dropped whatever
+  `FLUMMUX_LOG` says.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).
@@ -1923,13 +2028,15 @@ killing a session.
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
-  `window.focus`, `client.message`, `server.kill` and `client.clipboard`. A
+  `window.focus`, `client.message`, `client.prompt`, `server.kill` and
+  `client.clipboard`. A
   `break-pane` that moves focus also needs `window.focus`. A `join-pane` that
   moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
   the pane it moves, not the pane it goes beside, since splitting any pane is
   safe. `rotate-window` and a `swap-pane` that makes its target active also
   need `pane.focus`. Text on a human's
-  screen could pass for flummux's own, so `client.message` is dangerous.
+  screen could pass for flummux's own, so `client.message` is dangerous, and a
+  question takes their keys as well, so `client.prompt` is.
   `if-pane-command` has no kind: the branch that runs is checked.
 - **Paste buffers are owned like panes.** A buffer carries the agent that
   wrote it, or none for a person or a pane's program. A new automatic buffer

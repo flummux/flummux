@@ -10,12 +10,14 @@ impl State {
     /// active window asked for that (1003), and otherwise clicks and drags;
     /// with it off, what the program in the session's active pane asked for,
     /// or nothing while that pane is in copy mode or a box that takes keys or
-    /// the pane numbers cover it.
+    /// the pane numbers cover it. The pause after a question
+    /// ([`Taker::Nobody`](crate::keys::Taker::Nobody)) covers nothing: it holds
+    /// back keys alone.
     pub(crate) fn host_mouse(&self, client: ClientId) -> MouseReport {
         if !self.config.keys.mouse() {
             return self
                 .focus(client)
-                .filter(|_| !self.taker(client).covers_pane())
+                .filter(|_| !self.taker_but_for_the_pause(client).covers_pane())
                 .filter(|focus| !self.in_copy_mode(focus.pane))
                 .and_then(|focus| self.pane_input_modes(focus.pane))
                 .map_or(MouseReport::Off, |modes| modes.mouse);

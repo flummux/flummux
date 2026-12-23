@@ -6,7 +6,10 @@
 //! add them. Whatever a terminal sends that is not text (escape sequences,
 //! control characters, invalid UTF-8) is ignored.
 
+use flummux_protocol::MAX_ZEROWIDTH;
+
 use crate::model::is_hidden;
+use crate::render::{clusters, text_width};
 
 const ESC: char = '\x1b';
 const BACKSPACE: char = '\x08';
@@ -37,15 +40,39 @@ enum Takes {
     /// Every character that is not a control character, as a copy's text
     /// may hold: a search looks for zero-width characters too.
     Text,
+    /// Every character that is not [`is_hidden`], but for a combining mark
+    /// that no cell would show: one with nothing before it, or after as many
+    /// as a cell holds.
+    Shown,
 }
 
 impl Takes {
-    fn takes(self, c: char) -> bool {
+    /// Whether `c` may follow a text that ends in the characters `last`,
+    /// which share a cell.
+    fn takes(self, c: char, last: &str) -> bool {
         match self {
             Takes::Visible => !is_hidden(c),
             Takes::Text => !c.is_control(),
+            Takes::Shown => !is_hidden(c) && (!is_mark(c) || has_room_for_mark(last)),
         }
     }
+}
+
+/// Whether `c` takes no column of its own.
+fn is_mark(c: char) -> bool {
+    text_width(c.encode_utf8(&mut [0; 4])) == 0
+}
+
+/// Whether the cell that `last` share shows one more mark. The further
+/// characters of an emoji take the room of marks.
+fn has_room_for_mark(last: &str) -> bool {
+    (1..=MAX_ZEROWIDTH).contains(&last.chars().count())
+}
+
+/// Where the characters that share the last cell of `text` start.
+fn last_cell(text: &str) -> usize {
+    let last = clusters(text).last();
+    text.len() - last.map_or(0, |last| last.text.len())
 }
 
 /// The line of text a box takes, at most `max_bytes` bytes: with no hidden
@@ -53,6 +80,8 @@ impl Takes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LineEntry {
     text: String,
+    /// The [`last_cell`] of the text.
+    last_cell: usize,
     max_bytes: usize,
     takes: Takes,
 }
@@ -76,14 +105,11 @@ impl LineEntry {
     pub(crate) fn new(text: &str, max_bytes: usize) -> LineEntry {
         let mut entry = LineEntry {
             text: String::new(),
+            last_cell: 0,
             max_bytes,
             takes: Takes::Visible,
         };
-        for c in text.chars().filter(|&c| !is_hidden(c)) {
-            if !entry.append(c) {
-                break;
-            }
-        }
+        entry.add(text);
         entry
     }
 
@@ -93,14 +119,38 @@ impl LineEntry {
     pub(crate) fn for_search(max_bytes: usize) -> LineEntry {
         LineEntry {
             text: String::new(),
+            last_cell: 0,
             max_bytes,
             takes: Takes::Text,
+        }
+    }
+
+    /// An empty line for the answer to a question, at most `max_bytes` bytes,
+    /// that takes only what its box shows: the person sees all they send.
+    pub(super) fn for_answer(max_bytes: usize) -> LineEntry {
+        LineEntry {
+            text: String::new(),
+            last_cell: 0,
+            max_bytes,
+            takes: Takes::Shown,
         }
     }
 
     /// The text so far.
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Adds the characters of `text` it takes, as text and not as keys, while
+    /// they fit its bound, and says whether there were any.
+    pub(super) fn add(&mut self, text: &str) -> bool {
+        let before = self.text.len();
+        for c in text.chars() {
+            if self.takes(c) && !self.append(c) {
+                break;
+            }
+        }
+        self.text.len() > before
     }
 
     /// Applies `bytes` as typed keys, stopping at an Enter or a cancel.
@@ -124,9 +174,13 @@ impl LineEntry {
                 },
                 BACKSPACE | DELETE => {
                     self.text.pop();
+                    self.last_cell = last_cell(&self.text);
                 }
-                CLEAR_LINE => self.text.clear(),
-                c if self.takes.takes(c) => {
+                CLEAR_LINE => {
+                    self.text.clear();
+                    self.last_cell = 0;
+                }
+                c if self.takes(c) => {
                     self.append(c);
                 }
                 _ => {}
@@ -139,11 +193,17 @@ impl LineEntry {
         }
     }
 
+    /// Whether `c` may follow the text.
+    fn takes(&self, c: char) -> bool {
+        self.takes.takes(c, &self.text[self.last_cell..])
+    }
+
     /// Adds `c` if the text stays within its bound.
     fn append(&mut self, c: char) -> bool {
         let fits = self.text.len() + c.len_utf8() <= self.max_bytes;
         if fits {
             self.text.push(c);
+            self.last_cell += last_cell(&self.text[self.last_cell..]);
         }
         fits
     }

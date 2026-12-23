@@ -12,6 +12,7 @@
 //! kinds and a new kind changes nothing here.
 
 mod confirm;
+mod question;
 mod reload;
 mod start;
 mod wait;
@@ -24,7 +25,9 @@ use flummux_protocol::AgentReply;
 
 use super::State;
 use super::reload::SERVER_EXITED;
+use crate::command::{Actor, Command, CommandError};
 use crate::model::{ClientId, PaneId};
+use crate::policy::Denied;
 
 pub(crate) use confirm::Then;
 pub(crate) use reload::Reload;
@@ -33,6 +36,11 @@ pub(crate) use wait::{Matcher, WaitReport};
 
 /// The most entries one agent connection may hold.
 pub(crate) const MAX_PENDING: usize = 32;
+
+/// Why an entry the policy allowed is ended by a reload whose policy would ask
+/// the user about it. It is not asked: the agent calls again to be asked.
+const NOW_ASKS: &str =
+    "the policy changed and now needs the user's confirmation, so call again to ask them";
 
 /// Why an agent's request is refused before it runs.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -156,7 +164,8 @@ impl PendingReplies {
     }
 
     /// Whether a request with `ticket` may run: its id is not waiting, and,
-    /// when it is `bounded` (every request but `Cancel`), its connection
+    /// when it is `bounded` (every request but `Cancel` and
+    /// `WithdrawPrompt`), its connection
     /// holds fewer than [`MAX_PENDING`] entries.
     ///
     /// # Errors
@@ -234,6 +243,14 @@ impl PendingReplies {
         })
     }
 
+    /// Whether an entry of kind `T` that `wanted` picks is held.
+    pub(crate) fn has<T: Awaiting>(&self, wanted: impl Fn(&T) -> bool) -> bool {
+        self.entries.iter().any(|(_, entry)| {
+            let any: &dyn Any = entry.as_ref();
+            any.downcast_ref::<T>().is_some_and(&wanted)
+        })
+    }
+
     /// The first entry, in arrival order, of kind `T` that `wanted` picks,
     /// left in place.
     pub(crate) fn find_mut<T: Awaiting>(&mut self, wanted: impl Fn(&T) -> bool) -> Option<&mut T> {
@@ -259,6 +276,48 @@ impl State {
                 tracing::warn!(?ticket, "an agent's reply owed to a request not an agent's");
             }
         }
+    }
+
+    /// Judges every entry of kind `T` again under the policy now in force, as
+    /// the actor and the command `runs` gives for it, and takes, in arrival
+    /// order, each that it does not plainly allow, with the text of the
+    /// denial: the one a new request would get, or, when it would ask the
+    /// user, one that says so ([`NOW_ASKS`]), without asking.
+    fn take_denied<T: Awaiting>(
+        &mut self,
+        runs: impl Fn(&T) -> (Actor, Command),
+    ) -> Vec<(Ticket, Box<T>, String)> {
+        let asked: Vec<_> = self
+            .pending
+            .each_mut::<T>()
+            .map(|held| runs(held))
+            .collect();
+        let mut denials: Vec<Option<String>> = asked
+            .into_iter()
+            .map(|(actor, cmd)| {
+                let denial = match self.authorize(&actor, &cmd) {
+                    Ok(asks) => asks.first().map(|&kind| {
+                        CommandError::Denied(Denied {
+                            kind,
+                            reason: NOW_ASKS,
+                        })
+                    }),
+                    Err(denial) => Some(denial),
+                };
+                denial.map(|denial| denial.to_string())
+            })
+            .rev()
+            .collect();
+        let mut refused = Vec::new();
+        let taken = self.pending.take_each::<T>(|_| {
+            let denial = denials.pop().flatten();
+            refused.extend(denial.clone());
+            denial.is_some()
+        });
+        let denied = taken.into_iter().zip(refused);
+        denied
+            .map(|((ticket, held), denial)| (ticket, held, denial))
+            .collect()
     }
 
     /// Ends, with [`End::PaneClosed`], every entry whose pane no longer

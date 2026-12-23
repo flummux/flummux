@@ -1,13 +1,19 @@
-//! The requests that reach the clients of a session: `display-message` and
-//! `detach-client`. The commands behind them address one client, so each
-//! request runs its command once per client attached to the session.
+//! The requests that reach clients: `display-message` and `detach-client`,
+//! whose commands address one client, so that each request runs its command
+//! once per client attached to a session; and `prompt-user`, whose question
+//! goes to the client used most recently.
 
 use flummux_config::{BoxPosition, MessageType};
-use flummux_protocol::{AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition};
+use flummux_protocol::{
+    AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition, PromptOption,
+};
 
 use super::super::{Confirming, Reply, unmapped};
 use super::same_variants;
-use crate::command::{Actor, Ask, Command, CommandError, DisplayText, MessageOverrides};
+use crate::command::{
+    Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, Outcome,
+    QuestionError, QuestionText, check_question_id, question_lasts,
+};
 use crate::model::{ClientId, PaneId, SessionId};
 use crate::settings::lasting;
 use crate::state::State;
@@ -16,8 +22,8 @@ use crate::state::State;
 /// client it reaches.
 const MAX_MESSAGE_BYTES: usize = 1024;
 
-/// The reply to `request`, one of the two that reach the clients of a
-/// session, from `actor`, whose origin pane is `origin`.
+/// The reply to `request`, one of the three that reach clients, from `actor`,
+/// whose origin pane is `origin`.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -36,8 +42,79 @@ pub(super) fn answer(
             Err(why) => Reply::Now(Err(why)),
         },
         AgentRequest::DetachClient { session } => detach_clients(state, actor, origin, session),
+        AgentRequest::PromptUser {
+            id,
+            title,
+            text,
+            options,
+            multiple,
+            allow_text,
+            timeout_ms,
+        } => {
+            let choice = |option: PromptOption| Choice {
+                label: option.label,
+                description: option.description,
+            };
+            let asks = QuestionText {
+                title,
+                text,
+                options: options.into_iter().map(choice).collect(),
+                multiple,
+                allow_text,
+            };
+            ask(state, actor, id, asks, timeout_ms)
+                .unwrap_or_else(|refused| Reply::Now(Err(refused.to_string())))
+        }
         request => unmapped(state, actor, origin, request),
     }
+}
+
+/// The reply to asking a person `asks` as `actor`'s question `id`, for
+/// `timeout_ms` milliseconds: later, once the question has ended, or now, if
+/// it is over before it can wait. The policy judges it before anything is said
+/// of the person's side: whether anyone is there to ask, or whether it would
+/// show. One the person would be asked to allow is not put to them if it is
+/// [over already](State::question_over_already).
+///
+/// # Errors
+///
+/// [`QuestionError`] for a request that breaks a rule, whatever the policy.
+fn ask(
+    state: &mut State,
+    actor: &Actor,
+    id: String,
+    asks: QuestionText,
+    timeout_ms: Option<u64>,
+) -> Result<Reply, QuestionError> {
+    check_question_id(&id)?;
+    asks.check()?;
+    let lasts = question_lasts(timeout_ms)?;
+    if state.has_question(actor, &id) {
+        return Err(QuestionError::IdInUse(id));
+    }
+    let (asker, question, wording) = (*actor, id.clone(), asks.clone());
+    let allowed = move |state: &mut State, outcome| match outcome {
+        Outcome::QuestionAllowed(asks) => {
+            let entry = state.question_entry(asker, id, asks, lasts);
+            Ok(entry.map_or_else(
+                |end| Reply::Now(Ok(AgentReply::Prompted { end })),
+                Reply::Later,
+            ))
+        }
+        other => Err(other),
+    };
+    let reply = state.run(actor, Ok(Command::PromptUser(asks)), allowed);
+    Ok(match reply {
+        Reply::Confirm(confirming) => match state.question_over_already(actor, &question, &wording)
+        {
+            Some(end) => Reply::Now(Ok(AgentReply::Prompted { end })),
+            None => Reply::Confirm(Confirming {
+                question: Some(question),
+                ..confirming
+            }),
+        },
+        reply => reply,
+    })
 }
 
 /// How a message is shown whose request names `kind`, `position` and
@@ -151,6 +228,7 @@ fn fan_out(
                     actor: *actor,
                     commands: std::iter::once(command).chain(commands).collect(),
                     kinds,
+                    question: None,
                     map: Box::new(|_, _| Reply::Now(Ok(AgentReply::Done))),
                 });
             }
