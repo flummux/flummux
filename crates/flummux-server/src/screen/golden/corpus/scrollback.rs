@@ -155,7 +155,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
         ],
     ),
     scrollback(
-        "deleting lines from the top row makes history",
+        "deleting lines from the top row while scrolled back",
         50,
         &[
             Step::Feed(TWENTY),

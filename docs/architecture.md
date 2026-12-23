@@ -308,10 +308,10 @@ where `flummux-term` deliberately differs are tested directly.
 
 A row left by wrapping is joined to the next one: they become one line when
 the pane widens, and copy mode reads across them with no line end. As in
-tmux, the join ends when the next row is scrolled away, or when one sequence
-clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then draws
-there, such as a shell's prompt, never joins the output above. Overwriting the
-row, or erasing part of it, keeps the join.
+tmux, the join ends when the next row is scrolled away or deleted, or when one
+sequence clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then
+draws there, such as a shell's prompt, never joins the output above. Overwriting
+the row, or erasing part of it, keeps the join.
 
 A character printed in the last column leaves the cursor past it, as in tmux:
 the next one goes to the next row, and clearing to the end (ED 0, EL 0),
@@ -343,6 +343,12 @@ wherever rows are copied out for display, so no frame holds half a character.
 Copy mode entered at one column shows `?` until it ends, even if the pane widens.
 Captures, copies and searches read the stored character. The alternate screen
 is cut, not reflowed, so there only a wide character in the first column is kept.
+
+Lines go into history when they scroll off the top of the primary screen, by a
+line feed or SU, when a resize leaves no room for them, and when the screen is
+cleared as described below. Lines that a program deletes there (DL) are gone, as
+in tmux: a program that scrolls its own display by deleting its top lines pushes
+no output out of the history.
 
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
