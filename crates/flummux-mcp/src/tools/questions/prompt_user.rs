@@ -71,7 +71,7 @@ impl Tool for PromptUser {
         question for which no call has waited for 30 seconds is taken down. `timeout` ends the \
         question itself instead. Ask only what you need the person to decide: the box takes their \
         keys. Always use a new `id` for every question and never reuse one: an id given to \
-        `withdraw-prompt` is remembered, even if its question had already ended, and the next \
+        `withdraw-prompt` may be remembered, even if its question had already ended, and the next \
         question with that id ends `withdrawn` without showing. Returns {\"result\": \
         \"answered\", \"chosen\": [0, 2], \"text\": null}, where `chosen` holds the indexes of \
         the chosen options, counted from 0, and `text` is what the person typed or null (with \

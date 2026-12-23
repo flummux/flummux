@@ -1089,7 +1089,10 @@ only starts the 30 s, since hosts cancel calls for reasons of their own and the
 person may be typing. What is due in one turn is settled in the order of
 `State::on_deadline`: a box's own timeout, held keys, the calls that waited long
 enough, then the questions without a call. A message handled before that turn
-wins, so an answer or an `await-prompt` that came in time is never lost.
+wins, so no deadline loses an answer or an `await-prompt` that came in time. One
+answer can be lost: when the host cancels an `await-prompt` while its answer is
+on the way, the bridge drops the answer, and the server, which cannot see that,
+counts it as given.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
@@ -1777,7 +1780,8 @@ feature](#the-mcp-feature)).
   many requests waiting for a reply, at most 32 at once: cancel one or wait
   for one to be answered`. A request that reuses the id of one still waiting
   is refused too. A question that no call waits for counts as one of the 32,
-  except against the `await-prompt` that would take its place.
+  except against the `await-prompt` that would take its place. An `await-prompt`
+  whose result is kept does not wait, so it is answered whatever the count.
 - If the server goes away (it exits, or drops an agent whose reply it cannot
   queue), the bridge fails its calls and exits with one line on stderr. A
   call in flight then has an unknown outcome, since the server may already

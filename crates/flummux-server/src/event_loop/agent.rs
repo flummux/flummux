@@ -5,46 +5,12 @@
 //! replies waiting, is refused, and `Cancel`, `WithdrawPrompt` and
 //! `AwaitPrompt` are answered here. Any other is routed to the child module
 //! for its group (`input` types, `read` captures and lists, `buffers` keeps
-//! paste buffers, `actions` changes everything else), which runs it as a [`Command`] through
-//! [`State::dispatch`], as the agent, and gives one [`Reply`]. That reply is
-//! delivered here, carrying the request's id, now or later, through the
-//! registry: a split's, for example, once the pane it created has started or
-//! failed to start, and a command the policy asks the user about once the user
-//! has answered, and, if they allowed it, it has run.
-
-/// The paste buffer requests, as a pattern: [`State::route`] sends them to
-/// [`buffers::answer`], and [`actions::answer`] names them as not its own.
-macro_rules! buffer_request {
-    () => {
-        (AgentRequest::SetBuffer { .. }
-            | AgentRequest::RenameBuffer { .. }
-            | AgentRequest::PasteBuffer { .. }
-            | AgentRequest::DeleteBuffer { .. }
-            | AgentRequest::ListBuffers)
-    };
-}
-
-/// The requests that read, as a pattern: [`State::route`] sends them to
-/// [`read::answer`], and [`actions::answer`] names them as not its own.
-macro_rules! read_request {
-    () => {
-        (AgentRequest::CapturePane { .. }
-            | AgentRequest::ListSessions
-            | AgentRequest::ListWindows { .. }
-            | AgentRequest::ListPanes { .. }
-            | AgentRequest::WaitPane { .. })
-    };
-}
-
-/// The requests [`State::admit`] answers itself, as a pattern:
-/// [`actions::answer`] names them as not its own.
-macro_rules! admission_request {
-    () => {
-        (AgentRequest::Cancel { .. }
-            | AgentRequest::WithdrawPrompt { .. }
-            | AgentRequest::AwaitPrompt { .. })
-    };
-}
+//! paste buffers, `actions` changes everything else), which runs it as a
+//! [`Command`] through [`State::dispatch`], as the agent, and gives one
+//! [`Reply`]. That reply is delivered here, carrying the request's id, now or
+//! later, through the registry: a split's, for example, once the pane it
+//! created has started or failed to start, and a command the policy asks the
+//! user about once the user has answered, and, if they allowed it, it has run.
 
 mod actions;
 mod buffers;
@@ -164,7 +130,9 @@ impl State {
     /// is every request but `Cancel` and `WithdrawPrompt` while the agent has
     /// the most replies waiting it may have (`MAX_PENDING`), before it runs.
     /// A question that no request waits for counts as one that does, but not
-    /// against an `AwaitPrompt`, which takes its place.
+    /// against an `AwaitPrompt`, which takes its place. An `AwaitPrompt` for a
+    /// question whose result is kept does not wait, so it is never refused for
+    /// the replies waiting.
     /// `Cancel` ends the waiting reply it names, if there is one, and
     /// `WithdrawPrompt` the agent's own question it names; each is answered
     /// `Done`, whether or not there was one, and needs no permission, since
@@ -179,10 +147,14 @@ impl State {
         origin: Option<PaneId>,
         request: AgentRequest,
     ) -> Reply {
-        let most = match request {
+        let agent = actor.agent();
+        let most = match &request {
             AgentRequest::Cancel { .. } | AgentRequest::WithdrawPrompt { .. } => None,
+            AgentRequest::AwaitPrompt { id, .. } if self.questions.kept(agent, id).is_some() => {
+                None
+            }
             AgentRequest::AwaitPrompt { .. } => Some(MAX_PENDING),
-            _ => Some(MAX_PENDING.saturating_sub(self.questions.unawaited(actor.agent()))),
+            _ => Some(MAX_PENDING.saturating_sub(self.questions.unawaited(agent))),
         };
         if let Err(err) = self.pending.check(Ticket::agent(client, id), most) {
             return Reply::Now(Err(err.to_string()));
@@ -220,8 +192,16 @@ impl State {
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
-            request @ read_request!() => read::answer(self, actor, origin, request),
-            request @ buffer_request!() => buffers::answer(self, actor, origin, request),
+            request @ (AgentRequest::CapturePane { .. }
+            | AgentRequest::ListSessions
+            | AgentRequest::ListWindows { .. }
+            | AgentRequest::ListPanes { .. }
+            | AgentRequest::WaitPane { .. }) => read::answer(self, actor, origin, request),
+            request @ (AgentRequest::SetBuffer { .. }
+            | AgentRequest::RenameBuffer { .. }
+            | AgentRequest::PasteBuffer { .. }
+            | AgentRequest::DeleteBuffer { .. }
+            | AgentRequest::ListBuffers) => buffers::answer(self, actor, origin, request),
             request => actions::answer(self, actor, origin, request),
         }
     }

@@ -19,12 +19,13 @@ params_tool!(
     Params,
     "Takes back a question you asked with `prompt-user`, as \
         when you no longer need the answer: its box goes and the call that waits for it, if one \
-        does, returns `unanswered` with reason `withdrawn`. A result that `await-prompt` has \
-        not fetched yet is dropped. Only your own questions can be taken back. Returns {}, also when no \
-        unfinished question has that id. The id is then remembered, even if its question had \
-        already ended, and the next question with it ends `withdrawn` without showing, so a \
-        withdrawal that overtakes its question still works: use a new `id` for every question \
-        and never reuse one. The last 32 such ids are remembered. Always allowed: it needs no \
+        does, returns `unanswered` with reason `withdrawn`. Only your own \
+        questions can be taken back. Returns {}, whatever the id. If the question has ended and \
+        `await-prompt` has not fetched its result yet, that is dropped. If you have neither an \
+        unfinished question nor such a result with that id, the id is remembered, even if its \
+        question had ended long before, and the next question with it ends `withdrawn` without \
+        showing, so a withdrawal that overtakes its question still works: use a new `id` for \
+        every question and never reuse one. The last 32 such ids are remembered. Always allowed: it needs no \
         permission.",
     invalid_is_tool_error: true,
     |params| Ok(AgentRequest::WithdrawPrompt { id: params.id })

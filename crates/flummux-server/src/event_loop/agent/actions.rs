@@ -44,6 +44,27 @@ macro_rules! same_named {
     };
 }
 
+/// Every request that is not an action, as a pattern: [`State::admit`] answers
+/// it, or [`State::route`] sends it to another group.
+macro_rules! no_action {
+    () => {
+        (AgentRequest::SendKeys { .. }
+            | AgentRequest::CapturePane { .. }
+            | AgentRequest::ListSessions
+            | AgentRequest::ListWindows { .. }
+            | AgentRequest::ListPanes { .. }
+            | AgentRequest::WaitPane { .. }
+            | AgentRequest::SetBuffer { .. }
+            | AgentRequest::RenameBuffer { .. }
+            | AgentRequest::PasteBuffer { .. }
+            | AgentRequest::DeleteBuffer { .. }
+            | AgentRequest::ListBuffers
+            | AgentRequest::Cancel { .. }
+            | AgentRequest::WithdrawPrompt { .. }
+            | AgentRequest::AwaitPrompt { .. })
+    };
+}
+
 /// A function `$name` that maps each variant of `$from` to the variant of
 /// `$to` with the same name, for the variants listed.
 macro_rules! same_variants {
@@ -163,10 +184,7 @@ fn command(
             | AgentRequest::PromptUser { .. }) => {
                 return Err(clients::answer(state, actor, origin, request));
             }
-            request @ AgentRequest::SendKeys { .. } => return Err(unmapped(state, actor, origin, request)),
-            request @ read_request!() => return Err(unmapped(state, actor, origin, request)),
-            request @ buffer_request!() => return Err(unmapped(state, actor, origin, request)),
-            request @ admission_request!() => return Err(unmapped(state, actor, origin, request)),
+            request @ no_action!() => return Err(unmapped(state, actor, origin, request)),
         }
     })
 }

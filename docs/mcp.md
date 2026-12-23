@@ -501,12 +501,13 @@ These are tool errors instead:
 - a 33rd request waiting for a reply, as for [any tool](#cancelling-and-waiting)
 
 `withdraw-prompt` takes the `id` of a question and ends it: the call that waits
-for it, if one does, returns `withdrawn`. A result that no call has fetched yet
-is dropped. It returns `{}`, also when no unfinished question has that `id`.
-The `id` is then remembered (the last 32 of a connection are), and the next
-question with it ends `withdrawn` without showing, so that a withdrawal which
-overtakes its question still works. The server cannot tell that from a question
-that had already ended. So an agent should use a new `id` for every question and
+for it, if one does, returns `withdrawn`. It returns `{}`, whatever the `id`. If
+the question has ended and no call has fetched its result yet, that is dropped.
+With neither an unfinished question nor such a result, the `id` is remembered
+(the last 32 of a connection are), and the next question with it ends
+`withdrawn` without showing, so that a withdrawal which overtakes its question
+still works. The server cannot tell that from a question whose result was given
+or dropped before. So an agent should use a new `id` for every question and
 never reuse one. Cancelling the `prompt-user` call or closing the connection
 takes the question down as well.
 
@@ -581,13 +582,18 @@ question, on your screen too.
   the policy included, the result is kept for the next call for what is left of
   those 30 seconds. It is given once. An agent has at most 4 kept results; a
   fifth drops the oldest.
+- One answer can be lost: if the host cancels an `await-prompt` while its answer
+  is on the way, the answer counts as given.
 - One call waits for a question at a time. A second is a tool error, as is an
   `id` that is not known: never asked on this connection, withdrawn, or its
   result already given or dropped.
 - A question that is still open counts towards the 4 an agent may have, and
   towards its [32 waiting requests](#cancelling-and-waiting) until an
-  `await-prompt` takes its place. A kept result counts towards neither.
-- Cancelling an `await-prompt` ends that call alone, and the 30 seconds start.
+  `await-prompt` takes its place. A kept result counts towards neither, and is
+  given also when 32 requests wait.
+- Cancelling an `await-prompt` ends that call alone, and the 30 seconds start. An
+  `await-prompt` sent right after the cancel can reach the server first, and is
+  then refused because a call still waits: try again.
 
 An older flummux refuses `wait` as an unknown field, with a tool error.
 

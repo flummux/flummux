@@ -163,7 +163,7 @@ impl Questions {
     }
 
     /// The number of `agent`'s question `id` whose result is kept, if one is.
-    pub(super) fn kept(&self, agent: Option<AgentId>, id: &str) -> Option<u64> {
+    pub(crate) fn kept(&self, agent: Option<AgentId>, id: &str) -> Option<u64> {
         let mut kept = self.kept.iter();
         let found = kept.find(|kept| kept.agent == agent && kept.id == id)?;
         Some(found.number)

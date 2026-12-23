@@ -2,8 +2,9 @@
 //! it: it is held in [`Questions`] until it ends, and a call that waits for it
 //! is one late reply, a [`QuestionCall`]. One question shows at a time on a
 //! client, in a floating box on the attached client used most recently, and
-//! the others wait, in the order they came or were allowed, also for the gap after one that was not
-//! answered ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)).
+//! the others wait, in the order they came or were allowed, also for the gap
+//! after one that was not answered
+//! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)).
 //!
 //! However a question ends, one call is answered with how: the one that waits
 //! for it, or else the next, for which the result is kept. Only a cancel, a

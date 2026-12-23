@@ -506,6 +506,20 @@ fn an_await_is_one_of_the_32_requests_that_may_wait() {
 }
 
 #[test]
+fn a_kept_result_is_given_also_when_32_requests_wait() {
+    let mut s = Scene::left_pending("allow = [\"client.prompt\", \"pane.read\"]");
+    s.answer_red();
+    for id in 2..=33 {
+        s.send(AGENT, id, long_wait());
+    }
+    assert_eq!(s.replies(AGENT), NONE, "a kept result takes no place");
+    s.assert_awaited(34, "a", answered(34, &[0], None));
+    s.send(AGENT, 35, long_wait());
+    let refused = s.replies(AGENT);
+    assert!(matches!(&refused[..], [(35, Err(_))]), "{refused:?}");
+}
+
+#[test]
 fn a_wait_and_an_answer_in_one_turn_give_one_reply_and_lose_nothing() {
     for answer_first in [true, false] {
         let mut s = Scene::new(ALLOW);
