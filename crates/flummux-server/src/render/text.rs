@@ -2,7 +2,8 @@
 //! and trees.
 //!
 //! [`clusters`] alone decides which characters share a cell and how many
-//! columns they take, so what is measured is what is laid out.
+//! columns they take, by the rule panes use ([`joined_width`]), so what is
+//! measured is what is laid out.
 
 mod wrap;
 
@@ -13,12 +14,12 @@ use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 use super::BorderStyle;
 use crate::format::Span;
 use crate::model::is_hidden;
-use crate::screen::char_width;
+use crate::screen::{char_width, joined_width};
 
 pub(crate) use wrap::{Wrap, wrap};
 
 /// Characters of a text that share a cell: one that takes columns and the
-/// combining marks after it, or the marks that start a text.
+/// characters that join it, or the combining marks that start a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cluster<'t> {
     /// The characters, as the text has them.
@@ -31,16 +32,33 @@ pub(crate) struct Cluster<'t> {
 pub(crate) fn clusters(text: &str) -> impl Iterator<Item = Cluster<'_>> {
     let mut rest = text;
     std::iter::from_fn(move || {
-        let width = columns(rest.chars().next()?);
-        let end = rest
-            .char_indices()
-            .skip(1)
-            .find(|&(_, c)| columns(c) != 0)
-            .map_or(rest.len(), |(at, _)| at);
+        let mut width = columns(rest.chars().next()?);
+        let mut end = rest.len();
+        for (at, c) in rest.char_indices().skip(1) {
+            let Some(joined) = width_with(&rest[..at], width, c) else {
+                end = at;
+                break;
+            };
+            width = joined;
+        }
         let (text, tail) = rest.split_at(end);
         rest = tail;
         Some(Cluster { text, width })
     })
+}
+
+/// The columns `cluster`, now `width` columns wide, takes with `c` in it, or
+/// `None` if `c` starts a cluster of its own. A hidden character always does,
+/// since it shows as a character that joins nothing, and marks that start a
+/// text are joined only by more of them.
+fn width_with(cluster: &str, width: usize, c: char) -> Option<usize> {
+    if is_hidden(c) {
+        return None;
+    }
+    if width == 0 {
+        return (char_width(c) == 0).then_some(0);
+    }
+    joined_width(cluster.chars().map(shown_char), width, c)
 }
 
 /// The columns `c` takes in a row of text: a hidden character shows as a
@@ -81,14 +99,15 @@ pub(crate) fn padded_row(text: &str, cols: u16) -> Vec<Cell> {
 
 /// The cells of `spans` laid out one after another on a row of `cols`
 /// columns, each cell in the colours and attributes of its span, and none
-/// past the row. A wide character takes a `Wide` cell and its spacer, and
+/// past the row. A wide cluster takes a `Wide` cell and its spacer, and
 /// one that would straddle the end of the row leaves a space there. Control
 /// characters, which a terminal would act on, show as spaces, and bidi
-/// formatting and zero-width characters show as U+FFFD. A combining mark
-/// belongs to the character before it: marks that start a span join the
-/// cell before it, as they would on a terminal, marks with no cell before
-/// them are dropped, and once a character has been cut off the row, nothing
-/// after it is laid out, so no later mark joins an earlier cell.
+/// formatting and zero-width characters show as U+FFFD. The characters of a
+/// cluster share its cell, but no cluster reaches from one span into the next:
+/// there only the combining marks that start a span join the cell before it,
+/// and they do not widen it. Marks with no cell before them are dropped, and
+/// once a cluster has been cut off the row, nothing after it is laid out, so
+/// no later mark joins an earlier cell.
 pub(crate) fn styled_cells(spans: &[Span], cols: u16) -> Vec<Cell> {
     let mut cells = Vec::new();
     for span in spans {
@@ -301,11 +320,35 @@ mod tests {
             "中\u{301}\u{302}b",
             "\u{26a0}\u{fe0f}!",
             "\u{1f44d}\u{1f3fd}",
+            "🇫🇷🇩x",
+            "✊🏽1\u{fe0f}\u{20e3}x",
+            "🏽👍",
+            "a\u{fe0f}b",
         ] {
             let mut pane = new_screen(Size::new(10, 1), 0);
             pane.feed(text.as_bytes());
             assert_eq!(padded_row(text, 10), pane.snapshot().cells, "{text:?}");
         }
+    }
+
+    #[test]
+    fn an_emoji_of_several_characters_is_one_cluster() {
+        for emoji in ["\u{26a0}\u{fe0f}", "1\u{fe0f}\u{20e3}", "👍🏽", "✊🏽", "🇫🇷"] {
+            assert_eq!(text_width(emoji), 2, "{emoji:?}");
+            let shown = format!("a{emoji}{emoji}b");
+            let texts: Vec<&str> = clusters(&shown).map(|cluster| cluster.text).collect();
+            assert_eq!(texts, ["a", emoji, emoji, "b"]);
+            assert_eq!(padded_row(emoji, 1), [Cell::blank()], "{emoji:?} cut");
+        }
+        assert_eq!(text_width("🇫🇷🇩"), 3);
+        assert_eq!(text_width("🏽👍"), 4);
+    }
+
+    #[test]
+    fn a_joiner_shows_as_a_mark_and_joins_nothing() {
+        let shown: String = padded_row("👨\u{200d}👩", 5).iter().map(|c| c.ch).collect();
+        assert_eq!(shown, "👨 \u{FFFD}👩 ");
+        assert_eq!(text_width("👨\u{200d}👩"), 5);
     }
 
     #[test]

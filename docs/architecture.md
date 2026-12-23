@@ -344,6 +344,38 @@ still can, unless origin mode is on: they then count from the top margin and
 stop at the bottom one. Origin mode does not change where the moves by a count
 stop. tmux ignores VPR, which here moves as CUD does.
 
+**Characters that share a cell.** An emoji made of several characters takes one
+cell and its spacer, two columns, as in tmux 3.8a. The first character is the
+cell's own and the others are its marks, at most 16 of them. A character
+printed joins the cell just before the cursor in these cases:
+
+- A zero-width character always joins. U+FE0F, which asks for the emoji form,
+  makes the cell two columns wide; any other leaves the width as it is.
+- A regional indicator joins a cell that holds exactly one, and makes a flag of
+  two columns.
+- A skin tone joins an emoji that takes one, and the cell is then two columns
+  wide.
+- Any other character that is not ASCII joins a cell that ends in a zero-width
+  joiner (U+200D). The cell takes the columns of the wider of the two.
+
+`joined_width` in `flummux-term` is the one place this rule is written. Which
+emoji take a skin tone comes from the tables of `unicode-width`. The rule
+differs from tmux's where tmux leaves an emoji split, draws over a part of it or
+loses text:
+
+- tmux joins a skin tone to a list of 72 characters, which lacks the raised
+  fist and the runner among others, and also joins an emoji printed after a
+  tone. Here every character that Unicode lets a tone modify takes one, and only
+  a tone after it. tmux also stops at 32 bytes, which splits the longest emoji.
+- A wide character joined to a narrow one makes the cell two columns wide. tmux
+  keeps one column, and the next character covers half of the emoji.
+- In insert mode, a cell that gets wider moves the rest of the row by one more
+  column. tmux writes over the character there.
+- Nothing gets wider in the last column, nor in a pane one column wide, because
+  the row has no column for the second half; tmux leaves the half off the
+  screen. U+FE0F is left out there, and any other character that needs the
+  column is printed as one of its own, on the next row when wrapping is on.
+
 A pane can be one column wide, where a wide character does not fit. As in tmux
 the character is kept, in the history too, and is whole again when the pane
 widens: the emulator stores it as a cell with no second half after it, which
@@ -448,10 +480,10 @@ reads there are about 1 KiB. This is a simulation, not a measurement of a
 live pane. If the trade is revisited, allowing one more read in flight is
 the option.
 
-**Scrollback memory.** A cell is 24 bytes: its combining marks sit behind a
-thin pointer that is null when there are none; a cell that has marks also
-allocates 16 bytes plus 4 per mark. History lines keep their cells
-only up to the last non-blank one (a blank cell equals `Cell::default()` and
+**Scrollback memory.** A cell is 24 bytes: its marks (the characters in it
+after its first) sit behind a thin pointer that is null when there are none; a
+cell that has marks also allocates 16 bytes plus 4 per mark.
+History lines keep their cells only up to the last non-blank one (a blank cell equals `Cell::default()` and
 carries no end: no wrap and no wide-character padding), and empty lines share
 one row. Reflow pads lines back to the width
 while it runs, so a resize briefly holds every line at full width. Measured
@@ -941,11 +973,13 @@ then.
 out as cells by `render/text.rs`, with no emulator: programs set some of the
 text (a pane's title, a `#()` command's output), but it is only shown, never
 acted on, and a control character in it shows as a space. `clusters` alone
-says which characters share a cell and how many columns they take (a character
-and the combining marks after it, by the emulator's `char_width`, which
-`screen` passes on). Measuring, laying out, wrapping and cutting all go
-through it, so they cannot disagree, and a test compares the cells with those
-a pane shows.
+says which characters share a cell and how many columns they take, by the
+emulator's own rule (`char_width` and `joined_width`, which `screen` passes
+on). Measuring, laying out, wrapping and cutting all go through it, so they
+cannot disagree, and a test compares the cells with those a pane shows. One
+thing differs from a pane: a zero-width joiner shows as U+FFFD, as every hidden
+character does, so that one text cannot pass for another. It joins nothing
+there, and a joined emoji shows as its parts with U+FFFD between them.
 
 **The status bar.** The bar is cells in the frames the server already sends,
 so it needs no change to the wire protocol and the client stays thin. Each
@@ -1059,21 +1093,63 @@ to the interval, so it is a separate decision, not made here.
 Terminals disagree on how wide a character is: an emoji with a variation
 selector, a joined emoji, a letter or line of ambiguous width. So the client
 trusts the host terminal's cursor only after an ASCII character without
-combining marks. After any other it moves the cursor to where the server has the
+marks. After any other it moves the cursor to where the server has the
 next cell before it prints that cell, and a character the host draws at another
-width cannot shift the rest of the row or the pane beside it. The two halves of
-a flag are printed in one piece, since a terminal may join only what is printed
-without a break. A move takes up to 10 bytes: a 200×60 screen full of CJK grows
-from 19 to 68 kB, recorded sessions of vim, less, htop and a shell by about 1 %
-or less when painted once per 1 KiB of output.
+width cannot shift the rest of the row or the pane beside it. The characters
+that share a cell are printed in one piece, since a terminal may join only what
+is printed without a break. A host that does not join them draws them wider,
+over the cells to their right, until those are painted again. A host may also
+join two cells that are separate in the pane, such as two lone regional
+indicators side by side, even after a cursor move. A column then stays empty,
+which the client cannot prevent. A move takes up to 10 bytes: a 200×60 screen
+full of CJK grows from 19 to 68 kB, recorded sessions of vim, less, htop and a
+shell by about 1 % or less when painted once per 1 KiB of output.
 
 Round-trip tests in the `flummux` crate check the two halves together: they
 feed output to a pane's emulator, paint every frame the server would send, feed
 the painted bytes to a second emulator and compare the screens cell by cell and
-the cursor. One test has the second emulator draw a character at another width
-and checks that only that character's columns differ. The server's `LonePane`
+the cursor. Two tests have the second emulator draw a character at another
+width. One checks that only that character's columns differ, the other that at
+the right edge only the end of its own row does. The server's `LonePane`
 and the client's `FramePainter` exist only for them, take and give only bytes
 and protocol types, and reach no server or client state.
+
+**The host's autowrap.** The client turns the host terminal's line wrapping off
+while it paints cells and on again after each paint, which tmux does not do.
+Otherwise a character the host draws wider than the server counts it would wrap
+at the right edge, and on the last row scroll the whole screen. The host
+remembers the user's own setting: the client has it saved (`CSI ? 7 s`) before
+the first cells and restored (`CSI ? 7 r`) once, on exit. After a paint it only
+turns wrapping on, because VTE (GNOME Terminal) gives a saved mode back only
+once and turns it off at the next restore. For the same reason the client leaves
+the restore out where it cannot know that one is due: after a first paint that
+was not written whole, and when it tries a failed teardown again. The host is
+asked nothing.
+
+A cell that ends in the last column and holds plain marks, such as an accent, a
+Thai vowel or the letters of a decomposed Hangul syllable, is printed with
+wrapping on. With wrapping off, tmux as the host leaves its cursor on the last
+column and puts the marks on the character before, or drops them. The plain
+marks are a list (`paint/plain_marks.rs` in the client): the nonspacing marks of
+the scripts in wide use, the vowels and finals of Hangul, the tags of a flag and
+a zero-width joiner that ends the cell. Terminals agree that these take no
+column, so they cannot make the line wrap; only a first character that the host
+draws wider can. Wrapping stays off for every other mark, since terminals
+disagree on many: tmux gives a soft hyphen a column, and others give one to a
+vowel sign drawn beside its letter, as in Bengali and Tamil. It also stays off
+for an emoji selector, a skin tone, a flag's second half, and what follows a
+zero-width joiner. tmux as the host therefore drops or misplaces parts of such a
+character at the right edge: a thumb loses its skin tone, a family shows as its
+first member, and a soft hyphen covers its letter.
+
+A host that cannot save modes ignores both sequences, among them Alacritty,
+WezTerm, Windows Terminal, iTerm2 before 3.7.10, the terminals of VS Code and
+JetBrains, the Linux console, GNU screen, Zellij, mosh, tmux and flummux itself.
+st ignores the restore and takes the save for "save cursor", which does no harm
+on the alternate screen. Such a host ends with wrapping on, also for a user who
+had turned it off.
+So does any host after a client killed with SIGKILL between two paints, and
+after a failed write where the restore is left out.
 
 The client paints on a dedicated thread that is the only writer to the host
 terminal. The loop that forwards input hands it work in slots (`Slots` in
@@ -1159,7 +1235,7 @@ the cells read to build it when those are more: finding where a row's text
 ends may read every cell of the row, and history keeps blank cells that are
 not default ones (a coloured background), so rows of them, which build
 little text, still spend the budget at the pace their cells are read. A
-cell gives at most 17 characters (one and 16 combining marks) of at most 4
+cell gives at most 17 characters (one and 16 marks) of at most 4
 bytes each, so a row of C columns builds at most 68·C bytes and reads at
 most C cells, and one command costs at most `SEARCH_BUDGET` plus 65 such
 rows and 1,020 bytes (255 characters) more. A `-N` repeat starts

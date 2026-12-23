@@ -108,8 +108,8 @@ impl Terminal {
     /// caller can stop at a bound.
     ///
     /// A wide character is written once, as itself in a screen of one column
-    /// too (X2), combining marks follow their character and a control
-    /// character in a cell, the tab's, is a space.
+    /// too (X2), marks follow their character and a control character in a
+    /// cell, the tab's, is a space.
     /// Wrapped rows are separate lines. Without `escapes` a line's trailing
     /// spaces are dropped. With `escapes`, cells after the last that is not a
     /// default blank are dropped, and each change of style is written as one
@@ -164,6 +164,8 @@ mod tests {
     fn a_wide_character_is_written_once_and_marks_follow_their_character() {
         let t = term(6, 1, "中e\u{301}x".as_bytes());
         assert_eq!(lines(&t, false), ["中e\u{301}x"]);
+        let t = term(6, 1, "👨\u{200d}👩x".as_bytes());
+        assert_eq!(lines(&t, false), ["👨\u{200d}👩x"]);
     }
 
     #[test]

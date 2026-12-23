@@ -1,44 +1,40 @@
-//! Printing characters: wrapping, wide characters and combining marks.
+//! Printing characters: wrapping, wide characters, and repeating.
 
 use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 
 use crate::cell::{clear_wide, printed, push_mark};
 use crate::grid::End;
+use crate::join::join;
 use crate::terminal::Emulator;
-use crate::width::printable_width;
+use crate::width::{EMOJI_SELECTOR, printable_width};
 use crate::{charset, edit};
 
-/// Prints `c` at the cursor. A control character prints nothing; a
-/// zero-width one joins the cell before the cursor as a mark.
+/// Prints `c` at the cursor, or adds it to the cell before the cursor when it
+/// joins what that cell holds (see [`join`]). A control character prints
+/// nothing.
 pub(crate) fn input(emu: &mut Emulator, c: char) {
-    match printable_width(c) {
-        None => {}
-        Some(0) => add_mark(emu, c),
-        Some(1) => print_one_column(emu, charset::map(emu, c), CellWidth::Normal),
-        Some(_) if emu.grid.cols() < 2 => print_one_column(emu, c, CellWidth::Wide),
-        Some(_) => print_wide(emu, c),
+    let Some(width) = printable_width(c) else {
+        return;
+    };
+    if !c.is_ascii() && join(emu, c) {
+        return;
+    }
+    match width {
+        0 => mark_first_column(emu, c),
+        1 => print_one_column(emu, charset::map(emu, c), CellWidth::Normal),
+        _ if emu.grid.cols() < 2 => print_one_column(emu, c, CellWidth::Wide),
+        _ => print_wide(emu, c),
     }
 }
 
-/// Adds `mark` to the cell a mark printed now belongs to: the one before
-/// the cursor, or the cursor's own while a wrap is pending (the cursor then
-/// stays on the cell it just printed), and the wide character itself if that
-/// cell is its spacer. At column 0 with no wrap pending it is the cursor's
-/// own cell, so the mark lands on whatever is there.
-fn add_mark(emu: &mut Emulator, mark: char) {
-    let row = emu.cursor.row;
-    let mut col = emu.cursor.col;
-    if !emu.cursor.pending_wrap {
-        col = col.saturating_sub(1);
+/// Adds `mark`, printed at the first column with no cell before it, to
+/// whatever is at the cursor. [`EMOJI_SELECTOR`], which would widen that
+/// cell, is dropped.
+fn mark_first_column(emu: &mut Emulator, mark: char) {
+    if mark == EMOJI_SELECTOR {
+        return;
     }
-    if emu
-        .grid
-        .cell(row, col)
-        .is_some_and(|cell| cell.width == CellWidth::WideSpacer)
-    {
-        col = col.saturating_sub(1);
-    }
-    if let Some(cell) = emu.grid.cell_mut(row, col) {
+    if let Some(cell) = emu.grid.cell_mut(emu.cursor.row, emu.cursor.col) {
         push_mark(cell, mark);
     }
 }
@@ -81,7 +77,7 @@ fn print_wide(emu: &mut Emulator, c: char) {
 
 /// In insert mode, makes room for a character `width` columns wide at the
 /// cursor.
-fn make_room(emu: &mut Emulator, width: usize) {
+pub(crate) fn make_room(emu: &mut Emulator, width: usize) {
     if emu.insert {
         shift_tail(emu, width);
     }
@@ -112,7 +108,8 @@ fn shift_tail(emu: &mut Emulator, cells: usize) {
 }
 
 /// REP: prints the last character that reached the printer `count` more
-/// times, but never so many that printing would scroll. A combining mark
+/// times, but never so many that printing would scroll. Copies join the cell
+/// before them as printed characters do (see [`join`]). A combining mark
 /// repeats at most as many times as a cell keeps marks ([`MAX_ZEROWIDTH`]).
 pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
     let Some(c) = emu.preceding else {
@@ -123,14 +120,15 @@ pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
         None => return,
         Some(0) => {
             for _ in 0..count.min(MAX_ZEROWIDTH) {
-                add_mark(emu, c);
+                input(emu, c);
             }
             return;
         }
         Some(_) if emu.grid.cols() < 2 => 1,
         Some(width) => width,
     };
-    let copies = count.min(cells_left(emu) / width);
+    let joined = join_copies(emu, c, count);
+    let copies = (count - joined).min(cells_left(emu) / width);
     if emu.insert {
         emu.insert = false;
         insert_copies(emu, c, width, copies);
@@ -138,6 +136,16 @@ pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
     } else {
         print_copies(emu, c, width, copies);
     }
+}
+
+/// Lets up to `count` copies of `c`, a character that takes columns, join the
+/// cell before the cursor, and returns how many did. They are few: only a
+/// skin tone joins more than once, and a cell holds [`MAX_ZEROWIDTH`] marks.
+fn join_copies(emu: &mut Emulator, c: char, count: usize) -> usize {
+    if c.is_ascii() {
+        return 0;
+    }
+    (0..count).take_while(|_| join(emu, c)).count()
 }
 
 /// Prints up to `copies` of `c`, stopping before one that would scroll.
@@ -207,7 +215,7 @@ fn fits(emu: &Emulator, width: usize) -> bool {
 
 /// Moves past the cell just written, or leaves a wrap pending at the last
 /// column.
-fn advance(emu: &mut Emulator) {
+pub(crate) fn advance(emu: &mut Emulator) {
     if emu.cursor.col + 1 < emu.grid.cols() {
         emu.cursor.col += 1;
     } else {
@@ -235,20 +243,25 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
     emu.cursor.pending_wrap = false;
 }
 
-/// Replaces the cell at the cursor with `c` in the pen's colours. A wide
-/// character it overwrites half of loses its other half. The cell loses
-/// what it carried: written in the last column, it ends the row until a
+/// Writes `c` at the cursor in the pen's colours, as [`write_cell`] does.
+fn write(emu: &mut Emulator, c: char, width: CellWidth) {
+    let cell = printed(c, width, &emu.pen);
+    write_cell(emu, cell);
+}
+
+/// Replaces the cell at the cursor with `cell`. A wide character it
+/// overwrites half of loses its other half. The old cell loses what it
+/// carried: written in the last column, it ends the row until a
 /// wrap sets it again. Overwriting half of a wide character in the first
 /// two columns takes the padding from the end of the line above, unless the
 /// row still starts with a wide character, which keeps it (X29).
-fn write(emu: &mut Emulator, c: char, width: CellWidth) {
+pub(crate) fn write_cell(emu: &mut Emulator, cell: Cell) {
     let (row, col) = (emu.cursor.row, emu.cursor.col);
     let last = emu.grid.cols() - 1;
     let old = emu
         .grid
         .cell(row, col)
         .map_or(CellWidth::Normal, |cell| cell.width);
-    let cell = printed(c, width, &emu.pen);
     let Some(line) = emu.grid.row_mut(row) else {
         return;
     };
@@ -467,6 +480,19 @@ mod tests {
         ];
         for case in cases {
             assert_rep_prints_the_copies(case);
+        }
+    }
+
+    #[test]
+    fn x43_rep_joins_the_copies_that_printing_them_would_join() {
+        for setup in ["", "xyz\r\x1b[4h"] {
+            for (before, ch) in [("👍", "🏽"), ("\u{1f575}", "🏽"), ("", "🇫"), ("🇷", "🇫")]
+            {
+                for copies in [1, 2, 3, 4, 5, 20] {
+                    let setup = format!("{setup}{before}");
+                    assert_rep_prints_the_copies((40, 2, &setup, ch, copies));
+                }
+            }
         }
     }
 

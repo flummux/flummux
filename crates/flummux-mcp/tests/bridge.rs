@@ -14,7 +14,7 @@ use rmcp::service::RunningService;
 use rmcp::{RoleClient, ServiceError, ServiceExt};
 use serde_json::{Value, json};
 use std::time::Duration;
-use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -243,6 +243,64 @@ async fn the_hello_comes_once_before_the_first_request() {
     let (result, second) = tokio::join!(rig.client.split(json!({})), peer);
     assert_pane(&result, "%8");
     assert_ne!(second, first);
+}
+
+/// Sends a bridge, as its host's first message, a `split-window` call of MCP
+/// protocol 2026-07-28, which has no `initialize`: the call's own metadata
+/// carries `client_info`, if there is one. Returns the name in the hello the
+/// server gets, once the call has succeeded.
+async fn name_without_initialize(client_info: Option<Value>) -> Option<String> {
+    let (mut peer, mut host, _bridge) = spawn_bridge(None);
+    let mut meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    if let Some(info) = client_info {
+        meta["io.modelcontextprotocol/clientInfo"] = info;
+    }
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "split-window", "arguments": {}, "_meta": meta },
+    });
+    host.write_all(format!("{call}\n").as_bytes())
+        .await
+        .unwrap();
+    let hello = peer.expect_hello().await;
+    peer.answer_next(7).await;
+
+    let mut line = String::new();
+    timeout(GUARD, BufReader::new(host).read_line(&mut line))
+        .await
+        .expect("the bridge did not answer")
+        .unwrap();
+    let response: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        response["result"]["structuredContent"],
+        json!({ "pane": "%7" }),
+        "{response}"
+    );
+    let ClientMessage::AgentHello { name, .. } = hello else {
+        panic!("expected a hello, got {hello:?}");
+    };
+    name
+}
+
+#[tokio::test]
+async fn a_client_that_sends_no_initialize_is_named_by_its_calls_metadata() {
+    let info = json!({ "name": "modern-agent", "version": "1" });
+    assert_eq!(
+        name_without_initialize(Some(info)).await.as_deref(),
+        Some("modern-agent")
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_sends_no_initialize_and_no_usable_name_still_calls() {
+    for info in [None, Some(json!("not an implementation"))] {
+        assert_eq!(name_without_initialize(info).await, None);
+    }
 }
 
 #[tokio::test]
