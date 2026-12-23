@@ -34,4 +34,4 @@ mod width;
 pub use scrollback::Scrollback;
 pub use terminal::{Config, Cursor, Fed, Modes, MouseMode, Size, Terminal};
 pub use title::MAX_TITLE_BYTES;
-pub use width::char_width;
+pub use width::{char_width, joined_width};
