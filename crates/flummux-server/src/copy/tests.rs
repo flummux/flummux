@@ -203,6 +203,52 @@ fn pages_halfpages_and_scrolls_keep_the_cursors_view_row() {
     assert_eq!(c.position(10), (0, 40));
 }
 
+/// A line that wraps, then four short ones: on a view 10 columns wide and 5
+/// rows high, at the bottom, the top row is the wrapped line's second.
+const WRAPPED_ABOVE: &[u8] = b"abcdefghijABCDEFGHIJ\r\nline 2\r\nline 3\r\nline 4\r\nline 5";
+
+#[test]
+fn top_middle_and_bottom_line_go_to_the_first_column() {
+    for keys in [ModeKeys::Vi, ModeKeys::Emacs] {
+        let k = ctx(5, keys);
+        for (motion, line) in [
+            (Motion::TopLine, 1),
+            (Motion::MiddleLine, 3),
+            (Motion::BottomLine, 5),
+        ] {
+            for from in [2, line] {
+                let mut c = copy_of(10, 5, 100, WRAPPED_ABOVE);
+                c.move_to(Pos { line: from, col: 4 }, &k);
+                assert_eq!(c.cursor(), Pos { line: from, col: 4 });
+                c.motion(motion, &k);
+                let at = (c.top(), c.cursor());
+                assert_eq!(at, (1, Pos { line, col: 0 }), "{motion:?} {keys:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_selection_made_with_top_line_holds_the_lines_beginning() {
+    for (keys, extended) in [
+        (ModeKeys::Vi, "ABCDEFGHIJ\nline 2\nline"),
+        (ModeKeys::Emacs, "ABCDEFGHIJ\nline 2\nlin"),
+    ] {
+        let k = ctx(5, keys);
+        let mut c = copy_of(10, 5, 100, WRAPPED_ABOVE);
+        c.move_to(Pos { line: 3, col: 3 }, &k);
+        c.motion(Motion::TopLine, &k);
+        c.begin_selection();
+        c.motion(Motion::EndOfLine, &k);
+        assert_eq!(c.selection_text(keys, MAX), "ABCDEFGHIJ", "{keys:?}");
+
+        c.move_to(Pos { line: 3, col: 3 }, &k);
+        c.begin_selection();
+        c.motion(Motion::TopLine, &k);
+        assert_eq!(c.selection_text(keys, MAX), extended, "{keys:?}");
+    }
+}
+
 #[test]
 fn every_motion_on_a_blank_copy_stays_in_bounds() {
     for keys in [ModeKeys::Vi, ModeKeys::Emacs] {
