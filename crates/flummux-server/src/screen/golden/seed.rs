@@ -165,6 +165,10 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// X39, lines in history at a clear staying there when the pane grows, is not
 /// reached: no feed sends ED 2 on the primary screen (X17), and the ED 3 that
 /// follows a RIS leaves no line to come back.
+///
+/// X41, ED 0 from the top left moving the screen into history, is not
+/// reached: a feed may hold ED 0 on the primary screen only straight after
+/// text or a CUP past the first column.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

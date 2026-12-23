@@ -8,9 +8,11 @@
 //! final answer, so none of them is read here. X36 (a cleared row ending the
 //! line that wrapped onto it) is read only as ED 2 on the primary screen:
 //! otherwise it shows only when the columns change, which composed resizes
-//! never do. X38 (a clear leaving out the bottom rows that show nothing) and
-//! X39 (a pane that grows leaving the cleared lines in history) are kept out by
-//! the same rule, and by the one for RIS. X40 (RIS keeping the cursor's shape)
+//! never do. ED 0 is read where it may come at the top left of the primary
+//! screen, which moves the screen into history (X41). X38 (a clear leaving out
+//! the bottom rows that show nothing) and X39 (a pane that grows leaving the
+//! cleared lines in history) are kept out by the rules for ED 2, that ED 0 and
+//! RIS. X40 (RIS keeping the cursor's shape)
 //! is not read either, since the dump leaves the cursor's style out.
 
 use flummux_term::char_width;
@@ -42,19 +44,40 @@ pub(super) fn hazard(bytes: &[u8]) -> Option<&'static str> {
     escape_hazard(bytes).or_else(|| csi_hazard(bytes))
 }
 
-/// A hazard among the `ESC [` sequences, read in order so ED 2 is known to
-/// fall on the alternate screen when the feed itself switched to it.
+/// A hazard among the `ESC [` sequences, read in order so ED 0 and ED 2 are
+/// known to fall on the alternate screen when the feed itself switched to it.
 fn csi_hazard(bytes: &[u8]) -> Option<&'static str> {
     let mut alt = false;
+    let mut before = None;
     for csi in csis(bytes) {
         if let Some(why) = csi.hazard(bytes.len(), alt) {
             return Some(why);
         }
+        if !alt && csi.is_ed_0() && !past_column_one(bytes, before.as_ref(), csi.start) {
+            return Some("ED 0 that may come at the top left of the primary screen (X41)");
+        }
         if csi.private == Some(b'?') && csi.params.contains(&1049) {
             alt = csi.last == b'h';
         }
+        before = Some(csi);
     }
     None
+}
+
+/// Whether the cursor is sure to be past column 1 at index `at` of a feed,
+/// whatever state the feeds before it left. `before` is the last `ESC [`
+/// sequence ahead of `at`. What comes straight before `at` must be text, or a
+/// CUP to a column past the first: composed streams are 20 columns wide, so
+/// text always leaves the cursor past column 1. This assumes that no feed
+/// leaves the cursor at the top left inside an open DCS or `ESC k` name, where
+/// text is not printed; no corpus feed does.
+fn past_column_one(bytes: &[u8], before: Option<&Csi>, at: usize) -> bool {
+    let between = &bytes[before.map_or(0, |csi| csi.end)..at];
+    if between.is_empty() {
+        before.is_some_and(Csi::is_cup_past_column_one)
+    } else {
+        between.iter().all(|b| matches!(b, b' '..=b'~'))
+    }
 }
 
 /// Whether `bytes` ends inside an OSC string: after `ESC ]` with no BEL,
@@ -100,6 +123,8 @@ struct Csi {
     intermediate: bool,
     /// The final byte.
     last: u8,
+    /// Where the sequence starts in the feed: the index of its ESC.
+    start: usize,
     /// Where the sequence ends in the feed: the index after its final byte.
     end: usize,
 }
@@ -108,6 +133,19 @@ impl Csi {
     /// The first parameter, 0 when there is none.
     fn first(&self) -> u16 {
         self.params.first().copied().unwrap_or(0)
+    }
+
+    /// Whether this is ED 0.
+    fn is_ed_0(&self) -> bool {
+        self.last == b'J' && self.first() == 0 && self.private.is_none() && !self.intermediate
+    }
+
+    /// Whether this is a CUP to a column past the first.
+    fn is_cup_past_column_one(&self) -> bool {
+        self.last == b'H'
+            && self.params.get(1).is_some_and(|&col| col > 1)
+            && self.private.is_none()
+            && !self.intermediate
     }
 
     /// Why this sequence, in a feed of `len` bytes, is kept out of composed
@@ -155,9 +193,9 @@ fn csis(bytes: &[u8]) -> impl Iterator<Item = Csi> + '_ {
         .filter_map(|i| parse_csi(bytes, i + 2))
 }
 
-/// The sequence whose body starts at `start`, after `ESC [`.
-fn parse_csi(bytes: &[u8], start: usize) -> Option<Csi> {
-    let mut i = start;
+/// The sequence whose body starts at `body`, after `ESC [`.
+fn parse_csi(bytes: &[u8], body: usize) -> Option<Csi> {
+    let mut i = body;
     let private = bytes
         .get(i)
         .copied()
@@ -191,6 +229,7 @@ fn parse_csi(bytes: &[u8], start: usize) -> Option<Csi> {
         params,
         intermediate: intermediates > 0,
         last,
+        start: body - 2,
         end: i + intermediates + 1,
     })
 }
@@ -211,6 +250,9 @@ mod tests {
             b"\x1b(0q\x1b(B",
             b"\x1b]0;title\x07\x1b]2;t\x1b\\",
             b"a\x1bP$q",
+            b"a\x1b[J",
+            b"\x1b[3;5H\x1b[J\x1b[2;1Hab\x1b[0J",
+            b"\x1b[?1049h\x1b[H\x1b[J",
         ] {
             assert_eq!(hazard(bytes), None, "{bytes:?}");
         }
@@ -218,7 +260,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 25] = [
+        let cases: [(&[u8], &str); 30] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[2J", "X38"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
@@ -237,6 +279,11 @@ mod tests {
             (b"\x1b[?7;6l", "X11"),
             (b"a\x1b[3b", "X1"),
             (b"\x1b[1J", "X7"),
+            (b"\x1b[J", "X41"),
+            (b"\x1b[H\x1b[J", "X41"),
+            (b"\x1b[2;1H\x1b[0J", "X41"),
+            (b"a\r\x1b[J", "X41"),
+            (b"\x1b[3;5H\x1b[m\x1b[J", "X41"),
             (b"\x1b[3Jx", "ED 3"),
             (b"\x1b[2P", "X8"),
             (b"\x1b[M", "X5"),
@@ -254,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_csi_is_read_with_its_parts() {
-        let csi = parse_csi(b"?12:3;;7$p", 0);
+        let csi = parse_csi(b"\x1b[?12:3;;7$p", 2);
         assert_eq!(
             csi,
             Some(Csi {
@@ -262,9 +309,10 @@ mod tests {
                 params: vec![12, 0, 7],
                 intermediate: true,
                 last: b'p',
-                end: 10,
+                start: 0,
+                end: 12,
             })
         );
-        assert_eq!(parse_csi(b"12;", 0), None);
+        assert_eq!(parse_csi(b"\x1b[12;", 2), None);
     }
 }
