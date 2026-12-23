@@ -109,7 +109,8 @@ fn shift_tail(emu: &mut Emulator, cells: usize) {
 }
 
 /// REP: prints the last character that reached the printer `count` more
-/// times, but never so many that printing would scroll. A combining mark
+/// times, but never so many that printing would scroll. Copies join the cell
+/// before them as printed characters do (see [`join`]). A combining mark
 /// repeats at most as many times as a cell keeps marks ([`MAX_ZEROWIDTH`]).
 pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
     let Some(c) = emu.preceding else {
@@ -127,7 +128,8 @@ pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
         Some(_) if emu.grid.cols() < 2 => 1,
         Some(width) => width,
     };
-    let copies = count.min(cells_left(emu) / width);
+    let joined = join_copies(emu, c, count);
+    let copies = (count - joined).min(cells_left(emu) / width);
     if emu.insert {
         emu.insert = false;
         insert_copies(emu, c, width, copies);
@@ -135,6 +137,16 @@ pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
     } else {
         print_copies(emu, c, width, copies);
     }
+}
+
+/// Lets up to `count` copies of `c`, a character that takes columns, join the
+/// cell before the cursor, and returns how many did. They are few: only a
+/// skin tone joins more than once, and a cell holds [`MAX_ZEROWIDTH`] marks.
+fn join_copies(emu: &mut Emulator, c: char, count: usize) -> usize {
+    if c.is_ascii() {
+        return 0;
+    }
+    (0..count).take_while(|_| join(emu, c)).count()
 }
 
 /// Prints up to `copies` of `c`, stopping before one that would scroll.
@@ -469,6 +481,19 @@ mod tests {
         ];
         for case in cases {
             assert_rep_prints_the_copies(case);
+        }
+    }
+
+    #[test]
+    fn x43_rep_joins_the_copies_that_printing_them_would_join() {
+        for setup in ["", "xyz\r\x1b[4h"] {
+            for (before, ch) in [("👍", "🏽"), ("\u{1f575}", "🏽"), ("", "🇫"), ("🇷", "🇫")]
+            {
+                for copies in [1, 2, 3, 4, 5, 20] {
+                    let setup = format!("{setup}{before}");
+                    assert_rep_prints_the_copies((40, 2, &setup, ch, copies));
+                }
+            }
         }
     }
 
