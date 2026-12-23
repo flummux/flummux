@@ -14,6 +14,7 @@ use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::state::{Effect, StatusReport, StatusWork};
+use crate::testing::config_from;
 
 fn text(spans: &[Span]) -> String {
     spans.iter().map(|span| span.text.as_str()).collect()
@@ -94,14 +95,43 @@ fn left_and_right_use_the_active_pane() {
 }
 
 #[test]
-fn a_title_with_format_characters_is_drawn_as_text() {
-    let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = "#T".into());
+fn outside_text_with_format_characters_is_drawn_as_text() {
+    for (format, shown) in [
+        ("#T", "#[fg=red]#{pane_id}"),
+        ("#{pane_current_path}", "/#[fg=red]#{pane_id}"),
+    ] {
+        let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = format.into());
+        h.state
+            .pane_output(PaneId(0), b"\x1b]2;#[fg=red]#{pane_id}\x07");
+        h.foreground.set_directory("/#[fg=red]#{pane_id}");
+        let line = line_of(&h);
+        assert_eq!(text(&line.right), shown);
+        let style = h.state.config.status.style;
+        assert!(line.right.iter().all(|span| span.style == style));
+    }
+}
+
+/// A configuration whose bar expands the user option `inner` through another
+/// one.
+fn bar_through_options(inner: &str) -> ServerConfig {
+    let toml = format!(
+        "[options]\nstatus-right = \"#{{E:@outer}}\"\n\
+         [user-options]\nouter = \"#{{E:@inner}}\"\ninner = \"{inner}\"\n"
+    );
+    config_from(&toml)
+}
+
+#[test]
+fn the_bar_reads_directories_only_when_it_reaches_the_variable() {
+    let config = bar_through_options("#S");
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    h.foreground.set_directory("/srv");
+    assert_eq!(text(&line_of(&h).right), "a");
+    assert_eq!(h.foreground.directory_lookups(), 0);
     h.state
-        .pane_output(PaneId(0), b"\x1b]2;#[fg=red]#{pane_id}\x07");
-    let line = line_of(&h);
-    assert_eq!(text(&line.right), "#[fg=red]#{pane_id}");
-    let style = h.state.config.status.style;
-    assert!(line.right.iter().all(|span| span.style == style));
+        .apply_config(bar_through_options("#{pane_current_path}"));
+    assert_eq!(text(&line_of(&h).right), "/srv");
+    assert!(h.foreground.directory_lookups() > 0);
 }
 
 #[test]
@@ -182,15 +212,16 @@ fn the_bar_reads_its_sessions_own_options() {
     let set = Command::SetOption {
         session: SessionId(0),
         name: "@x".into(),
-        value: Some("#(touch x)".into()),
+        value: Some("#(touch x)#{pane_current_path}".into()),
     };
     h.run(human(1), set).unwrap();
     h.state.render_dirty();
     assert_eq!(
         text(&h.state.status.lines[&SessionId(0)].line.left),
-        "#(touch x)|#(touch x)"
+        "#(touch x)#{pane_current_path}|#(touch x)#{pane_current_path}"
     );
     assert_eq!(runs(&mut h), Vec::<String>::new());
+    assert_eq!(h.foreground.directory_lookups(), 0);
 }
 
 #[test]

@@ -66,6 +66,7 @@ variables! {
     PaneWidth => "pane_width", Pane;
     PaneHeight => "pane_height", Pane;
     PaneCurrentCommand => "pane_current_command", Pane;
+    PaneCurrentPath => "pane_current_path", Pane;
     PanePid => "pane_pid", Pane;
     PaneTitle => "pane_title", Pane;
     HistorySize => "history_size", Pane;

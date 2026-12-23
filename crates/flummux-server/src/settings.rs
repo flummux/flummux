@@ -272,7 +272,6 @@ impl ServerConfig {
             prompt: options.prompt,
             buffers: buffer_options(options)?,
             naming: naming_options(options, &user_options)?,
-            user_options,
             bells: Bells {
                 action: options.bell_action,
                 visual: options.visual_bell,
@@ -280,7 +279,8 @@ impl ServerConfig {
             picker: picker_options(options)?,
             sizing: size::sizing(options)?,
             copy: copy_options(options)?,
-            status: StatusOptions::resolve(options)?,
+            status: StatusOptions::resolve(options, &user_options)?,
+            user_options,
         })
     }
 

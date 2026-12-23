@@ -5,7 +5,7 @@ use std::time::Duration;
 use flummux_config::{Options, Status, StatusPosition};
 
 use crate::command::PaneFields;
-use crate::format::{Format, Variable};
+use crate::format::{Format, UserOptions, Variable};
 use crate::render::{BorderStyle, parse_style};
 use crate::settings::SettingsError;
 
@@ -44,17 +44,25 @@ pub(crate) struct StatusOptions {
     /// Every different `#(command)` of the five formats, in the order they
     /// first appear.
     pub(crate) commands: Vec<String>,
-    /// The costly pane fields the five formats may show.
+    /// The costly pane fields the five formats show: the command when one of
+    /// them may, an `E:` counting as showing it, but directories only when one
+    /// reaches `pane_current_path` ([`Format::reaches`]), since on macOS
+    /// reading one can wait for a network mount and the bar is drawn without
+    /// anybody asking for it.
     pub(crate) fields: PaneFields,
 }
 
 impl StatusOptions {
-    /// Resolves and checks the status options of `options`.
+    /// Resolves and checks the status options of `options`, following the
+    /// `E:` of its formats into the user options `user`.
     ///
     /// # Errors
     ///
     /// [`SettingsError`] naming the first status option that is invalid.
-    pub(crate) fn resolve(options: &Options) -> Result<StatusOptions, SettingsError> {
+    pub(crate) fn resolve(
+        options: &Options,
+        user: &UserOptions,
+    ) -> Result<StatusOptions, SettingsError> {
         if options.status_interval > MAX_STATUS_INTERVAL {
             return Err(SettingsError::option(
                 "status-interval",
@@ -78,10 +86,12 @@ impl StatusOptions {
             "window-status-current-format",
         )?;
         let separator = parse(&options.window_status_separator, "window-status-separator")?;
+        let formats = [&left, &right, &window, &current, &separator];
         let fields = PaneFields {
-            current_command: [&left, &right, &window, &current, &separator]
+            current_command: formats.iter().any(|f| f.uses(Variable::PaneCurrentCommand)),
+            current_path: formats
                 .iter()
-                .any(|f| f.uses(Variable::PaneCurrentCommand)),
+                .any(|f| f.reaches(Variable::PaneCurrentPath, user)),
         };
         Ok(StatusOptions {
             position: (options.status == Status::On).then_some(options.status_position),
@@ -146,7 +156,7 @@ mod tests {
     fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<StatusOptions, SettingsError> {
         let mut options = Options::default();
         edit(&mut options);
-        StatusOptions::resolve(&options)
+        StatusOptions::resolve(&options, &UserOptions::default())
     }
 
     fn error_with(edit: impl FnOnce(&mut Options)) -> String {
@@ -160,7 +170,6 @@ mod tests {
         assert_eq!(status.interval, Some(Duration::from_secs(15)));
         assert_eq!(status.style, parse_style("bg=green,fg=black").unwrap());
         assert_eq!(status.commands, [] as [String; 0]);
-        assert!(!status.fields.current_command);
     }
 
     #[test]
@@ -242,8 +251,45 @@ mod tests {
 
     #[test]
     fn fields_follow_the_formats() {
-        let status =
-            resolve_with(|o| o.window_status_format = "#{pane_current_command}".into()).unwrap();
-        assert!(status.fields.current_command);
+        let status = resolve_with(|o| {
+            o.window_status_format = "#{pane_current_command}".into();
+            o.status_right = "#{pane_current_path}".into();
+        })
+        .unwrap();
+        assert_eq!(status.fields, PaneFields::ALL);
+        assert_eq!(resolve_with(|_| {}).unwrap().fields, PaneFields::NONE);
+    }
+
+    #[test]
+    fn a_directory_is_read_only_for_a_bar_that_reaches_it() {
+        const FORMATS: [fn(&mut Options) -> &mut String; 5] = [
+            |o| &mut o.status_left,
+            |o| &mut o.status_right,
+            |o| &mut o.window_status_format,
+            |o| &mut o.window_status_current_format,
+            |o| &mut o.window_status_separator,
+        ];
+        let table = [
+            ("clock", "#S"),
+            ("path", "#{=-30:pane_current_path}"),
+            ("via", "#{E:@path}"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let user = UserOptions::resolve(&table.into_iter().collect()).unwrap();
+        for (text, reads) in [
+            ("#{pane_current_path}", true),
+            ("#{?pane_active,#{pane_current_path},}", true),
+            ("#{E:@via}", true),
+            ("#{E:@clock}#{E:@unset}", false),
+            ("#{@path}", false),
+        ] {
+            for format in FORMATS {
+                let mut options = Options::default();
+                text.clone_into(format(&mut options));
+                let fields = StatusOptions::resolve(&options, &user).unwrap().fields;
+                assert_eq!(fields.current_path, reads, "{text}");
+                assert_eq!(fields.current_command, text.contains("E:"), "{text}");
+            }
+        }
     }
 }

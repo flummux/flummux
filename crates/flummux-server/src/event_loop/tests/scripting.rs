@@ -257,7 +257,7 @@ fn display_p_ignores_how_a_message_is_shown_but_refuses_a_bad_value() {
 }
 
 #[test]
-fn display_p_probes_the_command_only_when_shown() {
+fn display_p_probes_only_what_it_shows() {
     let foreground = Foreground::default();
     *foreground.lock().unwrap() = Some("a\nb".into());
     let mut state = probed_state(Limits::default(), foreground.clone());
@@ -268,12 +268,19 @@ fn display_p_probes_the_command_only_when_shown() {
     let line = ["display-message", "-p", "#{pane_current_command}"];
     assert_eq!(printed(&mut state, &line, None), "a\\012b\n");
     assert_eq!(foreground.lookups(), 1, "only the pane it prints");
+    foreground.set_directory("/a\nb");
+    let line = ["display-message", "-p", "#{pane_current_path}"];
+    assert_eq!(printed(&mut state, &line, None), "/a\\012b\n");
+    assert_eq!(foreground.directory_lookups(), 1, "only the pane it prints");
+    assert_eq!(foreground.lookups(), 1, "the command is not shown");
 }
 
 #[test]
-fn a_listing_asks_panes_for_their_command_only_when_its_format_shows_it() {
+fn a_listing_probes_only_what_its_format_shows() {
     let foreground = Foreground::default();
     *foreground.lock().unwrap() = Some("vim".into());
+    foreground.set_directory("/srv");
+    let counts = || (foreground.lookups(), foreground.directory_lookups());
     let mut state = probed_state(Limits::default(), foreground.clone());
     new_session(&mut state, "w");
     split(&mut state, 0);
@@ -284,15 +291,34 @@ fn a_listing_asks_panes_for_their_command_only_when_its_format_shows_it() {
         &["list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"],
     ] {
         printed(&mut state, line, None);
-        assert_eq!(foreground.lookups(), 0, "{line:?}");
+        assert_eq!(counts(), (0, 0), "{line:?}");
     }
-    let shown = ["#{pane_id} #{pane_current_command}"];
-    let all = printed(&mut state, &["list-panes", "-a", "-F", shown[0]], None);
+    let command = "#{pane_id} #{pane_current_command}";
+    let all = printed(&mut state, &["list-panes", "-a", "-F", command], None);
     assert_eq!(all, "%0 vim\n%1 vim\n");
-    assert_eq!(foreground.lookups(), 2, "one lookup per pane");
-    let window = printed(&mut state, &["list-panes", "-F", shown[0]], None);
+    assert_eq!(counts(), (2, 0), "one lookup per pane");
+    let path = "#{pane_id} #{pane_current_path}";
+    let all = printed(&mut state, &["list-panes", "-a", "-F", path], None);
+    assert_eq!(all, "%0 /srv\n%1 /srv\n");
+    assert_eq!(counts(), (2, 2), "one lookup per pane");
+    let window = printed(&mut state, &["list-panes", "-F", path], None);
     assert_eq!(window, all);
-    assert_eq!(foreground.lookups(), 4, "one lookup per pane");
+    assert_eq!(counts(), (2, 4), "one lookup per pane");
+}
+
+#[test]
+fn the_directory_is_a_variable_of_a_pane() {
+    let mut state = one_session(Limits::default(), "w", b"");
+    let line = ["list-sessions", "-F", "#{pane_current_path}"];
+    let (error, output) = run(&mut state, &line, None);
+    let refused = "format variable pane_current_path is not available in list-sessions";
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|error| error.contains(refused)),
+        "{error:?}"
+    );
+    assert_eq!(output, "");
 }
 
 #[test]
