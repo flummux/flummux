@@ -255,6 +255,24 @@ fn the_text_row_holds_4096_bytes() {
     assert_eq!(press(&mut q, "x"), Pressed::Ignored);
 }
 
+#[test]
+fn marks_that_would_not_show_are_not_taken() {
+    let mark = "\u{301}";
+    let full = format!("e{}", mark.repeat(MAX_ZEROWIDTH));
+    let over = format!("{mark}{full}{mark}{mark}x{mark}");
+    let kept = format!("{full}x{mark}");
+    let paste = format!("\x1b[200~{over}\x1b[201~");
+    assert_eq!(pasted(&[paste.as_bytes()]), kept);
+    assert_eq!(
+        pasted(&[&paste.as_bytes()[..20], &paste.as_bytes()[20..]]),
+        kept
+    );
+    let mut q = question(&asks(&[]));
+    press(&mut q, &over);
+    assert_eq!(typed(&q), kept);
+    assert_eq!(press(&mut question(&asks(&[])), mark), Pressed::Ignored);
+}
+
 /// The text row of a question with only that after a paste that arrives as
 /// `parts`.
 fn pasted(parts: &[&[u8]]) -> String {
@@ -380,17 +398,25 @@ fn a_title_too_long_gives_up_the_name_before_the_place() {
     let long = "claude the very long name";
     assert_eq!(title(long, place, 31), "agent 0 claud… in work:1.2 asks");
     assert_eq!(title(long, place, 27), "agent 0 c… in work:1.2 asks");
-    for cols in 0..27 {
-        let least = "agent 0 in work:1.2 asks";
-        assert_eq!(
-            title(long, place, cols),
-            least,
-            "{cols}: only its end is cut"
-        );
+    for cols in 24..27 {
+        assert_eq!(title(long, place, cols), "agent 0 in work:1.2 asks");
     }
     assert_eq!(title("世界", place, 28), "agent 0 世… in work:1.2 asks");
     assert_eq!(title("世界", place, 27), "agent 0 in work:1.2 asks");
     assert_eq!(title(long, None, 20), "agent 0 claude… asks");
+}
+
+#[test]
+fn a_title_cut_at_its_end_says_so() {
+    let place = Some("work:1.23");
+    for (cols, cut) in [
+        (25, "agent 0 in work:1.23 asks"),
+        (24, "agent 0 in work:1.23 as…"),
+        (19, "agent 0 in work:1.…"),
+        (8, "agent 0…"),
+    ] {
+        assert_eq!(title("claude", place, cols), cut);
+    }
 }
 
 #[test]

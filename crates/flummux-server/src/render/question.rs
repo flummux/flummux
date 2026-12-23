@@ -11,7 +11,7 @@ use std::ops::Range;
 use flummux_config::BoxPosition;
 use flummux_protocol::{Attrs, Cell};
 
-use super::floating::{Panel, scrolling_frame, text_cols, widest_box};
+use super::floating::{Panel, lay_out_to_footer, scrolling_frame};
 use super::style::BorderStyle;
 use super::text::{Wrap, text_width, wrap};
 use super::tree::line_cells;
@@ -161,13 +161,32 @@ pub(crate) fn lay_out_question(
     let typing = entry.map(|_| text_width("> ") + text_width(TYPE_HERE));
     let widest = widths.chain(typing).max().unwrap_or(0);
     let whole = Content::framing(asker.title(usize::MAX), footer(question));
-    let cols = text_cols(&whole, widest, widest_box(screen, position))?;
+    lay_out_to_footer(&whole, widest, screen, position, |cols| {
+        let title = asker.title(usize::from(cols.saturating_sub(2)));
+        if !asker.is_named_in(&title) {
+            return None;
+        }
+        let (body, row_lines) = body_cells(question, &prose, &rows, cols);
+        let caret = caret(question, &rows, body.len(), cols);
+        let content = Content::framing(title, footer(question));
+        let framed = scrolling_frame(&content, cols, body.len(), screen, position)?;
+        Some(framed.with_rows(body, row_lines, caret))
+    })
+}
 
+/// The cells of `prose` and then `rows` of `question`, a row for each line,
+/// in a box of `cols` columns, and which lines each of `rows` takes.
+fn body_cells(
+    question: &Question,
+    prose: &[Block<'_>],
+    rows: &[Vec<Block<'_>>],
+    cols: u16,
+) -> (Vec<Vec<Cell>>, Vec<Range<usize>>) {
     let mut body: Vec<Vec<Cell>> = Vec::new();
-    for block in &prose {
+    for block in prose {
         body.extend(block.cells(cols, false));
     }
-    let mut row_lines: Vec<Range<usize>> = Vec::new();
+    let mut row_lines = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let first = body.len();
         for block in row {
@@ -175,23 +194,21 @@ pub(crate) fn lay_out_question(
         }
         row_lines.push(first..body.len());
     }
-    let caret = rows.last().and_then(|row| row.last());
-    let caret = caret.filter(|_| question.is_typing()).and_then(|typed| {
-        let last = typed.lines(cols).pop()?;
-        let col = text_width(&typed.head) + text_width(&last);
-        Some((body.len() - 1, u16::try_from(col).ok()?))
-    });
+    (body, row_lines)
+}
 
-    let title = asker.title(usize::from(cols.saturating_sub(2)));
-    let content = Content::framing(title, footer(question));
-    let mut panel = scrolling_frame(&content, cols, body.len(), screen, position)?;
-    if panel.title.len() < asker.title_needs() {
-        return None;
-    }
-    panel.body = body;
-    panel.row_lines = row_lines;
-    panel.caret = caret;
-    Some(panel)
+/// Where the cursor is while text is typed on the last of `rows`, in a body
+/// of `lines` lines of `cols` columns.
+fn caret(
+    question: &Question,
+    rows: &[Vec<Block<'_>>],
+    lines: usize,
+    cols: u16,
+) -> Option<(usize, u16)> {
+    let typed = rows.last()?.last().filter(|_| question.is_typing())?;
+    let last = typed.lines(cols).pop()?;
+    let col = text_width(&typed.head) + text_width(&last);
+    Some((lines.checked_sub(1)?, u16::try_from(col).ok()?))
 }
 
 #[cfg(test)]
@@ -295,6 +312,17 @@ mod tests {
         let least = rows(&new(&long), Size::new(24, 5));
         assert_eq!(least[0], "╭─ agent 0 cl… asks ─╮");
         assert_eq!(least[4], "╰─ PgUp/PgDn scroll ─╯");
+    }
+
+    #[test]
+    fn a_question_that_scrolls_is_as_wide_as_its_footer_needs() {
+        let long = QuestionText {
+            text: ["x"; 30].join("\n"),
+            ..colours(true, false)
+        };
+        let shown = rows(&new(&long), Size::new(80, 20));
+        let footer = "PgUp/PgDn scroll, Space toggles, Enter answers, Esc dismisses";
+        assert_eq!(shown[19], format!("╰─ {footer} ─╯"));
     }
 
     #[test]

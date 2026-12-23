@@ -6,7 +6,10 @@
 //! add them. Whatever a terminal sends that is not text (escape sequences,
 //! control characters, invalid UTF-8) is ignored.
 
+use flummux_protocol::MAX_ZEROWIDTH;
+
 use crate::model::is_hidden;
+use crate::render::text_width;
 
 const ESC: char = '\x1b';
 const BACKSPACE: char = '\x08';
@@ -37,15 +40,32 @@ enum Takes {
     /// Every character that is not a control character, as a copy's text
     /// may hold: a search looks for zero-width characters too.
     Text,
+    /// Every character that is not [`is_hidden`], but for a combining mark
+    /// that no cell would show: one with nothing before it, or after as many
+    /// as a cell holds.
+    Shown,
 }
 
 impl Takes {
-    fn takes(self, c: char) -> bool {
+    /// Whether `c` may follow `text`.
+    fn takes(self, c: char, text: &str) -> bool {
         match self {
             Takes::Visible => !is_hidden(c),
             Takes::Text => !c.is_control(),
+            Takes::Shown => !is_hidden(c) && (!is_mark(c) || has_room_for_mark(text)),
         }
     }
+}
+
+/// Whether `c` takes no column of its own.
+fn is_mark(c: char) -> bool {
+    text_width(c.encode_utf8(&mut [0; 4])) == 0
+}
+
+/// Whether the cell of the last character of `text` shows one more mark.
+fn has_room_for_mark(text: &str) -> bool {
+    let last = text.chars().rev().take(MAX_ZEROWIDTH);
+    !text.is_empty() && last.take_while(|&c| is_mark(c)).count() < MAX_ZEROWIDTH
 }
 
 /// The line of text a box takes, at most `max_bytes` bytes: with no hidden
@@ -94,6 +114,16 @@ impl LineEntry {
         }
     }
 
+    /// An empty line for the answer to a question, at most `max_bytes` bytes,
+    /// that takes only what its box shows: the person sees all they send.
+    pub(super) fn for_answer(max_bytes: usize) -> LineEntry {
+        LineEntry {
+            text: String::new(),
+            max_bytes,
+            takes: Takes::Shown,
+        }
+    }
+
     /// The text so far.
     pub(crate) fn text(&self) -> &str {
         &self.text
@@ -104,7 +134,7 @@ impl LineEntry {
     pub(super) fn add(&mut self, text: &str) -> bool {
         let before = self.text.len();
         for c in text.chars() {
-            if self.takes.takes(c) && !self.append(c) {
+            if self.takes.takes(c, &self.text) && !self.append(c) {
                 break;
             }
         }
@@ -134,7 +164,7 @@ impl LineEntry {
                     self.text.pop();
                 }
                 CLEAR_LINE => self.text.clear(),
-                c if self.takes.takes(c) => {
+                c if self.takes.takes(c, &self.text) => {
                     self.append(c);
                 }
                 _ => {}

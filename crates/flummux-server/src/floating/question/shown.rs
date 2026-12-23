@@ -1,6 +1,7 @@
 //! A question on a person's screen: what their keys, pastes and mouse do to
 //! its box.
 
+use std::ops::Range;
 use std::time::Instant;
 
 use flummux_config::BoxPosition;
@@ -14,6 +15,16 @@ use crate::keys::InputAction;
 const WHEEL_LINES: i32 = 3;
 
 impl Shown {
+    /// Notes that the person typed at each of `times`, while this box had the
+    /// keys: in a question's pause that starts it again
+    /// ([`QuietGuard`](super::QuietGuard)), even where no action came of it,
+    /// as of a prefix.
+    pub(crate) fn note_typed(&mut self, times: &[Instant]) {
+        for &at in times {
+            self.quiet.lets(at);
+        }
+    }
+
     /// What `action` of `read` does to this box when it is a question; `None`
     /// when it is not one.
     ///
@@ -22,8 +33,8 @@ impl Shown {
     /// everything else, and acts on a key typed without the prefix once the
     /// person has paused ([`QuietGuard`](super::QuietGuard)), in a read with
     /// no paste. Enter answers it only when it is [alone](ReadSoFar::alone) in
-    /// its read, so that no burst of typing can, and only with the highlighted
-    /// row in view, which it scrolls to first.
+    /// its read, so that no burst of typing can, and only once the highlighted
+    /// row [is seen](Shown::highlight_is_seen), to which it scrolls first.
     pub(crate) fn press_question(
         &mut self,
         action: &InputAction,
@@ -50,7 +61,7 @@ impl Shown {
         match question.press(*key) {
             Pressed::Dismiss => return Some(Take::End(Ending::Dismissed)),
             Pressed::Submit(answer) if read.alone => {
-                if !self.highlight_is_hidden() {
+                if self.highlight_is_seen() {
                     return Some(Take::End(Ending::Chosen(answer)));
                 }
                 self.reveal_highlight();
@@ -67,7 +78,8 @@ impl Shown {
 
     /// Gives `bytes` of a paste typed at `at`, which `starts` says hold its
     /// start bracket, to this box if it is a question. One that starts before
-    /// the person has paused is dropped, all of it.
+    /// the person has paused is dropped, all of it, and each part of it starts
+    /// the pause again, as [`Shown::note_typed`] was told of it.
     pub(crate) fn paste_into_question(
         &mut self,
         (bytes, starts): (&[u8], bool),
@@ -133,37 +145,30 @@ impl Shown {
         }
     }
 
-    /// The lines at the ends of a question's highlighted row, if it has one,
-    /// first the one to have in view when both cannot be: an option's label,
-    /// or where text is typed.
-    fn highlight_ends(&self) -> Option<(usize, usize)> {
-        let question = self.question()?;
-        let lines = self.panel.lines_of_row(question.highlighted()?)?;
-        let (first, last) = (lines.start, lines.end.saturating_sub(1));
-        Some(if question.is_typing() {
-            (last, first)
-        } else {
-            (first, last)
-        })
+    /// The lines of a question's highlighted row, if it has one.
+    fn highlight_lines(&self) -> Option<Range<usize>> {
+        self.panel.lines_of_row(self.question()?.highlighted()?)
     }
 
     /// Scrolls a question no further than it takes to have its highlighted
-    /// row in view, if it has one.
+    /// row, if it has one, [seen](Shown::highlight_is_seen).
     pub(in crate::floating) fn reveal_highlight(&mut self) {
-        let Some((main, other)) = self.highlight_ends() else {
+        let Some(lines) = self.highlight_lines() else {
             return;
         };
         let (total, rows) = (self.panel.lines(), self.rows_in_view());
-        self.scroll.reveal(other, total, rows);
-        self.scroll.reveal(main, total, rows);
+        self.scroll.reveal(lines.start, total, rows);
+        self.scroll.reveal(lines.end.saturating_sub(1), total, rows);
         self.panel.scroll_to(self.scroll);
     }
 
-    /// Whether the main line of a question's highlighted row is out of view.
-    fn highlight_is_hidden(&self) -> bool {
-        let top = self.scroll.top;
-        let view = top..top + self.rows_in_view();
-        self.highlight_ends()
-            .is_some_and(|(main, _)| !view.contains(&main))
+    /// Whether no part of a question's highlighted row can have gone unseen:
+    /// all its lines are in view or, when they are more than fit, the last is.
+    fn highlight_is_seen(&self) -> bool {
+        let (top, rows) = (self.scroll.top, self.rows_in_view());
+        self.highlight_lines().is_none_or(|lines| {
+            let ends_in_view = (top + 1..=top + rows).contains(&lines.end);
+            ends_in_view && (lines.start >= top || lines.len() > rows)
+        })
     }
 }

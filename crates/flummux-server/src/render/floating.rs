@@ -38,18 +38,18 @@ pub(crate) struct Panel {
     /// The box including its frame.
     pub(crate) rect: Rect,
     /// The title's cells, without trailing blanks.
-    pub(super) title: Vec<Cell>,
+    title: Vec<Cell>,
     /// One row per body line, none wider than the text width.
-    pub(super) body: Vec<Vec<Cell>>,
+    body: Vec<Vec<Cell>>,
     /// The body lines of each row that can be highlighted, for a question.
-    pub(super) row_lines: Vec<Range<usize>>,
+    row_lines: Vec<Range<usize>>,
     /// The body line on the first row inside the frame.
     top: usize,
     /// The footer's cells, without trailing blanks.
     footer: Vec<Cell>,
     /// Where the cursor shows, for a box that takes a line of text: the
     /// body line and the column of it just after its last character.
-    pub(super) caret: Option<(usize, u16)>,
+    caret: Option<(usize, u16)>,
 }
 
 /// Lays `content` out on `screen` at `position`. `None` when the box cannot
@@ -83,7 +83,20 @@ fn lay_out_in(
     screen: Screen,
     position: BoxPosition,
 ) -> Option<Panel> {
-    let cols = text_cols(content, widest_line(content), widest_box(screen, position))?;
+    let widest = widest_line(content);
+    lay_out_to_footer(content, widest, screen, position, |cols| {
+        lay_out_at(framing, content, cols, screen, position)
+    })
+}
+
+/// Lays `content` out as [`lay_out_in`] does, with `cols` columns of text.
+fn lay_out_at(
+    framing: Framing,
+    content: &Content,
+    cols: u16,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
     let mut lines = wrap(&content.body, cols, content.wrap);
     if lines.is_empty() {
         lines.push(String::new());
@@ -138,8 +151,38 @@ pub(crate) fn lay_out_notice(
     })
 }
 
+/// What `lay` makes of the columns of text that `content`'s labels and its
+/// `widest` line need or, when that scrolls, of those that its longer footer
+/// then needs too, in which its lines may even fit.
+pub(super) fn lay_out_to_footer(
+    content: &Content,
+    widest: usize,
+    screen: Screen,
+    position: BoxPosition,
+    lay: impl Fn(u16) -> Option<Panel>,
+) -> Option<Panel> {
+    let box_cols = widest_box(screen, position);
+    let panel = lay(text_cols(content, widest, box_cols)?)?;
+    if panel.lines() <= usize::from(panel.body_size().rows) {
+        return Some(panel);
+    }
+    lay(text_cols(&scrolling(content), widest, box_cols)?)
+}
+
+/// `content` with the footer of a box that scrolls.
+fn scrolling(content: &Content) -> Content {
+    let footer = match &content.footer {
+        Some(footer) => format!("{SCROLL_FOOTER}, {footer}"),
+        None => SCROLL_FOOTER.to_owned(),
+    };
+    Content {
+        footer: Some(footer),
+        ..content.clone()
+    }
+}
+
 /// The most columns a box may take at `position`, its frame included.
-pub(super) fn widest_box(screen: Screen, position: BoxPosition) -> u16 {
+fn widest_box(screen: Screen, position: BoxPosition) -> u16 {
     screen.area(position).cols.saturating_sub(MARGIN)
 }
 
@@ -151,7 +194,7 @@ fn widest_line(content: &Content) -> usize {
 /// The columns of text inside a box of at most `box_cols` columns: as many
 /// as its `widest` line and `content`'s labels need, if there are that many.
 /// `None` when the box has no room for any text.
-pub(super) fn text_cols(content: &Content, widest: usize, box_cols: u16) -> Option<u16> {
+fn text_cols(content: &Content, widest: usize, box_cols: u16) -> Option<u16> {
     let avail = usize::from(box_cols.checked_sub(SIDES).filter(|&cols| cols > 0)?);
     let footer = content.footer.as_deref().unwrap_or("");
     let wanted = widest
@@ -211,15 +254,7 @@ pub(super) fn scrolling_frame(
     if lines <= rows {
         return frame(content, text_cols, lines, screen, position);
     }
-    let footer = match &content.footer {
-        Some(footer) => format!("{SCROLL_FOOTER}, {footer}"),
-        None => SCROLL_FOOTER.to_owned(),
-    };
-    let scrolls = Content {
-        footer: Some(footer),
-        ..content.clone()
-    };
-    frame(&scrolls, text_cols, rows, screen, position)
+    frame(&scrolling(content), text_cols, rows, screen, position)
 }
 
 /// Where a box of `size`, its frame included, goes on `screen` at `position`.
@@ -275,6 +310,22 @@ impl Panel {
     /// How many lines the body has, those out of sight included.
     pub(crate) fn lines(&self) -> usize {
         self.body.len()
+    }
+
+    /// It with `body`, in which `row_lines` are the lines of each row that can
+    /// be highlighted and `caret` is where the cursor shows.
+    pub(super) fn with_rows(
+        self,
+        body: Vec<Vec<Cell>>,
+        row_lines: Vec<Range<usize>>,
+        caret: Option<(usize, u16)>,
+    ) -> Panel {
+        Panel {
+            body,
+            row_lines,
+            caret,
+            ..self
+        }
     }
 
     /// The body lines of row `at` of those that can be highlighted.
@@ -853,7 +904,8 @@ mod tests {
             assert_eq!(window(&content, size, scroll), expected, "by {lines}");
         }
         let g = drawn(size, &[], &panel, &Look::default());
-        assert!(text(&g, 11).contains("─ PgUp/PgDn "), "{}", text(&g, 11));
+        let hint = "─ PgUp/PgDn scroll, Enter answers ─";
+        assert!(text(&g, 11).contains(hint), "{}", text(&g, 11));
     }
 
     #[test]

@@ -107,6 +107,24 @@ fn a_click_highlights_a_row_and_never_toggles_or_submits() {
 }
 
 #[test]
+fn a_click_in_a_scrolled_question_highlights_the_row_drawn_there() {
+    let (mut h, _rx, rect) = asked(&QuestionText {
+        text: ["x"; 40].join("\n"),
+        ..asks(&["a", "b", "c"])
+    });
+    for _ in 0..20 {
+        report(&mut h, WHEEL_DOWN, (rect.col + 1, rect.row + 1), 'M');
+    }
+    let (_, top) = seen(&h);
+    assert_eq!(top, 22, "44 lines, 22 in view");
+    let last = rect.row + rect.rows - 2;
+    for (row, highlighted) in [(last - 1, 1), (last, 2), (last - 2, 0)] {
+        report(&mut h, LEFT, (rect.col + 2, row), 'M');
+        assert_eq!(seen(&h), (Some(highlighted), top));
+    }
+}
+
+#[test]
 fn during_the_pause_the_mouse_does_nothing_and_does_not_restart_it() {
     let (mut h, _rx) = pointing();
     let rect = ask(&mut h, &colours(false, false));

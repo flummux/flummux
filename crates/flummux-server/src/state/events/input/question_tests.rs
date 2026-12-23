@@ -1,6 +1,6 @@
 //! What a person's keys and pastes do to a question on their screen.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flummux_protocol::Size;
 
@@ -10,12 +10,24 @@ use crate::floating::{ANSWER_GUARD, Body, Question, QuestionText};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::state::harness::{Harness, INPUT_BACKLOG};
+use crate::testing::config_from;
 
 /// Client 1 being asked `text`, the box just shown.
 fn asked(text: &QuestionText) -> (Harness, OutboxReceiver) {
     let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
     h.state.open_float(ClientId(1), question_box(text));
     (h, rx)
+}
+
+/// [`asked`] of [`colours`] under the config `toml`, and when the box was
+/// shown.
+fn asked_under(toml: &str) -> (Harness, OutboxReceiver, Instant) {
+    let size = Size::new(80, 24);
+    let (mut h, rx) = Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, size);
+    let asking = question_box(&colours(false, false));
+    h.state.open_float(ClientId(1), asking);
+    let shown = h.state.now();
+    (h, rx, shown)
 }
 
 /// [`asked`], with the pause over.
@@ -175,12 +187,99 @@ fn a_question_opened_under_a_prompt_waits_for_a_pause_once_it_shows() {
 }
 
 #[test]
-fn a_box_above_a_prompt_s_own_layer_does_not_start_the_pause_again() {
+fn a_message_and_a_resize_do_not_start_the_pause_again() {
     let (mut h, _rx) = answerable(&colours(false, false));
     h.show_message(1, "hi");
     h.resize(1, Size::new(70, 20)).unwrap();
     h.input(1, b"2");
     assert_eq!(highlighted(&h), Some(1), "a message covers no question");
+}
+
+/// Advances the clock to `ms` after `start`, acting on what falls due then.
+fn advance_to(h: &mut Harness, start: Instant, ms: u64) {
+    let at = start + Duration::from_millis(ms);
+    h.clock.advance(at.saturating_duration_since(h.state.now()));
+    h.state.on_deadline();
+}
+
+#[test]
+fn a_prefix_in_the_pause_starts_it_again() {
+    let (mut h, _rx) = answerable(&colours(false, false));
+    h.input(1, b"1");
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    pause(&mut h);
+    h.input(1, b"y");
+    let uncovered = h.state.now();
+    for (ms, typed) in [(490, b"\x02"), (505, b"x"), (510, b"\r"), (1009, b"\r")] {
+        advance_to(&mut h, uncovered, ms);
+        h.input(1, typed);
+        assert_eq!(highlighted(&h), Some(0), "{ms} ms");
+    }
+    advance_to(&mut h, uncovered, 1509);
+    h.input(1, b"\r");
+    assert!(question(&h).is_none());
+}
+
+#[test]
+fn part_of_a_key_in_the_pause_starts_it_again_however_it_ends() {
+    let escape_time = "[options]\nescape-time = 2000\n";
+    let held: [&[&[u8]]; 7] = [
+        &[b"\x1b"],
+        &[b"\x1b[1"],
+        &[b"\x1b", b"[1"],
+        &[b"\x1bO"],
+        &[b"\xe4\xb8"],
+        &[b"\x1b\x1b\xe4"],
+        &[b"\x02\x1b[1"],
+    ];
+    for (parts, rest) in held
+        .into_iter()
+        .flat_map(|parts| [&b"A2"[..], b"\r2", b"\x96A2"].map(|rest| (parts, rest)))
+    {
+        let (mut h, _rx, shown) = asked_under(escape_time);
+        advance_to(&mut h, shown, 490);
+        for part in parts {
+            h.input(1, part);
+        }
+        advance_to(&mut h, shown, 510);
+        h.input(1, rest);
+        assert_eq!(highlighted(&h), None, "{parts:?} then {rest:?}");
+        advance_to(&mut h, shown, 1010);
+        h.input(1, b"2");
+        assert_eq!(highlighted(&h), Some(1), "{parts:?} then {rest:?}");
+    }
+}
+
+#[test]
+fn a_key_held_to_its_deadline_in_the_pause_starts_it_again_from_when_it_was_typed() {
+    let (mut h, _rx) = asked(&colours(false, false));
+    let shown = h.state.now();
+    advance_to(&mut h, shown, 495);
+    h.input(1, b"\x1b");
+    advance_to(&mut h, shown, 520);
+    assert!(question(&h).is_some(), "it dismisses nothing");
+    advance_to(&mut h, shown, 994);
+    h.input(1, b"\x02");
+    advance_to(&mut h, shown, 1493);
+    h.input(1, b"2");
+    assert_eq!(highlighted(&h), None);
+}
+
+#[test]
+fn a_mouse_or_focus_report_in_two_reads_does_not_start_the_pause_again() {
+    for (one, two) in [
+        (&b"\x1b"[..], &b"[<0;1;1M"[..]),
+        (b"\x1b[<0;1", b";1m"),
+        (b"\x1b[", b"I"),
+    ] {
+        let (mut h, _rx, shown) = asked_under("[options]\nmouse = true\nfocus-events = true\n");
+        advance_to(&mut h, shown, 490);
+        h.input(1, one);
+        h.input(1, two);
+        advance_to(&mut h, shown, 500);
+        h.input(1, b"2");
+        assert_eq!(highlighted(&h), Some(1), "{one:?} {two:?}");
+    }
 }
 
 #[test]
@@ -217,16 +316,36 @@ fn a_paste_goes_into_the_text_row_and_never_submits() {
 }
 
 #[test]
-fn a_paste_begun_during_the_pause_is_dropped_whole_and_does_not_restart_it() {
+fn a_paste_begun_during_the_pause_is_dropped_whole_and_starts_it_again() {
     let (mut h, _rx) = asked(&asks(&[]));
-    h.clock.advance(Duration::from_millis(400));
-    h.input(1, b"\x1b[200~a");
-    h.clock.advance(Duration::from_millis(100));
-    h.input(1, b"b\x1b[201~");
-    assert_eq!(text(&h), "");
-    h.input(1, b"c");
-    assert_eq!(text(&h), "c");
+    let shown = h.state.now();
+    for (ms, typed) in [
+        (400, &b"\x1b[200~a"[..]),
+        (600, b"b\x1b[201~"),
+        (1099, b"c"),
+    ] {
+        advance_to(&mut h, shown, ms);
+        h.input(1, typed);
+        assert_eq!(text(&h), "", "{ms} ms");
+    }
+    advance_to(&mut h, shown, 1599);
+    h.input(1, b"\x1b[200~d\x1b[201~");
+    assert_eq!(text(&h), "d");
     assert_pane_untouched(&h);
+}
+
+#[test]
+fn a_paste_is_drawn_and_its_end_is_in_view() {
+    let tall = QuestionText {
+        text: ["x"; 30].join("\n"),
+        ..asks(&[])
+    };
+    let (mut h, _rx) = answerable(&tall);
+    h.state.render_dirty();
+    let paste = format!("\x1b[200~{}the end\x1b[201~", "w".repeat(300));
+    h.input(1, paste.as_bytes());
+    let rows: Vec<String> = (0..24).map(|row| h.frame_row(1, row)).collect();
+    assert!(rows.iter().any(|row| row.contains("the end")), "{rows:#?}");
 }
 
 #[test]

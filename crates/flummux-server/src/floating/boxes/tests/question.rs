@@ -93,6 +93,55 @@ fn enter_first_scrolls_to_a_highlight_out_of_view() {
     assert_eq!(press(&enter).0, Some(chosen));
 }
 
+/// [`tall`], with a description of `lines` lines under `a`, which then begins
+/// on line 31 and has a line more, and one of 20 lines under `b`.
+fn described(lines: usize) -> QuestionText {
+    let mut text = tall();
+    text.options[0].description = Some(vec!["d"; lines].join("\n"));
+    text.options[1].description = Some(vec!["e"; 20].join("\n"));
+    text
+}
+
+#[test]
+fn enter_answers_only_with_the_whole_option_in_view() {
+    let size = Size::new(80, 12);
+    let enter = plain(KeyCode::Char('\r'));
+    let chosen = Some(Take::End(Ending::Chosen(answer(&[0], None))));
+    let one = plain(KeyCode::Char('1'));
+    // The option is on lines 31 to 34, and 10 lines are in view.
+    for (scrolled_to, revealed) in [(22, 25), (24, 25), (25, 25), (31, 31), (32, 31)] {
+        let (mut boxes, at) = asked(&described(3), size);
+        type_alone(&mut boxes, &one, at, size);
+        assert_eq!(in_view(&boxes), 25..35, "moving to it shows all of it");
+        let up = boxes.top_taking_keys_mut().expect("up");
+        up.scroll_by(scrolled_to - 25);
+        let top = in_view(&boxes).start;
+        if top == revealed {
+            assert_eq!(type_alone(&mut boxes, &enter, at, size), chosen, "{top}");
+            continue;
+        }
+        let first = type_alone(&mut boxes, &enter, at, size);
+        assert_eq!(first, Some(Take::Swallow), "{top}");
+        assert_eq!(in_view(&boxes).start, revealed, "from {top}");
+        assert_eq!(type_alone(&mut boxes, &enter, at, size), chosen, "{top}");
+    }
+}
+
+#[test]
+fn enter_answers_an_option_taller_than_the_view_from_its_last_line() {
+    let size = Size::new(80, 12);
+    let enter = plain(KeyCode::Char('\r'));
+    let (mut boxes, at) = asked(&described(20), size);
+    type_alone(&mut boxes, &plain(KeyCode::Char('1')), at, size);
+    assert_eq!(in_view(&boxes), 42..52, "its last line is 51");
+    type_alone(&mut boxes, &plain(KeyCode::PageUp), at, size);
+    assert_eq!(in_view(&boxes), 32..42);
+    let first = type_alone(&mut boxes, &enter, at, size);
+    assert_eq!((first, in_view(&boxes)), (Some(Take::Swallow), 42..52));
+    let chosen = Take::End(Ending::Chosen(answer(&[0], None)));
+    assert_eq!(type_alone(&mut boxes, &enter, at, size), Some(chosen));
+}
+
 #[test]
 fn page_down_and_page_up_scroll_one_view() {
     let size = Size::new(80, 12);
@@ -162,7 +211,7 @@ fn a_question_is_refused_where_it_or_who_asks_does_not_fit() {
         "the id is cut"
     );
     assert_eq!(
-        Boxes::default().open(long, Size::new(25, 24), CENTER, t0),
+        Boxes::default().open(long, Size::new(26, 24), CENTER, t0),
         NOTHING
     );
 }

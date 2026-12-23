@@ -73,6 +73,8 @@ impl State {
     /// takes, as [`State::typed_past_warnings`] says, takes down what
     /// [`State::clear_message`] does; no later one does, so a message the
     /// read itself shows stays.
+    /// Whatever it shows to be typed, an action or not, restarts the pause of
+    /// a question that has the keys, as [`Shown::note_typed`] says.
     /// An unknown client gets no actions and its read is done.
     pub(crate) fn decode_step(
         &mut self,
@@ -89,12 +91,16 @@ impl State {
                 actions: Vec::new(),
                 used: bytes.len(),
                 typed_at: now,
+                typed: Vec::new(),
                 done: true,
             };
         };
         entry.keys.set_base(base);
         entry.keys.set_taker(taker);
         let step = entry.keys.decode_next(bytes, now, &self.config.keys);
+        if let Some(up) = entry.boxes.top_taking_keys_mut() {
+            up.note_typed(&step.typed);
+        }
         if entry.keys.take_use() {
             self.mark_used(client);
         }

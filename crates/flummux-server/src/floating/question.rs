@@ -107,31 +107,33 @@ impl Asker {
 
     /// The title of its box, for `cols` columns. The agent chose its name, so
     /// the name alone is shortened to make the rest fit, down to nothing.
-    /// The title may still be wider than `cols` then, and is cut at its end.
+    /// A title still too long then is cut at its end, which says so with `…`:
+    /// the start of a place may be another place.
     pub(crate) fn title(&self, cols: usize) -> String {
         let place = self.place.as_ref();
         let rest = place.map_or_else(|| " asks".to_owned(), |place| format!(" in {place} asks"));
         let room = cols.saturating_sub(text_width(&self.id) + 1 + text_width(&rest));
-        match shortened(&self.name, room) {
+        let title = match shortened(&self.name, room) {
             Some(name) => format!("{} {name}{rest}", self.id),
             None => format!("{}{rest}", self.id),
-        }
+        };
+        shortened(&title, cols).unwrap_or_default()
     }
 
-    /// The columns of its title that must be in sight: its id's.
-    pub(crate) fn title_needs(&self) -> usize {
-        text_width(&self.id)
+    /// Whether `title`, as [`Asker::title`] cut it, has the whole id.
+    pub(crate) fn is_named_in(&self, title: &str) -> bool {
+        title.starts_with(&self.id)
     }
 }
 
-/// `name` in at most `cols` columns, ending in `…` when it was longer; `None`
+/// `text` in at most `cols` columns, ending in `…` when it was longer; `None`
 /// when that leaves nothing of it.
-fn shortened(name: &str, cols: usize) -> Option<String> {
-    if text_width(name) <= cols {
-        return (!name.trim().is_empty()).then(|| name.to_owned());
+fn shortened(text: &str, cols: usize) -> Option<String> {
+    if text_width(text) <= cols {
+        return (!text.trim().is_empty()).then(|| text.to_owned());
     }
     let mut left = cols.checked_sub(1)?;
-    let kept = clusters(name).take_while(|cluster| {
+    let kept = clusters(text).take_while(|cluster| {
         let fits = cluster.width <= left;
         left = left.saturating_sub(cluster.width);
         fits
@@ -195,7 +197,7 @@ impl Question {
             text: safe_text(&asks.text, MAX_TEXT)?,
             choices: choices.collect::<Result<_, TooLong>>()?,
             multiple: asks.multiple,
-            entry: takes_text.then(|| LineEntry::new("", MAX_ENTRY_BYTES)),
+            entry: takes_text.then(|| LineEntry::for_answer(MAX_ENTRY_BYTES)),
             toggled: BTreeSet::new(),
             highlighted: asks.options.is_empty().then_some(0),
             pasting: None,
@@ -256,7 +258,8 @@ impl Question {
     /// Takes `bytes`, a paste or the next part of one that began in the text
     /// row, brackets included, and says whether they changed the text. One
     /// that begins while another row is highlighted goes nowhere. A line
-    /// break or a tab becomes a space.
+    /// break or a tab becomes a space, and a character the row
+    /// [does not take](LineEntry::for_answer) is dropped.
     pub(crate) fn paste(&mut self, bytes: &[u8]) -> bool {
         let (mut held, bytes) = match self.pasting.take() {
             Some(held) => (held, bytes),

@@ -158,6 +158,11 @@ pub(crate) struct PrefixDecoder {
     expects_mouse: bool,
     /// What the client did that its callers ask about.
     activity: Activity,
+    /// When each read arrived whose bytes the decoder holds undecided, as
+    /// they may be a report's: they turn out typed or not with the rest.
+    undecided: Vec<Instant>,
+    /// Whether the latest byte decoded ended a mouse or focus report.
+    reported: bool,
     /// What takes the keys.
     taker: Taker,
     /// What took the keys when the key being decoded began, or, while the
@@ -196,6 +201,11 @@ pub(crate) struct Decoded {
     /// for a key given up on at its deadline, the arrival of the read that
     /// left it held.
     pub(crate) typed_at: Instant,
+    /// When each read arrived that this step shows to have typed something,
+    /// in order: a key or a part of one, the prefix or a paste, whether or
+    /// not an action came of it, but no mouse or focus report. Bytes held of
+    /// a key are not known to be typed until it ends.
+    pub(crate) typed: Vec<Instant>,
     /// Whether the read is decoded to its end, with nothing given back
     /// still to be decoded.
     pub(crate) done: bool,
@@ -220,6 +230,8 @@ impl Default for PrefixDecoder {
             replay: VecDeque::new(),
             expects_mouse: false,
             activity: Activity::default(),
+            undecided: Vec::new(),
+            reported: false,
             taker: Taker::default(),
             begun: Taker::default(),
             #[cfg(test)]
@@ -286,7 +298,9 @@ impl PrefixDecoder {
         let decodes_all = keys.decodes_all() || self.expects_mouse || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
         let held_at = self.fed_at.unwrap_or(now);
+        let mut typed = Vec::new();
         self.expire_into(&mut out);
+        self.note_typed(&mut typed);
         let typed_at = if out.is_empty() { now } else { held_at };
         let mut used = 0;
         let mut stepped = false;
@@ -294,7 +308,11 @@ impl PrefixDecoder {
             let Some(byte) = self.next_byte(bytes, &mut used) else {
                 break;
             };
+            if self.undecided.last() != Some(&now) {
+                self.undecided.push(now);
+            }
             self.decode_byte(byte, &mut out);
+            self.note_typed(&mut typed);
             stepped = true;
         }
         if stepped {
@@ -307,7 +325,22 @@ impl PrefixDecoder {
             actions,
             used,
             typed_at,
+            typed,
             done: used == bytes.len() && self.replay.is_empty(),
+        }
+    }
+
+    /// Adds to `typed` when the bytes that were undecided arrived, unless
+    /// they still are or were a report's.
+    fn note_typed(&mut self, typed: &mut Vec<Instant>) {
+        let is_report = std::mem::take(&mut self.reported);
+        if self.is_inside_key() || self.owed_from.is_some() {
+            return;
+        }
+        for at in self.undecided.drain(..) {
+            if !is_report && typed.last() != Some(&at) {
+                typed.push(at);
+            }
         }
     }
 
@@ -664,6 +697,7 @@ impl PrefixDecoder {
             next_base: self.next_base,
             replay: std::mem::take(&mut self.replay),
             expects_mouse: self.expects_mouse,
+            undecided: std::mem::take(&mut self.undecided),
             paste_start: self.paste_start,
             start_held,
             owed_from: self.owed_from.filter(|_| start_held),
@@ -1163,6 +1197,7 @@ impl PrefixDecoder {
     /// returned.
     fn end_report(&mut self, meta: bool, out: &mut Output<'_>) -> Option<Pending> {
         let pending = self.pending;
+        self.reported = !meta;
         if meta {
             if let Some(typed) = &mut self.typed {
                 typed.truncate(1);

@@ -979,22 +979,23 @@ that client, or the agent, through the policy, so a tree never lends an agent a
 person's authority. Keys after the key that closes the tree act on what is there
 then.
 
-**A question's box.** `Question` holds what an agent asks and the answer so
-far: a highlighted row, the options toggled and a line of text. Nothing opens
-one yet. It differs from the boxes above in what keeps a person from answering
-by accident. It ignores keys until they have paused for 0.5 s (`QuietGuard`),
-each ignored key starting the pause again, as does a box over it going away.
-Enter answers only when nothing else came in its read, only when there is
-something to answer, and only with the highlighted row in view; otherwise it
-scrolls there. The mouse highlights and scrolls but never answers. A paste goes
-into its text row, if that was highlighted and the pause over when the paste
-began, and never answers either. It is the one box that scrolls
+**A question's box.** `Question` holds what an agent asks and the answer so far:
+a highlighted row, the options toggled and a line of text. Nothing opens one
+yet. It differs from the boxes above in what keeps a person from answering by
+accident. It ignores keys until they have paused for 0.5 s (`QuietGuard`),
+everything typed in the pause starting it again, be it a prefix, part of a key
+or a paste, as does a box over it going away. Enter answers only when nothing
+else came in its read, only when there is something to answer, and only with the
+whole highlighted option in view, or the last line of one taller than the box;
+otherwise it scrolls there. The mouse highlights and scrolls but never answers.
+A paste goes into its text row, if that was highlighted and the pause over when
+the paste began, and never answers either. It is the one box that scrolls
 (`BoxSize::Scroll`), down to a screen of 24x5. Its text is never cut: over a
-limit, the question is not shown (`TooLong`). Its frame says who asks, by the
-id the server gave the agent, then its own name, then the place of its pane. The
-name is shortened first, since the agent chose it and could imitate a place,
-and a box too narrow for the id does not fit. What flummux writes before a row
-is bold, which no text of the agent's is, so that no text passes for a row.
+limit, the question is not shown (`TooLong`). Its frame says who asks, by the id
+the server gave the agent, then its own name, then the place of its pane. The
+name is shortened first, since the agent chose it and could imitate a place, and
+a box too narrow for the id does not fit. What flummux writes before a row is
+bold, which no text of the agent's is, so that no text passes for a row.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
