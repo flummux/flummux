@@ -124,6 +124,19 @@ fn every_form_of_the_usage_gives_a_value_to_the_flags_that_take_one() {
 }
 
 #[test]
+fn the_help_says_that_the_newest_buffer_is_the_newest_automatic_one() {
+    for help in command_helps() {
+        for (label, text) in help.text.arguments {
+            assert!(
+                !text.contains("newest") || text.contains("newest automatic"),
+                "{} {label}: {text}",
+                help.name
+            );
+        }
+    }
+}
+
+#[test]
 fn the_help_lists_the_arguments_the_parser_takes() {
     for spec in specs() {
         let named: Vec<_> = spec

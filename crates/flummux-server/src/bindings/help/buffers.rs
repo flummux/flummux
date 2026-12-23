@@ -57,7 +57,7 @@ pub(in crate::bindings) const SET_BUFFER: HelpText = HelpText {
         ("-w", "Send the text to the terminal's clipboard too"),
         (
             "-b NAME",
-            "The buffer (default: a new one; for -a and -n, the newest)",
+            "The buffer (default: a new one; the newest automatic one for -a, -n)",
         ),
         ("DATA", "The text"),
         ("-n NEW", "The buffer's new name"),
