@@ -8,6 +8,7 @@ mod buffers;
 #[cfg(test)]
 mod compat_tests;
 mod copy;
+mod help;
 mod highlight;
 mod lex;
 mod option;
@@ -37,6 +38,7 @@ use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
 pub(crate) use copy::{CopyBinding, SearchBinding};
+pub use help::{CommandGroup, CommandHelp, HelpText, asks_for_help, command_help, command_helps};
 pub(crate) use highlight::HighlightBinding;
 pub(crate) use option::SetOptionBinding;
 pub(crate) use parse::{CommandLineError, parse_args};

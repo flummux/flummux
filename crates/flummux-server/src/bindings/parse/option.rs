@@ -1,6 +1,7 @@
 //! The command line that sets an option of a session: `set-option`.
 
 use super::{Build, CommandLineError, Spec, optional_target};
+use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Binding, SetOptionBinding};
 use crate::session_options::check_option;
@@ -11,7 +12,11 @@ pub(super) const SPECS: [Spec; 1] = [Spec {
     switches: &["-u"],
     valued: &["-t"],
     positionals: 2,
-    ..super::plain("set-option", Build::Fallible(build_set_option))
+    ..super::plain(
+        "set-option",
+        &help::server::SET_OPTION,
+        Build::Fallible(build_set_option),
+    )
 }];
 
 /// `set-option [-u] [-t SESSION] NAME [VALUE]`: `-u` takes no `VALUE`, and

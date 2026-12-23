@@ -5,9 +5,18 @@ use std::slice::Iter;
 
 use super::parse::{CommandLineError, Spec};
 
+/// The words that ask for a command's help where it reads a flag it does not
+/// have.
+const HELP_WORDS: [&str; 2] = ["--help", "-h"];
+
+/// Whether `word` is one that asks for help.
+pub(super) fn is_help_word(word: &str) -> bool {
+    HELP_WORDS.contains(&word)
+}
+
 /// The arguments of one command line: its flags, each at most once, in the
 /// order given, then its positionals.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Scanned {
     /// Each flag given and its value, if it takes one.
     flags: Vec<(&'static str, Option<String>)>,
@@ -58,10 +67,7 @@ impl Spec {
     /// rest of its word or else the next word. They end at the first word
     /// that is not a flag, or at `--`, which is dropped.
     pub(super) fn scan(&self, args: &[String]) -> Result<Scanned, CommandLineError> {
-        let mut scanned = Scanned {
-            flags: Vec::new(),
-            positional: Vec::new(),
-        };
+        let mut scanned = Scanned::default();
         let mut words = args.iter();
         let first = self.scan_flags(&mut words, &mut scanned)?;
         for word in first.into_iter().chain(words) {
@@ -71,6 +77,16 @@ impl Spec {
             scanned.positional.push(word.clone());
         }
         Ok(scanned)
+    }
+
+    /// Whether `args` ask for this command's help: the first thing wrong with
+    /// their flags is a help word, which is no flag of this command.
+    pub(super) fn asks_for_help(&self, args: &[String]) -> bool {
+        let mut words = args.iter();
+        let flags = self.scan_flags(&mut words, &mut Scanned::default());
+        let read = &args[..args.len() - words.len()];
+        matches!(flags, Err(CommandLineError::UnknownFlag { .. }))
+            && read.last().is_some_and(|word| is_help_word(word))
     }
 
     /// Reads flags from `words` into `scanned`, up to and returning the first
@@ -137,10 +153,18 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::super::Binding;
+    use super::super::help::{CommandGroup, HelpText};
     use super::super::lex;
     use super::super::parse::Build;
     use super::*;
 
+    const PROBE_HELP: HelpText = HelpText {
+        group: CommandGroup::Panes,
+        summary: "Probe",
+        usage: &[""],
+        arguments: &[],
+        details: "",
+    };
     const PROBE: Spec = Spec {
         name: "probe",
         alias: None,
@@ -148,6 +172,7 @@ mod tests {
         valued: &["-t", "-F"],
         directions: false,
         positionals: 2,
+        help: &PROBE_HELP,
         build: Build::Infallible(|_| Binding::KillPane(None)),
     };
 

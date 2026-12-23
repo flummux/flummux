@@ -7,6 +7,7 @@ use std::str::FromStr;
 mod buffers;
 mod copy;
 
+use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::TargetError;
 use super::{Binding, BufferBinding, PanePattern, SendKey, Template, lex};
@@ -24,7 +25,7 @@ mod message;
 mod option;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
-const DIRECTIONS: [(&str, Direction); 4] = [
+pub(super) const DIRECTIONS: [(&str, Direction); 4] = [
     ("-U", Direction::Up),
     ("-D", Direction::Down),
     ("-L", Direction::Left),
@@ -183,6 +184,8 @@ pub(super) struct Spec {
     pub(super) directions: bool,
     /// How many non-flag arguments follow.
     pub(super) positionals: usize,
+    /// What it does and how it is used, for a person.
+    pub(super) help: &'static HelpText,
     /// Builds the binding from the scanned arguments.
     pub(super) build: Build,
 }
@@ -227,7 +230,7 @@ impl Spec {
 }
 
 /// A binding that takes no arguments.
-const fn plain(name: &'static str, build: Build) -> Spec {
+const fn plain(name: &'static str, help: &'static HelpText, build: Build) -> Spec {
     Spec {
         name,
         alias: None,
@@ -235,13 +238,18 @@ const fn plain(name: &'static str, build: Build) -> Spec {
         valued: &[],
         directions: false,
         positionals: 0,
+        help,
         build,
     }
 }
 
 /// A command that takes no arguments and always means `binding`.
-const fn fixed(name: &'static str, binding: fn(&Scanned) -> Binding) -> Spec {
-    plain(name, Build::Infallible(binding))
+const fn fixed(
+    name: &'static str,
+    help: &'static HelpText,
+    binding: fn(&Scanned) -> Binding,
+) -> Spec {
+    plain(name, help, Build::Infallible(binding))
 }
 
 /// A command that is also known by the tmux word `alias`.
@@ -260,7 +268,7 @@ const fn joining(name: &'static str, alias: &'static str) -> Spec {
         Spec {
             switches: &["-d", "-h", "-v"],
             valued: &["-s", "-t"],
-            ..plain(name, Build::Fallible(build_join))
+            ..plain(name, &help::panes::JOIN_PANE, Build::Fallible(build_join))
         },
     )
 }
@@ -270,6 +278,7 @@ const fn joining(name: &'static str, alias: &'static str) -> Spec {
 const fn renaming(
     alias: &'static str,
     name: &'static str,
+    help: &'static HelpText,
     build: fn(&Spec, &Scanned) -> Result<Binding, CommandLineError>,
 ) -> Spec {
     aliased(
@@ -277,49 +286,73 @@ const fn renaming(
         Spec {
             valued: &["-t"],
             positionals: 1,
-            ..plain(name, Build::Fallible(build))
+            ..plain(name, help, Build::Fallible(build))
         },
     )
 }
 
 /// Every command a binding may name.
 const SPECS: [Spec; 38] = [
-    aliased("detach", fixed("detach-client", |_| Binding::Detach)),
-    aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
+    aliased(
+        "detach",
+        fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
+            Binding::Detach
+        }),
+    ),
+    aliased(
+        "neww",
+        fixed("new-window", &help::windows::NEW_WINDOW, |_| {
+            Binding::NewWindow
+        }),
+    ),
     Spec {
         switches: &["-2"],
-        ..fixed("send-prefix", build_send_prefix)
+        ..fixed("send-prefix", &help::panes::SEND_PREFIX, build_send_prefix)
     },
     aliased(
         "next",
-        fixed("next-window", |_| Binding::SelectWindow(WindowTarget::Next)),
+        fixed("next-window", &help::windows::NEXT_WINDOW, |_| {
+            Binding::SelectWindow(WindowTarget::Next)
+        }),
     ),
     aliased(
         "prev",
-        fixed("previous-window", |_| {
+        fixed("previous-window", &help::windows::PREVIOUS_WINDOW, |_| {
             Binding::SelectWindow(WindowTarget::Previous)
         }),
     ),
     aliased(
         "last",
-        fixed("last-window", |_| Binding::SelectWindow(WindowTarget::Last)),
+        fixed("last-window", &help::windows::LAST_WINDOW, |_| {
+            Binding::SelectWindow(WindowTarget::Last)
+        }),
     ),
     aliased(
         "lastp",
-        fixed("last-pane", |_| Binding::SelectPane(PaneTarget::Last)),
+        fixed("last-pane", &help::panes::LAST_PANE, |_| {
+            Binding::SelectPane(PaneTarget::Last)
+        }),
     ),
     aliased(
         "splitw",
         Spec {
             switches: &["-h", "-v"],
-            ..plain("split-window", Build::Fallible(build_split))
+            ..plain(
+                "split-window",
+                &help::panes::SPLIT_WINDOW,
+                Build::Fallible(build_split),
+            )
         },
     ),
     aliased(
         "selectw",
         Spec {
             valued: &["-t"],
-            ..plain("select-window", Build::Fallible(build_select_window))
+            ..plain(
+                "select-window",
+                &help::windows::SELECT_WINDOW,
+                Build::Fallible(build_select_window),
+            )
         },
     ),
     aliased(
@@ -328,7 +361,11 @@ const SPECS: [Spec; 38] = [
             switches: &["-l"],
             valued: &["-t"],
             directions: true,
-            ..plain("select-pane", Build::Fallible(build_select_pane))
+            ..plain(
+                "select-pane",
+                &help::panes::SELECT_PANE,
+                Build::Fallible(build_select_pane),
+            )
         },
     ),
     aliased(
@@ -337,7 +374,11 @@ const SPECS: [Spec; 38] = [
             switches: &["-Z"],
             directions: true,
             positionals: 1,
-            ..plain("resize-pane", Build::Fallible(build_resize))
+            ..plain(
+                "resize-pane",
+                &help::panes::RESIZE_PANE,
+                Build::Fallible(build_resize),
+            )
         },
     ),
     aliased(
@@ -346,6 +387,7 @@ const SPECS: [Spec; 38] = [
             valued: &["-t"],
             ..plain(
                 "kill-pane",
+                &help::panes::KILL_PANE,
                 Build::Fallible(|_, s| Ok(Binding::KillPane(optional_target(s)?))),
             )
         },
@@ -354,6 +396,7 @@ const SPECS: [Spec; 38] = [
         valued: &["-t"],
         ..plain(
             "kill-session",
+            &help::sessions::KILL_SESSION,
             Build::Fallible(|_, s| Ok(Binding::KillSession(optional_target(s)?))),
         )
     },
@@ -363,24 +406,37 @@ const SPECS: [Spec; 38] = [
             valued: &["-t"],
             ..plain(
                 "kill-window",
+                &help::windows::KILL_WINDOW,
                 Build::Fallible(|_, s| Ok(Binding::KillWindow(optional_target(s)?))),
             )
         },
     ),
-    renaming("rename", "rename-session", |_, s| {
-        let (target, name) = rename_arguments(s)?;
-        Ok(Binding::RenameSession { target, name })
+    renaming(
+        "rename",
+        "rename-session",
+        &help::sessions::RENAME_SESSION,
+        |_, s| {
+            let (target, name) = rename_arguments(s)?;
+            Ok(Binding::RenameSession { target, name })
+        },
+    ),
+    renaming(
+        "renamew",
+        "rename-window",
+        &help::windows::RENAME_WINDOW,
+        |_, s| {
+            let (target, name) = rename_arguments(s)?;
+            Ok(Binding::RenameWindow { target, name })
+        },
+    ),
+    fixed("kill-server", &help::server::KILL_SERVER, |_| {
+        Binding::KillServer
     }),
-    renaming("renamew", "rename-window", |_, s| {
-        let (target, name) = rename_arguments(s)?;
-        Ok(Binding::RenameWindow { target, name })
-    }),
-    fixed("kill-server", |_| Binding::KillServer),
     aliased(
         "breakp",
         Spec {
             switches: &["-d"],
-            ..fixed("break-pane", build_break)
+            ..fixed("break-pane", &help::panes::BREAK_PANE, build_break)
         },
     ),
     joining("join-pane", "joinp"),
@@ -391,7 +447,11 @@ const SPECS: [Spec; 38] = [
             switches: &["-l", "-X"],
             valued: &["-N"],
             positionals: usize::MAX,
-            ..plain("send-keys", Build::Fallible(build_send_keys))
+            ..plain(
+                "send-keys",
+                &help::panes::SEND_KEYS,
+                Build::Fallible(build_send_keys),
+            )
         },
     ),
     aliased(
@@ -400,25 +460,37 @@ const SPECS: [Spec; 38] = [
             switches: &["-p"],
             valued: &["-t", "-T", "-P", "-d"],
             positionals: usize::MAX,
-            ..plain("display-message", Build::Fallible(message::build_display))
+            ..plain(
+                "display-message",
+                &help::sessions::DISPLAY_MESSAGE,
+                Build::Fallible(message::build_display),
+            )
         },
     ),
     Spec {
         positionals: 3,
-        ..plain("if-pane-command", Build::Fallible(build_if_pane_command))
+        ..plain(
+            "if-pane-command",
+            &help::panes::IF_PANE_COMMAND,
+            Build::Fallible(build_if_pane_command),
+        )
     },
     aliased(
         "source",
         Spec {
             positionals: 1,
-            ..fixed("source-file", build_source)
+            ..fixed("source-file", &help::server::SOURCE_FILE, build_source)
         },
     ),
     aliased(
         "ls",
         Spec {
             valued: &["-F"],
-            ..plain("list-sessions", Build::Fallible(build_list_sessions))
+            ..plain(
+                "list-sessions",
+                &help::sessions::LIST_SESSIONS,
+                Build::Fallible(build_list_sessions),
+            )
         },
     ),
     aliased(
@@ -426,7 +498,11 @@ const SPECS: [Spec; 38] = [
         Spec {
             switches: &["-a"],
             valued: &["-F", "-t"],
-            ..plain("list-windows", Build::Fallible(build_list_windows))
+            ..plain(
+                "list-windows",
+                &help::windows::LIST_WINDOWS,
+                Build::Fallible(build_list_windows),
+            )
         },
     ),
     aliased(
@@ -434,14 +510,22 @@ const SPECS: [Spec; 38] = [
         Spec {
             switches: &["-a", "-s"],
             valued: &["-F", "-t"],
-            ..plain("list-panes", Build::Fallible(build_list_panes))
+            ..plain(
+                "list-panes",
+                &help::panes::LIST_PANES,
+                Build::Fallible(build_list_panes),
+            )
         },
     ),
     aliased(
         "has",
         Spec {
             valued: &["-t"],
-            ..plain("has-session", Build::Fallible(build_has_session))
+            ..plain(
+                "has-session",
+                &help::sessions::HAS_SESSION,
+                Build::Fallible(build_has_session),
+            )
         },
     ),
     aliased(
@@ -449,14 +533,22 @@ const SPECS: [Spec; 38] = [
         Spec {
             switches: &["-p", "-e"],
             valued: &["-S", "-E", "-t"],
-            ..plain("capture-pane", Build::Fallible(build_capture_pane))
+            ..plain(
+                "capture-pane",
+                &help::panes::CAPTURE_PANE,
+                Build::Fallible(build_capture_pane),
+            )
         },
     ),
     aliased(
         "switchc",
         Spec {
             valued: &["-t", "-T"],
-            ..plain("switch-client", Build::Fallible(build_switch_client))
+            ..plain(
+                "switch-client",
+                &help::sessions::SWITCH_CLIENT,
+                Build::Fallible(build_switch_client),
+            )
         },
     ),
     aliased(
@@ -465,26 +557,40 @@ const SPECS: [Spec; 38] = [
             switches: &["-a", "-w"],
             valued: &["-b", "-n"],
             positionals: 1,
-            ..plain("set-buffer", Build::Fallible(buffers::build_set_buffer))
+            ..plain(
+                "set-buffer",
+                &help::buffers::SET_BUFFER,
+                Build::Fallible(buffers::build_set_buffer),
+            )
         },
     ),
     aliased(
         "deleteb",
         Spec {
             valued: &["-b"],
-            ..fixed("delete-buffer", buffers::build_delete_buffer)
+            ..fixed(
+                "delete-buffer",
+                &help::buffers::DELETE_BUFFER,
+                buffers::build_delete_buffer,
+            )
         },
     ),
     aliased(
         "lsb",
-        fixed("list-buffers", |_| Binding::Buffer(BufferBinding::List)),
+        fixed("list-buffers", &help::buffers::LIST_BUFFERS, |_| {
+            Binding::Buffer(BufferBinding::List)
+        }),
     ),
     aliased(
         "pasteb",
         Spec {
             switches: &["-d", "-p", "-r"],
             valued: &["-b", "-s", "-t"],
-            ..plain("paste-buffer", Build::Fallible(buffers::build_paste_buffer))
+            ..plain(
+                "paste-buffer",
+                &help::buffers::PASTE_BUFFER,
+                Build::Fallible(buffers::build_paste_buffer),
+            )
         },
     ),
     aliased(
@@ -493,25 +599,53 @@ const SPECS: [Spec; 38] = [
             switches: &["-k"],
             valued: &["-c", "-t"],
             positionals: usize::MAX,
-            ..plain("respawn-pane", Build::Fallible(build_respawn))
+            ..plain(
+                "respawn-pane",
+                &help::panes::RESPAWN_PANE,
+                Build::Fallible(build_respawn),
+            )
         },
     ),
     aliased(
         "displayp",
-        fixed("display-panes", |_| Binding::DisplayPanes),
+        fixed("display-panes", &help::panes::DISPLAY_PANES, |_| {
+            Binding::DisplayPanes
+        }),
     ),
     Spec {
         switches: &["-s", "-w", "-Z", "-N"],
         valued: &["-F"],
         positionals: 1,
-        ..plain("choose-tree", Build::Fallible(build_choose_tree))
+        ..plain(
+            "choose-tree",
+            &help::sessions::CHOOSE_TREE,
+            Build::Fallible(build_choose_tree),
+        )
     },
     Spec {
         switches: &["-e", "-u"],
         valued: &["-t"],
-        ..plain("copy-mode", Build::Fallible(copy::build_copy_mode))
+        ..plain(
+            "copy-mode",
+            &help::panes::COPY_MODE,
+            Build::Fallible(copy::build_copy_mode),
+        )
     },
 ];
+
+/// Every command, in no particular order.
+pub(super) fn specs() -> impl Iterator<Item = &'static Spec> {
+    SPECS
+        .iter()
+        .chain(&arrange::SPECS)
+        .chain(&highlight::SPECS)
+        .chain(&option::SPECS)
+}
+
+/// The command `word` names, by its full name or its alias.
+pub(super) fn spec_named(word: &str) -> Option<&'static Spec> {
+    specs().find(|spec| spec.name == word || spec.alias == Some(word))
+}
 
 /// The direction `flag` stands for.
 fn direction_of(flag: &str) -> Option<Direction> {
@@ -828,13 +962,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Binding, CommandLineError> {
 /// words already lexed.
 fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> {
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
-    let spec = SPECS
-        .iter()
-        .chain(&arrange::SPECS)
-        .chain(&highlight::SPECS)
-        .chain(&option::SPECS)
-        .find(|spec| spec.name == name || spec.alias == Some(name.as_str()))
-        .ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
+    let spec = spec_named(name).ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
     let scanned = spec.scan(args)?;
     match spec.build {
         Build::Infallible(build) => Ok(build(&scanned)),

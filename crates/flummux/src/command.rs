@@ -103,10 +103,10 @@ pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Resul
     }
 }
 
-/// Writes `output` to stdout as it is: what a command prints, and the line of
-/// `new -d -P`.
+/// Writes `output` to stdout as it is: what a command prints, the line of
+/// `new -d -P`, help and the version.
 pub(crate) fn write_output(output: &str) -> anyhow::Result<()> {
-    print_output(&mut io::stdout().lock(), output).context("cannot write the command's output")
+    print_output(&mut io::stdout().lock(), output).context("cannot write the output")
 }
 
 /// Writes `output` to `out` as it is and flushes. Empty output touches
