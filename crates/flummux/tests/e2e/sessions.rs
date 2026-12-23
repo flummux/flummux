@@ -157,35 +157,39 @@ async fn a_status_command_runs_off_the_server() {
     bar_shows("sj", "#(echo from-a-job)", &[], "from-a-job").await;
 }
 
-/// The variables of a pane of another server.
+/// The variables of a pane of another server, and one of the user's own.
 const IN_ANOTHER_PANE: &[(&str, &str)] = &[
     ("FLUMMUX", "/nowhere/flummux/old,1"),
     ("FLUMMUX_PANE", "%9"),
+    ("KEPT", "kept"),
 ];
-/// Shows `$FLUMMUX_PANE` as a status command sees it, between `job=` and `.`.
-const JOB_PANE: &str = "#(echo job=$FLUMMUX_PANE.)";
+/// Shows the `$FLUMMUX_PANE` a status command sees, or `unset` when it has
+/// none (an empty one shows as nothing), then its `$KEPT`.
+const JOB_ENV: &str = "#(echo job=${FLUMMUX_PANE-unset},$KEPT.)";
+/// What [`JOB_ENV`] shows on a server started [`IN_ANOTHER_PANE`].
+const ONLY_THE_PANE_IS_GONE: &str = "job=unset,kept.";
 
 #[tokio::test]
 async fn a_status_command_has_no_pane_when_a_pane_started_the_server() {
     let h = Harness::new("sp1");
-    write_status_right(&h, JOB_PANE);
+    write_status_right(&h, JOB_ENV);
     let (status, stderr) = h.run_to_end_with(NEW_DETACHED, IN_ANOTHER_PANE).await;
     assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
     let mut term = h.run_held(&["attach"]);
-    term.read_until("job=.").await;
+    term.read_until(ONLY_THE_PANE_IS_GONE).await;
     detach_and_stop(&h, term, "0").await;
 }
 
 #[tokio::test]
 async fn only_panes_have_a_pane_id_on_a_server_run_by_hand_in_a_pane() {
     let h = Harness::new("sp2");
-    write_status_right(&h, JOB_PANE);
+    write_status_right(&h, JOB_ENV);
     let _server = h.run(&["server"], IN_ANOTHER_PANE);
     h.server_logs("listening").await;
     let script = r#"printf "pane=%s." "$FLUMMUX_PANE"; exec cat"#;
     let mut term = h.run_held(&["new", "--", "/bin/sh", "-c", script]);
     term.read_until("pane=%0.").await;
-    term.read_until("job=.").await;
+    term.read_until(ONLY_THE_PANE_IS_GONE).await;
     detach_and_stop(&h, term, "0").await;
 }
 
