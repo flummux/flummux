@@ -1,21 +1,32 @@
-//! Where to look for the config file: the one `-f` names, or the default
-//! locations.
+//! What loads the configuration: where to look for the file (the one `-f`
+//! names, or the default locations), and what of the environment it needs.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use flummux_config::ConfigSource;
+use flummux_server::ConfigLoader;
 
-/// What to read: `explicit` (made absolute against the current directory,
-/// which the server does not share) or the default locations. `None` when
-/// the environment gives none.
-pub(crate) fn locate_config(explicit: Option<&Path>) -> anyhow::Result<Option<ConfigSource>> {
+/// What loads the configuration: `explicit` (made absolute against the
+/// current directory, which the server does not share) or the default
+/// locations, with the home directory and `$SHELL` of this process.
+pub(crate) fn config_loader(explicit: Option<&Path>) -> anyhow::Result<ConfigLoader> {
     let explicit = explicit
         .map(std::path::absolute)
         .transpose()
         .context("cannot make the config file path absolute")?;
-    Ok(config_source(explicit, |key| std::env::var_os(key)))
+    Ok(loader_from(explicit, |key| std::env::var_os(key)))
+}
+
+/// What loads `explicit`, else the default locations, in the environment
+/// `env`. A `$SHELL` that is not UTF-8 counts as unset.
+fn loader_from(explicit: Option<PathBuf>, env: impl Fn(&str) -> Option<OsString>) -> ConfigLoader {
+    ConfigLoader {
+        home: env("HOME").map(PathBuf::from),
+        shell: env("SHELL").and_then(|shell| shell.into_string().ok()),
+        source: config_source(explicit, env),
+    }
 }
 
 /// What to read: `explicit` alone, else the default locations; `None` when
@@ -46,11 +57,6 @@ fn default_locations(env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     in_config_home.chain(in_home).collect()
 }
 
-/// The server's way of finding `$SHELL`, which resolution needs.
-pub(crate) fn shell_env() -> Option<String> {
-    std::env::var("SHELL").ok()
-}
-
 /// The path to hand to a server we start, if the user named one.
 pub(crate) fn explicit_arg(source: Option<&ConfigSource>) -> Option<&PathBuf> {
     match source {
@@ -61,6 +67,8 @@ pub(crate) fn explicit_arg(source: Option<&ConfigSource>) -> Option<&PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::ffi::OsStringExt;
+
     use super::*;
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
@@ -130,5 +138,34 @@ mod tests {
     #[test]
     fn a_relative_home_is_not_used() {
         assert_eq!(config_source(None, env(&[("HOME", "rel")])), None);
+    }
+
+    #[test]
+    fn the_loader_holds_the_source_home_and_shell() {
+        let got = loader_from(None, env(&[("HOME", "/h"), ("SHELL", "/bin/zsh")]));
+        let expected = ConfigLoader {
+            source: Some(under_home()),
+            home: Some("/h".into()),
+            shell: Some("/bin/zsh".to_owned()),
+        };
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn a_relative_home_is_passed_on_but_not_searched() {
+        let got = loader_from(None, env(&[("HOME", "rel")]));
+        let expected = ConfigLoader {
+            home: Some("rel".into()),
+            ..ConfigLoader::default()
+        };
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn a_shell_that_is_not_utf_8_counts_as_unset() {
+        let got = loader_from(None, |name| {
+            (name == "SHELL").then(|| OsString::from_vec(vec![0xff]))
+        });
+        assert_eq!(got, ConfigLoader::default());
     }
 }

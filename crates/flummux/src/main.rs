@@ -18,12 +18,11 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use flummux_client::{AttachOutcome, AttachTarget};
-use flummux_config::ConfigSource;
 use flummux_protocol::{
     ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, Size, SocketPaths, ensure_private_dir,
     from_env, read_message, write_message,
 };
-use flummux_server::{LoadError, ServeOptions, ServeOutcome, load_server_config, serve};
+use flummux_server::{ConfigLoader, ServeOptions, ServeOutcome, serve};
 use tokio::runtime::Runtime;
 
 /// Set inside every pane; its presence means we are already in a session.
@@ -155,7 +154,7 @@ fn main() -> ExitCode {
 struct Setup {
     name: String,
     paths: SocketPaths,
-    config: Option<ConfigSource>,
+    config: ConfigLoader,
 }
 
 impl Setup {
@@ -163,7 +162,7 @@ impl Setup {
         let name = socket_name.unwrap_or_else(|| DEFAULT_SOCKET_NAME.to_owned());
         Ok(Setup {
             paths: from_env(&name)?,
-            config: config::locate_config(config)?,
+            config: config::config_loader(config)?,
             name,
         })
     }
@@ -222,7 +221,7 @@ fn non_empty(command: Vec<String>) -> Option<Vec<String>> {
 
 /// The server role: log to the file, panics included, detach from the starting
 /// terminal, serve.
-fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Result<ExitCode> {
+fn run_server(paths: SocketPaths, config: ConfigLoader) -> anyhow::Result<ExitCode> {
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     logging::init_server_logging(&paths.log, "info").context("cannot set up the log")?;
     // Without its own session the server would die with the terminal that
@@ -240,7 +239,7 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
     {
         tracing::warn!(%err, "cannot leave the starting directory");
     }
-    let options = match server_options(paths, config) {
+    let options = match ServeOptions::load(paths, config) {
         Ok(options) => options,
         Err(err) => {
             tracing::error!("{err}");
@@ -265,19 +264,6 @@ fn serve_to_the_end(options: ServeOptions) -> anyhow::Result<ServeOutcome> {
     Ok(run_then_abandon(Runtime::new()?, serve(options))?)
 }
 
-/// The server's options with the config file read; a bad file is an error.
-fn server_options(
-    paths: SocketPaths,
-    config: Option<ConfigSource>,
-) -> Result<ServeOptions, LoadError> {
-    let mut options = ServeOptions::new(paths);
-    if let Some(source) = config {
-        options.config = load_server_config(&source, options.shell.as_deref())?.config;
-        options.config_source = Some(source);
-    }
-    Ok(options)
-}
-
 /// What a client run does once connected.
 enum Action {
     Attach(AttachTarget),
@@ -300,10 +286,9 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
     // The client's stdin is read on a blocking thread that only ends when a
     // key is pressed. Not waiting for it is what makes detaching immediate.
     let result = run_then_abandon(runtime, async {
-        let stream = greeting::connect_and_greet(|| {
-            autostart::connect_or_start(paths, name, config.as_ref())
-        })
-        .await?;
+        let stream =
+            greeting::connect_and_greet(|| autostart::connect_or_start(paths, name, config))
+                .await?;
         match action {
             Action::Attach(target) => {
                 let outcome = flummux_client::attach(stream, target).await?;

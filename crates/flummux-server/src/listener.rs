@@ -7,7 +7,6 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flummux_config::ConfigSource;
 use flummux_protocol::{
     ClientMessage, CodecError, HandshakeError, SocketError, SocketPaths, ensure_private_dir,
     read_message, server_handshake, write_message,
@@ -28,7 +27,7 @@ use crate::job::{RunsStop, runs};
 use crate::model::ClientId;
 use crate::outbox::{self, OutboxReceiver};
 use crate::pty::TEARDOWN_GRACE;
-use crate::settings::{ConfigLoader, ServerConfig};
+use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig};
 
 /// How long a new connection has to say `Hello`. Only a guard so a silent
 /// connection cannot hold a task and a descriptor forever.
@@ -51,30 +50,24 @@ pub struct ServeOptions {
     pub paths: SocketPaths,
     /// The resolved configuration.
     pub config: ServerConfig,
-    /// Where `config` was looked for, which `source-file` without a path
-    /// searches again; `None` when there was nowhere to look.
-    pub config_source: Option<ConfigSource>,
-    /// The home directory, which `~/` in a `source-file` path stands for and
-    /// where a pane starts whose directory cannot be used.
-    pub home: Option<PathBuf>,
-    /// `$SHELL`, which `default-shell` falls back to when a reload resolves
-    /// the configuration.
-    pub shell: Option<String>,
+    /// What `config` came from, and what `source-file` loads with.
+    pub loader: ConfigLoader,
 }
 
 impl ServeOptions {
-    /// Options for a server at `paths` with the built-in configuration, whose
-    /// panes run `$SHELL` (or `/bin/sh`). `$HOME` and `$SHELL` are read here,
-    /// once.
-    pub fn new(paths: SocketPaths) -> Self {
-        let shell = std::env::var("SHELL").ok();
-        ServeOptions {
+    /// Options for a server at `paths` with the configuration `loader`
+    /// loads.
+    ///
+    /// # Errors
+    ///
+    /// [`LoadError`] if the configuration cannot be loaded.
+    pub fn load(paths: SocketPaths, loader: ConfigLoader) -> Result<ServeOptions, LoadError> {
+        let LoadedConfig { config, .. } = loader.load()?;
+        Ok(ServeOptions {
             paths,
-            config: ServerConfig::defaults(shell.as_deref()),
-            config_source: None,
-            home: std::env::var_os("HOME").map(PathBuf::from),
-            shell,
-        }
+            config,
+            loader,
+        })
     }
 }
 
@@ -128,9 +121,7 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let ServeOptions {
         paths,
         config,
-        config_source,
-        home,
-        shell,
+        loader,
     } = opts;
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     let Some(lock) = take_lock(&paths.lock)? else {
@@ -143,13 +134,8 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let (inbox, rx) = mpsc::channel(INBOX);
     let env = pane_env(&paths.socket);
     let warnings = config.warnings();
-    let reload = ConfigLoader {
-        source: config_source,
-        home,
-        shell,
-    };
     let (teardowns, panes) = mpsc::channel(1);
-    let mut state = pty_state(config, env, reload, &inbox, teardowns);
+    let mut state = pty_state(config, env, loader, &inbox, teardowns);
     state.hold_start_warnings(warnings);
     let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
     let (animating, animating_rx) = watch::channel(false);
@@ -531,6 +517,7 @@ fn is_hang_up(err: &CodecError) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use flummux_config::ConfigSource;
     use flummux_protocol::{AgentRequest, PanesOf, ServerMessage, SplitAxis, client_handshake};
 
     use tempfile::TempDir;
@@ -539,6 +526,40 @@ mod tests {
     use super::*;
     use crate::job::Runs;
     use crate::outbox::Delivery;
+
+    /// The paths of a server whose sockets are in `dir`; nothing is made
+    /// there.
+    fn paths_in(dir: &TempDir) -> SocketPaths {
+        flummux_protocol::resolve("s", Some(dir.path().as_os_str()), None, 0).expect("a valid name")
+    }
+
+    #[test]
+    fn options_hold_the_configuration_the_loader_reads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("config.toml");
+        std::fs::write(&file, "[options]\nbase-index = 1\n").expect("write the config");
+        let loader = ConfigLoader {
+            source: Some(ConfigSource::Explicit(file)),
+            home: Some("/h".into()),
+            shell: Some("/bin/zsh".to_owned()),
+        };
+        let options = ServeOptions::load(paths_in(&dir), loader.clone()).expect("a valid file");
+        assert_eq!(options.config, loader.load().expect("a valid file").config);
+        assert_eq!(options.loader, loader);
+    }
+
+    #[test]
+    fn a_bad_configuration_gives_no_options() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing.toml");
+        let loader = ConfigLoader {
+            source: Some(ConfigSource::Explicit(missing.clone())),
+            ..ConfigLoader::default()
+        };
+        let err = ServeOptions::load(paths_in(&dir), loader).expect_err("no file");
+        let named = format!("{}: cannot read: ", missing.display());
+        assert!(err.to_string().starts_with(&named), "{err}");
+    }
 
     /// Fills an outbox, offers it one more message (an answer to a counted
     /// request if `answer`), which it refuses, then has the writer write

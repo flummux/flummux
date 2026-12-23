@@ -39,7 +39,7 @@ pub(crate) fn run(socket_name: Option<&str>, config: Option<&Path>) -> anyhow::R
                     name,
                     paths,
                     config,
-                }) => autostart::connect_or_start(paths, name, config.as_ref()).await,
+                }) => autostart::connect_or_start(paths, name, config).await,
             }
         })
         .await?;

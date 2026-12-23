@@ -33,12 +33,24 @@ impl ConfigLoader {
     /// [`LoadError`], which displays as `{path}: {problem}`, ready to show the
     /// user.
     pub fn load(&self) -> Result<LoadedConfig, LoadError> {
-        match &self.source {
-            Some(source) => load_server_config(source, self.shell.as_deref()),
-            None => Ok(LoadedConfig {
-                config: ServerConfig::defaults(self.shell.as_deref()),
+        let shell = self.shell.as_deref();
+        let found = match &self.source {
+            Some(source) => flummux_config::load(source)
+                .map_err(|FileError { path, source }| LoadError::Config { path, source })?,
+            None => None,
+        };
+        let Some(ConfigFile { path, config }) = found else {
+            return Ok(LoadedConfig {
+                config: ServerConfig::defaults(shell),
                 file: None,
+            });
+        };
+        match ServerConfig::resolve(&config, shell) {
+            Ok(config) => Ok(LoadedConfig {
+                config,
+                file: Some(path),
             }),
+            Err(source) => Err(LoadError::Settings { path, source }),
         }
     }
 
@@ -94,50 +106,29 @@ pub enum LoadError {
     Task(#[from] tokio::task::JoinError),
 }
 
-/// Reads the file `source` leads to and resolves it, as the server does at
-/// start and on `source-file`; the built-in configuration when none of the
-/// files it lists exists. `shell_env` is `$SHELL`.
-///
-/// # Errors
-///
-/// [`LoadError`], which displays as `{path}: {problem}`, ready to show the
-/// user.
-pub fn load_server_config(
-    source: &ConfigSource,
-    shell_env: Option<&str>,
-) -> Result<LoadedConfig, LoadError> {
-    let found = flummux_config::load(source)
-        .map_err(|FileError { path, source }| LoadError::Config { path, source })?;
-    let Some(ConfigFile { path, config }) = found else {
-        return Ok(LoadedConfig {
-            config: ServerConfig::defaults(shell_env),
-            file: None,
-        });
-    };
-    match ServerConfig::resolve(&config, shell_env) {
-        Ok(config) => Ok(LoadedConfig {
-            config,
-            file: Some(path),
-        }),
-        Err(source) => Err(LoadError::Settings { path, source }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn load_from(source: ConfigSource) -> Result<LoadedConfig, LoadError> {
+        let loader = ConfigLoader {
+            source: Some(source),
+            home: None,
+            shell: Some("/bin/sh".to_owned()),
+        };
+        loader.load()
+    }
 
     fn load_text(text: &str) -> (String, Result<LoadedConfig, LoadError>) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
-        let source = ConfigSource::Explicit(path.clone());
-        let loaded = load_server_config(&source, Some("/bin/sh"));
+        let loaded = load_from(ConfigSource::Explicit(path.clone()));
         (path.display().to_string(), loaded)
     }
 
     #[test]
-    fn load_server_config_reads_and_resolves() {
+    fn load_reads_and_resolves() {
         let (path, loaded) = load_text("[options]\nbase-index = 1\npane-base-index = 2\n");
         let LoadedConfig { config, file } = loaded.unwrap();
         let windows = config.windows;
@@ -146,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn load_server_config_errors_name_the_file_once() {
+    fn load_errors_name_the_file_once() {
         let (path, syntax) = load_text("[options\n");
         let syntax = syntax.unwrap_err().to_string();
         assert!(syntax.starts_with(&format!("{path}: ")), "{syntax}");
@@ -159,7 +150,7 @@ mod tests {
         );
 
         let missing = ConfigSource::Explicit("/nonexistent/flummux.toml".into());
-        let err = load_server_config(&missing, None).unwrap_err().to_string();
+        let err = load_from(missing).unwrap_err().to_string();
         assert!(
             err.starts_with("/nonexistent/flummux.toml: cannot read: "),
             "{err}"
@@ -169,7 +160,7 @@ mod tests {
     #[test]
     fn no_config_file_is_the_defaults() {
         let source = ConfigSource::Search(vec!["/nonexistent/flummux.toml".into()]);
-        let loaded = load_server_config(&source, Some("/bin/sh")).unwrap();
+        let loaded = load_from(source).unwrap();
         assert_eq!(loaded.config, ServerConfig::defaults(Some("/bin/sh")));
         assert_eq!(loaded.file, None);
     }
@@ -180,7 +171,7 @@ mod tests {
         let [a, b] = ["a.toml", "b.toml"].map(|name| dir.path().join(name));
         std::fs::write(&b, "[options]\ndefault-terminal = \"\"\n").unwrap();
         let source = ConfigSource::Search(vec![a, b.clone()]);
-        let err = load_server_config(&source, Some("/bin/sh")).unwrap_err();
+        let err = load_from(source).unwrap_err();
         assert_eq!(
             err.to_string(),
             format!(

@@ -17,7 +17,7 @@ use crate::render::{Look, MAX_RIPPLE_DEPTH, parse_colour};
 
 mod load;
 
-pub use load::{ConfigLoader, LoadError, LoadedConfig, load_server_config};
+pub use load::{ConfigLoader, LoadError, LoadedConfig};
 
 mod size;
 
