@@ -34,7 +34,8 @@ pub(super) struct Span {
     pub(super) start: Pos,
     /// The last place; for a rectangle, its bottom line and right column.
     pub(super) end: Pos,
-    /// Whether the end's own cell is selected: under vi keys.
+    /// Whether the end's own cell is selected: under vi keys, and in a
+    /// rectangle whose cursor is not right of its anchor.
     pub(super) inclusive: bool,
     /// How the cells are chosen.
     pub(super) shape: Shape,
@@ -163,7 +164,7 @@ impl CopyMode {
                     line: last.line,
                     col: cols.0.max(cols.1),
                 },
-                inclusive,
+                inclusive: inclusive || self.cursor.col <= selection.anchor.col,
                 shape: Shape::Rect,
             }
         } else {
@@ -262,6 +263,36 @@ mod tests {
         let plain = Cell::blank();
         let after = &snapshot.cells[3];
         assert_eq!((after.ch, after.fg, after.bg), ('h', plain.fg, plain.bg));
+    }
+
+    #[test]
+    fn snapshot_paints_the_columns_a_rectangle_copies() {
+        let emacs = ctx(3, ModeKeys::Emacs);
+        let look = Look::default();
+        let cases: [((usize, u16), (usize, u16), &[usize], &[usize]); 4] = [
+            ((0, 5), (1, 3), &[3, 4, 5], &[3, 4, 5]),
+            ((0, 3), (1, 3), &[3], &[3]),
+            ((0, 3), (1, 5), &[3, 4], &[3, 4]),
+            ((1, 1), (1, 0), &[], &[0, 1, 2]),
+        ];
+        for (anchor, cursor, first, second) in cases {
+            let mut c = copy_of(20, 3, 0, "abcdefgh\r\na漢defgh".as_bytes());
+            let pos = |(line, col)| Pos { line, col };
+            c.move_to(pos(anchor), &emacs);
+            c.begin_selection();
+            c.set_rect(true);
+            c.move_to(pos(cursor), &emacs);
+            let size = Size::new(20, 3);
+            let snapshot = c.snapshot(size, TermModes::default(), &look, ModeKeys::Emacs);
+            let painted = |row: usize| -> Vec<usize> {
+                let cells = &snapshot.cells[row * 20..(row + 1) * 20];
+                (0..20)
+                    .filter(|&col| cells[col].bg == look.mode.bg)
+                    .collect()
+            };
+            assert_eq!(painted(0), first, "row 0, {anchor:?} {cursor:?}");
+            assert_eq!(painted(1), second, "row 1, {anchor:?} {cursor:?}");
+        }
     }
 
     #[test]
