@@ -178,8 +178,9 @@ mod tests {
     }
 
     #[test]
-    fn ris_costs_a_screen() {
+    fn a_clear_into_history_costs_a_screen() {
         assert_eq!(term(80, 24, b"\x1bc").emu.cells_written, 80 * 24);
+        assert_eq!(term(80, 24, b"\x1b[H\x1b[J").emu.cells_written, 80 * 24);
     }
 
     /// Feeds each of `inputs` in calls of `budget`, the rest of one call

@@ -120,7 +120,7 @@ fn csi(emu: &mut Emulator, params: &Params, action: char) {
         'G' | '`' => cursor::to_col(emu, count - 1),
         'H' | 'f' => {
             let col = param(params, 1, 1);
-            cursor::goto_origin(emu, usize::from(count - 1), usize::from(col - 1));
+            cursor::address(emu, count - 1, col - 1);
         }
         'd' => cursor::to_row(emu, count - 1),
         'I' => cursor::forward_tabs(emu, count),

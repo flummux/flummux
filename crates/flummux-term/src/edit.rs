@@ -11,7 +11,7 @@ use flummux_protocol::Cell;
 
 use crate::cell::blank_with_bg;
 use crate::cursor;
-use crate::terminal::{Emulator, Region};
+use crate::terminal::{CursorState, Emulator, Region};
 
 /// LF: one row down, scrolling the region when the cursor is on its bottom
 /// row. Below the region the cursor stops at the bottom of the screen. A
@@ -247,11 +247,13 @@ pub(crate) fn clear_line(emu: &mut Emulator, mode: u16) {
 
 /// ED: blanks the screen from the cursor to the end (0), from the start to
 /// the cursor (1) or all of it (2), or drops the primary screen's history
-/// (3). Other modes do nothing.
+/// (3). Other modes do nothing. On the primary screen, 2 and a 0 that
+/// [`clears_from_home`] move the rows in use into history first.
 pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     let (row, col) = (emu.cursor.row, usize::from(emu.cursor.col));
     let (rows, cols) = (emu.grid.rows(), usize::from(emu.grid.cols()));
     match mode {
+        0 if clears_from_home(emu) => retire_screen(emu),
         0 => {
             erase_cells(emu, row, col, cols);
             reset_rows(emu, row + 1, rows);
@@ -267,13 +269,28 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     }
 }
 
-/// What RIS, and ED 2 on the primary screen, do to that screen, which must
-/// be on show. The rows from the top down to the last that shows something
-/// move into history, blank ones among them too; the blank rows below stay
-/// out, so they never push older lines out of it (X38). The screen is then
-/// blanked, which ends the line that wrapped onto its top row (X36). Every
-/// line then in history is settled, whether or not a row moved: it stays
-/// there when the pane grows (X39). It is charged one screen of cell writes.
+/// Whether ED 0 is a clear of the primary screen: the cursor is at its top
+/// left, with no wrap pending, and CUP or HVP put it there with no cell written
+/// since ([`Emulator::homed_at`]). As in tmux, and not in alacritty, that
+/// keeps the screen in history as ED 2 does (X41), because `ESC [ H ESC [ J`
+/// is how the `tmux-256color` and `screen-256color` terminal types clear.
+/// zsh, drawing its prompt again on the top row as at every resize, gets there
+/// by CR or a relative move after writing cells: tmux takes that for a clear
+/// too, and adds a copy of the prompt to history each time.
+fn clears_from_home(emu: &Emulator) -> bool {
+    !emu.modes.alt_screen
+        && emu.cursor == CursorState::default()
+        && cursor::wrote_no_cell_since_home(emu)
+}
+
+/// What RIS, and on the primary screen ED 2 and an ED 0 that
+/// [`clears_from_home`], do to that screen, which must be on show. The rows
+/// from the top down to the last that shows something move into history,
+/// blank ones among them too; the blank rows below stay out, so they never
+/// push older lines out of it (X38). The screen is then blanked, which ends
+/// the line that wrapped onto its top row (X36). Every line then in history
+/// is settled, whether or not a row moved: it stays there when the pane
+/// grows (X39). It is charged one screen of cell writes.
 pub(crate) fn retire_screen(emu: &mut Emulator) {
     let rows = emu.grid.rows();
     lift(emu, 0, rows, emu.grid.rows_in_use());

@@ -34,6 +34,8 @@
 //! that line ends (X36) lost their files the same way.
 //! So did the two cases where ED 2 clears a blank screen or counts styled
 //! blanks (X38).
+//! No case or composed stream sends ED 0 from the top left of the primary
+//! screen, which moves the screen into history (X41).
 //! The corpus follows a reset with ED 3 wherever the history shows, since
 //! the oracle's reset dropped it (X37), so those files stay the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed

@@ -623,13 +623,15 @@ fn x26_a_top_line_with_too_few_rows_under_it_leaves_the_view_live() {
     assert_eq!(t.scroll_position(), (0, 0));
 }
 
+/// A prompt as zsh 5 draws it, and draws it again after a resize.
+const PROMPT: &str = "\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jhost% \x1b[K";
+
 /// The bytes of issue #249, as zsh 5 writes them: a `%` and a screen width
 /// of spaces after output with no newline, which wrap, then the prompt on
-/// the row they wrapped onto, cleared with ED 0. zsh draws it again after a
-/// resize, and that must not reach the output (X36).
+/// the row they wrapped onto, cleared with ED 0. Drawing it again must not
+/// reach the output (X36).
 #[test]
 fn x36_a_shell_prompt_keeps_off_the_output_above_when_widened() {
-    const PROMPT: &str = "\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jhost% \x1b[K";
     let mark = format!("\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m{:19}\r \r", "");
     let mut t = term(20, 4, format!("abc{mark}{PROMPT}").as_bytes());
     assert_eq!(rows(&t), ["abc%", "host%", "", ""]);
@@ -637,6 +639,19 @@ fn x36_a_shell_prompt_keeps_off_the_output_above_when_widened() {
     t.feed(PROMPT.as_bytes());
     assert_eq!(rows(&t), ["abc%", "host%", "", ""]);
     assert_eq!(at(&t), (1, 6));
+}
+
+/// X41: a prompt on the top row, as in a new pane or after Ctrl-L, is drawn
+/// again at each resize, where tmux adds a copy of it to history each time.
+#[test]
+fn x41_a_shell_prompt_on_the_top_row_adds_no_history_when_resized() {
+    let mut t = term(20, 4, format!("ls\x1b[H\x1b[J{PROMPT}").as_bytes());
+    for rows in [5, 6, 5, 4] {
+        t.resize(Size::new(20, rows));
+        t.feed(PROMPT.as_bytes());
+    }
+    assert_eq!(rows(&t), ["host%", "", "", ""]);
+    assert_eq!(t.scroll_position(), (0, 1));
 }
 
 /// A 10 x 3 terminal where `KLM` wrapped under `abcdefghij`, `edit` came
@@ -684,7 +699,7 @@ fn x36_deleting_every_cell_of_a_row_ends_the_line_that_wrapped_onto_it() {
 fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
     for edit in [
         "\x1b[1;1H\x1b[2K",
-        "\x1b[1;1H\x1b[J",
+        "\x1b[1;2H\r\x1b[J",
         "\x1b[2;1H\x1b[1J",
         "\x1b[?3h",
     ] {
@@ -709,16 +724,19 @@ fn x36_clearing_part_of_the_top_row_leaves_the_history_joined() {
     assert_eq!(rows(&t), ["abcdefghijnew", "x", "end"]);
 }
 
-/// X36: ED 2 moves the rows in use into history and clears what is left, so
-/// a line that wrapped onto blanks ends there.
+/// X36: a clear moves the rows in use into history and blanks what is left,
+/// so a line that wrapped onto blanks ends there.
 #[test]
-fn x36_ed_2_ends_the_line_it_moves_into_history() {
-    let mut t = term(10, 3, b"abcdefghij     \x1b[2J\x1b[Hnew\x1b[3;1Hend");
-    assert_eq!(t.scroll_position(), (0, 1));
-    t.resize(Size::new(20, 3));
-    assert_eq!(rows(&t), ["new", "", "end"]);
-    t.scroll(1);
-    assert_eq!(rows(&t), ["abcdefghij", "new", ""]);
+fn x36_a_clear_ends_the_line_it_moves_into_history() {
+    for clear in ["\x1b[2J\x1b[H", "\x1b[H\x1b[J"] {
+        let bytes = format!("abcdefghij     {clear}new\x1b[3;1Hend");
+        let mut t = term(10, 3, bytes.as_bytes());
+        assert_eq!(t.scroll_position(), (0, 1), "{clear:?}");
+        t.resize(Size::new(20, 3));
+        assert_eq!(rows(&t), ["new", "", "end"], "{clear:?}");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["abcdefghij", "new", ""], "{clear:?}");
+    }
 }
 
 /// X36: the clear also ends a wrap that DCH moved along its row, which

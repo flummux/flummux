@@ -308,12 +308,23 @@ hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
 screen it returns to the primary one, as in xterm, where tmux stays: `reset`
 must get a person out of the screen of a program that died there.
 
-RIS, and ED 2 on the primary screen, first move that screen's rows into
-history, down to the last row that shows something. Rows below it that hold
-only spaces are left out, where tmux keeps them, so they never push older
-lines out of a full history. Blank rows above it move with the rest. Whatever
-is in history after either one stays there: a pane that grows brings back only
-lines that left the screen since.
+RIS, and on the primary screen ED 2 and ED 0 from the top left, first move that
+screen's rows into history, down to the last row that shows something. Rows
+below it that hold only spaces are left out, where tmux keeps them, so they
+never push older lines out of a full history. Blank rows above it move with the
+rest. Whatever is in history after any of them stays there: a pane that grows
+brings back only lines that left the screen since.
+
+ED 0 from the top left counts because `ESC [ H ESC [ J` is how the
+`tmux-256color` and `screen-256color` terminal types clear, so Ctrl-L keeps the
+screen in history whatever `default-terminal` is, as in tmux. It counts only
+when CUP or HVP put the cursor there and no cell was written since; a combining
+mark added to a cell does not count as one. zsh sends ED 0 each time it draws
+its prompt again, after every resize for one, and reaches the top row by a
+carriage return or a relative move; tmux takes that for a clear too and adds a
+copy of the prompt to the history each time. The cost is that a program that
+reaches the top left that way and then sends ED 0 loses its screen here, where
+tmux keeps it.
 
 **OSC strings.** vte keeps an OSC string in a buffer inline in its parser,
 with its `std` feature off so that the buffer cannot grow without bound. The
