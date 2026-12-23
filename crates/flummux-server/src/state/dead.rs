@@ -35,9 +35,12 @@ impl State {
     /// Keeps `pane`, whose process exited, as `dead`, saying
     /// [`dead_line`] as [`Self::keep_dead_saying`] does. A process can exit
     /// before its last read is fed, when a write to its pane fails: the
-    /// pane is then dead at once, its process forgotten, but says so and
-    /// ends its waits only once that read is fed, so that the line comes
-    /// below all of its program's output and each wait reads all of it.
+    /// pane is then dead at once, its process let go ([`Pane::let_go`]), but
+    /// says so and ends its waits only once that read is fed, so that the
+    /// line comes below all of its program's output and each wait reads all
+    /// of it.
+    ///
+    /// [`Pane::let_go`]: crate::model::Pane::let_go
     pub(super) fn keep_dead(&mut self, pane: PaneId, dead: Dead) {
         if !self.die_once_fed(pane, dead) {
             self.keep_dead_saying(pane, dead, &dead_line(dead.exit));
@@ -45,24 +48,27 @@ impl State {
         }
         if let Some(found) = self.pane_mut(pane) {
             found.life = Life::Dead(dead);
-            found.handle.probe = None;
+            found.let_go();
         }
     }
 
-    /// Keeps `pane`, whose process is gone, as `dead`. It forgets the
-    /// process, whose pid may name another once reaped, ends the update its
-    /// screen held, since nothing will end it now, and writes `said`, cut
-    /// to the pane's width, on the bottom row once the screen has scrolled
-    /// up one row, in default colours and ASCII in G0, shifted in, with the
-    /// whole screen as the scroll region and origin mode off. Every wait on
-    /// the pane then ends, as nothing will print in it again.
+    /// Keeps `pane`, whose process is gone, as `dead`. It lets go of the
+    /// process, whose pid may name another once reaped, and of its terminal
+    /// ([`Pane::let_go`]), ends the update its screen held, since nothing
+    /// will end it now, and writes `said`, cut to the pane's width, on the
+    /// bottom row once the screen has scrolled up one row, in default colours
+    /// and ASCII in G0, shifted in, with the whole screen as the scroll
+    /// region and origin mode off. Every wait on the pane then ends, as
+    /// nothing will print in it again.
+    ///
+    /// [`Pane::let_go`]: crate::model::Pane::let_go
     pub(super) fn keep_dead_saying(&mut self, pane: PaneId, dead: Dead, said: &str) {
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             tracing::debug!(%pane, "exit of an unknown pane ignored");
             return;
         };
         found.life = Life::Dead(dead);
-        found.handle.probe = None;
+        found.let_go();
         found.screen.release_sync();
         found.sync_since = None;
         let size = found.screen.size();
@@ -280,6 +286,40 @@ mod tests {
         };
         let focus = h.state.focus(ClientId(1)).unwrap();
         assert_eq!(h.state.resolve_binding(&binding, focus), Some(&otherwise));
+    }
+
+    #[test]
+    fn a_dead_pane_lets_go_of_its_terminal() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        assert!(!h.let_go(0));
+        h.state.process_exited(P0, PaneExit::Status(0));
+        assert!(h.let_go(0));
+    }
+
+    #[test]
+    fn a_pane_dead_before_its_last_read_is_fed_lets_go_of_its_terminal_at_once() {
+        let mut h = with_a_backlog_under("on", false, b"o\x1b[mk");
+        assert!(!h.let_go(0));
+        h.state.process_exited(P0, PaneExit::Status(0));
+        assert!(h.state.has_backlog(), "its last read is not fed yet");
+        assert!(h.let_go(0));
+    }
+
+    #[test]
+    fn a_dead_pane_follows_its_layout_and_respawns_at_its_size() {
+        let (mut h, _rx) = dead_split("on");
+        h.assert_follows_its_layout(1);
+        let respawn = Command::RespawnPane {
+            pane: P1,
+            kill: false,
+            command: None,
+            cwd: None,
+        };
+        assert!(h.run(human(1), respawn).is_ok());
+        let (pane, _, size) = h.last_spawn();
+        assert_eq!((pane, size), (P1, h.pane(1).size));
+        assert!(h.run(human(1), type_into(1)).is_ok());
+        assert_eq!(h.typed(1), [b"x".to_vec()]);
     }
 
     #[test]

@@ -73,6 +73,12 @@ impl FakePane {
     pub(crate) async fn next_write(&mut self) -> Option<Vec<u8>> {
         self.input.recv().await
     }
+
+    /// Whether the pane's handle is gone, which closes the terminal of a
+    /// real pane.
+    pub(crate) fn let_go(&self) -> bool {
+        self.size.has_changed().is_err()
+    }
 }
 
 /// What every fake pane reports as its foreground process and process

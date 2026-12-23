@@ -79,12 +79,10 @@ impl State {
     /// Hangs up `pane`'s process, as when a pane closes, so that `launch`
     /// starts in the pane once it has exited.
     pub(super) fn hang_up_for(&mut self, pane: PaneId, launch: Launched) {
-        let backlog = self.input_backlog;
         let Some(found) = self.pane_mut(pane) else {
             return;
         };
-        let (unstarted, _) = PaneHandle::starting(found.size, backlog);
-        found.handle = unstarted;
+        found.let_go();
         found.life = Life::Respawning(launch);
         found.starting = true;
     }
@@ -406,6 +404,7 @@ mod tests {
         assert_eq!(spawns(&h), 1, "nothing starts before the old exit");
         assert!(matches!(h.pane(0).life, Life::Respawning(_)));
         assert!(h.pane(0).handle.probe.is_none(), "the old process is gone");
+        assert!(h.let_go(0), "the old process is hung up");
         h.state.pane_output(P0, b"old");
         assert_eq!(h.row0(0), "old", "the old screen takes the old output");
         assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
@@ -573,15 +572,7 @@ mod tests {
     #[test]
     fn a_pane_kept_dead_by_a_failed_respawn_still_follows_its_layout() {
         let (mut h, _rx) = failed_respawn();
-        assert!(h.resize(1, Size::new(40, 10)).is_ok());
-        h.settle();
-        let fitted = h
-            .window_of(1)
-            .layout
-            .rect_of(P1)
-            .map(crate::layout::Rect::size);
-        assert_eq!(Some(h.pane(1).size), fitted);
-        assert_eq!(Some(h.pane(1).screen.snapshot().size), fitted);
+        h.assert_follows_its_layout(1);
     }
 
     #[test]

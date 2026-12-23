@@ -194,6 +194,12 @@ impl PaneHandle {
             },
         )
     }
+
+    /// A handle with no process behind it, for a pane at `size` whose process
+    /// is let go: what is typed into it is refused and its sizes go nowhere.
+    pub(crate) fn unconnected(size: Size) -> PaneHandle {
+        PaneHandle::starting(size, 0).0
+    }
 }
 
 /// The ends of a pane's channels that its process is started with: the
