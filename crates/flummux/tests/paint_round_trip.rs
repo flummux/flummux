@@ -280,6 +280,7 @@ fn a_cluster_the_host_draws_wider_at_the_right_edge_stays_on_its_row() {
         (23, "👍🏽", "界界"),
         (23, "🇩🇪", "界界"),
         (24, "│", "界"),
+        (24, "\u{647}\u{200d}\u{647}", "界"),
     ];
     for (start, cluster, drawn) in cases {
         let output = format!("first\x1b[2;1Hlast\x1b[2;{start}H{cluster}");

@@ -1099,6 +1099,17 @@ the first cells and restored (`CSI ? 7 r`) once, on exit. After a paint it only
 turns wrapping on, because VTE (GNOME Terminal) gives a saved mode back only
 once and turns it off at the next restore. The host is asked nothing.
 
+A cell that ends in the last column and holds plain marks, such as an accent, a
+Thai vowel or the letters of a decomposed Hangul syllable, is printed with
+wrapping on. With wrapping off, tmux as the host leaves its cursor on the last
+column and puts the marks on the character before, or drops them. Such marks
+take no column on any host, so they cannot make the line wrap; only a first
+character that the host draws wider can. Wrapping stays off for marks that a
+host may give columns of their own: an emoji selector, a skin tone, a flag's
+second half, and what follows a zero-width joiner. tmux as the host therefore
+drops or misplaces parts of such a character at the right edge: a thumb loses
+its skin tone, and a family shows as its first member.
+
 A host that cannot save modes ignores both sequences: Alacritty, WezTerm,
 Windows Terminal, iTerm2 before 3.7.10, the terminal of VS Code, tmux and
 flummux itself. It ends with wrapping on, also for a user who had turned it off.

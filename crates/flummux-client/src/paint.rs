@@ -5,7 +5,8 @@ use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
 use flummux_protocol::{
-    Attrs, Cell, CellRun, CellWidth, Color, CursorStyle, FrameUpdate, MouseReport, Style, TermModes,
+    Attrs, Cell, CellRun, CellWidth, Color, CursorStyle, FrameUpdate, Marks, MouseReport, Style,
+    TermModes,
 };
 use std::io::{self, Write};
 
@@ -48,10 +49,49 @@ fn width_is_certain(cell: &Cell) -> bool {
     drawn(cell.ch).is_ascii() && cell.zerowidth.is_empty()
 }
 
-/// Draws the cells of `run`. Terminals disagree on the width of anything but
-/// plain ASCII, so after such a cell the cursor is put in place again before
-/// the next one is printed.
-fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
+/// Whether a host terminal that does not join `marks` to the character before
+/// them may draw them in columns of their own, or draw that character wider
+/// for them: an emoji selector, a skin tone, half a flag, or anything after a
+/// zero-width joiner.
+fn marks_may_take_columns(marks: &Marks) -> bool {
+    let mut from_joiner = marks.iter().skip_while(|&&mark| mark != '\u{200d}');
+    from_joiner.nth(1).is_some()
+        || marks.iter().any(|mark| {
+            matches!(
+                *mark,
+                '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{1f1e6}'..='\u{1f1ff}'
+            )
+        })
+}
+
+/// Whether `cell`, whose first column is `col` on a screen of `cols`, is to be
+/// printed while the host terminal wraps lines. With wrapping off, tmux keeps
+/// its cursor on the last column after printing there, and puts a mark on the
+/// character before the one it belongs to, or drops it.
+fn needs_wrapping(cell: &Cell, col: u16, cols: u16) -> bool {
+    let last = match cell.width {
+        CellWidth::Wide => col.saturating_add(1),
+        CellWidth::Normal | CellWidth::WideSpacer => col,
+    };
+    last.saturating_add(1) == cols
+        && !cell.zerowidth.is_empty()
+        && !marks_may_take_columns(&cell.zerowidth)
+}
+
+/// Prints the characters of `cell` in one piece.
+fn queue_characters<W: Write>(out: &mut W, cell: &Cell) -> io::Result<()> {
+    queue!(out, Print(drawn(cell.ch)))?;
+    for &mark in &cell.zerowidth {
+        queue!(out, Print(mark))?;
+    }
+    Ok(())
+}
+
+/// Draws the cells of `run` on a screen of `cols` columns, with the host
+/// terminal's line wrapping off before and after. Terminals disagree on the
+/// width of anything but plain ASCII, so after such a cell the cursor is put
+/// in place again before the next one is printed.
+fn queue_run<W: Write>(out: &mut W, run: &CellRun, cols: u16) -> io::Result<()> {
     queue!(
         out,
         SetAttribute(Attribute::Reset),
@@ -75,9 +115,12 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
             queue_style(out, style)?;
             current = style;
         }
-        queue!(out, Print(drawn(cell.ch)))?;
-        for &mark in &cell.zerowidth {
-            queue!(out, Print(mark))?;
+        if needs_wrapping(cell, col, cols) {
+            queue!(out, Print(WRAP_ON))?;
+            queue_characters(out, cell)?;
+            queue!(out, Print(WRAP_OFF))?;
+        } else {
+            queue_characters(out, cell)?;
         }
     }
     queue!(out, SetAttribute(Attribute::Reset))
@@ -210,7 +253,7 @@ impl Painter {
         if frame.full {
             queue!(out, Clear(ClearType::All))?;
         }
-        self.queue_runs(out, &frame.runs)?;
+        self.queue_runs(out, &frame.runs, frame.size.cols)?;
         self.queue_modes(out, frame.modes)?;
         queue!(out, MoveTo(frame.cursor.col, frame.cursor.row))?;
         self.set_cursor_style(out, frame.cursor.style)?;
@@ -220,9 +263,10 @@ impl Painter {
         Ok(())
     }
 
-    /// Draws `runs` with the host terminal's line wrapping off, saving its own
-    /// setting first if these are the first cells drawn.
-    fn queue_runs<W: Write>(&mut self, out: &mut W, runs: &[CellRun]) -> io::Result<()> {
+    /// Draws `runs` on a screen of `cols` columns with the host terminal's line
+    /// wrapping off, except where [`needs_wrapping`] says otherwise, saving its
+    /// own setting first if these are the first cells drawn.
+    fn queue_runs<W: Write>(&mut self, out: &mut W, runs: &[CellRun], cols: u16) -> io::Result<()> {
         if runs.is_empty() {
             return Ok(());
         }
@@ -231,7 +275,7 @@ impl Painter {
         }
         queue!(out, Print(WRAP_OFF))?;
         for run in runs {
-            queue_run(out, run)?;
+            queue_run(out, run, cols)?;
         }
         queue!(out, Print(WRAP_ON))?;
         // Set last: when drawing the first cells panics, none of it is
@@ -364,6 +408,23 @@ mod tests {
 
     fn text(s: &str) -> Vec<Cell> {
         s.chars().map(cell).collect()
+    }
+
+    /// The cells of one character: the first char of `cluster` with the others
+    /// as its marks, `wide` or not.
+    fn one_character(cluster: &str, wide: bool) -> Vec<Cell> {
+        let mut chars = cluster.chars();
+        let mut first = cell(chars.next().expect("a character has a first char"));
+        first.zerowidth = chars.collect::<Vec<_>>().into();
+        if !wide {
+            return vec![first];
+        }
+        first.width = CellWidth::Wide;
+        let spacer = Cell {
+            width: CellWidth::WideSpacer,
+            ..cell(' ')
+        };
+        vec![first, spacer]
     }
 
     fn frame(full: bool, runs: Vec<(u16, u16, Vec<Cell>)>) -> FrameUpdate {
@@ -568,31 +629,15 @@ mod tests {
 
     #[test]
     fn wide_spacer_is_not_printed() {
-        let wide = Cell {
-            width: CellWidth::Wide,
-            ..cell('界')
-        };
-        let spacer = Cell {
-            width: CellWidth::WideSpacer,
-            ..cell(' ')
-        };
-        let out = render(&frame(false, vec![(0, 0, vec![wide, spacer, cell('x')])]));
+        let cells = [one_character("界", true), text("x")].concat();
+        let out = render(&frame(false, vec![(0, 0, cells)]));
         assert!(out.contains("界\x1b[1;3Hx"), "{out:?}");
     }
 
     #[test]
     fn a_flag_is_printed_in_one_piece_and_lone_indicators_apart() {
-        let flag = Cell {
-            zerowidth: vec!['🇪'].into(),
-            width: CellWidth::Wide,
-            ..cell('🇩')
-        };
-        let spacer = Cell {
-            width: CellWidth::WideSpacer,
-            ..cell(' ')
-        };
         assert_eq!(
-            row_bytes(1, 4, [vec![flag, spacer], text("🇫🇷x")].concat()),
+            row_bytes(1, 4, [one_character("🇩🇪", true), text("🇫🇷x")].concat()),
             "\x1b[2;5H🇩🇪\x1b[2;7H🇫\x1b[2;8H🇷\x1b[2;9Hx"
         );
     }
@@ -618,11 +663,8 @@ mod tests {
 
     #[test]
     fn zerowidth_chars_follow_the_base() {
-        let c = Cell {
-            zerowidth: vec!['\u{301}'].into(),
-            ..cell('e')
-        };
-        assert!(render(&frame(false, vec![(0, 0, vec![c])])).contains("e\u{301}"));
+        let cells = one_character("e\u{301}", false);
+        assert!(render(&frame(false, vec![(0, 0, cells)])).contains("e\u{301}"));
     }
 
     #[test]
@@ -799,6 +841,38 @@ mod tests {
         }
         let still = paint_all(&mut painter, &frame(false, vec![]));
         assert!(!still.contains("\x1b[?7"), "no cells: {still:?}");
+    }
+
+    #[test]
+    fn plain_marks_that_end_a_row_are_printed_while_the_host_wraps() {
+        // The marks, whether the character is wide, and whether the host
+        // wraps while they are printed at the end of a row.
+        let cases = [
+            ("e\u{301}", false, true),
+            ("\u{e01}\u{e34}", false, true),
+            ("\u{304b}\u{3099}", true, true),
+            ("\u{1112}\u{1161}\u{11ab}", true, true),
+            ("\u{647}\u{200d}", false, true),
+            ("\u{647}\u{200d}\u{647}", false, false),
+            ("👨\u{200d}👩", true, false),
+            ("👍🏽", true, false),
+            ("🇩🇪", true, false),
+            ("\u{26a0}\u{fe0f}", true, false),
+            ("e", false, false),
+            ("中", true, false),
+        ];
+        for (cluster, wide, wraps) in cases {
+            let cells = one_character(cluster, wide);
+            let last = if wide { 78 } else { 79 };
+            let expected = if wraps {
+                format!("\x1b[1;{}H\x1b[?7h{cluster}\x1b[?7l", last + 1)
+            } else {
+                format!("\x1b[1;{}H{cluster}", last + 1)
+            };
+            assert_eq!(row_bytes(0, last, cells.clone()), expected);
+            let before = row_bytes(0, last - 1, cells);
+            assert_eq!(before, format!("\x1b[1;{last}H{cluster}"));
+        }
     }
 
     /// What a host does with a mode it is asked to save and restore.
