@@ -7,8 +7,8 @@ before changing structure.
 ## Build and test
 
 You need stable Rust (`rust-toolchain.toml` selects it), `cargo-deny`,
-`cargo-machete` and Node.js (for `npx jscpd`). CI runs these checks on Linux
-only. Run them before opening a pull request, on a Mac too:
+`cargo-machete` and Node.js (for `npx jscpd`). CI runs these checks on macOS
+and Linux. Run them before opening a pull request:
 
 ```sh
 cargo fmt --all --check
