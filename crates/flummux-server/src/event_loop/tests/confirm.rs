@@ -348,7 +348,9 @@ fn a_prompt_is_asked_and_timed_at_once_over_a_message_box() {
 
 #[test]
 fn a_prompt_is_answered_over_a_warning_which_stays() {
-    let toml = format!("[options.message]\nposition = \"center\"\n[agents]\n{REQUEST_KILL}\n");
+    let toml = format!(
+        "[options.message]\nposition = \"center\"\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
+    );
     let mut s = Scene::configured(&toml);
     s.other_in_its_own_session();
     s.input(PERSON, b"\x02d");
@@ -357,9 +359,21 @@ fn a_prompt_is_answered_over_a_warning_which_stays() {
     let warnings = |s: &Scene| s.wire.state.notices_on(ClientId(PERSON));
     assert_eq!(warnings(&s), ["warning: w"]);
     s.send(AGENT, 1, kill(1));
+    for id in 2..=11 {
+        s.send(AGENT, id, say_hi());
+        assert_eq!(s.replies(AGENT), [done(id)]);
+    }
+    assert_eq!(s.prompts(PERSON), [killing(1)]);
+    assert_eq!(warnings(&s).last().map(String::as_str), Some("warning: w"));
     let asked = killing(1);
     let rows: Vec<&str> = asked.lines().collect();
-    assert_eq!(layout::drawn_prompt(&mut s, BIG), rows, "over the warning");
+    let drawn = layout::drawn_prompt(&mut s, BIG);
+    assert!(
+        drawn
+            .windows(rows.len())
+            .any(|part| part == rows.as_slice())
+    );
+    assert!(warnings(&s).iter().any(|text| text == "hi"));
     s.answer(PERSON, b"y");
     assert_eq!(s.replies(AGENT), [done(1)]);
     assert!(!s.alive(1));

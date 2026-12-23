@@ -185,6 +185,14 @@ fn an_agent_lists_every_session_window_and_pane() {
 }
 
 #[test]
+fn an_agents_listing_reads_no_directory() {
+    let mut w = Shelf::standard();
+    let panes = w.panes(AGENT, PanesOf::All);
+    assert!(panes.iter().all(|p| p.command.as_deref() == Some("vim")));
+    assert_eq!(w.wire.foreground.directory_lookups(), 0);
+}
+
+#[test]
 fn listings_default_to_what_holds_the_agents_pane() {
     let mut w = Shelf::standard();
     let by = |w: &mut Shelf, implicit, explicit| {

@@ -378,43 +378,123 @@ fn for_the_line(said: Said, expiry: Option<Instant>, nth: u64) -> Unshown {
 
 /// Boxes holding `said`, opened at `now`.
 fn holding(said: Said, now: Instant) -> Boxes {
+    stacked([said], SIZE, now)
+}
+
+fn stacked(notices: impl IntoIterator<Item = Said>, size: Size, now: Instant) -> Boxes {
     let mut boxes = Boxes::default();
-    assert_eq!(push(&mut boxes, said, SIZE, now), NO_LINE);
+    for said in notices {
+        assert_eq!(push(&mut boxes, said, size, now), NO_LINE);
+    }
     boxes
 }
 
-#[test]
-fn an_ordinary_message_replaces_an_ordinary_one() {
-    let t0 = Instant::now();
-    let mut boxes = holding(ordinary("old", None), t0);
-    let new = ordinary("new", Some(SECOND));
-    assert_eq!(push(&mut boxes, new, SIZE, t0), NO_LINE);
-    assert_eq!(boxes.texts(), ["new"]);
-    assert_eq!(boxes.due(), Some(t0 + SECOND));
+fn at(mut said: Said, position: BoxPosition) -> Said {
+    said.0.position = position;
+    said
+}
+
+fn start_rows(boxes: &Boxes) -> Vec<u16> {
+    boxes.panels().map(|(_, panel)| panel.rect.row).collect()
 }
 
 #[test]
-fn a_warning_replaces_an_ordinary_message_and_a_warning() {
+fn feed_positions_touch() {
     let t0 = Instant::now();
-    for old in [ordinary("old", None), warning("old")] {
-        let mut boxes = holding(old, t0);
-        let before = boxes.taker();
-        assert_eq!(push(&mut boxes, warning("new"), SIZE, t0), NO_LINE);
-        assert_eq!(boxes.texts(), ["new"]);
-        assert!(boxes.taker().is_some());
-        assert_ne!(boxes.taker(), before, "each box has its own number");
+    for position in [
+        BoxPosition::TopLeft,
+        BoxPosition::Top,
+        BoxPosition::TopRight,
+        BoxPosition::Center,
+        BoxPosition::BottomLeft,
+        BoxPosition::Bottom,
+        BoxPosition::BottomRight,
+    ] {
+        let messages = ["old", "new"].map(|text| at(ordinary(text, None), position));
+        let boxes = stacked(messages, SIZE, t0);
+        let rows = start_rows(&boxes);
+        assert_eq!(
+            rows,
+            match position {
+                BoxPosition::Center => [13, 10],
+                BoxPosition::BottomLeft | BoxPosition::Bottom | BoxPosition::BottomRight =>
+                    [18, 21],
+                _ => [3, 0],
+            }
+        );
     }
 }
 
 #[test]
-fn an_ordinary_message_under_a_warning_is_handed_back_with_its_time_from_now() {
+fn independent_stacks() {
+    let t0 = Instant::now();
+    let mut boxes = holding(ordinary("a", None), t0);
+    let b = at(ordinary("b", None), BoxPosition::BottomLeft);
+    assert_eq!(push(&mut boxes, b, SIZE, t0), NO_LINE);
+    assert_eq!(
+        push(&mut boxes, ordinary("c", Some(SECOND)), SIZE, t0),
+        NO_LINE
+    );
+    let rows = start_rows(&boxes);
+    assert_eq!(rows, [3, 21, 0]);
+    assert!(times_out(&mut boxes, t0 + SECOND));
+    let rows = start_rows(&boxes);
+    assert_eq!(rows, [0, 21]);
+}
+
+fn top_corner(n: usize) -> BoxPosition {
+    [BoxPosition::TopRight, BoxPosition::TopLeft][n % 2]
+}
+
+#[test]
+fn global_limit_prefers_warnings() {
     let t0 = Instant::now();
     let mut boxes = holding(warning("w"), t0);
-    let refused = ordinary("x", Some(SECOND));
-    let later = t0 + SECOND;
-    let unshown = for_the_line(refused.clone(), Some(later + SECOND), 2);
-    assert_eq!(push(&mut boxes, refused, SIZE, later), [unshown]);
-    assert_eq!(boxes.texts(), ["w"]);
+    for n in 1..=8 {
+        let said = at(ordinary(&n.to_string(), None), top_corner(n));
+        assert_eq!(push(&mut boxes, said, SIZE, t0), NO_LINE);
+    }
+    assert_eq!(boxes.texts(), ["2", "3", "4", "5", "6", "7", "8", "w"]);
+}
+
+#[test]
+fn warning_only_limit() {
+    let t0 = Instant::now();
+    let warnings = (0..=8).map(|n| at(warning(&n.to_string()), top_corner(n)));
+    let mut boxes = stacked(warnings, SIZE, t0);
+    assert_eq!(boxes.texts(), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    let x = ordinary("x", Some(SECOND));
+    assert_eq!(
+        push(&mut boxes, x.clone(), SIZE, t0),
+        [for_the_line(x, Some(t0 + SECOND), 10)]
+    );
+    assert_eq!(boxes.texts(), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+}
+
+#[test]
+fn blocked_arrival_is_atomic() {
+    let t0 = Instant::now();
+    let size = Size::new(80, 6);
+    let mut boxes = stacked([warning("w"), ordinary("old", None)], size, t0);
+    let tall = ordinary("x\ny", Some(SECOND));
+    let lost = push(&mut boxes, tall.clone(), size, t0);
+    assert_eq!(lost, [for_the_line(tall, Some(t0 + SECOND), 3)]);
+    assert_eq!(boxes.texts(), ["old", "w"]);
+    assert_eq!(start_rows(&boxes), [0, 3]);
+}
+
+#[test]
+fn height_pressure_is_local() {
+    let notices = [
+        at(ordinary("a", None), BoxPosition::TopLeft),
+        ordinary("b", None),
+        warning("w"),
+        ordinary("c", None),
+    ];
+    let boxes = stacked(notices, Size::new(80, 6), Instant::now());
+    assert_eq!(boxes.texts(), ["a", "c", "w"]);
+    let rows = start_rows(&boxes);
+    assert_eq!(rows, [0, 0, 3]);
 }
 
 #[test]
@@ -499,19 +579,22 @@ fn close_by_key(boxes: &mut Boxes, now: Instant) -> Ended {
 fn each_way_to_close_picks_its_own_kind_of_box() {
     let t0 = Instant::now();
     let mut taking = holding(warning("w"), t0);
-    assert!(!taking.close_untimed(), "a warning is not transparent");
+    assert!(
+        !taking.close_untimed(SIZE.into()),
+        "a warning is not transparent"
+    );
     assert_eq!(close_by_key(&mut taking, t0).len(), 1);
     assert_eq!(taking.taker(), None);
     assert_eq!(close_by_key(&mut taking, t0), NOTHING);
 
     let mut untimed = holding(ordinary("x", None), t0);
     assert_eq!(close_by_key(&mut untimed, t0), NOTHING);
-    assert!(untimed.close_untimed());
-    assert!(!untimed.close_untimed());
+    assert!(untimed.close_untimed(SIZE.into()));
+    assert!(!untimed.close_untimed(SIZE.into()));
 
     let mut timed = holding(ordinary("x", Some(SECOND)), t0);
     assert_eq!(timed.taker(), None);
-    assert!(!timed.close_untimed());
+    assert!(!timed.close_untimed(SIZE.into()));
     assert_eq!(timed.texts(), ["x"]);
     timed.close_all(t0);
     assert_eq!(timed.panels().count(), 0);
@@ -623,7 +706,10 @@ fn keys_go_to_the_topmost_box_that_takes_them() {
     assert_eq!(taking(&boxes), Some(BoxKind::AnyCloses));
     let asked = boxes.open(float("ok?", &[Y], None), SIZE, CENTER, t0);
     assert_eq!(asked, NOTHING);
-    assert_eq!(layers(&boxes), [Layer::Tree, Layer::Warning, Layer::Prompt]);
+    assert_eq!(
+        layers(&boxes),
+        [Layer::Tree, Layer::Message, Layer::Warning, Layer::Prompt]
+    );
 
     assert_eq!(taking(&boxes), Some(BoxKind::Named));
     close_by_key(&mut boxes, t0);
@@ -633,7 +719,7 @@ fn keys_go_to_the_topmost_box_that_takes_them() {
     assert_eq!(push(&mut boxes, hi(), SIZE, t0), NO_LINE);
     close_by_key(&mut boxes, t0);
     assert_eq!(taking(&boxes), None, "never the message");
-    assert_eq!(layers(&boxes), [Layer::Message]);
+    assert_eq!(layers(&boxes), [Layer::Message, Layer::Message]);
 }
 
 #[test]
@@ -661,7 +747,7 @@ fn messages_neither_fill_the_queue_nor_wait_in_it() {
     let refused = boxes.open(float("x", &[Y], None), SIZE, CENTER, t0);
     assert_eq!(refused, [(float("x", &[Y], None), Ending::Displaced)]);
     assert_eq!(push(&mut boxes, warning("new"), SIZE, t0), NO_LINE);
-    assert_eq!(boxes.texts(), ["new"]);
+    assert_eq!(boxes.texts(), ["w", "new"]);
 }
 
 #[test]

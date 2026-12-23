@@ -1,7 +1,7 @@
 //! Starting the child on the slave side of a PTY.
 //!
-//! This module holds six of the workspace's seven `unsafe` blocks (the seventh
-//! is in `foreground`). One registers a
+//! This module holds six of the workspace's eight `unsafe` blocks (the other
+//! two are in `foreground`). One registers a
 //! `pre_exec` hook, needed because only such a hook can run `setsid` and
 //! `TIOCSCTTY` in the child between `fork` and `exec`, and std's own `setsid`
 //! is unstable. The second resets signals in the child through `libc`, since

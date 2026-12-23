@@ -457,7 +457,13 @@ fn a_question_lies_over_a_message_and_under_a_warning_and_a_prompt() {
     let below = [Layer::Tree, Layer::Message, Layer::Question, Layer::Prompt];
     assert_eq!(layers(&boxes), below);
     push(&mut boxes, warning("w"), SIZE, t0);
-    let below = [Layer::Tree, Layer::Question, Layer::Warning, Layer::Prompt];
+    let below = [
+        Layer::Tree,
+        Layer::Message,
+        Layer::Question,
+        Layer::Warning,
+        Layer::Prompt,
+    ];
     assert_eq!(layers(&boxes), below);
     for kind in [
         BoxKind::Named,

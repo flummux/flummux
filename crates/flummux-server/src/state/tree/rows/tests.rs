@@ -381,12 +381,40 @@ fn a_killed_selected_item_moves_the_selection() {
     assert!(reversed(&screen, 4));
 }
 
-#[test]
-fn the_tree_scrolls_to_the_selection() {
-    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 10));
+/// Client 1 viewing session `a` at 80x10, with 30 windows of one pane each.
+fn thirty_windows() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(config_from(""), Size::new(80, 10));
     for _ in 0..29 {
         h.new_window(0, false);
     }
+    (h, rx)
+}
+
+#[test]
+fn a_tree_probes_only_what_its_format_shows() {
+    let (mut h, mut rx) = two_sessions();
+    h.foreground.set_directory("/srv/a\x1bb");
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    assert_eq!(h.foreground.directory_lookups(), 0);
+    let named = h.foreground.lookups();
+    open(&mut h, 1, &["-F", "#{?pane_format,#{pane_current_path},}"]);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[2], "(2) │   ├─> 0: /srv/a b");
+    assert!(h.foreground.directory_lookups() > 0);
+    assert_eq!(h.foreground.lookups(), named);
+}
+
+#[test]
+fn a_tree_reads_directories_only_for_the_lines_on_screen() {
+    let (mut h, mut rx) = thirty_windows();
+    painted(&mut h, &mut rx, &["-F", "#{pane_current_path}"]);
+    let lookups = h.foreground.directory_lookups();
+    assert!((1..30).contains(&lookups), "{lookups}");
+}
+
+#[test]
+fn the_tree_scrolls_to_the_selection() {
+    let (mut h, mut rx) = thirty_windows();
     let mut screen = painted(&mut h, &mut rx, &[]);
     assert!(body(&screen)[0].starts_with("(0)   - a: 30 windows"));
     select(&mut h, Item::Pane(PaneId(29)));

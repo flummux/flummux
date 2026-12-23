@@ -81,8 +81,9 @@ impl SpawnSpec {
     }
 }
 
-/// Names the process in a pane's foreground and its process group, and the
-/// process the pane started. A trait so state tests can say what a pane is running.
+/// Names the process in a pane's foreground, its directory and its process
+/// group, and the process the pane started. A trait so state tests can say what
+/// a pane is running.
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// The name of the foreground process group's leader, or `None` when it
     /// cannot be read.
@@ -91,6 +92,17 @@ pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// a `TIOCGPGRP` ioctl and reads the name from procfs (Linux) or
     /// `proc_name(3)` (macOS), none of which waits on I/O.
     fn command(&self) -> Option<String>;
+
+    /// The working directory of the foreground process group's leader, or
+    /// `None` when it cannot be read.
+    ///
+    /// Runs on the state task. [`ForegroundProbe`] makes a `TIOCGPGRP` ioctl
+    /// and, on Linux, reads a procfs link, neither of which waits on I/O. On
+    /// macOS the kernel asks the directory's file system for its attributes,
+    /// which can wait while a network mount does not answer, as in tmux. So
+    /// it is asked for only when a format may show it
+    /// ([`PaneFields::current_path`](crate::command::PaneFields::current_path)).
+    fn directory(&self) -> Option<String>;
 
     /// The id of the foreground process group, or `None` when it cannot be
     /// read.
@@ -125,6 +137,10 @@ struct PaneProcess {
 impl ProcessProbe for PaneProcess {
     fn command(&self) -> Option<String> {
         self.foreground.command()
+    }
+
+    fn directory(&self) -> Option<String> {
+        self.foreground.directory()
     }
 
     fn group(&self) -> Option<u32> {
@@ -988,6 +1004,26 @@ mod tests {
         let first = out.lines().next().expect("a line of output");
         let pid: u32 = first.trim().parse().expect("the shell's pid");
         assert_eq!(handle.probe.as_ref().unwrap().pid(), Some(pid));
+        drop(handle);
+        collect_until_exit(&mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn the_probe_gives_a_directory_with_an_odd_name() {
+        let parent = tempfile::tempdir().expect("a temporary directory");
+        let parent = parent.path().canonicalize().expect("it exists");
+        let odd = parent.join("o #[fg=red]\n ");
+        std::fs::create_dir(&odd).expect("the name is allowed");
+        let (handle, mut rx) = start(SpawnSpec {
+            cwd: StartDir::Named(odd.clone()),
+            ..spec(&["/bin/cat"])
+        });
+        let probe = handle.probe.as_ref().unwrap();
+        let path = odd.to_str().expect("UTF-8");
+        assert_eq!(probe.directory().as_deref(), Some(path));
+        std::fs::remove_dir(&odd).expect("removed");
+        let deleted = probe.directory().expect("the old path");
+        assert!(deleted.starts_with(path), "{deleted:?}");
         drop(handle);
         collect_until_exit(&mut rx).await;
     }

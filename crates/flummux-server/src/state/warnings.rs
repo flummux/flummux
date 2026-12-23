@@ -212,7 +212,7 @@ mod tests {
         warned.chain([result]).collect()
     }
 
-    /// The message client `n` shows, if any, and when it goes by itself.
+    /// The topmost message on client `n` and its next overlay deadline.
     fn message(h: &Harness, n: u64) -> Option<(String, Option<Instant>)> {
         let due = h.state.clients.get(&ClientId(n))?.overlay_due();
         Some((h.shown(n)?, due))
@@ -277,6 +277,8 @@ mod tests {
         h.state
             .display_lasting(ClientId(1), "warning: x".into())
             .unwrap();
+        assert_eq!(h.state.notices_on(ClientId(1)), ["plain", "warning: x"]);
+        pass_an_hour(&mut h);
         assert_eq!(message(&h, 1), Some(("warning: x".to_owned(), None)));
         h.input(1, b"x");
         assert_eq!(message(&h, 1), None);

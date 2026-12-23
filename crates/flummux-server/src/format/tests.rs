@@ -34,6 +34,7 @@ pub(super) fn sample() -> PaneRow {
         active: true,
         size: Size { cols: 40, rows: 23 },
         command: Some("vim".into()),
+        path: Some("/srv/www".into()),
         pid: Some(4242),
         history: 7,
         title: "t\x1b".into(),
@@ -196,6 +197,7 @@ fn every_variable_has_its_value() {
         ("pane_width", "40"),
         ("pane_height", "23"),
         ("pane_current_command", "vim"),
+        ("pane_current_path", "/srv/www"),
         ("pane_pid", "4242"),
         ("pane_title", "t\\033"),
         ("history_size", "7"),
@@ -302,10 +304,14 @@ fn a_format_is_bounded() {
 fn control_characters_in_values_are_escaped() {
     let mut row = sample();
     row.command = Some("a\x1b[31mb\nc\u{9b}d\\012é".into());
-    assert_eq!(
-        expanded("#{pane_current_command}", &row),
-        "a\\033[31mb\\012c\\302\\233d\\134012é"
-    );
+    row.path.clone_from(&row.command);
+    for format in ["#{pane_current_command}", "#{pane_current_path}"] {
+        assert_eq!(
+            expanded(format, &row),
+            "a\\033[31mb\\012c\\302\\233d\\134012é",
+            "{format}"
+        );
+    }
 }
 
 #[test]
@@ -316,10 +322,13 @@ fn literal_text_is_not_escaped() {
 #[test]
 fn values_a_pane_cannot_give_are_empty() {
     let mut row = sample();
-    (row.command, row.pid) = (None, None);
+    (row.command, row.path, row.pid) = (None, None, None);
     assert_eq!(
-        expanded("[#{pane_current_command}][#{pane_pid}]", &row),
-        "[][]"
+        expanded(
+            "[#{pane_current_command}][#{pane_current_path}][#{pane_pid}]",
+            &row
+        ),
+        "[][][]"
     );
 }
 
@@ -552,6 +561,10 @@ fn a_style_never_reads_a_text_value() {
     assert_eq!(error("#[fg=#{?pane_active,#T,red}]x"), refused);
     assert_eq!(error("#[fg=#{E:@p}]x"), refused);
     assert_eq!(
+        error("#[fg=#{pane_current_path}]x"),
+        "#{pane_current_path} is text, which a style cannot hold"
+    );
+    assert_eq!(
         expand_in(
             "#[fg=#{?#{==:#T,red#,bg=blue},red,blue}]x",
             Scope::Pane,
@@ -757,8 +770,10 @@ fn an_e_expansion_in_a_narrower_row_leaves_what_it_cannot_answer_empty() {
 fn e_counts_as_using_every_variable() {
     let format = Format::parse("#{E:@p}", Scope::Pane, "x").unwrap();
     assert!(format.uses(Variable::PaneCurrentCommand));
+    assert!(format.uses(Variable::PaneCurrentPath));
     let format = Format::parse("#{@p}#{?@p,a,b}", Scope::Pane, "x").unwrap();
     assert!(!format.uses(Variable::PaneCurrentCommand));
+    assert!(!format.uses(Variable::PaneCurrentPath));
 }
 
 #[test]

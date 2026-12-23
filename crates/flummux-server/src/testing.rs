@@ -81,13 +81,15 @@ impl FakePane {
     }
 }
 
-/// What every fake pane reports as its foreground process and process
-/// group, which the test may change at any time, and how many times a pane
-/// was asked for each.
+/// What every fake pane reports as its foreground process, that process's
+/// directory and its process group, which the test may change at any time,
+/// and how many times a pane was asked for each.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Foreground {
     name: Arc<Mutex<Option<String>>>,
     lookups: Arc<AtomicUsize>,
+    directory: Arc<Mutex<Option<String>>>,
+    directory_lookups: Arc<AtomicUsize>,
     group: Arc<Mutex<Option<u32>>>,
     group_lookups: Arc<AtomicUsize>,
     alive: Arc<Mutex<Option<u32>>>,
@@ -102,6 +104,18 @@ impl Foreground {
     /// How many times any pane has been asked for its foreground process.
     pub(crate) fn lookups(&self) -> usize {
         self.lookups.load(Ordering::Relaxed)
+    }
+
+    /// Has every pane report `directory` as its foreground process's
+    /// directory. Until then none can be read.
+    pub(crate) fn set_directory(&self, directory: &str) {
+        *self.directory.lock().unwrap() = Some(directory.to_owned());
+    }
+
+    /// How many times any pane has been asked for its foreground process's
+    /// directory.
+    pub(crate) fn directory_lookups(&self) -> usize {
+        self.directory_lookups.load(Ordering::Relaxed)
     }
 
     /// Has every pane report `group` as its foreground process group.
@@ -125,8 +139,8 @@ impl Foreground {
 /// The process id every fake pane reports once it has started.
 pub(crate) const FIXED_PID: u32 = 4242;
 
-/// A probe that reports the name, group and living group its test last
-/// set, and [`FIXED_PID`].
+/// A probe that reports the name, directory, group and living group its
+/// test last set, and [`FIXED_PID`].
 #[derive(Debug, Default)]
 pub(crate) struct FixedProbe(pub(crate) Foreground);
 
@@ -134,6 +148,11 @@ impl ProcessProbe for FixedProbe {
     fn command(&self) -> Option<String> {
         self.0.lookups.fetch_add(1, Ordering::Relaxed);
         self.0.lock().unwrap().clone()
+    }
+
+    fn directory(&self) -> Option<String> {
+        self.0.directory_lookups.fetch_add(1, Ordering::Relaxed);
+        self.0.directory.lock().unwrap().clone()
     }
 
     fn group(&self) -> Option<u32> {

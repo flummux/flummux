@@ -156,6 +156,8 @@ Consequences:
     not say which it was;
   - apply a window's last preset layout again (`select-layout` with no name);
   - use formats in `display-message`;
+  - read the directory a pane is in (`pane_current_path`), which an agent's
+    `list-panes` does not give;
   - read a session's user options, which an agent can set but not read,
     whether a window is highlighted (`window_highlight_flag`) and when a
     session was last used (`session_activity`): an agent's listing does not
@@ -256,7 +258,7 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 | `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
-| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in seven blocks (see below). |
+| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in eight blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
 | `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. It lays out the help of every command. |
 
@@ -577,7 +579,7 @@ unchanged (#37); the spread in the single-reflow rows is run-to-run noise.
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
-confined to seven small blocks: six in `src/spawn.rs` and one in
+confined to eight small blocks: six in `src/spawn.rs` and two in
 `src/foreground.rs`.
 
 1. A pane's child must be a session leader with its PTY as the controlling
@@ -613,6 +615,12 @@ confined to seven small blocks: six in `src/spawn.rs` and one in
    the only call that names an arbitrary pid there, and it is a C function. The
    block hands it a live, writable stack buffer and its length. Linux reads
    `/proc/<pid>/comm` with `std::fs`.
+6. Reading the working directory of a PTY's foreground process, on macOS alone:
+   `proc_pidinfo` with `PROC_PIDVNODEPATHINFO` is the only call that gives
+   another process's directory there. The block hands it a live, writable byte
+   buffer the size of the structure it fills, and the path is taken from those
+   bytes, so nothing uninitialised is read. Linux reads the link
+   `/proc/<pid>/cwd` with `std::fs`.
 
 Everything else (opening the PTY, `termios`, sizes) uses `rustix`'s safe
 wrappers. `scripts/check-unsafe-confinement.sh`, run by CI, checks the
@@ -812,8 +820,8 @@ shows (`Body`), which keys it takes (`KeyRule`), whether it takes the mouse, how
 big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
 (`Opener`). One store per client, `Boxes`, holds them all.
 
-- **Layers.** Bottom to top: a `choose-tree` tree, a message, an agent's
-  question, a warning, a prompt (a confirmation, a rename or a search). The
+- **Layers.** From bottom to top come a `choose-tree` tree, messages, an agent's
+  question, warnings and a prompt (a confirmation, a rename or a search). The
   tree, question and prompt layers each show one box and queue the rest, so a
   prompt waits only behind another prompt. A box that a higher one covers keeps
   its state, such as a tree's selection, and has the keys again once the other
@@ -890,19 +898,36 @@ too narrow for the id counts as one that does not fit. An agent's
 `display_time_ms` is refused above `MAX_MESSAGE_MS`, a minute, since no key
 closes a box that has a time.
 
-A client has one box for its messages and warnings together (`MAX_NOTICES`). A
-new one replaces a message's; only a warning replaces a warning's. A message
-goes on the client's message line instead when its type is `line`, when its box
-does not fit, when a warning's box leaves it no room, or when a resize leaves
-its box no room, for the rest of its time. The line is a field of its own beside
-`Boxes`: a new line replaces the old one, a key or paste that no warning's box
-takes clears it and goes on, and neither a box nor a line takes the other down.
-A message that loses its box is not a new line: it takes the line only if that
-is free or has an older message that is no warning. Otherwise a warning waits in
-`Boxes` until the line is free, so that a resize never takes a warning down
-unread, and any other message is dropped. A warning on the line takes no keys:
-it is only marked as one (`Message::warning`), by which it is drawn over the
-message boxes, whether its type, its size or a resize put it there.
+Each client can show up to eight message and warning boxes in all
+(`MAX_NOTICES`). `Boxes::shown` stays in paint order, oldest first within each
+layer. `feed::layout` groups the measured frames by position and uses
+`Shown::nth` to place the newest first in each stack, regardless of layer.
+Frames touch. The top stacks grow down and the bottom stacks grow up inside
+the window. The newest `center` frame is centred on the whole terminal and
+older ones follow below. Closing a box closes the gap without changing any
+deadline. Each dismissal key closes just the newest warning box.
+
+Resolve a stack's height limit before the client's count limit. Dropping a
+box at another position cannot free a row in the full stack and could cost
+the client two boxes when losing one would do. In either case the oldest
+ordinary message goes first, then the oldest warning. Admission is tentative
+until the new box fits. If warnings leave an ordinary arrival no room, it
+goes to the line and every earlier box stays. Only another warning can evict
+a warning on arrival.
+
+Resize and status bar changes remeasure the boxes at their original positions.
+A box that no longer fits alone goes to the line for the rest of its time.
+Of those that fit alone but overflow their stack, ordinary messages go away
+and warnings go to the line, newest first.
+
+The line and the bounded queue of warnings waiting for it are separate from
+the eight boxes. Explicit lines, boxes that cannot fit and displaced notices
+all use `move_to_the_line`. A notice takes the line if it is free or holds
+an older ordinary message. A blocked ordinary message is dropped. A visible
+warning keeps the line, and up to eight blocked warnings wait in `Boxes`.
+A key or paste that reaches the line clears it and goes on. The newest waiting
+warning then takes the free line. The `Message::warning` flag draws a warning
+line over the message boxes.
 
 **Boxes that ask.** A tree or a prompt asks: for one of its keys, for a line of
 text, or for a choice from a tree. (An agent's question has rules of its own,
@@ -1016,12 +1041,12 @@ sizes count only for a tree whose format reads `history_size`, and the time a
 session was last used only for one that reads `session_activity`, so output
 scrolling in a pane not on show or input in a session redraws no tree that does
 not show it, whatever another client's tree shows.
-`pane_current_command` is probed, not pushed, so it is read afresh only when the
-tree is drawn again for another reason. A tree expands its line format only for
-the lines on screen. A choice runs as whoever opened the tree: the person on
-that client, or the agent, through the policy, so a tree never lends an agent a
-person's authority. Keys after the key that closes the tree act on what is there
-then.
+`pane_current_command` and `pane_current_path` are probed, not pushed, so they
+are read afresh only when the tree is drawn again for another reason. A tree
+expands its line format only for the lines on screen. A choice runs as whoever
+opened the tree: the person on that client, or the agent, through the policy, so
+a tree never lends an agent a person's authority. Keys after the key that closes
+the tree act on what is there then.
 
 **A question's box.** `Question` holds what an agent asks and the answer so far:
 a highlighted row, the options toggled and a line of text. It differs from the
@@ -1469,9 +1494,10 @@ or audit line an agent gets holds search text it did not supply.
   stopped is still written when the client's next message finds the state task
   gone, and a client that finds the connection closed as it sends still reads
   what the server said before, so its exit line gives the server's reason.
-- The state task never waits. Work that can block (reading a configuration
-  file, checking a directory, starting a pane's process: fork, `chdir`,
-  `exec`) is queued as an effect, run on tokio's blocking pool, and its
+- The state task never waits, with one exception on macOS: reading the directory
+  a pane is in (see `pane_current_path` below). Work that can block (reading a
+  configuration file, checking a directory, starting a pane's process: fork,
+  `chdir`, `exec`) is queued as an effect, run on tokio's blocking pool, and its
   result comes back to the state task as a message.
 - A new pane is in its window from the moment the command that creates it
   runs. Until its process prints it shows nothing, and what is typed into it
@@ -1650,6 +1676,16 @@ or audit line an agent gets holds search text it did not supply.
   keeps the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
   state task, because it makes only system calls that do not wait on I/O.
+- `pane_current_path`, the directory of a pane's foreground process, is read on
+  the state task too, only for a format that may show it, and for the status
+  bar only when its formats reach the variable (`Format::reaches`). Linux reads
+  a procfs link, which waits on nothing. macOS asks the directory's file system
+  for its attributes first, so a network mount that does not answer holds the
+  state task, as it holds tmux. A listing, a message, a tree and the line
+  `new-session -P` prints count an `E:` as showing the variable. The status bar
+  does not, because it is expanded without anybody asking: someone who never
+  named the variable must not be held by it. Reading it elsewhere would make
+  every listing and message a late reply.
 - The status bar's `#()` commands run off the state task. Each tick queues a
   run, as an effect, of each command that is not still running, so a command
   has at most one run at a time and there are at most 16. A run is an async
@@ -1893,8 +1929,13 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   command's output: the command is taken as written, never expanded and never
   holding a `#`, so no value can reach it. The bar's parts take their steps
   from one budget of 65,536, and their bytes from one of 262,144 (see [Rendering](#rendering-the-server-composes-the-client-paints)),
-  and a part that fails shows the error's text. Every format also has `=N:`
-  and `pN:`, which cut and pad a variable's or a user option's value by cells.
+  and a part that fails shows the error's text. Which of the costly fields the
+  bar reads is decided when the config is read. An `E:` counts as showing
+  `pane_current_command`. For `pane_current_path` each `E:` is followed into the
+  configuration's user options, as for `set-titles-string`; a session's own
+  value is text under an `E:`, so it reaches nothing. Every format also has
+  `=N:` and `pN:`, which cut and pad a variable's or a user option's value by
+  cells.
 
 The worst cases, measured on an Apple M2 (release build, best of ten while
 other builds ran, parse included). A step that looks up a user option costs
@@ -1913,10 +1954,11 @@ the most when the 256 options have 64-byte names that differ only at the end:
 | `#T#{E:@e}` on 4096 panes with 1024-byte titles, `e` taking 120 steps of 64-byte names | the text bound, with the listing's steps nearly spent | 17 ms |
 
 The listing rows time the expansion alone. Before it, a listing builds its
-rows and, when its format may show `pane_current_command` (any format with an
-`E:` may), looks up each pane's foreground process, about 4 µs a pane: about
-16 ms for 4096 panes. So the longest listing holds the state task for about
-35 ms.
+rows, looks up each pane's foreground process when its format may show
+`pane_current_command`, and that process's directory when it may show
+`pane_current_path` (any format with an `E:` may show both). Each of the two
+takes about 4 µs a pane, about 16 ms for 4096 panes. So the longest listing
+holds the state task for about 50 ms.
 
 All of this was measured without session options. A session that has some adds
 one lookup, in a second map of at most 256 names, to each step that reads a

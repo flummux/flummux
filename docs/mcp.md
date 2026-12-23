@@ -231,21 +231,34 @@ at the top right for 750 ms. An agent can choose otherwise for one message:
 `[options.message]` `position` (a line ignores it), and `display_time` is in
 milliseconds, at most 60000 (a longer time is an error), where `0` keeps the
 message until you type a key. Each one left out comes from your config. An
-agent's message never takes your keys: what you type under it still reaches your
-pane. While a warning's box is up it shows as a line, and prompts are drawn over
-it, so it cannot cover either. A warning shown as a line is drawn over its box
-too, though a new line replaces that warning, as it does any line.
+agent's message takes no keys. What you type still reaches the pane or runs
+its binding.
+
+Each client can show up to eight boxes across all positions, warnings
+included. Messages stack by position, newest first, growing down from the
+top or centre and up from the bottom. Each has its own timer. When one
+expires, the others close the gap. A stack that runs out of room drops its
+oldest ordinary message first. At the eight-box limit the oldest ordinary
+message anywhere on the client goes first. Questions, warnings and prompts
+are drawn over an agent's messages. An agent cannot displace a warning.
+
+If warnings leave no room or the box cannot fit on its own, the message
+falls back to the separate line. A resize or status bar change can also
+move a box that no longer fits alone to the line for the rest of its time.
+A warning on the line blocks both explicit lines and fallbacks. In either case the
+agent's message is dropped on that client. Dismissing a warning line still
+sends the key to the pane or its binding.
 
 The message says which agent sent it, with the id flummux gave the agent and the
 name the agent gave itself: its box is titled `From agent 0 claude` instead of
 `Message`, and a line starts with `From agent 0 claude: `. The name may be cut
-where there is little room, but a box that has none for the id shows as a line.
+where there is little room. The same fallback applies if the id cannot fit
+in the box's title.
 
 Before you allow `client.message`, know that an agent that has it can choose a
 position that covers a pane, so its box can hide what is there for up to a
 minute at a time, or for the time your config sets if that is longer. What you
-type still reaches the pane beneath. See [Messages](configuration.md#messages)
-for how to remove one.
+type still reaches the pane beneath. No key closes a timed box.
 
 It shows the agent's text exactly as written: no format is expanded and no style
 applied, so `#{session_name}` shows as `#{session_name}`. Control characters

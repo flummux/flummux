@@ -13,12 +13,15 @@ use crate::pty::ProcessProbe;
 
 /// The most rows one listing may have. It bounds how long a listing holds
 /// the server, which the bound on a reply's size does not: every row is
-/// built, and each pane's foreground process looked up if the format may
-/// show it, before any text is written. At about 4 µs a lookup, the longest
-/// listing it allows holds the server for about 35 ms: about 16 ms of
-/// lookups, up to about 17 ms to expand its rows within the listing's step
+/// built, and each pane's foreground process and its directory looked up if
+/// the format may show them, before any text is written. At about 4 µs a
+/// lookup, up to two a pane, the longest listing it allows holds the server
+/// for about 50 ms when its format shows both: about 16 ms of lookups for
+/// each, up to about 17 ms to expand its rows within the listing's step
 /// budget, and the rest to build them, measured without session options,
-/// which add a lookup to each step that reads a user option. It is as many PTYs
+/// which add a lookup to each step that reads a user option. On macOS a
+/// directory on a network mount that does not answer can hold it for longer
+/// ([`ProcessProbe::directory`]). It is as many PTYs
 /// as Linux allows by default (`kernel.pty.max`); macOS allows 511
 /// (`kern.tty.ptmx_max`), so only a raised system limit reaches it.
 pub(crate) const MAX_LISTING_ROWS: usize = 4096;
@@ -349,23 +352,39 @@ pub(in crate::state) fn pane_rows(
         .filter(|(_, pane)| only.is_none_or(|id| pane.id == id))
         .map(|(index, pane)| {
             let probe = pane.handle.probe.as_deref();
-            PaneRow {
+            let mut row = PaneRow {
                 window: window_row.clone(),
                 id: pane.id,
                 index,
                 active: window.active == pane.id,
                 size: pane.size,
-                command: probe
-                    .filter(|_| fields.current_command)
-                    .and_then(ProcessProbe::command),
+                command: None,
+                path: None,
                 pid: probe.and_then(ProcessProbe::pid),
                 history: pane.screen.scroll_position().1,
                 title: pane.screen.title().to_owned(),
                 owner: pane.owner,
                 exit: pane.exit(),
-            }
+            };
+            fill_costly(&mut row, probe, fields);
+            row
         })
         .collect()
+}
+
+/// Asks `probe`, a pane's, for the costly `fields` and puts them in `row`,
+/// leaving those `fields` does not name as they are.
+pub(in crate::state) fn fill_costly(
+    row: &mut PaneRow,
+    probe: Option<&dyn ProcessProbe>,
+    fields: PaneFields,
+) {
+    if fields.current_command {
+        row.command = probe.and_then(ProcessProbe::command);
+    }
+    if fields.current_path {
+        row.path = probe.and_then(ProcessProbe::directory);
+    }
 }
 
 #[cfg(test)]
@@ -638,10 +657,12 @@ mod tests {
         let mut h = Harness::safe();
         h.holding_starts();
         *h.foreground.lock().unwrap() = Some("vim".into());
+        h.foreground.set_directory("/srv");
         h.create(None);
         let rows = panes(&mut h, PaneScope::All);
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].command.as_deref(), rows[0].pid), (None, None));
+        assert_eq!(rows[0].path, None);
     }
 
     #[test]
