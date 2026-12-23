@@ -1,5 +1,7 @@
 //! Tests of drawing `choose-tree`'s tree.
 
+use std::time::Duration;
+
 use flummux_protocol::{Attrs, CellWidth, ServerMessage, Size};
 
 use crate::bindings::{Binding, parse_args};
@@ -248,6 +250,19 @@ fn a_title_set_in_a_window_not_shown_shows_in_the_open_tree() {
     assert_eq!(body(&screen)[4], "(4)     └─> 0: build");
 }
 
+/// Draws what is dirty and asserts that client 1, whose outbox is `rx`, is
+/// sent no frame.
+fn assert_no_frame(h: &mut Harness, rx: &mut OutboxReceiver) {
+    h.state.render_dirty();
+    let frames = drain(rx);
+    assert!(
+        !frames
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Frame(_))),
+        "{frames:?}"
+    );
+}
+
 #[test]
 fn history_in_a_window_not_shown_shows_in_a_tree_that_reads_it() {
     let (mut h, mut rx, mut screen) =
@@ -263,14 +278,27 @@ fn history_in_a_window_not_shown_sends_no_frame_to_a_tree_that_does_not_read_it(
     let (mut h, mut rx, _) = a_tree_over_a_window_not_shown("", &[]);
     h.state
         .pane_output(PaneId(1), "x\r\n".repeat(30).as_bytes());
-    h.state.render_dirty();
-    let frames = drain(&mut rx);
-    assert!(
-        !frames
-            .iter()
-            .any(|msg| matches!(msg, ServerMessage::Frame(_))),
-        "{frames:?}"
-    );
+    assert_no_frame(&mut h, &mut rx);
+}
+
+#[test]
+fn a_use_of_another_session_shows_in_a_tree_that_reads_it() {
+    let (mut h, mut rx) = two_sessions();
+    let mut screen = painted(&mut h, &mut rx, &["-F", "#{session_activity}"]);
+    assert_eq!(body(&screen)[6], "(6) - b: 1700000000");
+    h.clock.advance(Duration::from_secs(60));
+    h.state.mark_active(SessionId(1));
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[6], "(6) - b: 1700000060");
+}
+
+#[test]
+fn a_use_of_another_session_sends_no_frame_to_a_tree_that_does_not_read_it() {
+    let (mut h, mut rx) = two_sessions();
+    painted(&mut h, &mut rx, &[]);
+    h.clock.advance(Duration::from_secs(60));
+    h.state.mark_active(SessionId(1));
+    assert_no_frame(&mut h, &mut rx);
 }
 
 #[test]

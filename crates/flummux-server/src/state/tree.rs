@@ -16,7 +16,7 @@ use crate::state::State;
 mod rows;
 
 pub(super) use rows::TreeRow;
-use rows::tree_nodes;
+use rows::{Shown, tree_nodes};
 
 /// A line chosen in a tree: what it lists, and what the tree opened with
 /// and who opened it, which say what choosing it runs and as whom.
@@ -159,7 +159,7 @@ impl State {
         client: ClientId,
         act: impl FnOnce(&mut TreeView, &[Node], usize) -> Press,
     ) -> Option<Press> {
-        let nodes = tree_nodes(&self.tree_rows(false));
+        let nodes = tree_nodes(&self.tree_rows(Shown::default()));
         let boxes = &mut self.clients.get_mut(&client)?.boxes;
         let rows = usize::from(boxes.shown_tree()?.panel.body_size().rows);
         let done = act(&mut boxes.shown_tree_mut()?.view, &nodes, rows);

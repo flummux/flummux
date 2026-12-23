@@ -87,6 +87,17 @@ pub(crate) fn tree_nodes(rows: &[TreeRow]) -> Vec<Node> {
     nodes(&items)
 }
 
+/// Which values that change on their own the trees on show read. The others
+/// are left out of a tree's rows, so that they do not have it drawn again.
+/// The default reads neither.
+#[derive(Debug, Clone, Copy, Default)]
+pub(in crate::state) struct Shown {
+    /// The panes' history sizes.
+    history: bool,
+    /// The time each session was last used.
+    activity: bool,
+}
+
 /// What every line of one frame of a tree is drawn with.
 struct Drawing<'a> {
     /// The branches' glyphs.
@@ -103,8 +114,8 @@ struct Drawing<'a> {
 
 impl State {
     /// The rows the trees on show are drawn from, if any client shows a
-    /// tree: [`State::tree_rows`], with history sizes when the format of
-    /// any of them reads them.
+    /// tree: [`State::tree_rows`], with history sizes and with the time each
+    /// session was last used, each when the format of any of them may read it.
     pub(in crate::state) fn rows_on_show(&self) -> Option<Vec<TreeRow>> {
         let formats: Vec<&Format> = self
             .clients
@@ -115,27 +126,34 @@ impl State {
         if formats.is_empty() {
             return None;
         }
-        let history = formats.iter().any(|f| f.uses(Variable::HistorySize));
-        Some(self.tree_rows(history))
+        let uses = |var| formats.iter().any(|format| format.uses(var));
+        Some(self.tree_rows(Shown {
+            history: uses(Variable::HistorySize),
+            activity: uses(Variable::SessionActivity),
+        }))
     }
 
     /// Every session, by name, each followed by its windows, by index, each
     /// followed by its panes, in layout order: a tree's rows. No pane's
-    /// foreground process is read, and a pane's history size is 0 unless
-    /// `history`, so that a pane's output scrolling changes the rows only
-    /// for a tree that shows it.
-    pub(in crate::state) fn tree_rows(&self, history: bool) -> Vec<TreeRow> {
+    /// foreground process is read. A pane's history size and the time a
+    /// session was last used are 0 unless `shown` has them, so that a pane's
+    /// output scrolling and a client's input change the rows only for a tree
+    /// that shows it.
+    pub(in crate::state) fn tree_rows(&self, shown: Shown) -> Vec<TreeRow> {
         let attached = self.attached_counts();
         let base = self.config.windows.pane_base_index;
         let mut rows = Vec::new();
         for session in self.sessions_by_name() {
-            let session_row = session_row(session, &attached);
+            let mut session_row = session_row(session, &attached);
+            if !shown.activity {
+                session_row.activity = 0;
+            }
             let windows: Vec<_> = by_index(session).collect();
             rows.push(TreeRow::Session(session_row.clone()));
             for window in windows {
                 let window_row = window_row(&session_row, session, window);
                 let mut panes = pane_rows(&window_row, window, base, PaneFields::NONE, None);
-                if !history {
+                if !shown.history {
                     for pane in &mut panes {
                         pane.history = 0;
                     }
