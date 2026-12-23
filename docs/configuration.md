@@ -1539,40 +1539,50 @@ goes when `display-time` is over. With `display-time = 0` it says
 `any key closes` on its bottom edge, and the next key or paste closes it and
 still does what it does without the box.
 
-No key closes a box that has a time limit. To remove one early, show another
-message in a box, which replaces it (`flummux display-message -T box -d 1 ok`
-is gone at once), or detach and attach again.
+Each position has its own stack of boxes, touching edge to edge. The newest
+sits at the top or bottom edge you chose. Older boxes follow below it at the
+top and above it at the bottom. At `center` the newest box is centred on the
+whole terminal and older boxes follow below it. Each box keeps its own time.
+When one closes, the others close the gap. No key closes a timed box. A key
+or paste that closes an untimed ordinary box closes all such boxes together.
 
 **Lines.** With `type = "line"` a message shows as in tmux: on one row, in
 reverse video, cut at the terminal's width. The row is the status bar's, or the
 bottom one when there is no bar. `position` is then ignored. The next key or
 paste takes the line down, even before `display-time` is over, and still does
 what it does without the line. Escape and the prefix count as keys; host focus
-reports and mouse events do not, for a box or a line. A new line replaces the
-one before it.
+reports and mouse events do not, for a box or a line. A new line can replace
+an older ordinary line. A visible warning keeps the line until it is
+dismissed.
 
-**When there is no room.** A message whose box does not fit the terminal shows
-as a line. So does one whose box no longer fits after a resize or a reload, for
-the rest of its time, unless the line has a newer message or a warning: that one
-stays. A warning whose box goes then waits, and shows once the line is free;
-any other message is dropped.
+**When there is no room.** Each client can show up to eight message boxes,
+including warnings, across all positions. When a stack is too tall, the
+oldest ordinary box there goes first. At the eight-box limit the oldest
+ordinary box anywhere goes first. Only another warning can push out the
+oldest warning. If warnings leave no room for a new ordinary message, all
+the boxes stay and the new message falls back to the line.
 
-**One box at a time.** A new message's box replaces the one on screen, except a
-warning's: while a warning's box is up, a message that is not a warning shows as
-a line. A warning's box replaces any other, an earlier warning's included. A box
-does not take down a line, nor a line a box; where they meet, the box is drawn
-over the line, but under it if the line is a warning.
+A box too large to fit on its own also falls back to the line. After a
+resize or a change to the status bar, it keeps the rest of its display time.
+If the boxes still fit individually but the stack is too tall, older ordinary
+messages go away first and displaced warnings fall back to the line.
+
+The line is separate from the eight boxes. A message can take it if it is
+free or holds an older ordinary message. An ordinary message sent to the
+line, directly or as a fallback, is dropped if a warning holds the line.
+Where they overlap, boxes cover an ordinary line and a warning line covers
+the boxes.
 
 **Warnings.** What the config warns about shows on the first client that
 attaches to a new server, and on the client that reloaded the config with a key
 or confirmed an agent's reload. It has the same `type` and `position` but stays
-until a key, whatever `display-time` is. Unlike any other message box, a
-warning's box takes that key: it closes the box and does nothing else, so
-neither a pane nor a binding gets it. The prefix alone leaves the box up, and
+until a key, whatever `display-time` is. Warning boxes are drawn over ordinary
+messages, even where two stacks overlap. Each key closes one warning box,
+newest first, and does nothing else. The prefix alone leaves the box up, and
 the key after it closes the box without running its binding. A paste is
 swallowed whole and leaves the box up; the mouse passes. A warning shown as a
-line takes nothing: the key that takes it down still reaches the pane, and a new
-line replaces it like any other.
+line lets its dismissal key through to the pane or binding. Up to eight more
+warnings can wait for the line. The newest waiting warning gets it next.
 
 **Prompts.** The confirmation, rename and search prompts are drawn over messages
 and get what you type first, so a message neither hides a prompt nor holds one
@@ -1588,8 +1598,8 @@ entered with `switch-client -T`, still run their bindings, and the mouse works
 as before. After a question that you did not end yourself, such as one the agent
 withdrew, what you type goes nowhere, not to a tree either, until you have typed
 nothing for half a second. A warning's box or a prompt that is up meanwhile
-still takes its keys. A warning's box over a tree takes the next key, which does
-nothing in the tree; the key after that is the tree's. The mouse passes a prompt
+still takes its keys. Once you close the last warning box over a tree,
+the next key goes to the tree. The mouse passes a prompt
 and a warning's box, but a tree under either still takes it, and does nothing
 with it until the box is gone. Under any other message the tree gets its keys
 and the mouse as if the message were not there.

@@ -1021,11 +1021,17 @@ fn an_agents_message_lasts_at_most_a_minute_or_until_a_key() {
         assert_eq!(w.ask(timed_message(MessageKind::Box, ms)), Err(refused));
         assert_eq!(w.wire.shown(PERSON), (None, None), "nothing was shown");
     }
+    w.wire
+        .request(PERSON, ClientMessage::Resize(Size::new(80, 24)));
     let client = ClientId(PERSON);
-    for ms in [60_000, 0] {
+    for (ms, count) in [(60_000, 1), (0, 2)] {
         let done = Ok(AgentReply::Done);
         assert_eq!(w.ask(timed_message(MessageKind::Box, ms)), done);
-        assert_eq!(w.wire.state.notices_on(client), ["hi"], "{ms} ms");
+        assert_eq!(
+            w.wire.state.notices_on(client),
+            vec!["hi"; count],
+            "{ms} ms"
+        );
     }
 }
 
