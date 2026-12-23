@@ -1,7 +1,7 @@
 //! Drawing `choose-tree`'s tree: the rows it lists, read fresh from the
 //! state on every frame, and the lines they make.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use flummux_protocol::Cell;
 
@@ -87,16 +87,30 @@ pub(crate) fn tree_nodes(rows: &[TreeRow]) -> Vec<Node> {
     nodes(&items)
 }
 
-/// Which values that change on their own the trees on show read. The others
-/// are left out of a tree's rows, so that they do not have it drawn again.
+/// Which values that change on their own a tree's format may read. The others
+/// are left out of the tree's rows, so that they do not have it drawn again.
 /// The default reads neither.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(in crate::state) struct Shown {
     /// The panes' history sizes.
     history: bool,
     /// The time each session was last used.
     activity: bool,
 }
+
+impl Shown {
+    /// What `format` may read.
+    fn by(format: &Format) -> Shown {
+        Shown {
+            history: format.uses(Variable::HistorySize),
+            activity: format.uses(Variable::SessionActivity),
+        }
+    }
+}
+
+/// The rows of the trees on show, by what a tree's format may read: empty
+/// while no client shows a tree.
+pub(in crate::state) type Listings = HashMap<Shown, Vec<TreeRow>>;
 
 /// What every line of one frame of a tree is drawn with.
 struct Drawing<'a> {
@@ -113,24 +127,31 @@ struct Drawing<'a> {
 }
 
 impl State {
-    /// The rows the trees on show are drawn from, if any client shows a
-    /// tree: [`State::tree_rows`], with history sizes and with the time each
-    /// session was last used, each when the format of any of them may read it.
-    pub(in crate::state) fn rows_on_show(&self) -> Option<Vec<TreeRow>> {
-        let formats: Vec<&Format> = self
+    /// The rows each tree on show is drawn from, [`State::tree_rows`], under
+    /// what [`State::tree_reads`] says of its client.
+    pub(in crate::state) fn rows_on_show(&self) -> Listings {
+        let reads: HashSet<Shown> = self
             .clients
-            .values()
-            .filter_map(|entry| entry.boxes.shown_tree()?.float.tree())
-            .map(|tree| tree.options.format())
+            .keys()
+            .filter_map(|&client| self.tree_reads(client))
             .collect();
-        if formats.is_empty() {
-            return None;
-        }
-        let uses = |var| formats.iter().any(|format| format.uses(var));
-        Some(self.tree_rows(Shown {
-            history: uses(Variable::HistorySize),
-            activity: uses(Variable::SessionActivity),
-        }))
+        reads
+            .into_iter()
+            .map(|shown| (shown, self.tree_rows(shown)))
+            .collect()
+    }
+
+    /// What the format of the tree on `client`'s screen may read, `None` if
+    /// it shows none.
+    pub(in crate::state) fn tree_reads(&self, client: ClientId) -> Option<Shown> {
+        let tree = self
+            .clients
+            .get(&client)?
+            .boxes
+            .shown_tree()?
+            .float
+            .tree()?;
+        Some(Shown::by(tree.options.format()))
     }
 
     /// Every session, by name, each followed by its windows, by index, each

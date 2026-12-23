@@ -15,7 +15,7 @@ use crate::state::State;
 
 mod rows;
 
-pub(super) use rows::TreeRow;
+pub(super) use rows::Listings;
 use rows::{Shown, tree_nodes};
 
 /// A line chosen in a tree: what it lists, and what the tree opened with

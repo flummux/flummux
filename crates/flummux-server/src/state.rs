@@ -108,7 +108,7 @@ pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use sessions::is_safe_name;
 pub(crate) use status::{StatusReport, StatusWork};
-use tree::TreeRow;
+use tree::Listings;
 pub(crate) use tree::{Choice, TreeTake};
 
 /// Work the state needs the event loop to do, because the state itself never
@@ -242,10 +242,9 @@ pub(crate) struct State {
     /// change what a tree draws beyond its rows, such as a user option its
     /// format reads.
     pub(crate) trees_stale: bool,
-    /// The rows the trees on show were last drawn from, empty while none
-    /// shows. A tree is drawn again when the rows differ, whatever changed
-    /// them.
-    trees_drawn_from: Vec<TreeRow>,
+    /// The rows the trees on show were last drawn from. A tree is drawn again
+    /// when its own rows differ, whatever changed them.
+    trees_drawn_from: Listings,
     /// What the status bar keeps between renders.
     status: status::StatusState,
 }
@@ -296,7 +295,7 @@ impl State {
             buffers: Buffers::default(),
             rung: Vec::new(),
             trees_stale: false,
-            trees_drawn_from: Vec::new(),
+            trees_drawn_from: Listings::new(),
             status: status::StatusState::default(),
         }
     }

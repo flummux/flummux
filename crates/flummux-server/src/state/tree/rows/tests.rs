@@ -35,9 +35,9 @@ fn two_sessions() -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
-/// Opens a tree on client 1 as its person, from the command line
+/// Opens a tree on `client` as its person, from the command line
 /// `choose-tree` with `args`.
-fn open(h: &mut Harness, args: &[&str]) {
+fn open(h: &mut Harness, client: u64, args: &[&str]) {
     let args: Vec<String> = std::iter::once("choose-tree")
         .chain(args.iter().copied())
         .map(str::to_owned)
@@ -46,10 +46,10 @@ fn open(h: &mut Harness, args: &[&str]) {
         panic!("{args:?} is a choose-tree");
     };
     let cmd = Command::ChooseTree {
-        client: ClientId(1),
+        client: ClientId(client),
         options,
     };
-    h.run(human(1), cmd).unwrap();
+    h.run(human(client), cmd).unwrap();
 }
 
 /// Selects `item` in client 1's tree, which is drawn again on the next
@@ -89,7 +89,7 @@ fn reversed(screen: &Painted, line: usize) -> bool {
 
 /// Opens a tree with `args` on `h` and paints it.
 fn painted(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str]) -> Painted {
-    open(h, args);
+    open(h, 1, args);
     let mut screen = Painted::new(h.state.clients[&ClientId(1)].size);
     screen.take(rx, h);
     screen
@@ -250,7 +250,7 @@ fn a_title_set_in_a_window_not_shown_shows_in_the_open_tree() {
     assert_eq!(body(&screen)[4], "(4)     └─> 0: build");
 }
 
-/// Draws what is dirty and asserts that client 1, whose outbox is `rx`, is
+/// Draws what is dirty and asserts that the client whose outbox is `rx` is
 /// sent no frame.
 fn assert_no_frame(h: &mut Harness, rx: &mut OutboxReceiver) {
     h.state.render_dirty();
@@ -299,6 +299,39 @@ fn a_use_of_another_session_sends_no_frame_to_a_tree_that_does_not_read_it() {
     h.clock.advance(Duration::from_secs(60));
     h.state.mark_active(SessionId(1));
     assert_no_frame(&mut h, &mut rx);
+}
+
+/// Asserts that when `change` happens under client 1's tree with the default
+/// lines and client 2's with the lines `format`, only client 2 is sent a frame.
+fn assert_only_the_tree_that_reads_it_is_drawn(format: &str, change: fn(&mut Harness)) {
+    let (mut h, mut rx) = two_sessions();
+    let mut rx2 = h.client(2, 80, 24);
+    h.attach(2, Some("a")).unwrap();
+    open(&mut h, 1, &[]);
+    open(&mut h, 2, &["-F", format]);
+    h.state.render_dirty();
+    drain(&mut rx);
+    drain(&mut rx2);
+    change(&mut h);
+    assert_no_frame(&mut h, &mut rx);
+    assert!(
+        drain(&mut rx2)
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Frame(_))),
+        "{format} changed"
+    );
+}
+
+#[test]
+fn a_tree_that_reads_more_has_no_other_tree_drawn_again() {
+    assert_only_the_tree_that_reads_it_is_drawn("#{session_activity}", |h| {
+        h.clock.advance(Duration::from_secs(60));
+        h.state.mark_active(SessionId(1));
+    });
+    assert_only_the_tree_that_reads_it_is_drawn("#{history_size}", |h| {
+        h.state
+            .pane_output(PaneId(3), "x\r\n".repeat(30).as_bytes());
+    });
 }
 
 #[test]

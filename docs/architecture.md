@@ -1008,14 +1008,14 @@ key tables run their bindings as anywhere. The wheel moves the selection a line
 without wrapping, and a left press selects the line under it; neither chooses.
 While a client shows a tree, every render pass builds the tree's rows, what
 `list-sessions`, `list-windows` and `list-panes` would give, and compares them
-with the rows the trees were last drawn from: a tree is drawn again when they
+with the rows that tree was last drawn from: a tree is drawn again when they
 differ, whatever changed them (a command, pane output setting a title, a pane
 exiting, a client leaving), or when a command ran, since a command can change
 what a tree draws beyond its rows (a user option its format reads). History
-sizes count only when a tree's format reads `history_size`, and the time a
-session was last used only when one reads `session_activity`, so output
+sizes count only for a tree whose format reads `history_size`, and the time a
+session was last used only for one that reads `session_activity`, so output
 scrolling in a pane not on show or input in a session redraws no tree that does
-not show it.
+not show it, whatever another client's tree shows.
 `pane_current_command` is probed, not pushed, so it is read afresh only when the
 tree is drawn again for another reason. A tree expands its line format only for
 the lines on screen. A choice runs as whoever opened the tree: the person on
