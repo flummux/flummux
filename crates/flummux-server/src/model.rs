@@ -971,8 +971,8 @@ impl Message {
         }
     }
 
-    /// Whether it leaves the line to `unshown`, which lost its box: a
-    /// warning never does, nor does a message shown after it.
+    /// Whether it leaves the line to `unshown`. A warning keeps the line,
+    /// as does a message shown after `unshown`.
     pub(crate) fn yields_to(&self, unshown: &Unshown) -> bool {
         !self.warning && self.nth < unshown.nth
     }

@@ -174,9 +174,9 @@ impl Boxes {
         }
     }
 
-    /// Keeps `warning`, which lost its box while the line was taken, until
-    /// [`Boxes::next_waiting`] gives it. Past [`MAX_WAITING`] the one that
-    /// would have the line last goes.
+    /// Queues `warning` for the occupied line until [`Boxes::next_waiting`]
+    /// gives it. If the queue exceeds [`MAX_WAITING`], the oldest warning
+    /// is dropped.
     pub(crate) fn wait_for_the_line(&mut self, warning: Unshown) {
         let at = self
             .waiting_lines
