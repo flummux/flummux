@@ -11,15 +11,20 @@ use std::ops::Range;
 use flummux_config::BoxPosition;
 use flummux_protocol::{Attrs, Cell};
 
-use super::floating::{Panel, lay_out_to_footer, scrolling_frame};
+use super::floating::{LABEL_PADDING, Panel, frame, rows_in_sight, text_cols, widest_box};
 use super::style::BorderStyle;
 use super::text::{Wrap, text_width, wrap};
 use super::tree::line_cells;
 use crate::floating::{Asker, Content, LineEntry, Question, Screen};
 use crate::format::Span;
 
-/// What stands on the text row until something is typed there.
+/// What stands on the text row while it is highlighted and nothing is typed
+/// there.
 const TYPE_HERE: &str = "type an answer";
+/// What stands there while it is not highlighted, so that keys are not text.
+const MOVE_HERE: &str = "move here to type an answer";
+/// What separates the keys a footer names.
+const FOOTER_GAP: &str = ", ";
 
 /// Some of a question's text, laid out on lines of its own.
 struct Block<'a> {
@@ -118,12 +123,16 @@ fn option_row(question: &Question, at: usize) -> Vec<Block<'_>> {
 
 /// The text row of `question`, on which `entry` is typed.
 fn text_row<'a>(question: &Question, entry: &'a LineEntry) -> Vec<Block<'a>> {
-    let waits = entry.text().is_empty() && !question.is_typing();
     let head = "> ".to_owned();
-    vec![if waits {
+    let hint = if question.is_typing() {
+        TYPE_HERE
+    } else {
+        MOVE_HERE
+    };
+    vec![if entry.text().is_empty() {
         Block {
             attrs: Attrs::DIM,
-            ..Block::new(head, TYPE_HERE)
+            ..Block::new(head, hint)
         }
     } else {
         Block {
@@ -133,13 +142,31 @@ fn text_row<'a>(question: &Question, entry: &'a LineEntry) -> Vec<Block<'a>> {
     }]
 }
 
-/// The keys that answer `question`.
-fn footer(question: &Question) -> &'static str {
-    if question.multiple {
-        "Space toggles, Enter answers, Esc dismisses"
-    } else {
-        "Enter answers, Esc dismisses"
+/// What the keys of `question` do, in a box that `scrolls` or not, the most
+/// needed first.
+fn key_hints(question: &Question, scrolls: bool) -> Vec<String> {
+    let choosing = match question.choices.len() {
+        0 => None,
+        1 => Some("Up/Down choose".to_owned()),
+        last => Some(format!("Up/Down or 1-{last} choose")),
+    };
+    let toggling = question.multiple.then(|| "Space toggles".to_owned());
+    let scrolling = scrolls.then(|| "PgUp/PgDn scroll".to_owned());
+    ["Esc dismisses", "Enter answers"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(choosing)
+        .chain(toggling)
+        .chain(scrolling)
+        .collect()
+}
+
+/// The first of `hints`, as many as fit whole in `cols` columns.
+fn footer(mut hints: Vec<String>, cols: usize) -> String {
+    while text_width(&hints.join(FOOTER_GAP)) > cols {
+        hints.pop();
     }
+    hints.join(FOOTER_GAP)
 }
 
 /// Lays `question`, which `asker` asks, out on `screen` at `position`, in a
@@ -158,20 +185,28 @@ pub(crate) fn lay_out_question(
         .chain(entry.map(|entry| text_row(question, entry)))
         .collect();
     let widths = prose.iter().chain(rows.iter().flatten()).map(Block::width);
-    let typing = entry.map(|_| text_width("> ") + text_width(TYPE_HERE));
-    let widest = widths.chain(typing).max().unwrap_or(0);
-    let whole = Content::framing(asker.title(usize::MAX), footer(question));
-    lay_out_to_footer(&whole, widest, screen, position, |cols| {
-        let title = asker.title(usize::from(cols.saturating_sub(2)));
+    let widest = widths.max().unwrap_or(0);
+    let lay = |hints: Vec<String>| {
+        let whole = Content::framing(asker.title(usize::MAX), &hints.join(FOOTER_GAP));
+        let cols = text_cols(&whole, widest, widest_box(screen, position))?;
+        let label_cols = usize::from(cols).saturating_sub(LABEL_PADDING);
+        let title = asker.title(label_cols);
         if !asker.is_named_in(&title) {
             return None;
         }
         let (body, row_lines) = body_cells(question, &prose, &rows, cols);
+        let in_sight = rows_in_sight(body.len(), screen, position)?;
+        let hints = key_hints(question, in_sight < body.len());
+        let content = Content::framing(title, &footer(hints, label_cols));
         let caret = caret(question, &rows, body.len(), cols);
-        let content = Content::framing(title, footer(question));
-        let framed = scrolling_frame(&content, cols, body.len(), screen, position)?;
+        let framed = frame(&content, cols, in_sight, screen, position)?;
         Some(framed.with_rows(body, row_lines, caret))
-    })
+    };
+    let panel = lay(key_hints(question, false))?;
+    if panel.lines() <= usize::from(panel.body_size().rows) {
+        return Some(panel);
+    }
+    lay(key_hints(question, true))
 }
 
 /// The cells of `prose` and then `rows` of `question`, a row for each line,
@@ -205,9 +240,14 @@ fn caret(
     lines: usize,
     cols: u16,
 ) -> Option<(usize, u16)> {
-    let typed = rows.last()?.last().filter(|_| question.is_typing())?;
-    let last = typed.lines(cols).pop()?;
-    let col = text_width(&typed.head) + text_width(&last);
+    let row = rows.last()?.last().filter(|_| question.is_typing())?;
+    let typed = question.entry.as_ref()?.text();
+    let last = if typed.is_empty() {
+        String::new()
+    } else {
+        row.lines(cols).pop()?
+    };
+    let col = text_width(&row.head) + text_width(&last);
     Some((lines.checked_sub(1)?, u16::try_from(col).ok()?))
 }
 
@@ -273,22 +313,22 @@ mod tests {
         assert_eq!(
             rows(&question, SIZE),
             [
-                "╭─ agent 0 claude asks ──────────╮",
-                "│ Deploy                         │",
-                "│ Where should it go?            │",
-                "│                                │",
-                "│ 1. staging                     │",
-                "│    safe to break               │",
-                "│    reset nightly               │",
-                "│ 2. production                  │",
-                "│ > type an answer               │",
-                "╰─ Enter answers, Esc dismisses ─╯",
+                "╭─ agent 0 claude asks ─────────────────────────────────╮",
+                "│ Deploy                                                │",
+                "│ Where should it go?                                   │",
+                "│                                                       │",
+                "│ 1. staging                                            │",
+                "│    safe to break                                      │",
+                "│    reset nightly                                      │",
+                "│ 2. production                                         │",
+                "│ > move here to type an answer                         │",
+                "╰─ Esc dismisses, Enter answers, Up/Down or 1-2 choose ─╯",
             ]
         );
         question.press(DOWN);
         let (g, col, row) = drawn(&question, SIZE);
         for line in 1..=8 {
-            let whole = (col + 2..col + 32)
+            let whole = (col + 2..col + 55)
                 .all(|col| at(&g, row + line, col).attrs.contains(Attrs::REVERSE));
             let any =
                 (0..SIZE.cols).any(|col| at(&g, row + line, col).attrs.contains(Attrs::REVERSE));
@@ -301,29 +341,85 @@ mod tests {
         assert!(!g.cursor.visible);
     }
 
-    #[test]
-    fn a_question_too_tall_says_how_to_scroll() {
-        let long = QuestionText {
+    /// `asked` with a text of 30 lines.
+    fn tall(asked: QuestionText) -> QuestionText {
+        QuestionText {
             text: ["x"; 30].join("\n"),
-            ..asks(&["a"])
-        };
-        let shown = rows(&new(&long), SIZE);
-        assert_eq!(shown.len(), 20);
-        assert!(shown[19].starts_with("╰─ PgUp/PgDn scroll"), "{shown:#?}");
-        let least = rows(&new(&long), Size::new(24, 5));
-        assert_eq!(least[0], "╭─ agent 0 cl… asks ─╮");
-        assert_eq!(least[4], "╰─ PgUp/PgDn scroll ─╯");
+            ..asked
+        }
+    }
+
+    /// The footer of the box `asked` is drawn in on a client of `cols` columns
+    /// and 20 rows.
+    fn footer_at(asked: &QuestionText, cols: u16) -> String {
+        let shown = rows(&new(asked), Size::new(cols, 20));
+        let edge = shown.last().expect("a box");
+        edge.trim_matches(['╰', '─', '╯', ' ']).to_owned()
     }
 
     #[test]
-    fn a_question_that_scrolls_is_as_wide_as_its_footer_needs() {
-        let long = QuestionText {
-            text: ["x"; 30].join("\n"),
-            ..colours(true, false)
+    fn a_footer_leaves_out_whole_the_keys_that_do_not_fit() {
+        let end = "Esc dismisses";
+        let answer = "Esc dismisses, Enter answers";
+        let choose = "Esc dismisses, Enter answers, Up/Down or 1-3 choose";
+        let toggle = "Esc dismisses, Enter answers, Up/Down or 1-3 choose, Space toggles";
+        let scroll = "Esc dismisses, Enter answers, Up/Down or 1-3 choose, PgUp/PgDn scroll";
+        let one = colours(false, true);
+        let several = colours(true, true);
+        for (asked, expected) in [
+            (one.clone(), [end, answer, choose]),
+            (several.clone(), [end, answer, toggle]),
+            (tall(one), [end, answer, scroll]),
+            (tall(several.clone()), [end, answer, toggle]),
+        ] {
+            let shown = [24, 40, 80].map(|cols| footer_at(&asked, cols));
+            assert_eq!(shown, expected, "{asked:?}");
+        }
+        let all = format!("{toggle}, PgUp/PgDn scroll");
+        assert_eq!(footer_at(&tall(several), 120), all);
+    }
+
+    #[test]
+    fn the_smallest_box_says_how_to_be_rid_of_it() {
+        let least = rows(&new(&tall(colours(true, true))), Size::new(24, 5));
+        assert_eq!(least[0], "╭─ agent 0 cl… asks ─╮");
+        assert_eq!(least[4], "╰─ Esc dismisses ────╯");
+    }
+
+    #[test]
+    fn a_footer_names_the_digits_there_are_options_for() {
+        let with = |labels: &[&str]| QuestionText {
+            allow_text: true,
+            ..asks(labels)
         };
-        let shown = rows(&new(&long), Size::new(80, 20));
-        let footer = "PgUp/PgDn scroll, Space toggles, Enter answers, Esc dismisses";
-        assert_eq!(shown[19], format!("╰─ {footer} ─╯"));
+        for (labels, choosing) in [
+            (&[] as &[&str], ""),
+            (&["a"], ", Up/Down choose"),
+            (&["a"; 2], ", Up/Down or 1-2 choose"),
+            (&["a"; 9], ", Up/Down or 1-9 choose"),
+        ] {
+            let expected = format!("Esc dismisses, Enter answers{choosing}");
+            assert_eq!(footer_at(&with(labels), 80), expected);
+        }
+    }
+
+    #[test]
+    fn the_text_row_says_to_move_to_it_first() {
+        let mut question = new(&colours(false, true));
+        let row = |question: &Question| rows(question, SIZE)[6].clone();
+        assert!(row(&question).starts_with("│ > move here to type an answer "));
+        question.press(UP);
+        assert!(row(&question).starts_with("│ > type an answer "));
+        let (g, col, line) = drawn(&question, SIZE);
+        assert!(g.cursor.visible);
+        assert_eq!((g.cursor.col, g.cursor.row), (col + 2 + 2, line + 6));
+        assert!(at(&g, line + 6, col + 4).attrs.contains(Attrs::DIM));
+        question.paste(b"x");
+        assert!(row(&question).starts_with("│ > x  "));
+        question.press(UP);
+        assert!(row(&question).starts_with("│ > x  "));
+        let bare = new(&asks(&[]));
+        assert!(rows(&bare, SIZE)[3].starts_with("│ > type an answer "));
     }
 
     #[test]
@@ -336,7 +432,6 @@ mod tests {
         let shown = rows(&question, SIZE);
         assert!(shown[3].starts_with("│ 1. [ ] red "), "{shown:#?}");
         assert!(shown[4].starts_with("│ 2. [x] green "), "{shown:#?}");
-        assert!(shown[6].starts_with("╰─ Space toggles, Enter answers, "));
     }
 
     #[test]

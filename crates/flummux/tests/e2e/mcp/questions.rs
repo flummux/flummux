@@ -13,7 +13,7 @@ const MAY_ASK: &str =
 /// A question with options, of which several may be chosen, and a text row.
 const QUESTION: &str = r#"{"id":"q1","text":"Which colours?","options":[{"label":"red"},{"label":"green"},{"label":"blue"}],"multiple":true,"allow_text":true}"#;
 /// What the text row says while it is not highlighted.
-const TEXT_ROW: &str = "> type an answer";
+const TEXT_ROW: &str = "> move here to type an answer";
 /// What the title of an agent's question ends in.
 const ASKS: &str = " asks ─";
 

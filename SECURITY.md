@@ -105,9 +105,10 @@ By default:
   printed nor how much.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, read, change or close a pane, kill or rename a
-  session or window holding one, or set an option of a session holding one, they did not create, show messages on a
-  person's screen, ask a person a question (`client.prompt`), or stop the server. A pane can show secrets, so reading one
-  is refused like changing it.
+  session or window holding one, or set an option of a session holding one,
+  they did not create, show messages on a person's screen, ask a person a
+  question (`client.prompt`), or stop the server. A pane can show secrets, so
+  reading one is refused like changing it.
 - Agents may write paste buffers they name, paste, change and delete the
   buffers they wrote, and list the buffers when they wrote every one. They
   may not read, list, paste, change or delete a buffer they did not write
@@ -191,11 +192,14 @@ An agent you allow `client.prompt` can ask you a question in a box
   place in its title, so a name such as `claude in work:1.2` can imitate one.
   The number cannot be imitated.
 - Inside the box, the bold marks before a row (`1.`, `[x]`, `>`) are flummux's
-  own, and so is the dim `type an answer` on the `>` row while that row is empty
-  and not highlighted. What you type shows on that row too. Everything else
-  inside is the agent's text: its title line, the question, the options and what
-  they say. It can claim to come from flummux or from someone else. Do not type
-  a password there: the answer goes to the agent.
+  own, and so is the dim text on the `>` row while that row is empty: `move here
+  to type an answer`, or `type an answer` once it is highlighted. What you type
+  shows on that row too. Everything else inside is the agent's text: its title
+  line, the question, the options and what they say. It can claim to come from
+  flummux or from someone else. Do not type a password there: the answer goes to
+  the agent.
+- The line on the bottom edge, which names keys, is flummux's own too. On a
+  narrow terminal it names fewer, but always `Esc dismisses`.
 - Hidden characters show as U+FFFD, and nothing is cut: a question that is too
   long or does not fit is not shown.
 

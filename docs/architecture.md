@@ -1012,11 +1012,16 @@ there is something to answer, and only once every line of every option it
 answers with, each after the one before, was on a frame queued for the client
 (`SeenLines`). The server does not know when the terminal drew it, and a newer
 frame may take the place of one the client had not taken yet. Until then Enter
-highlights the first such option and scrolls on through it, a view at a time. An option taller than the box is shown from its
-start when the highlight moves to it, and when a resize wraps it again, which
-forgets what was seen of it. The mouse highlights and scrolls but never answers.
-A paste goes into its text row, if that was highlighted and the pause over when
-the paste began, and never answers either. It is the one box that scrolls
+highlights the first such option and scrolls on through it, a view at a time. An
+option taller than the box is shown from its start when the highlight moves to
+it, and when a resize wraps it again, which forgets what was seen of it. The
+mouse highlights and scrolls but never answers. A paste goes into its text row,
+if that was highlighted and the pause over when the paste began, and never
+answers either. With options the row is not highlighted at first, and its
+placeholder says to move there, since letters typed before that are dropped and
+Enter answers with the highlighted option. The footer names the keys in order of
+need, the way out first, and leaves out whole those that do not fit
+(`key_hints`). It is the one box that scrolls
 (`BoxSize::Scroll`), down to a screen of 24x5. Its text is never cut: over a
 limit, the question is not shown (`TooLong`). Its frame says who asks, by the id
 the server gave the agent, then its own name, then the place of its pane. The

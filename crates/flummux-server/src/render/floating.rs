@@ -21,7 +21,7 @@ const SIDES: u16 = 4;
 /// a centred box has a blank on both sides of it.
 const MARGIN: u16 = 2;
 /// Columns a title or footer needs beyond its text: a space on each side.
-const LABEL_PADDING: usize = 2;
+pub(super) const LABEL_PADDING: usize = 2;
 /// Column of the frame's top and bottom edge where a label's text starts.
 const LABEL_COL: usize = 3;
 /// The columns a message's box may take, its frame included, on a client
@@ -154,7 +154,7 @@ pub(crate) fn lay_out_notice(
 /// What `lay` makes of the columns of text that `content`'s labels and its
 /// `widest` line need or, when that scrolls, of those that its longer footer
 /// then needs too, in which its lines may even fit.
-pub(super) fn lay_out_to_footer(
+fn lay_out_to_footer(
     content: &Content,
     widest: usize,
     screen: Screen,
@@ -182,7 +182,7 @@ fn scrolling(content: &Content) -> Content {
 }
 
 /// The most columns a box may take at `position`, its frame included.
-fn widest_box(screen: Screen, position: BoxPosition) -> u16 {
+pub(super) fn widest_box(screen: Screen, position: BoxPosition) -> u16 {
     screen.area(position).cols.saturating_sub(MARGIN)
 }
 
@@ -194,7 +194,7 @@ fn widest_line(content: &Content) -> usize {
 /// The columns of text inside a box of at most `box_cols` columns: as many
 /// as its `widest` line and `content`'s labels need, if there are that many.
 /// `None` when the box has no room for any text.
-fn text_cols(content: &Content, widest: usize, box_cols: u16) -> Option<u16> {
+pub(super) fn text_cols(content: &Content, widest: usize, box_cols: u16) -> Option<u16> {
     let avail = usize::from(box_cols.checked_sub(SIDES).filter(|&cols| cols > 0)?);
     let footer = content.footer.as_deref().unwrap_or("");
     let wanted = widest
@@ -206,7 +206,7 @@ fn text_cols(content: &Content, widest: usize, box_cols: u16) -> Option<u16> {
 /// The box around `lines` rows of `text_cols` columns, with `content`'s
 /// title and footer on its edges, placed on `screen` at `position`; its body
 /// is empty. `None` when it does not fit there.
-fn frame(
+pub(super) fn frame(
     content: &Content,
     text_cols: u16,
     lines: usize,
@@ -239,22 +239,29 @@ fn empty_panel(content: &Content, rect: Rect) -> Panel {
 /// than fit, around as many as do, its footer then starting with
 /// [`SCROLL_FOOTER`]. `None` when the area it is placed in is smaller than
 /// [`MIN_SCROLL`].
-pub(super) fn scrolling_frame(
+fn scrolling_frame(
     content: &Content,
     text_cols: u16,
     lines: usize,
     screen: Screen,
     position: BoxPosition,
 ) -> Option<Panel> {
-    let area = screen.area(position);
-    if area.cols < MIN_SCROLL.cols || area.rows < MIN_SCROLL.rows {
-        return None;
-    }
-    let rows = usize::from(area.rows - 2);
+    let rows = rows_in_sight(lines, screen, position)?;
     if lines <= rows {
         return frame(content, text_cols, lines, screen, position);
     }
     frame(&scrolling(content), text_cols, rows, screen, position)
+}
+
+/// How many of `lines` lines a box that scrolls shows at once on `screen` at
+/// `position`. `None` when the area it is placed in is smaller than
+/// [`MIN_SCROLL`].
+pub(super) fn rows_in_sight(lines: usize, screen: Screen, position: BoxPosition) -> Option<usize> {
+    let area = screen.area(position);
+    if area.cols < MIN_SCROLL.cols || area.rows < MIN_SCROLL.rows {
+        return None;
+    }
+    Some(lines.min(usize::from(area.rows - 2)))
 }
 
 /// Where a box of `size`, its frame included, goes on `screen` at `position`.

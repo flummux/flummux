@@ -520,15 +520,22 @@ typed nothing for 0.5 s, so that what you were typing answers nothing.
 - Up and Down, or `k` and `j`, move the highlight. `1` to `9` highlight an
   option, or toggle it under `multiple`, where Space toggles the highlighted one
   too.
-- The last row, `>`, is where you type an answer, if you may. While it is
-  highlighted, letters, digits and Space are text. A paste goes there only then,
-  with its line breaks as spaces, and never answers.
+- The last row, `>`, is where you type an answer, if you may. With `options` you
+  must move to it first, as it says while it is empty: `move here to type an
+  answer`. While it is highlighted, letters, digits and Space are text. A paste
+  goes there only then, with its line breaks as spaces, and never answers.
 - Enter answers. If a chosen option was not yet shown to its end, Enter scrolls
   on through it first.
 - Escape, `C-c` and `C-g` dismiss the question.
 - PageUp and PageDown scroll a question too tall for the terminal. With
   `mouse = true` the wheel scrolls it and a click highlights a row; neither
   answers.
+
+The box's bottom edge names these keys, the most needed first: `Esc dismisses`,
+`Enter answers`, `Up/Down or 1-3 choose` (as many digits as there are options,
+none for a single one), `Space toggles` under `multiple`, and `PgUp/PgDn scroll`
+when the question is too tall. On a terminal too narrow for them all, the last
+ones are left out.
 
 If a question that has your keys goes away by itself, what you type next goes
 nowhere until you have paused for 0.5 s, so the rest of an answer never runs in
