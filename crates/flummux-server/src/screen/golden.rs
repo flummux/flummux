@@ -33,7 +33,8 @@
 //! The two cases that clear the row a line wrapped onto and then show where
 //! that line ends (X36) lost their files the same way.
 //! So did the two cases where ED 2 clears a blank screen or counts styled
-//! blanks (X38).
+//! blanks (X38), and the line of emoji that holds some made of several
+//! characters (X43).
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
 //! The corpus follows a reset with ED 3 wherever the history shows, since
@@ -367,10 +368,16 @@ const X36: &[&str] = &[
 /// have no golden file.
 const X38: &[&str] = &["ed 2 on a blank screen", "ed 2 counts styled blanks"];
 
-/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36 or
-/// X38 changes its answer.
+/// Cases whose answer X43 changes: an emoji made of several characters is
+/// one wide cell, where the oracle gave each character with columns a cell
+/// of its own. They still run, with the invariants checked, but have no
+/// golden file.
+const X43: &[&str] = &["an emoji line"];
+
+/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36,
+/// X38 or X43 changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    [X20, X23, X27, X32, X33, X36, X38]
+    [X20, X23, X27, X32, X33, X36, X38, X43]
         .iter()
         .any(|cases| cases.contains(&case.name))
 }

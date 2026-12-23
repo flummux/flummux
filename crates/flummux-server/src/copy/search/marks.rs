@@ -11,8 +11,7 @@ use crate::render::Look;
 /// The most bytes one character takes.
 const CHAR_BYTES: usize = 4;
 
-/// The most bytes of text one cell gives: a character and its combining
-/// marks.
+/// The most bytes of text one cell gives: a character and its marks.
 const CELL_BYTES: usize = (1 + MAX_ZEROWIDTH) * CHAR_BYTES;
 
 /// What the highlight pass of a view of `size` may cost, in a search

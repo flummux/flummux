@@ -12,7 +12,7 @@ use std::ops::Range;
 
 pub(crate) use flummux_protocol::MouseReport;
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
-pub(crate) use flummux_term::char_width;
+pub(crate) use flummux_term::{char_width, joined_width};
 
 pub(crate) use frozen::FrozenLines;
 #[cfg(test)]

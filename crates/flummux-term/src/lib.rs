@@ -15,6 +15,7 @@ mod cursor;
 mod edit;
 pub mod fuzz;
 mod grid;
+mod join;
 mod modes;
 mod perform;
 mod print;

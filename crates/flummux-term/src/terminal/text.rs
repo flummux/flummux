@@ -163,6 +163,8 @@ mod tests {
     fn a_wide_character_is_written_once_and_marks_follow_their_character() {
         let t = term(6, 1, "中e\u{301}x".as_bytes());
         assert_eq!(lines(&t, false), ["中e\u{301}x"]);
+        let t = term(6, 1, "👨\u{200d}👩x".as_bytes());
+        assert_eq!(lines(&t, false), ["👨\u{200d}👩x"]);
     }
 
     #[test]

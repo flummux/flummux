@@ -194,6 +194,23 @@ fn combining_marks_stay_on_their_cells() {
     round_trip("marks", (12, 3), &acts, 0..acts.len());
 }
 
+#[test]
+fn an_emoji_of_several_characters_reaches_the_host_whole() {
+    let acts = [
+        Act::Output("\u{26a0}".as_bytes()),
+        Act::Output("\u{fe0f}x".as_bytes()),
+        Act::Output("\x1b[2;1H👨\u{200d}".as_bytes()),
+        Act::Output("👩\u{200d}👧|".as_bytes()),
+        Act::Output("\x1b[3;1H🇫".as_bytes()),
+        Act::Output("🇷🇩🇪👍🏽".as_bytes()),
+        Act::Output("\x1b[4;12H\u{26a0}\u{fe0f}".as_bytes()),
+        Act::Output("\x1b[1;1H\x1b[4h\u{2764}\u{fe0f}\x1b[4l".as_bytes()),
+        Act::Output(b"\x1b[2;2Hz"),
+        Act::Resize(7, 4),
+    ];
+    round_trip("emoji", (12, 4), &acts, 0..acts.len());
+}
+
 /// Paints a frame after each of `outputs` on a host that sees `drawn` wherever
 /// the client writes `cluster`, and returns the cells, as (row, column), where
 /// the host then differs from the pane.
@@ -225,10 +242,15 @@ fn a_cluster_the_host_draws_at_another_width_costs_only_its_own_columns() {
     // What starts the row, the part of it the host judges differently, what
     // the host draws for that part, and the columns the pane gives the part.
     let cases = [
-        ("\u{26a0}\u{fe0f}", "\u{26a0}\u{fe0f}", "界", 0..1),
-        ("1\u{fe0f}\u{20e3}", "1\u{fe0f}\u{20e3}", "界", 0..1),
-        ("👨\u{200d}👩\u{200d}👧", "👩\u{200d}", "", 2..4),
-        ("👍🏽", "🏽", "", 2..4),
+        ("\u{26a0}\u{fe0f}", "\u{26a0}\u{fe0f}", "x", 0..2),
+        ("1\u{fe0f}\u{20e3}", "1\u{fe0f}\u{20e3}", "x", 0..2),
+        (
+            "👨\u{200d}👩\u{200d}👧",
+            "👨\u{200d}👩\u{200d}👧",
+            "界界界",
+            0..2,
+        ),
+        ("👍🏽", "👍🏽", "界界", 0..2),
         ("👍", "👍", "x", 0..2),
         ("│", "│", "界", 0..1),
         ("🇩🇪", "🇩🇪", "x", 0..2),
