@@ -6,14 +6,13 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use flummux_config::ConfigSource;
 use flummux_protocol::{SocketPaths, ensure_private_dir};
-use flummux_server::load_server_config;
+use flummux_server::ConfigLoader;
 use rustix::io::Errno;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
 
-use crate::config::{explicit_arg, shell_env};
+use crate::config::explicit_arg;
 
 /// How often to retry while a freshly started server comes up.
 const RETRY_EVERY: Duration = Duration::from_millis(10);
@@ -41,7 +40,7 @@ const RESTART_EVERY: Duration = Duration::from_millis(100);
 pub(crate) async fn connect_or_start(
     paths: &SocketPaths,
     name: &str,
-    config: Option<&ConfigSource>,
+    config: &ConfigLoader,
 ) -> anyhow::Result<UnixStream> {
     match UnixStream::connect(&paths.socket).await {
         Ok(stream) => return Ok(stream),
@@ -123,11 +122,8 @@ fn did_not_start(why: &impl Display, paths: &SocketPaths) -> anyhow::Error {
 }
 
 /// Refuses a config file the server would refuse, and prints its warnings.
-fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
-    let Some(source) = config else {
-        return Ok(());
-    };
-    let loaded = load_server_config(source, shell_env().as_deref()).map_err(anyhow::Error::new)?;
+fn check_config(config: &ConfigLoader) -> anyhow::Result<()> {
+    let loaded = config.load()?;
     for warning in loaded.config.warnings() {
         crate::command::print_warning(&warning);
     }
@@ -137,11 +133,11 @@ fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
 /// Starts `flummux server` in the background. The server makes itself a
 /// session leader, so it outlives this process and its terminal; the handle
 /// only tells how the start went.
-fn start_server(name: &str, config: Option<&ConfigSource>) -> anyhow::Result<Child> {
+fn start_server(name: &str, config: &ConfigLoader) -> anyhow::Result<Child> {
     let exe = std::env::current_exe().context("cannot find the flummux executable")?;
     let mut command = Command::new(exe);
     command.args(["-L", name]);
-    if let Some(path) = explicit_arg(config) {
+    if let Some(path) = explicit_arg(config.source.as_ref()) {
         command.arg("-f").arg(path);
     }
     command
@@ -241,7 +237,7 @@ mod tests {
         let (dir, _) = paths();
         let missing = dir.path().join("missing");
         let paths = resolve("s", Some(missing.as_os_str()), None, 0).expect("a valid name");
-        let result = connect_or_start(&paths, "s", None).await;
+        let result = connect_or_start(&paths, "s", &ConfigLoader::default()).await;
         let err = format!("{:#}", result.expect_err("no directory"));
         let why = format!(
             "cannot use the socket directory {}: No such file or directory (os error 2)",

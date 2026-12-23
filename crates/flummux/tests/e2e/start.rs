@@ -6,7 +6,7 @@ use std::process::Output;
 
 use rustix::fs::{FlockOperation, flock};
 
-use crate::harness::{Harness, NEW_DETACHED};
+use crate::harness::{Harness, NEW_DETACHED, READY_THEN_CAT};
 
 /// Runs [`NEW_DETACHED`] while the test holds the server's lock, as a server
 /// that is shutting down does, and frees the lock once a server that was
@@ -71,4 +71,27 @@ async fn an_unsafe_socket_directory_is_reported_before_a_start() {
     assert_eq!(stderr, why);
     let files = std::fs::read_dir(&dir).expect("list it").count();
     assert_eq!(files, 0, "no server was started");
+}
+
+#[tokio::test]
+async fn a_server_run_on_a_bad_config_refuses_and_logs_why() {
+    let h = Harness::new("st5");
+    h.write_default_config("[options]\nprefx = 1\n");
+    let (status, stderr) = h.run_to_end(&["server"]).await;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("prefx"), "{stderr}");
+    let log = h.server_log();
+    assert!(log.contains("ERROR") && log.contains("prefx"), "{log}");
+    assert!(!h.socket_path().exists(), "nothing was served");
+}
+
+#[tokio::test]
+async fn a_running_server_is_used_without_reading_the_config() {
+    let h = Harness::new("st6");
+    h.new_detached_session("first", READY_THEN_CAT).await;
+    h.write_default_config("[options]\nprefx = 1\n");
+    let (status, stderr) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{stderr}");
+    assert_eq!(stderr, "");
+    h.stop_server().await;
 }

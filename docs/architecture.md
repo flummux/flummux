@@ -65,6 +65,14 @@ every 100 ms, until one answers or 5 s have passed since the first. A server
 seen to fail is reported at once, and an error that ends it once its log is open
 is logged there.
 
+Before it starts a server, the client loads the configuration as the server
+will, so that an error in the file, or what the file warns about, reaches the
+user's terminal: a server has none. The server then loads it again for itself.
+Both, and `source-file`, use the server crate's `ConfigLoader`, which holds
+where to look, the home directory and `$SHELL`. The binary fills it in once in
+each process, from `-f` and that process's environment, and the server keeps its
+own for later reloads.
+
 The TUI client reads keys from its stdin and draws on its stdout, so attaching
 is refused when either is not a terminal, before a server is started or
 connected to. tmux checks only its input and draws on that terminal whatever
@@ -225,7 +233,7 @@ The client keeps no session name.
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
-| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. |
+| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. |
 
 Dependency direction:
 

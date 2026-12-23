@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use flummux_config::{ConfigSource, WindowSize};
+use flummux_config::WindowSize;
 use flummux_protocol::Size;
 
 use crate::buffers::Buffers;
@@ -20,7 +20,7 @@ use crate::model::{
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::{FEED_BUDGET, MouseReport};
-use crate::settings::ServerConfig;
+use crate::settings::{ConfigLoader, ServerConfig};
 
 /// The limits a test may shrink.
 #[cfg(test)]
@@ -104,7 +104,6 @@ pub(crate) use pending::{
 };
 pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
-pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
 pub(crate) use status::{StatusReport, StatusWork};
 use tree::TreeRow;
@@ -119,8 +118,8 @@ pub(crate) enum Effect {
     LoadConfig {
         /// Which request this is: only the latest one's result is used.
         seq: u64,
-        /// Where to look for it.
-        source: ConfigSource,
+        /// What loads it.
+        loader: ConfigLoader,
     },
     /// Start this pane's process on a blocking task, then report back with
     /// `StateMsg::PaneStarted`. The pane is already in its window.
@@ -189,8 +188,8 @@ pub(crate) struct State {
     clock: Box<dyn Clock>,
     /// When each agent started its latest highlights.
     highlights: HighlightLog,
-    /// The configuration file and environment a reload needs.
-    reload: ReloadEnv,
+    /// What loads the configuration: the server's own source, home and shell.
+    reload: ConfigLoader,
     /// Work for the event loop, queued by commands.
     effects: Vec<Effect>,
     /// How many reloads have been requested; the latest is the one in force.
@@ -248,13 +247,13 @@ pub(crate) struct State {
 
 impl State {
     /// An empty state run by `config`. `pane_env` is added to every pane's
-    /// environment, and `reload` is what `source-file` reads from.
+    /// environment, and `reload` is what `source-file` loads with.
     pub(crate) fn new(
         config: ServerConfig,
         spawner: Arc<dyn PaneSpawner>,
         pane_env: Vec<(String, String)>,
         clock: Box<dyn Clock>,
-        reload: ReloadEnv,
+        reload: ConfigLoader,
     ) -> State {
         State {
             sessions: BTreeMap::new(),

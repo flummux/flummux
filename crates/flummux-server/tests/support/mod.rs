@@ -10,9 +10,7 @@ use flummux_protocol::{
     Cell, CellWidth, ClientMessage, FrameUpdate, MouseReport, NewSession, ServerMessage, Size,
     SocketPaths, client_handshake, read_message, resolve, write_message,
 };
-use flummux_server::{
-    ServeError, ServeOptions, ServeOutcome, ServerConfig, load_server_config, serve,
-};
+use flummux_server::{ConfigLoader, ServeError, ServeOptions, ServeOutcome, ServerConfig, serve};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
@@ -41,6 +39,15 @@ pub(crate) fn temp_paths() -> (TempDir, SocketPaths) {
     (dir, paths)
 }
 
+/// What loads the configuration at `source`: panes default to `/bin/sh`.
+fn loader(source: Option<ConfigSource>) -> ConfigLoader {
+    ConfigLoader {
+        source,
+        home: None,
+        shell: Some("/bin/sh".to_owned()),
+    }
+}
+
 /// The options every test server runs with: panes default to `/bin/sh`.
 pub(crate) fn options(paths: &SocketPaths) -> ServeOptions {
     options_with(paths, |_| ())
@@ -51,10 +58,9 @@ pub(crate) fn options_with(paths: &SocketPaths, edit: impl FnOnce(&mut Options))
     let mut config = Config::default();
     edit(&mut config.options);
     ServeOptions {
+        paths: paths.clone(),
         config: ServerConfig::resolve(&config, Some("/bin/sh")).expect("valid test options"),
-        home: None,
-        shell: Some("/bin/sh".to_owned()),
-        ..ServeOptions::new(paths.clone())
+        loader: loader(None),
     }
 }
 
@@ -91,15 +97,8 @@ impl TestServer {
     /// `file`, which `source-file` reads again.
     pub(crate) fn start_from_file(dir: TempDir, paths: SocketPaths, file: &Path) -> TestServer {
         let source = ConfigSource::Explicit(file.to_path_buf());
-        let shell = Some("/bin/sh".to_owned());
-        let loaded = load_server_config(&source, shell.as_deref()).expect("valid test file");
-        let opts = ServeOptions {
-            config: loaded.config,
-            config_source: Some(source),
-            home: None,
-            shell,
-            ..ServeOptions::new(paths.clone())
-        };
+        let opts =
+            ServeOptions::load(paths.clone(), loader(Some(source))).expect("valid test file");
         TestServer::start_options(dir, paths, opts)
     }
 

@@ -16,8 +16,8 @@ use crate::model::PaneId;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::Grid;
-use crate::settings::{LoadError, LoadedConfig, ServerConfig, SettingsError};
-use crate::state::{Limits, ReloadEnv, State};
+use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig, SettingsError};
+use crate::state::{Limits, State};
 
 /// Every spawn the fake was asked for, in order.
 pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
@@ -278,7 +278,7 @@ pub(crate) fn fake_state_controlled(
         Arc::new(fake),
         env,
         Box::new(clock.clone()),
-        ReloadEnv::default(),
+        ConfigLoader::default(),
     )
     .with_limits(Limits {
         input_backlog: backlog_bytes,
