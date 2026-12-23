@@ -9,12 +9,12 @@
 //! the master with tokio's reactor, because tokio's checked constructor is
 //! deprecated in favour of an `unsafe` one. The other three keep descriptors
 //! the server inherited out of the child, also through `libc`: `fcntl` marks
-//! one close-on-exec, which rustix does only for a number proven to be open,
-//! and `close_range` (Linux) and `proc_pidinfo` (macOS) find them, for which
-//! std offers nothing.
+//! one close-on-exec, which rustix does only for a number proven to be open;
+//! `close_range` marks all of them in one call on Linux, and `proc_pidinfo`
+//! tells how far their numbers go on macOS, and std offers neither.
 #![expect(
     unsafe_code,
-    reason = "pre_exec is the only way to make the child a session leader with the PTY as its controlling terminal, and tokio's non-deprecated AsyncFd registration is an unsafe fn, and only libc can reset a signal's disposition or mask, or find and mark descriptors that this process does not own"
+    reason = "pre_exec is the only way to make the child a session leader with the PTY as its controlling terminal, and tokio's non-deprecated AsyncFd registration is an unsafe fn, and only libc can reset a signal's disposition or mask, or mark descriptors that this process does not own and tell how far their numbers go"
 )]
 
 use std::ffi::c_int;
@@ -157,7 +157,7 @@ fn close_inherited_on_exec() -> io::Result<()> {
 /// They are marked, not closed here, because std reports a failed `exec` to
 /// the parent through one of them.
 ///
-/// When neither way of finding them works, the first error is the one kept:
+/// When neither way of marking them works, the first error is the one kept:
 /// the listing's own "No such file or directory" would read as a missing
 /// program.
 #[cfg(target_os = "linux")]
@@ -197,9 +197,10 @@ fn set_close_on_exec(fd: c_int) {
 /// call, which Linux has from 5.11.
 #[cfg(target_os = "linux")]
 fn mark_range() -> io::Result<()> {
-    // SAFETY: the arguments are plain numbers in the kernel's types, and with
-    // this flag the call closes nothing, so no descriptor in use is
-    // invalidated.
+    // SAFETY: the kernel takes three `unsigned int`s. The flag is one, and the
+    // two descriptor numbers are non-negative `int`s, which have the same width
+    // and the same bits. With this flag the call closes nothing, so no
+    // descriptor in use is invalidated.
     let result = unsafe {
         libc::syscall(
             libc::SYS_close_range,
