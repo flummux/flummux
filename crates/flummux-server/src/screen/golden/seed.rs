@@ -134,8 +134,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// sends ED 2 there (X17). So it costs no stream its golden file, and no
 /// feed is kept out for reaching it.
 ///
-/// X21, CBT with no stop left of the cursor, is one of three divergences
-/// that cost a composed stream its golden file (X23 and X24 are the
+/// X21, CBT with no stop left of the cursor, is one of four divergences
+/// that cost a composed stream its golden file (X23, X24 and X42 are the
 /// others): one feed clears the stops and a later one sends CBT. Keeping TBC
 /// out would change every stream, so the seeds that reach it run without a
 /// golden file (`X21_COMPOSED`).
@@ -151,6 +151,12 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// restore after a shrink that lifted rows reaches it. Keeping DECSC and
 /// DECRC out would change most streams, so the seeds that reach it run
 /// without a golden file (`X24_COMPOSED`), as X21's do.
+///
+/// X42, a wrap pending putting the cursor past the last column, is reached:
+/// feeds leave a wrap pending or the cursor in the last column, and later
+/// ones tab, or tab back, there. Keeping those feeds out would change every
+/// stream, so the seeds that reach it run without a golden file
+/// (`X42_COMPOSED`), as X21's do.
 ///
 /// X37, RIS keeping the history, is not reached: a feed may hold RIS only
 /// with `CSI 3 J` straight after it, ending the feed, which leaves the state

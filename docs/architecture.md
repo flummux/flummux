@@ -313,6 +313,22 @@ clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then draws
 there, such as a shell's prompt, never joins the output above. Overwriting the
 row, or erasing part of it, keeps the join.
 
+A character printed in the last column leaves the cursor past it, as in tmux:
+the next one goes to the next row, and clearing to the end (ED 0, EL 0),
+erasing, inserting or deleting characters there leaves the row as it is, so the
+corner of a box as wide as the pane stays. A tab there does nothing, and a tab
+back (CBT) starts from the last column and cancels the wrap. With wrap mode off
+the cursor is on the last character instead, so clearing, erasing, inserting and
+deleting act on it.
+
+Three cases differ from tmux. A cursor restored to that place, by DECRC or by
+leaving the alternate screen, is past the column again, so its row is kept where
+tmux erases the last character. The wrap mode in force at the erase decides, not
+the one when the row was printed. And with wrap mode off, a wide character in
+the last column is erased whole, where tmux keeps it. In the last two, EL 0 can
+remove a character that tmux keeps, which is a known defect:
+[#347](https://github.com/flummux/flummux/issues/347).
+
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
 screen it returns to the primary one, as in xterm, where tmux stays: `reset`
