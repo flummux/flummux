@@ -10,7 +10,7 @@ use flummux_protocol::Size;
 use flummux_pty::{
     ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter, process_group_exists,
 };
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -550,7 +550,9 @@ impl PaneReader for PtyReader {
     }
 }
 
-/// Forwards output until EOF or hang-up, then reports the exit.
+/// Forwards output until EOF, a failed read or the hang-up, then reports the
+/// exit. After a failed read it hangs up the process group itself; after EOF
+/// it sends no signal.
 ///
 /// One read is in flight at a time: after sending an
 /// [`Output`](PaneEvent::Output), the task reads again only once its
@@ -636,13 +638,17 @@ async fn read_task<R: PaneReader>(
                 drain_until = drain_until.map(|at| at + waited);
             }
             Err(err) => {
-                tracing::warn!(%pane, %err, "reading from the pane failed");
+                tracing::warn!(%pane, %err, "reading from the pane failed; hanging up its process");
+                hang_up(&child);
                 break;
             }
         }
     }
-    // Release the master before waiting, so a child that is still running is
-    // hung up on rather than waited for forever.
+    // Once the pane's handle is gone, the reader is the last to hold the
+    // master, so it goes before the wait: that closes the master, which hangs
+    // up the process. Until then the handle's probe, and the writer unless a
+    // write failed, hold the master open, and dropping the reader hangs up
+    // nobody.
     drop(reader);
     let pending_hangup = (!cancelled).then_some(&mut hangup);
     let reaped = reap(&mut child, pending_hangup).await;
@@ -663,7 +669,9 @@ async fn read_task<R: PaneReader>(
 ///
 /// `hangup` is the pane's hang-up while it has not fired, or `None` when the
 /// pane is already cancelled. Output can end (EOF or a read error) while the
-/// process runs on, so the pane may still be cancelled during this wait.
+/// process runs on, so the pane may still be cancelled during this wait. Until
+/// it is, the wait has no limit, for a process hung up after a failed read as
+/// for one whose output has ended.
 async fn reap(
     child: &mut Child,
     hangup: Option<&mut oneshot::Receiver<()>>,
@@ -678,18 +686,29 @@ async fn reap(
     if let Ok(status) = timeout(TEARDOWN_GRACE, child.wait()).await {
         return status;
     }
-    kill_group(child)?;
+    signal_group(child, Signal::KILL)?;
     child.wait().await
 }
 
-/// Sends `SIGKILL` to the process group of the pane's process.
+/// Hangs up the process group of the pane's process because its terminal
+/// failed. The kernel sends no hang-up then: the pane still holds the master
+/// open. A hang-up that cannot be sent is logged and goes no further, so the
+/// caller still waits for the process.
+fn hang_up(child: &Child) {
+    if let Err(err) = signal_group(child, Signal::HUP) {
+        tracing::warn!(%err, "cannot hang up the pane's process");
+    }
+}
+
+/// Sends `signal` to the process group of the pane's process, or to nobody
+/// once that process is reaped.
 ///
 /// The process is a session leader ([`flummux_pty::spawn`]), so its pid names
-/// its group. This is only called while the leader is unreaped, which keeps
-/// that pid from naming anyone else's group. Processes that moved to another
-/// group are not the pane's and are left alone. If the group cannot be
-/// signalled, the leader alone is killed.
-fn kill_group(child: &mut Child) -> std::io::Result<()> {
+/// its group. The pid is only known while the leader is unreaped, which keeps
+/// it from naming anyone else's group. Processes that moved to another group
+/// are not the pane's and are left alone. If the group cannot be signalled,
+/// the leader alone is.
+fn signal_group(child: &Child, signal: Signal) -> std::io::Result<()> {
     let Some(leader) = child
         .id()
         .and_then(|id| i32::try_from(id).ok())
@@ -697,9 +716,9 @@ fn kill_group(child: &mut Child) -> std::io::Result<()> {
     else {
         return Ok(());
     };
-    if let Err(err) = kill_process_group(leader, Signal::KILL) {
-        tracing::warn!(%err, "cannot kill the pane's process group; killing its leader");
-        return child.start_kill();
+    if let Err(err) = kill_process_group(leader, signal) {
+        tracing::warn!(%err, ?signal, "cannot signal the pane's process group; signalling its leader");
+        kill_process(leader, signal)?;
     }
     Ok(())
 }
@@ -722,6 +741,8 @@ mod tests {
 
     use super::fifo::{closed, fifo, reading_end};
     use super::*;
+
+    mod failing;
 
     /// Only a guard against hangs: every wait below ends on a condition.
     const GUARD: Duration = Duration::from_secs(10);
