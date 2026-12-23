@@ -227,13 +227,13 @@ The client keeps no session name.
 | Crate | Responsibility |
 |---|---|
 | `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
-| `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
+| `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. Each command's help text is part of its entry in the command-line parser's table. |
 | `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
-| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. |
+| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. It lays out the help of every command. |
 
 Dependency direction:
 
@@ -251,7 +251,10 @@ The client and MCP bridge depend only on `flummux-protocol`. The server also
 depends on `flummux-config`, `flummux-pty` and `flummux-term`. `flummux-term`
 depends only on `flummux-protocol`, whose cell types it uses. The front ends
 never call into the server's code or each other's: they talk to the server
-over the socket. These rules, plus the confinement of `vte` and
+over the socket. The front ends here are the client and the MCP bridge. The
+binary, as the composition root, also reads two things from the server crate
+without a running server: the config check before it starts one, and the table
+of commands with their help. These rules, plus the confinement of `vte` and
 `unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
 crates, are checked in review: CI does not check them, and a reviewer reads
 each crate's `Cargo.toml` against them.

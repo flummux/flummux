@@ -77,6 +77,7 @@ flummux new -A -s work       # attach to it, or create it
 flummux attach -t work
 flummux new -d               # start a session without attaching
 flummux -L other new         # a separate server, with its own socket
+flummux help split-window    # how to use a command; flummux --help lists them all
 ```
 
 `flummux kill-server` stops a server. It also exits when its last session ends

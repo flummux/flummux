@@ -2276,6 +2276,13 @@ session of `$FLUMMUX_PANE`, else the most recently used one), whichever session
 acts on the client that pressed it. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
+`flummux --help` lists every command. `flummux help COMMAND` and
+`flummux COMMAND --help` print how to use one, by its name or its short name
+(`flummux help lsp`). `-h` works too, except in `split-window`, `join-pane` and
+`move-pane`, where it splits side by side. Help needs no server and does not
+read the config. A help word after a command's first argument, or after `--`,
+is an ordinary argument: `flummux send-keys less --help` types it.
+
 The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 `capture-pane`, `display-message -p` and `list-buffers`, print to stdout, so a
 script can read them: `flummux
@@ -2349,6 +2356,7 @@ sends nothing.
   `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
   `other-pane-width` and `other-pane-height`
 - `swap-pane` between windows, and marked panes
+- `list-commands` (`flummux --help` lists them) and `list-keys`
 - `automatic-rename-format`: a window is named after its active pane's command
   alone
 - Per-window `automatic-rename`: it is one option for every window; only

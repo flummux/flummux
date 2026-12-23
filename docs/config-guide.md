@@ -694,7 +694,8 @@ run `flummux source-file`.
 ## Scripting
 
 `flummux <command line>` runs one command in the server, so a shell script
-can drive it. The reads, `list-sessions`, `list-windows`, `list-panes`,
+can drive it. `flummux help COMMAND` prints how to use a command.
+The reads, `list-sessions`, `list-windows`, `list-panes`,
 `has-session`, `capture-pane` and `display-message -p`, print to stdout, and
 each command exits 1 with its error on stderr when it fails. This script starts a detached session
 `build` unless there is one (two scripts running it at once get one session),
@@ -863,6 +864,7 @@ These are deliberately not built yet.
 - Layouts: `select-layout -E` and `-o`, layout strings, `-Z` on `swap-pane` and
   `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
   `swap-pane` between windows. See [Layouts](configuration.md#layouts).
+- `list-commands` (`flummux --help` lists them) and `list-keys`.
 - `set-option` sets the user options and `destroy-unattached` of one session
   only: no `-g` (use `[user-options]`), no option of `[options]`, and no
   `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
