@@ -1110,9 +1110,12 @@ second half, and what follows a zero-width joiner. tmux as the host therefore
 drops or misplaces parts of such a character at the right edge: a thumb loses
 its skin tone, and a family shows as its first member.
 
-A host that cannot save modes ignores both sequences: Alacritty, WezTerm,
-Windows Terminal, iTerm2 before 3.7.10, the terminal of VS Code, tmux and
-flummux itself. It ends with wrapping on, also for a user who had turned it off.
+A host that cannot save modes ignores both sequences, among them Alacritty,
+WezTerm, Windows Terminal, iTerm2 before 3.7.10, the terminals of VS Code and
+JetBrains, the Linux console, GNU screen, Zellij, mosh, tmux and flummux itself.
+st ignores the restore and takes the save for "save cursor", which does no harm
+on the alternate screen. Such a host ends with wrapping on, also for a user who
+had turned it off.
 So does any host after a client killed with SIGKILL between two paints.
 
 The client paints on a dedicated thread that is the only writer to the host

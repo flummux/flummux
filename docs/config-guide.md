@@ -909,8 +909,11 @@ These are deliberately not built yet.
   between them.
 - While it draws, flummux turns off line wrapping in your terminal. When it
   exits, it has the terminal restore your own setting. Some terminals cannot
-  save that setting: Alacritty, WezTerm, Windows Terminal, iTerm2 before
-  3.7.10, the terminal in VS Code, and tmux if you run flummux inside it.
-  There, line wrapping is on after flummux exits. If you had turned it off
-  (`printf '\033[?7l'`), turn it off again.
+  save that setting, among them Alacritty, WezTerm, Windows Terminal, iTerm2
+  before 3.7.10, the terminals in VS Code and JetBrains' editors, the Linux
+  console, and GNU screen, Zellij, mosh and tmux if you run flummux inside
+  them. There, line wrapping is on after flummux exits. If you had turned it
+  off (`printf '\033[?7l'`), turn it off again.
+- If you run flummux inside tmux, an emoji made of several characters can lose
+  parts at the right edge of the screen, such as its skin tone.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).
