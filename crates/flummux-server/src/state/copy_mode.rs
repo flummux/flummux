@@ -210,20 +210,16 @@ impl State {
 
     /// The table `client`'s keys typed without the prefix are looked up in:
     /// copy mode's table for `mode-keys` while the client's focused pane is
-    /// in copy mode, and the root table otherwise. While a floating box, a
-    /// message box that takes input or the pane numbers are on the client's
-    /// screen it is the root table, as everywhere else: they take keys
-    /// before any binding, and a copy-mode table would drop the keys it does
-    /// not bind before they saw them.
+    /// in copy mode, and the root table otherwise. While something over the
+    /// pane takes the keys ([`State::taker`]) it is the root table, as
+    /// everywhere else: a copy-mode table would drop the keys it does not
+    /// bind before they reached it.
     pub(crate) fn base_table(&self, client: ClientId) -> TableId {
-        let focus = self.focus(client);
-        let covered = self.clients.get(&client).is_some_and(|entry| {
-            entry.box_taker().is_some()
-                || entry
-                    .picker
-                    .is_some_and(|picker| focus.is_some_and(|f| f.window == picker.window))
-        });
-        let in_copy_mode = !covered && focus.is_some_and(|focus| self.in_copy_mode(focus.pane));
+        let covered = self.taker(client).covers_pane();
+        let in_copy_mode = !covered
+            && self
+                .focus(client)
+                .is_some_and(|focus| self.in_copy_mode(focus.pane));
         match (in_copy_mode, self.config.copy.keys) {
             (false, _) => TableId::ROOT,
             (true, ModeKeys::Emacs) => TableId::COPY_MODE,

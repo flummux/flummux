@@ -12,7 +12,7 @@ use std::fmt;
 
 use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget};
-use crate::floating::{Content, Ending, Float, MAX_BODY_CHARS, Opener};
+use crate::floating::{Body, Content, Ending, Float, KeyRule, Layer, MAX_BODY_CHARS, Opener};
 use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{ClientId, PaneId};
 use crate::policy::Denied;
@@ -259,7 +259,7 @@ impl State {
     }
 
     /// Puts the oldest waiting confirmation's prompt on `client`, timed from
-    /// when `client` shows it, which may be after a box already up there;
+    /// when `client` shows it, which may be after a prompt already up there;
     /// or denies it when its prompt would not hold all it asks. False when
     /// none waits.
     fn put_up(&mut self, client: ClientId) -> bool {
@@ -283,12 +283,11 @@ impl State {
             "confirmation prompt put up"
         );
         let float = Float {
-            content: prompt_content(&body),
-            keys: vec![ALLOW, DENY, ESCAPE],
+            body: Body::Text(prompt_content(&body)),
+            keys: KeyRule::Named(vec![ALLOW, DENY, ESCAPE]),
+            layer: Layer::Prompt,
             lasts: Some(self.config.policy.confirm_timeout()),
             opener: Opener::Confirm(prompt),
-            entry: None,
-            tree: None,
         };
         self.open_float(client, float);
         true

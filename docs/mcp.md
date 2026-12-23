@@ -347,7 +347,7 @@ the user's screen` or `the prompt closed before the user answered`. An agent
 should not ask again after a refusal unless you ask it to. `confirm-timeout`
 is in milliseconds, from 5000 to 600000, and runs from when the prompt is
 shown on your screen, not from when the agent asked: a prompt waiting behind
-another prompt or a `choose-tree` tree is not timed until it shows. A message
+another prompt is not timed until it shows. A message or a `choose-tree` tree
 holds no prompt back: the prompt is drawn over it and gets your keys first.
 
 ### A locked-down agent
@@ -417,9 +417,9 @@ Calls overlap. A capture or a listing holds the connection until its reply is
 written, even while a prompt asks to confirm it (under
 `request = ["pane.read"]`), so a cancel sent behind it is not read until the
 prompt ends: answer it, or wait for `confirm-timeout`. That timeout runs only
-once the prompt shows: a prompt queued behind another prompt or a `choose-tree`
-tree has no timeout until then. Other replies that wait (a pane's start, a wait, a
-confirmation of another kind) do not hold it.
+once the prompt shows: a prompt queued behind another prompt has no timeout
+until then. Other replies that wait (a pane's start, a wait, a confirmation of
+another kind) do not hold it.
 
 When a host cancels a call (MCP `notifications/cancelled`), the waiting request
 is answered `request cancelled`, and its prompt, if it had one, is taken down

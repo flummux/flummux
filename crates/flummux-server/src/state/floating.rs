@@ -4,12 +4,13 @@
 use flummux_config::{BoxPosition, StatusPosition};
 use flummux_protocol::Size;
 
-use crate::floating::{Ended, Ending, Float, Floats, Opener, Screen};
+use crate::floating::{Body, Boxes, Ended, Ending, Float, Opener, Screen};
 use crate::layout::Rect;
 use crate::model::ClientId;
 use crate::render::{bar_row, window_area};
 use crate::state::State;
 use crate::state::copy_mode::SEARCH_PROMPT;
+use crate::state::notices::move_to_the_line;
 use crate::state::prompt::RENAME_PROMPT;
 
 /// What a prompt opened by `opener` is called in a message; `None` for a
@@ -18,46 +19,47 @@ fn prompt_name(opener: &Opener) -> Option<&'static str> {
     match opener {
         Opener::Rename(_) => Some(RENAME_PROMPT),
         Opener::Search(_) => Some(SEARCH_PROMPT),
-        _ => None,
+        Opener::Confirm(_) | Opener::Tree | Opener::Nobody => None,
     }
 }
 
 impl State {
-    /// Queues `float` on `client`, showing it at once if no box is up. A
-    /// client that is unknown or attached to no session cannot see it, so
-    /// the box ends [`Ending::Gone`].
+    /// Queues `float`, a tree or a prompt, on `client`, showing it at once if
+    /// its layer shows no other. A client that is unknown or attached to no
+    /// session cannot see it, so the box ends [`Ending::Gone`].
     pub(crate) fn open_float(&mut self, client: ClientId, float: Float) {
         let now = self.clock.now();
         let attached = self
             .clients
             .get(&client)
             .is_some_and(|entry| entry.attached.is_some());
-        let Some((floats, screen, position)) = self.floats_and_place(client).filter(|_| attached)
+        let Some((boxes, screen, position)) = self.boxes_and_place(client).filter(|_| attached)
         else {
             self.float_ended(client, vec![(float, Ending::Gone)]);
             return;
         };
-        let was_showing = floats.shown().is_some();
-        let ended = floats.open(float, screen, position, now);
-        let shows = floats.shown().is_some();
-        self.floats_changed(client, ended, shows && !was_showing);
+        let before = boxes.panels().count();
+        let ended = boxes.open(float, screen, position, now);
+        let shown = boxes.panels().count() > before;
+        self.boxes_changed(client, ended, shown);
     }
 
-    /// Ends the box on `client`'s screen as `ending`, and shows the next.
+    /// Ends the topmost box on `client`'s screen that takes keys as `ending`,
+    /// and shows the next of its layer.
     pub(crate) fn end_shown_float(&mut self, client: ClientId, ending: Ending) {
         let now = self.clock.now();
-        self.with_floats(client, |floats, screen, position| {
-            floats.end_shown(ending, screen, position, now)
+        self.with_boxes(client, |boxes, screen, position| {
+            boxes.end(ending, screen, position, now)
         });
     }
 
     /// Ends every box on screen whose time is up, client by client in id
-    /// order, and shows the box behind each.
+    /// order, and shows the next of its layer.
     pub(crate) fn expire_floats(&mut self) {
         let now = self.clock.now();
-        for client in self.clients_due(now, |entry| entry.floats.due()) {
-            self.with_floats(client, |floats, screen, position| {
-                floats.expire(screen, position, now)
+        for client in self.clients_due(now, |entry| entry.boxes.due()) {
+            self.with_boxes(client, |boxes, screen, position| {
+                boxes.expire(screen, position, now)
             });
         }
     }
@@ -65,19 +67,32 @@ impl State {
     /// Ends every box `client` has, as [`Ending::Gone`]: it is detaching,
     /// leaving, or has lost its session.
     pub(in crate::state) fn close_floats(&mut self, client: ClientId) {
-        self.with_floats(client, |floats, _, _| floats.close_all());
+        self.with_boxes(client, |boxes, _, _| boxes.close_all());
     }
 
-    /// Lays `client`'s box out again for its new size, status bar or
-    /// `[options.prompt]` position, ending it when it no longer fits.
+    /// Lays `client`'s boxes out again for its new size, status bar or
+    /// `[options.prompt]` position. A tree or prompt that no longer fits
+    /// ends; a message goes on the message line for the rest of its time, as
+    /// [`move_to_the_line`] says.
     pub(in crate::state) fn resize_floats(&mut self, client: ClientId) {
         let now = self.clock.now();
-        let Some((floats, screen, position)) = self.floats_and_place(client) else {
+        let Some((boxes, screen, position)) = self.boxes_and_place(client) else {
             return;
         };
-        let ended = floats.resize(screen, position, now);
-        let shows = floats.shown().is_some();
-        self.floats_changed(client, ended, shows);
+        let squeezed = boxes.resize(screen, position, now);
+        if let Some(entry) = self.clients.get_mut(&client) {
+            for message in squeezed.unshown {
+                move_to_the_line(entry, message);
+            }
+        }
+        self.boxes_changed(client, squeezed.ended, true);
+    }
+
+    /// Whether a tree is on `client`'s screen, whatever is over it.
+    pub(crate) fn shows_tree(&self, client: ClientId) -> bool {
+        self.clients
+            .get(&client)
+            .is_some_and(|entry| entry.boxes.shows_tree())
     }
 
     /// Takes back the first of `client`'s boxes `wanted` picks, shown or
@@ -85,46 +100,43 @@ impl State {
     /// for an unknown client.
     pub(crate) fn withdraw_float(&mut self, client: ClientId, wanted: impl Fn(&Float) -> bool) {
         let now = self.clock.now();
-        self.with_floats(client, |floats, screen, position| {
-            floats.withdraw(wanted, screen, position, now)
+        self.with_boxes(client, |boxes, screen, position| {
+            boxes.withdraw(wanted, screen, position, now)
         });
     }
 
     /// Runs `change` on `client`'s boxes with its screen and the position
     /// boxes take, then hands back what ended. Nothing for an unknown client.
-    fn with_floats(
+    fn with_boxes(
         &mut self,
         client: ClientId,
-        change: impl FnOnce(&mut Floats, Screen, BoxPosition) -> Ended,
+        change: impl FnOnce(&mut Boxes, Screen, BoxPosition) -> Ended,
     ) {
-        let Some((floats, screen, position)) = self.floats_and_place(client) else {
+        let Some((boxes, screen, position)) = self.boxes_and_place(client) else {
             return;
         };
-        let ended = change(floats, screen, position);
-        self.floats_changed(client, ended, false);
+        let ended = change(boxes, screen, position);
+        self.boxes_changed(client, ended, false);
     }
 
     /// `client`'s boxes, with the screen they are laid out on and the
-    /// `[options.prompt]` position they take there. `None` for an unknown
+    /// `[options.prompt]` position prompts take there. `None` for an unknown
     /// client.
-    pub(in crate::state) fn floats_and_place(
+    pub(in crate::state) fn boxes_and_place(
         &mut self,
         client: ClientId,
-    ) -> Option<(&mut Floats, Screen, BoxPosition)> {
+    ) -> Option<(&mut Boxes, Screen, BoxPosition)> {
         let entry = self.clients.get_mut(&client)?;
         let screen = screen_of(entry.size, self.config.status.position);
-        Some((&mut entry.floats, screen, self.config.prompt.position))
+        Some((&mut entry.boxes, screen, self.config.prompt.position))
     }
 
     /// Hands `ended` back and has `client`'s session redrawn when a box
     /// ended or `shown` says one was drawn or moved. A tree on the client's
-    /// screen takes its mouse, so it ends the client's gesture.
-    fn floats_changed(&mut self, client: ClientId, ended: Ended, shown: bool) {
-        let shows_tree = self
-            .clients
-            .get(&client)
-            .is_some_and(|entry| entry.floats.shows_tree());
-        if shows_tree {
+    /// screen, whatever is over it, takes its mouse, so it ends the client's
+    /// gesture.
+    fn boxes_changed(&mut self, client: ClientId, ended: Ended, shown: bool) {
+        if self.shows_tree(client) {
             self.end_gesture(client);
         }
         let redraw = shown || !ended.is_empty();
@@ -138,7 +150,8 @@ impl State {
     /// every box goes.
     fn float_ended(&mut self, client: ClientId, ended: Ended) {
         for (float, ending) in ended {
-            let entered = if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
+            let entered = if let (Ending::Entered, Body::Line { entry, .. }) = (ending, &float.body)
+            {
                 Some(entry.text())
             } else {
                 if let Some(what) = prompt_name(&float.opener) {
@@ -159,6 +172,7 @@ impl State {
                         self.search_entered(client, searching, text);
                     }
                 }
+                Opener::Nobody => {}
             }
         }
     }
@@ -166,7 +180,7 @@ impl State {
     /// Tells `client` in a message why the box it opened as `what`
     /// closed when that was for want of room: `ending` is
     /// [`Ending::CannotShow`] (the screen is too small for it) or
-    /// [`Ending::Displaced`] (it already has eight boxes). Returns
+    /// [`Ending::Displaced`] (it already has eight trees and prompts). Returns
     /// whether it was; any other ending shows nothing.
     pub(in crate::state) fn tell_why_it_closed(
         &mut self,
@@ -185,13 +199,13 @@ impl State {
         true
     }
 
-    /// `client`'s boxes, the one on screen first; none for an unknown
-    /// client.
+    /// `client`'s trees and prompts, those on screen first, topmost first;
+    /// none for an unknown client.
     #[cfg(test)]
     pub(crate) fn floats_on(&self, client: ClientId) -> Vec<&Float> {
         self.clients
             .get(&client)
-            .map(|entry| entry.floats.iter().collect())
+            .map(|entry| entry.boxes.iter().collect())
             .unwrap_or_default()
     }
 }
@@ -218,7 +232,7 @@ mod tests {
     use flummux_protocol::{Cell, Size};
 
     use crate::floating::tests::{N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Renaming, Shown};
+    use crate::floating::{ANSWER_GUARD, Body, Content, Ending, Float, Renaming, Shown};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::compose;
@@ -239,16 +253,16 @@ mod tests {
         h.state
             .clients
             .get(&ClientId(client))
-            .map_or(0, |c| c.floats.len())
+            .map_or(0, |c| c.boxes.iter().count())
     }
 
-    /// The box on client 1's screen.
+    /// The topmost tree or prompt on client 1's screen.
     fn shown(h: &Harness) -> &Shown {
-        h.state.clients[&ClientId(1)].floats.shown().unwrap()
+        h.state.clients[&ClientId(1)].boxes.shown().unwrap()
     }
 
     fn shows_a_box(h: &Harness, client: u64) -> bool {
-        h.state.clients[&ClientId(client)].floats.shown().is_some()
+        h.state.clients[&ClientId(client)].boxes.shown().is_some()
     }
 
     /// Opens three boxes on client 1, each with a time.
@@ -352,7 +366,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         open_a_then_b(&mut h);
         h.state.end_shown_float(ClientId(1), Ending::Dismissed);
-        assert_eq!(shown(&h).float.content.body, "b");
+        assert_eq!(shown(&h).float.content().body, "b");
         h.state.end_shown_float(ClientId(9), Ending::Dismissed);
     }
 
@@ -360,7 +374,11 @@ mod tests {
     fn an_asking_box_draws_its_footer_at_once() {
         let (mut h, mut rx, mut screen) = viewing_painted();
         let asking = Float {
-            content: Content::new("Confirm", "Kill the pane?", Some("y yes, n no")),
+            body: Body::Text(Content::new(
+                "Confirm",
+                "Kill the pane?",
+                Some("y yes, n no"),
+            )),
             ..float("", &[Y, N], None)
         };
         h.state.open_float(ClientId(1), asking);
@@ -429,10 +447,10 @@ mod tests {
         open_a_then_b(&mut h);
         screen.take(&mut rx, &mut h);
         h.state
-            .withdraw_float(ClientId(1), |f| f.content.body == "a");
-        assert_eq!(shown(&h).float.content.body, "b");
+            .withdraw_float(ClientId(1), |f| f.content().body == "a");
+        assert_eq!(shown(&h).float.content().body, "b");
         h.state
-            .withdraw_float(ClientId(1), |f| f.content.body == "b");
+            .withdraw_float(ClientId(1), |f| f.content().body == "b");
         h.state.withdraw_float(ClientId(9), |_| true);
         screen.take(&mut rx, &mut h);
         assert_eq!(screen, plain);
@@ -476,7 +494,7 @@ mod tests {
     fn renaming_under(toml: &str, size: Size) -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, size);
         h.input(1, b"\x02,");
-        assert_eq!(shown(&h).float.content.title, "Rename window");
+        assert_eq!(shown(&h).float.content().title, "Rename window");
         (h, rx)
     }
 
@@ -493,7 +511,7 @@ mod tests {
         let (mut h, _rx) = renaming_under(top, size);
         assert_eq!(place(&h), (0, 1));
         h.input(1, b"x");
-        assert_eq!(shown(&h).float.content.body, "shx");
+        assert_eq!(shown(&h).float.content().body, "shx");
         assert_eq!(place(&h), (0, 1), "typing leaves it there");
         h.resize(1, Size::new(60, 20)).unwrap();
         assert_eq!(place(&h), (0, 1), "so does a resize");
@@ -529,7 +547,7 @@ mod tests {
         let size = Size::new(80, 24);
         let (mut h, _rx) = Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, size);
         h.input(1, b"\x02w");
-        assert!(shown(&h).float.tree.is_some());
+        assert!(shown(&h).float.tree().is_some());
         let rect = shown(&h).panel.rect;
         assert_eq!((rect.col, rect.row, rect.cols, rect.rows), (0, 0, 80, 23));
     }

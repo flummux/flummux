@@ -634,7 +634,7 @@ impl Harness {
     pub(super) fn shown(&self, n: u64) -> Option<String> {
         let entry = &self.state.clients[&ClientId(n)];
         let line = entry.message.as_ref().map(crate::model::Message::text);
-        entry.notices.texts().pop().or(line)
+        entry.boxes.texts().pop().or(line)
     }
 
     /// Asserts agent `n` may type into `%pane` and agent `n + 1` may not.

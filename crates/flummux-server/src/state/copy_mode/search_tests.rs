@@ -164,7 +164,10 @@ fn slash_opens_the_prompt_and_enter_searches() {
     assert_eq!(titles(&h), ["Search down"]);
     let float = &h.state.floats_on(ClientId(1))[0];
     assert_eq!(
-        (float.content.body.as_str(), float.content.footer.as_deref()),
+        (
+            float.content().body.as_str(),
+            float.content().footer.as_deref()
+        ),
         ("", Some("Enter searches, Escape cancels"))
     );
     h.input(1, b"one\r");
@@ -202,7 +205,8 @@ fn the_prompt_keeps_every_character_a_copy_can_hold() {
     h.input(1, "/a\u{200d}".as_bytes());
     let float = &h.state.floats_on(ClientId(1))[0];
     assert_eq!(
-        float.content.body, "a\u{fffd}",
+        float.content().body,
+        "a\u{fffd}",
         "shown marked, as a hidden character is"
     );
     h.input(1, b"b\r");

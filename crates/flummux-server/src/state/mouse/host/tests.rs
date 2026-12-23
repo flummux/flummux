@@ -1,7 +1,7 @@
 use flummux_protocol::{ServerMessage, Size};
 
 use crate::command::Command;
-use crate::floating::tests::float;
+use crate::floating::tests::{Y, float};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::screen::MouseReport;
@@ -144,7 +144,7 @@ fn what_covers_the_active_pane_turns_its_reports_off_until_it_goes() {
     assert_off_while(&mut viewed, "choose-tree", |h| h.input(1, b"\x02w"), b"q");
     let (mut h, mut rx) = viewed;
     h.show_message(1, "hi");
-    let shown = h.state.clients[&CLIENT].notices.panels().count();
+    let shown = h.state.clients[&CLIENT].boxes.panels().count();
     assert_eq!(shown, 1, "the message is in a box");
     assert_eq!(told(&mut h, &mut rx), [], "a message's box");
 }
@@ -175,7 +175,7 @@ fn each_client_is_asked_by_what_its_own_screen_shows() {
     asks(&mut h, P0, 1000);
     assert_eq!(told(&mut h, &mut one), [MouseReport::Click]);
     assert_eq!(host_levels(&mut two), [MouseReport::Click]);
-    h.state.open_float(ClientId(2), float("q", &[], None));
+    h.state.open_float(ClientId(2), float("q", &[Y], None));
     assert_eq!(told(&mut h, &mut one), []);
     assert_eq!(host_levels(&mut two), [MouseReport::Off]);
 }

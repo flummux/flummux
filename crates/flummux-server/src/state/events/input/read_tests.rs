@@ -86,7 +86,7 @@ impl Seen {
         let focus = h.state.focus(ClientId(1)).expect("client 1 is attached");
         let active = focus.pane.0;
         let floats = h.state.floats_on(ClientId(1));
-        let titles = floats.iter().map(|f| f.content.title.clone());
+        let titles = floats.iter().map(|f| f.content().title.clone());
         Seen {
             typed: typed_since_last_look(h),
             windows: h.session(0).windows.len(),
@@ -711,7 +711,7 @@ fn a_paste_is_judged_by_where_it_began_when_the_numbers_come_up() {
             config: "",
             before: |h| {
                 numbered(h);
-                h.state.open_float(ClientId(1), float("q", &[], None));
+                h.state.open_float(ClientId(1), float("q", &[Y], None));
             },
             events: &[Event::Keys(b"\x1b[200~1\x1b[201~")],
             expect: |_| {},

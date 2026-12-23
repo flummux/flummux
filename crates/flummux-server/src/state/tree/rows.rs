@@ -109,7 +109,7 @@ impl State {
         let formats: Vec<&Format> = self
             .clients
             .values()
-            .filter_map(|entry| entry.floats.shown()?.float.tree.as_deref())
+            .filter_map(|entry| entry.boxes.shown_tree()?.float.tree())
             .map(|tree| tree.options.format())
             .collect();
         if formats.is_empty() {
@@ -155,24 +155,23 @@ impl State {
         client: ClientId,
         rows: &[TreeRow],
     ) -> Option<Panel> {
-        if !self.clients.get(&client)?.floats.shows_tree() {
+        if !self.clients.get(&client)?.boxes.shows_tree() {
             return None;
         }
         let nodes = tree_nodes(rows);
-        let floats = &mut self.clients.get_mut(&client)?.floats;
-        let panel = floats.shown()?.panel.clone();
+        let boxes = &mut self.clients.get_mut(&client)?.boxes;
+        let panel = boxes.shown_tree()?.panel.clone();
         let size = panel.body_size();
-        let view = &mut floats.shown_tree_mut()?.view;
+        let view = &mut boxes.shown_tree_mut()?.view;
         let lines = view.settle(&nodes, usize::from(size.rows));
         let (top, at) = (view.top(), view.selected_at());
         let tree = self
             .clients
             .get(&client)?
-            .floats
-            .shown()?
+            .boxes
+            .shown_tree()?
             .float
-            .tree
-            .as_deref()?;
+            .tree()?;
         let format = tree.options.format();
         let draw = Drawing {
             glyphs: Glyphs::for_lines(self.config.look.lines),

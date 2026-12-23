@@ -9,6 +9,7 @@ use super::{
 };
 use crate::command::{Command, TreeOptions};
 use crate::floating::Ending;
+use crate::floating::tests::{Y, float};
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
 use crate::model::ClientId;
@@ -24,20 +25,41 @@ fn choose_tree(h: &mut Harness) {
     h.run(human(1), cmd).unwrap();
 }
 
-#[test]
-fn a_tree_taking_the_mouse_ends_the_edge_scroll_and_the_selection() {
+/// Client 1 dragging on the top row, which has scrolled its pane up once.
+fn scrolling_up() -> Harness {
     let mut h = with_history();
     drag_from_row_10_to(&mut h, 0);
     assert_eq!(offset(&h), 1);
-    choose_tree(&mut h);
-    later(&mut h, 50);
-    assert_eq!(offset(&h), 1, "no step once the tree is up");
+    h
+}
+
+/// Opens a tree on client 1 and asserts that its pane scrolls no further.
+fn assert_a_tree_ends_the_scroll(h: &mut Harness) {
+    let before = offset(h);
+    choose_tree(h);
+    later(h, 50);
+    assert_eq!(offset(h), before, "no step once the tree is up");
     assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn a_tree_taking_the_mouse_ends_the_edge_scroll_and_the_selection() {
+    let mut h = scrolling_up();
+    assert_a_tree_ends_the_scroll(&mut h);
     mouse(&mut h, RELEASE, 0, 0);
     h.state.end_shown_float(ClientId(1), Ending::Dismissed);
     mouse(&mut h, DRAG, 0, 5);
     mouse(&mut h, RELEASE, 0, 5);
     assert_eq!(buffers(&h), 0, "the gesture ended with the tree");
+}
+
+#[test]
+fn a_tree_that_opens_under_a_prompt_ends_the_edge_scroll() {
+    let mut h = scrolling_up();
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    later(&mut h, 50);
+    assert_eq!(offset(&h), 2, "a prompt leaves the mouse alone");
+    assert_a_tree_ends_the_scroll(&mut h);
 }
 
 #[test]

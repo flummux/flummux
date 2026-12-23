@@ -1,7 +1,7 @@
 //! How much of the mouse each client's host terminal is asked to report.
 
 use super::State;
-use crate::model::{ClientId, Focus};
+use crate::model::ClientId;
 use crate::screen::MouseReport;
 
 impl State {
@@ -9,12 +9,13 @@ impl State {
     /// mouse option on, all motion while a program on show in its session's
     /// active window asked for that (1003), and otherwise clicks and drags;
     /// with it off, what the program in the session's active pane asked for,
-    /// or nothing while that pane is in copy mode or covered.
+    /// or nothing while that pane is in copy mode or a box that takes keys or
+    /// the pane numbers cover it.
     pub(crate) fn host_mouse(&self, client: ClientId) -> MouseReport {
         if !self.config.keys.mouse() {
             return self
                 .focus(client)
-                .filter(|&focus| !self.is_covered(client, focus))
+                .filter(|_| !self.taker(client).covers_pane())
                 .filter(|focus| !self.in_copy_mode(focus.pane))
                 .and_then(|focus| self.pane_input_modes(focus.pane))
                 .map_or(MouseReport::Off, |modes| modes.mouse);
@@ -24,16 +25,6 @@ impl State {
         } else {
             MouseReport::Drag
         }
-    }
-
-    /// Whether a box that takes input or the pane numbers are on `client`'s
-    /// screen, over the panes of the window `focus` names. A message box
-    /// that lets keys through lets the mouse through too.
-    fn is_covered(&self, client: ClientId, focus: Focus) -> bool {
-        self.clients.get(&client).is_some_and(|entry| {
-            let numbers = entry.picker.map(|picker| picker.window);
-            entry.box_taker().is_some() || numbers == Some(focus.window)
-        })
     }
 
     /// Whether a program on show to `client` asked for all motion.

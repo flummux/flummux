@@ -215,7 +215,6 @@ impl State {
             .collect();
         for id in attached {
             self.send_host_modes(id);
-            self.resize_notices(id);
             self.resize_floats(id);
         }
         held.sort_unstable_by_key(|(id, _)| *id);

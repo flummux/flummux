@@ -5,9 +5,9 @@ use std::time::Duration;
 use flummux_protocol::Size;
 
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
-use crate::floating::Renaming;
-use crate::floating::tests::{Y, float};
+use crate::floating::tests::{Y, float, line_box};
 use crate::floating::tree::Collapsed;
+use crate::floating::{ANSWER_GUARD, Body, Renaming};
 use crate::format::{Format, Scope};
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId, WindowId};
@@ -44,7 +44,7 @@ fn tree_on_one_pane() -> (Harness, OutboxReceiver) {
 /// How many of client 1's boxes are trees.
 fn trees(h: &Harness) -> usize {
     let floats = h.state.floats_on(ClientId(1));
-    floats.iter().filter(|float| float.tree.is_some()).count()
+    floats.iter().filter(|float| float.tree().is_some()).count()
 }
 
 const TOO_SMALL: &str = "the screen is too small for choose-tree";
@@ -55,9 +55,9 @@ fn choose_tree_opens_a_full_screen_tree() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     assert!(matches!(choose(&mut h, human(1)), Ok(Outcome::TreeShown)));
     let floats = h.state.floats_on(ClientId(1));
-    assert!(floats[0].tree.is_some());
-    assert_eq!(floats[0].content.title, "choose-tree");
-    let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
+    assert!(floats[0].tree().is_some());
+    assert_eq!(floats[0].content().title, "choose-tree");
+    let shown = h.state.clients[&ClientId(1)].boxes.shown().unwrap();
     let whole = Rect {
         col: 0,
         row: 0,
@@ -65,7 +65,7 @@ fn choose_tree_opens_a_full_screen_tree() {
         rows: 24,
     };
     assert_eq!(shown.panel.rect, whole);
-    assert!(h.state.clients[&ClientId(1)].floats.shows_tree());
+    assert!(h.state.clients[&ClientId(1)].boxes.shows_tree());
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn a_second_tree_replaces_the_first() {
 }
 
 #[test]
-fn a_tree_waits_behind_a_box_and_is_never_displaced() {
+fn a_tree_shows_under_a_prompt_and_is_never_displaced() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     h.state.open_float(ClientId(1), float("first", &[Y], None));
     choose(&mut h, human(1)).unwrap();
@@ -86,9 +86,11 @@ fn a_tree_waits_behind_a_box_and_is_never_displaced() {
             .open_float(ClientId(1), float(&n.to_string(), &[Y], None));
     }
     assert_eq!(trees(&h), 1);
-    assert!(!h.state.clients[&ClientId(1)].floats.shows_tree());
+    let boxes = &h.state.clients[&ClientId(1)].boxes;
+    assert!(boxes.shows_tree());
+    assert_eq!(boxes.shown().unwrap().float.content().body, "first");
     choose(&mut h, human(1)).unwrap();
-    assert_eq!(trees(&h), 1, "a new tree replaces a waiting one");
+    assert_eq!(trees(&h), 1, "a new tree replaces the one under the prompt");
 }
 
 #[test]
@@ -128,7 +130,7 @@ fn the_bar_s_row_counts_against_the_tree_s_smallest_screen() {
 /// Where client 1's tree is laid out.
 fn tree_rect(h: &Harness) -> Rect {
     h.state.clients[&ClientId(1)]
-        .floats
+        .boxes
         .shown()
         .unwrap()
         .panel
@@ -168,7 +170,7 @@ fn shrinking_under_the_tree_closes_it() {
 fn a_resize_lays_the_tree_out_again_full_screen() {
     let (mut h, _rx) = tree_on_one_pane();
     h.resize(1, Size::new(40, 10)).unwrap();
-    let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
+    let shown = h.state.clients[&ClientId(1)].boxes.shown().unwrap();
     assert_eq!((shown.panel.rect.cols, shown.panel.rect.rows), (40, 10));
 }
 
@@ -251,8 +253,8 @@ fn under_a_tree(config: ServerConfig) -> (Harness, OutboxReceiver) {
 /// The line client 1's tree has its selection on, once drawn.
 fn selected(h: &mut Harness) -> usize {
     h.state.render_dirty();
-    let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
-    shown.float.tree.as_ref().unwrap().view.selected_at()
+    let shown = h.state.clients[&ClientId(1)].boxes.shown().unwrap();
+    shown.float.tree().unwrap().view.selected_at()
 }
 
 /// The window client 1 is looking at.
@@ -296,12 +298,43 @@ fn root_bindings_do_not_run_under_the_tree() {
     assert_eq!(trees(&h), 1);
 }
 
+/// Asserts that `C-b c` opens a window from under the tree on client 1's
+/// screen.
+fn assert_a_chord_runs(h: &mut Harness) {
+    h.input(1, b"\x02c");
+    assert_eq!(active_window(h), WindowId(2), "C-b c opened a window");
+    assert_eq!(trees(h), 1);
+}
+
 #[test]
 fn the_prefix_still_works_under_the_tree() {
     let (mut h, _rx) = under_a_tree(test_config());
-    h.input(1, b"\x02c");
-    assert_eq!(active_window(&h), WindowId(2), "C-b c opened a window");
-    assert_eq!(trees(&h), 1);
+    assert_a_chord_runs(&mut h);
+}
+
+#[test]
+fn a_chord_under_a_tree_runs_with_pane_numbers_up() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.input(1, b"\x02q");
+    assert!(h.state.clients[&ClientId(1)].picker.is_some());
+    assert_a_chord_runs(&mut h);
+}
+
+#[test]
+fn a_confirmation_shows_over_a_tree_and_the_tree_keeps_its_selection() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.input(1, b"j");
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    h.clock.advance(ANSWER_GUARD);
+    let drawn = (0..24).any(|row| h.frame_row(1, row).contains("ok?"));
+    assert!(drawn, "over the tree");
+    h.input(1, b"j");
+    assert_eq!(h.state.floats_on(ClientId(1)).len(), 2, "both are up");
+    h.input(1, b"y");
+    assert_eq!(h.state.floats_on(ClientId(1)).len(), 1, "y answered");
+    assert_eq!(selected(&mut h), 3);
+    h.input(1, b"j");
+    assert_eq!(selected(&mut h), 4, "the tree has the keys again");
 }
 
 #[test]
@@ -328,13 +361,20 @@ fn a_paste_under_the_tree_is_swallowed_whole() {
     assert_eq!(selected(&mut h), 2, "a key in a read that held a paste");
 }
 
+/// Asserts that a click beside pane 0 goes nowhere.
+fn assert_click_swallowed(h: &mut Harness) {
+    h.input(1, b"\x1b[<0;70;5M\x1b[<0;70;5m");
+    assert_eq!(h.state.focus(ClientId(1)).unwrap().pane, PaneId(0));
+    assert_eq!(trees(h), 1);
+    assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
+}
+
 #[test]
 fn mouse_under_the_tree_is_swallowed() {
     let (mut h, _rx) = under_a_tree(config_from("[options]\nmouse = true\n"));
-    h.input(1, b"\x1b[<0;70;5M\x1b[<0;70;5m");
-    assert_eq!(h.state.focus(ClientId(1)).unwrap().pane, PaneId(0));
-    assert_eq!(trees(&h), 1);
-    assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
+    assert_click_swallowed(&mut h);
+    h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    assert_click_swallowed(&mut h);
 }
 
 #[test]
@@ -385,23 +425,22 @@ fn a_chord_after_the_enter_that_ends_a_prompt_passes_the_tree_it_uncovers() {
 
 /// The text of the prompt on client 1's screen, if the box it shows is one.
 fn prompt_text(h: &Harness) -> Option<String> {
-    let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-    shown
-        .float
-        .entry
-        .as_ref()
-        .map(|entry| entry.text().to_owned())
+    let shown = h.state.clients[&ClientId(1)].boxes.shown()?;
+    match &shown.float.body {
+        Body::Line { entry, .. } => Some(entry.text().to_owned()),
+        _ => None,
+    }
 }
 
-/// Client 1 under the box `first` opens, with a prompt to rename `@0`
-/// waiting behind it.
-fn prompt_behind(first: impl FnOnce(&mut Harness)) -> (Harness, OutboxReceiver) {
+/// Client 1 under a prompt that starts as `first`, with a prompt to rename
+/// `@0` waiting behind it.
+fn prompt_behind_another() -> (Harness, OutboxReceiver) {
     let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
-    first(&mut h);
+    h.state.open_float(ClientId(1), line_box("first"));
     h.state
         .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
         .unwrap();
-    assert_eq!(prompt_text(&h), None, "the prompt waits");
+    assert_eq!(prompt_text(&h).as_deref(), Some("first"), "the other waits");
     (h, rx)
 }
 
@@ -413,28 +452,51 @@ fn assert_prompt_untouched(h: &Harness, read: &[u8]) {
 }
 
 #[test]
-fn keys_after_the_key_that_closes_a_tree_reach_the_prompt_it_uncovers() {
-    for read in [&b"qzz\r"[..], b"\rzz\r"] {
-        let (mut h, _rx) = prompt_behind(|h| {
-            choose(h, human(1)).unwrap();
-        });
+fn keys_after_the_key_that_ends_a_prompt_reach_the_prompt_it_uncovers() {
+    for read in [&b"\x07zz\r"[..], b"\rzz\r"] {
+        let (mut h, _rx) = prompt_behind_another();
         h.input(1, read);
-        assert_eq!(trees(&h), 0, "{read:?}");
         assert_eq!(prompt_text(&h), None, "{read:?}");
         assert_eq!(h.window_of(0).name, "shzz", "{read:?}");
     }
 }
 
 #[test]
-fn a_prefix_typed_into_the_prompt_a_tree_uncovers_waits_for_its_key() {
-    let (mut h, _rx) = prompt_behind(|h| {
-        choose(h, human(1)).unwrap();
-    });
-    h.input(1, b"q\x02w\x02");
+fn a_prefix_typed_into_the_prompt_another_uncovers_waits_for_its_key() {
+    let (mut h, _rx) = prompt_behind_another();
+    h.input(1, b"\x07\x02w\x02");
     assert_eq!(trees(&h), 0, "C-b w opened no tree");
-    assert_prompt_untouched(&h, b"q\x02w\x02");
+    assert_prompt_untouched(&h, b"\x07\x02w\x02");
     h.input(1, b"\r");
     assert_prompt_untouched(&h, b"\r");
     h.input(1, b"\r");
     assert_eq!(prompt_text(&h), None, "Enter alone ended the prompt");
+}
+
+/// Client 1 of [`under_a_tree`] with a prompt to rename `@0` over the
+/// tree.
+fn prompt_over_a_tree() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = under_a_tree(test_config());
+    h.state
+        .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
+        .unwrap();
+    assert_eq!(prompt_text(&h).as_deref(), Some("sh"));
+    (h, rx)
+}
+
+#[test]
+fn keys_after_the_key_that_ends_a_prompt_reach_the_tree_it_uncovers() {
+    let (mut h, _rx) = prompt_over_a_tree();
+    h.input(1, b"j\rj");
+    assert_eq!(prompt_text(&h), None);
+    assert_eq!(h.window_of(0).name, "shj");
+    assert_eq!(selected(&mut h), 3, "one j was the prompt's");
+}
+
+#[test]
+fn a_resize_too_small_for_a_tree_leaves_the_prompt_over_it() {
+    let (mut h, _rx) = prompt_over_a_tree();
+    h.resize(1, Size::new(11, 24)).unwrap();
+    assert_eq!(trees(&h), 0);
+    assert_eq!(prompt_text(&h).as_deref(), Some("sh"));
 }

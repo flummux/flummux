@@ -3,7 +3,7 @@
 
 use flummux_protocol::Size;
 
-use super::{options, trees};
+use super::{options, selected, trees};
 use crate::bindings::Template;
 use crate::command::{Actor, Axis, Command, TreeOptions};
 use crate::floating::tree::Collapsed;
@@ -166,4 +166,33 @@ fn an_agents_template_moves_the_client_only_with_client_attach() {
         h.input(1, b"6");
         assert_eq!(looking_at(&h).0, SessionId(shown), "{kind:?}");
     }
+}
+
+/// Types `reads` into a prompt to rename `@0` over a tree whose choice opens
+/// a window, on a screen with room for two lines of the name. Asserts that
+/// the tree chose nothing, and gives back what `@0` is called.
+fn renamed_over_a_tree(reads: &[&[u8]]) -> String {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("new-window"));
+    h.resize(1, Size::new(20, 4)).unwrap();
+    let line = selected(&mut h);
+    h.input(1, b"\x02,");
+    for read in reads {
+        h.input(1, read);
+    }
+    assert_eq!(h.state.floats_on(ClientId(1)).len(), 1, "the prompt ended");
+    assert_eq!(trees(&h), 1, "the tree chose nothing");
+    assert_eq!(selected(&mut h), line);
+    assert_eq!(h.session(0).windows.len(), 2, "its template did not run");
+    h.window_of(0).name.clone()
+}
+
+#[test]
+fn a_name_too_long_for_its_prompt_never_reaches_the_tree_under_it() {
+    let long = "j".repeat(60);
+    let in_one_read = renamed_over_a_tree(&[format!("{long}\r").as_bytes()]);
+    let two_lines = format!("sh{}", "j".repeat(26));
+    assert_eq!(in_one_read, two_lines, "what fitted");
+    let apart = renamed_over_a_tree(&[long.as_bytes(), b"\r"]);
+    assert_eq!(apart, two_lines, "what fitted");
 }

@@ -1,10 +1,9 @@
 //! A client's input: decoding its keys one action at a time under what takes
 //! them, what they are bound to, the messages a key takes down, and the keys
-//! a box takes before anything else sees them. They go to the topmost box, as
-//! [`ClientEntry::box_taker`](crate::model::ClientEntry::box_taker) says. A
-//! prompt swallows every key but its answer. Any key, or the key after the
-//! prefix, closes a message box that takes input; one that does not takes
-//! none of them.
+//! a box takes before anything else sees them. [`State::taker`] alone decides
+//! what takes the next key. A prompt swallows every key but its answer. Any
+//! key, or the key after the prefix, closes a warning's box; a message's box
+//! takes none of them.
 
 use std::time::Instant;
 
@@ -12,9 +11,20 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::floating::{Ending, ReadSoFar, Take};
-use crate::keys::{Decoded, InputAction, Key, Taker};
+use crate::keys::{BoxKind, Decoded, InputAction, Key, Taker};
 use crate::model::{ClientId, Focus, Life, PaneId};
 use crate::state::State;
+
+/// Whether `taker` is a warning's box.
+fn is_warning(taker: Taker) -> bool {
+    matches!(
+        taker,
+        Taker::Box {
+            kind: BoxKind::AnyCloses,
+            ..
+        }
+    )
+}
 
 impl State {
     /// Decodes all of `bytes` as `client`'s input, one
@@ -59,8 +69,8 @@ impl State {
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
     /// does, but its session is not fitted to it here:
     /// [`State::client_input`] does that once the whole read has been acted
-    /// on. The first step of `read` that types something no message box
-    /// takes, as [`State::typed_past_notices`] says, takes down what
+    /// on. The first step of `read` that types something no warning's box
+    /// takes, as [`State::typed_past_warnings`] says, takes down what
     /// [`State::clear_message`] does; no later one does, so a message the
     /// read itself shows stays.
     /// An unknown client gets no actions and its read is done.
@@ -71,6 +81,7 @@ impl State {
         now: Instant,
         read: &mut ReadSoFar,
     ) -> Decoded {
+        self.drop_stale_picker(client);
         let base = self.base_table(client);
         let taker = self.taker(client);
         let Some(entry) = self.clients.get_mut(&client) else {
@@ -87,7 +98,7 @@ impl State {
         if entry.keys.take_use() {
             self.mark_used(client);
         }
-        let typed = self.typed_past_notices(client, &step.actions);
+        let typed = self.typed_past_warnings(client, &step.actions);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
@@ -95,12 +106,13 @@ impl State {
         step
     }
 
-    /// What takes the next key `client` types: the box on its screen that
-    /// [`ClientEntry::box_taker`](crate::model::ClientEntry::box_taker)
-    /// picks, else the pane numbers, else its focused pane, which that key
-    /// closes if the pane is dead and was kept until one is typed.
-    fn taker(&mut self, client: ClientId) -> Taker {
-        if let Some(taker) = self.box_taker(client) {
+    /// What takes the next key `client` types: the topmost box on its screen
+    /// that takes keys, else the pane numbers, else its focused pane, which
+    /// that key closes if the pane is dead and was kept until one is typed.
+    /// Everything that asks who gets a key, a chord or a new paste asks this.
+    pub(crate) fn taker(&self, client: ClientId) -> Taker {
+        let boxed = self.clients.get(&client).and_then(|c| c.boxes.taker());
+        if let Some(taker) = boxed {
             return taker;
         }
         if let Some(picker) = self.picker_on_show(client) {
@@ -117,12 +129,6 @@ impl State {
         }
     }
 
-    /// How the box on `client`'s screen that takes its keys does so, if one
-    /// does; none for an unknown client.
-    fn box_taker(&self, client: ClientId) -> Option<Taker> {
-        self.clients.get(&client)?.box_taker()
-    }
-
     /// Notes that `client` has `key`, decoded for `table`, run now, as
     /// [`PrefixDecoder::key_ran`](crate::keys::PrefixDecoder::key_ran) does.
     pub(crate) fn key_ran(&mut self, client: ClientId, key: &Key, table: TableId) {
@@ -133,25 +139,25 @@ impl State {
     }
 
     /// Takes `client`'s messages down as [`State::clear_message`] does if the
-    /// decoder just reported a key typed that no message box takes, as
-    /// [`State::typed_past_notices`] says.
+    /// decoder just reported a key typed that no warning's box takes, as
+    /// [`State::typed_past_warnings`] says.
     pub(in crate::state) fn clear_message_on_keys(
         &mut self,
         client: ClientId,
         actions: &[InputAction],
     ) {
-        if self.typed_past_notices(client, actions) {
+        if self.typed_past_warnings(client, actions) {
             self.clear_message(client);
         }
     }
 
-    /// Whether `client` typed something that no message box takes in the
+    /// Whether `client` typed something that no warning's box takes in the
     /// input that decoded to `actions`, none of them acted on yet: the
     /// prefix, or an action that is a key, the bytes of one or a paste. Host
-    /// focus reports and mouse events are not typed. What a message box
+    /// focus reports and mouse events are not typed. What a warning's box
     /// takes does nothing but close it, so it takes no message down.
     /// Forgets that the prefix was pressed, so it counts once.
-    fn typed_past_notices(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
+    fn typed_past_warnings(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
         let prefix_pressed = self
             .clients
             .get_mut(&client)
@@ -160,26 +166,26 @@ impl State {
             InputAction::Mouse(_) | InputAction::Focus(_) => false,
             InputAction::Key { .. }
             | InputAction::Forward(_)
-            | InputAction::Paste { starts: true, .. } => !self.notice_is_next(client),
+            | InputAction::Paste { starts: true, .. } => !self.warning_is_next(client),
             InputAction::Paste { starts: false, .. } => !self
                 .clients
                 .get(&client)
-                .is_some_and(|entry| matches!(entry.paste_taker, Taker::Notice { .. })),
+                .is_some_and(|entry| is_warning(entry.paste_taker)),
         });
-        typed || (prefix_pressed && !self.notice_is_next(client))
+        typed || (prefix_pressed && !self.warning_is_next(client))
     }
 
-    /// Whether a message box takes the next key `client` types, a chord's
+    /// Whether a warning's box takes the next key `client` types, a chord's
     /// included.
-    fn notice_is_next(&self, client: ClientId) -> bool {
-        matches!(self.box_taker(client), Some(Taker::Notice { .. }))
+    fn warning_is_next(&self, client: ClientId) -> bool {
+        is_warning(self.taker(client))
     }
 
-    /// Whether a box on `client`'s screen took `action`, ending the box if it
-    /// should. What a message box does with a key is for
-    /// [`State::notice_takes`] to say. A key of a `read` that held a paste
-    /// never answers or closes a box, which swallows it: pasted text can hold
-    /// its own end and start brackets around a `y`. Typed bytes that the read
+    /// Whether the topmost box on `client`'s screen that takes keys took
+    /// `action`, ending the box if it should. A tree is for
+    /// [`State::tree_takes`]. A key of a `read` that held a paste never
+    /// answers or closes a box, which swallows it: pasted text can hold its
+    /// own end and start brackets around a `y`. Typed bytes that the read
     /// follows with part of a key do not answer one either: they were not
     /// typed alone. A key that ends a box does nothing else; the keys after
     /// it act on what is there then, a prefix the decoder holds after it
@@ -213,27 +219,6 @@ impl State {
         }
     }
 
-    /// Whether a message box on `client`'s screen that takes input took
-    /// `action`, which it does not under a prompt: every key, which closes
-    /// the newest and does nothing else, unless its `read` held a paste, when
-    /// the box stays. The mouse and host focus reports pass, and so does a
-    /// paste, which [`State::paste_swallowed`] judges first.
-    pub(crate) fn notice_takes(
-        &mut self,
-        client: ClientId,
-        action: &InputAction,
-        read: ReadSoFar,
-    ) -> bool {
-        let is_key = matches!(action, InputAction::Key { .. } | InputAction::Forward(_));
-        if !is_key || !self.notice_is_next(client) {
-            return false;
-        }
-        if !read.pasted && self.close_notice(client) {
-            self.hand_on(client);
-        }
-        true
-    }
-
     /// Hands what `client`'s decoder holds, which came after the key that
     /// just ended a box, to what takes the keys now, as
     /// [`PrefixDecoder::hand_on`](crate::keys::PrefixDecoder::hand_on) does.
@@ -244,11 +229,11 @@ impl State {
         }
     }
 
-    /// What the box on `client`'s screen does with `action` by its keys, for
-    /// a box that is not typed into. `None` when no box is up. A key of
-    /// `read` is judged typed when `read` arrived, however long the keys
-    /// before it took, so a box that a key of the read uncovered is never
-    /// answered by the rest of it. A key in a read that held a paste is
+    /// What the topmost box on `client`'s screen that takes keys does with
+    /// `action`, for a box that is not typed into. `None` when there is none.
+    /// A key of `read` is judged typed when `read` arrived, however long the
+    /// keys before it took, so a box that a key of the read uncovered is
+    /// never answered by the rest of it. A key in a read that held a paste is
     /// swallowed, and so are typed bytes that would answer if the decoder,
     /// which has just decoded them, holds part of another key that came
     /// after them.
@@ -260,7 +245,7 @@ impl State {
         read: ReadSoFar,
     ) -> Option<Take> {
         let entry = self.clients.get(&client)?;
-        let shown = entry.floats.shown()?;
+        let shown = entry.boxes.top_taking_keys()?;
         let runs_on = matches!(action, InputAction::Forward(_)) && entry.keys.is_inside_key();
         Some(match shown.takes(action, modes, read.at) {
             Take::Pass => Take::Pass,
@@ -270,17 +255,17 @@ impl State {
         })
     }
 
-    /// Types `action` into the box on `client`'s screen if it takes a line of
-    /// text, and has the client redrawn when the box swallowed it. `None`
-    /// when no such box is up.
+    /// Types `action` into the topmost box on `client`'s screen that takes
+    /// keys if it takes a line of text, and has the client redrawn when the
+    /// box swallowed it. `None` when it does not, or there is none.
     fn type_into_float(
         &mut self,
         client: ClientId,
         action: &InputAction,
         modes: TermModes,
     ) -> Option<Take> {
-        let (floats, screen, position) = self.floats_and_place(client)?;
-        let take = floats.type_into(action, modes, screen, position)?;
+        let (boxes, screen, position) = self.boxes_and_place(client)?;
+        let take = boxes.type_into(action, modes, screen, position)?;
         if take == Take::Swallow {
             self.redraw_client(client);
         }
@@ -289,10 +274,10 @@ impl State {
 
     /// Whether bytes of `client`'s paste are swallowed: all of a paste that
     /// began, at the bytes that hold its start bracket (`starts`), while a
-    /// box that takes input or the pane numbers were on the client's screen,
+    /// box that takes keys or the pane numbers were on the client's screen,
     /// even once they have gone; none of one that began without them, even
-    /// once they are up. A paste never answers a box, nor closes one that
-    /// takes input, and one that begins at the numbers takes them down.
+    /// once they are up. A paste never answers a box nor closes one, and
+    /// one that begins at the numbers takes them down.
     pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
         if starts {
             let taker = self.taker(client);
@@ -437,8 +422,8 @@ mod tests {
     }
 
     fn line_box_body(h: &Harness) -> Option<String> {
-        let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-        Some(shown.float.content.body.clone())
+        let shown = h.state.clients[&ClientId(1)].boxes.shown()?;
+        Some(shown.float.content().body.clone())
     }
 
     #[test]
@@ -779,7 +764,7 @@ mod tests {
 
     /// The box on client 1's screen.
     fn shown(h: &Harness) -> Option<&Shown> {
-        h.state.clients[&ClientId(1)].floats.shown()
+        h.state.clients[&ClientId(1)].boxes.shown()
     }
 
     fn windows(h: &Harness) -> usize {
@@ -825,7 +810,7 @@ mod tests {
     /// Asserts that the box `ok?` is on client 1's screen, unanswered, and
     /// that nothing reached `%0`.
     fn assert_still_asked(h: &Harness) {
-        let body = shown(h).map(|shown| shown.float.content.body.clone());
+        let body = shown(h).map(|shown| shown.float.content().body.clone());
         assert_eq!(body.as_deref(), Some("ok?"));
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
@@ -946,7 +931,7 @@ mod tests {
         let (mut h, _rx) = harness_with_lasting_message(|_| {});
         assert_eq!(h.state.next_deadline(), None);
         h.clock.advance(Duration::from_secs(3600));
-        h.state.expire_messages();
+        h.state.on_deadline();
         assert!(has_message(&h));
         h.state.feed_keys(ClientId(1), b"x");
         assert!(!has_message(&h));

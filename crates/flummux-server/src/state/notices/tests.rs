@@ -6,8 +6,8 @@ use flummux_protocol::{Attrs, Color, Size};
 use super::*;
 use crate::bindings::TableId;
 use crate::command::{Axis, Command, MessageOverrides};
-use crate::floating::ANSWER_GUARD;
 use crate::floating::tests::{Y, float, line_box};
+use crate::floating::{ANSWER_GUARD, Ending};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, StatusEntry, WindowId};
 use crate::outbox::OutboxReceiver;
@@ -72,7 +72,7 @@ fn place(h: &Harness) -> Rect {
 
 /// When the first of client 1's messages goes by itself.
 fn due(h: &Harness) -> Option<Instant> {
-    h.state.clients[&ClientId(1)].message_due()
+    h.state.clients[&ClientId(1)].overlay_due()
 }
 
 fn windows(h: &Harness) -> usize {
@@ -93,8 +93,9 @@ fn open_prompt(h: &mut Harness) {
 
 /// What the prompt on client 1's screen says.
 fn prompt(h: &Harness) -> Option<&str> {
-    let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-    Some(&shown.float.content.body)
+    let topmost = h.state.clients[&ClientId(1)].boxes.shown();
+    let shown = topmost.filter(|shown| shown.float.tree().is_none())?;
+    Some(&shown.float.content().body)
 }
 
 /// Asserts that client 1 shows `hi` on its line alone, and just started to.
@@ -343,7 +344,7 @@ fn every_way_a_client_goes_closes_its_message_boxes() {
         way(&mut h);
         let left = h.state.clients.get(&ClientId(1));
         assert!(
-            left.is_none_or(|entry| entry.notices.panels().count() == 0),
+            left.is_none_or(|entry| entry.boxes.panels().count() == 0),
             "way {n}"
         );
         assert_eq!(h.state.next_deadline(), None, "way {n}");
@@ -435,7 +436,7 @@ fn an_agents_message_is_transparent_to_input() {
     };
     h.run(agent(7), show).unwrap();
     assert_eq!(boxes(&h), ["hi"]);
-    assert_eq!(h.state.clients[&ClientId(1)].notices.taker(), None);
+    assert_eq!(h.state.clients[&ClientId(1)].boxes.taker(), None);
     h.input(1, b"x");
     assert_eq!(boxes(&h), ["hi"]);
     assert_eq!(h.typed(0).concat(), b"x");
@@ -592,7 +593,7 @@ fn what_a_box_swallows_of_a_read_that_held_a_paste_leaves_the_line() {
         let both = (vec!["w".to_owned()], Some("line".to_owned()));
         assert_eq!(left(&h), both, "{read:?}");
     }
-    assert!(h.state.close_notice(ClientId(1)));
+    h.state.end_shown_float(ClientId(1), Ending::Dismissed);
     h.input(1, b"p\x1b[201~");
     assert_eq!(left(&h), (vec![], Some("line".to_owned())), "its last part");
     assert_eq!(h.typed(0), NOTHING);
@@ -751,8 +752,8 @@ fn warned_over_a_tree() -> (Harness, OutboxReceiver) {
 
 /// The line selected in the tree on client 1's screen, if it shows one.
 fn selected(h: &Harness) -> Option<usize> {
-    let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-    Some(shown.float.tree.as_ref()?.view.selected_at())
+    let shown = h.state.clients[&ClientId(1)].boxes.shown_tree()?;
+    Some(shown.float.tree()?.view.selected_at())
 }
 
 fn panes(h: &Harness) -> usize {
@@ -837,7 +838,7 @@ fn a_paste_over_a_warning_and_a_tree_reaches_neither() {
         h.input(1, read);
         assert_tree_untouched(&h, true, read);
     }
-    assert!(h.state.close_notice(ClientId(1)));
+    h.state.end_shown_float(ClientId(1), Ending::Dismissed);
     let last = b"\r\x1b[201~";
     h.input(1, last);
     assert_tree_untouched(&h, false, last);
@@ -865,26 +866,24 @@ fn the_mouse_over_a_warning_and_a_tree_reaches_no_pane() {
 }
 
 #[test]
-fn a_prompt_that_waited_behind_a_tree_takes_the_keys_before_a_warning() {
+fn a_prompt_over_a_warning_and_a_tree_takes_the_keys_first() {
     let (mut h, _rx) = warned_over_a_tree();
     h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+    let all = (Some("ok?"), vec!["w".to_owned()]);
     h.input(1, b"y");
-    assert_tree_untouched(&h, false, b"y");
-    warn(&mut h, "w");
-    h.input(1, b"xq");
-    assert_eq!((prompt(&h), boxes(&h)), (Some("ok?"), vec![]));
-    warn(&mut h, "w");
-    h.input(1, b"y");
-    assert_eq!(prompt(&h), Some("ok?"), "inside the guard");
+    assert_eq!((prompt(&h), boxes(&h)), all, "inside the guard");
     h.clock.advance(ANSWER_GUARD);
-    h.input(1, b"\x1b[200~y\x1b[201~");
-    h.input(1, b"\x02c");
-    let both = (Some("ok?"), vec!["w".to_owned()]);
-    assert_eq!((prompt(&h), boxes(&h)), both);
+    for read in [&b"\x1b[200~y\x1b[201~"[..], b"\x02c", b"k", b"\r"] {
+        h.input(1, read);
+        assert_eq!((prompt(&h), boxes(&h)), all, "{read:?}");
+    }
     h.input(1, b"y");
     assert_eq!((prompt(&h), boxes(&h)), (None, vec!["w".to_owned()]));
-    h.input(1, b"y");
+    h.input(1, b"k");
     assert_eq!(boxes(&h), [""; 0], "the next key is the warning's");
+    assert_eq!((selected(&h), panes(&h)), (Some(3), 2));
+    h.input(1, b"k");
+    assert_eq!(selected(&h), Some(2), "the one after it is the tree's");
     assert_eq!((windows(&h), h.typed(0)), (1, vec![]));
 }
 
@@ -924,7 +923,7 @@ fn a_box_is_drawn_over_a_tree_and_a_line_and_under_a_prompt() {
 
     h.input(1, b"q");
     open_prompt(&mut h);
-    let row = h.state.clients[&ClientId(1)].floats.shown().unwrap();
+    let row = h.state.clients[&ClientId(1)].boxes.shown().unwrap();
     let row = row.panel.rect.row;
     assert!(h.frame_row(1, row).contains(" Rename "));
     assert!(frame(&mut h).cursor.visible, "after the prompt's text");
@@ -943,10 +942,11 @@ fn warn_on_the_line(h: &mut Harness, text: &str) {
     let warning = Notice {
         kind: MessageType::Line,
         lasts: None,
-        takes_input: true,
         ..h.state.text_notice(text.to_owned())
     };
-    h.state.show_notice(ClientId(1), warning).unwrap();
+    h.state
+        .show_in_layer(ClientId(1), warning, MessageLayer::Warning)
+        .unwrap();
 }
 
 /// Shows client 1 the message `hi` in a box, and asserts that the box
