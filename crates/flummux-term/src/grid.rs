@@ -786,6 +786,8 @@ mod tests {
         for (clear, left) in [
             ("\x1b[1;2H\x1b[J", ["a", "", ""]),
             ("\x1b[2;1H\x1b[J", ["aa", "", ""]),
+            ("\x1b[H\x1b[B\x1b[J", ["aa", "", ""]),
+            ("\x1b[H\x1b[C\x1b[J", ["a", "", ""]),
             ("\x1b[2;3r\x1b[?6h\x1b[H\x1b[J", ["aa", "", ""]),
             ("\x1b[H\x1b[?J", ["aa", "bb", "cc"]),
         ] {

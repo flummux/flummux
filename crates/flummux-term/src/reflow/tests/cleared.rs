@@ -123,6 +123,16 @@ fn x39_cleared_lines_stay_when_the_pane_grows_under_the_alternate_screen() {
 }
 
 #[test]
+fn x39_a_clear_of_the_alternate_screen_lets_the_primary_lines_come_back() {
+    for clear in ["\x1b[2J", "\x1b[H\x1b[J"] {
+        let mut t = Terminal::new(Size::new(10, 3), Config { history: 100 });
+        t.feed(format!("a\r\nb\r\nc\r\nd\x1b[?1049h{clear}\x1b[?1049l").as_bytes());
+        t.resize(Size::new(10, 4));
+        assert_shows(&t, &["a", "b", "c", "d"], (3, 1), 0);
+    }
+}
+
+#[test]
 fn x39_a_clear_of_a_blank_screen_keeps_the_lines_above_it_in_history() {
     for t in cleared(&[(10, 3), (10, 6)], 100, "a\r\nb\r\nc\r\nd\x1b[1J", "$") {
         assert_shows(&t, &["$", "", "", "", "", ""], (0, 1), 1);
