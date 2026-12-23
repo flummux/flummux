@@ -335,6 +335,14 @@ BS, CUB and the cursor report (DSR 6) take the cursor to be on the last column,
 where tmux takes it to be past it: BS and CUB step left from the last column,
 and the report gives that column.
 
+Moving the cursor up or down by a count (CUU, CUD, CNL, CPL and VPR) stops at a
+scroll margin, as in tmux: up at the top margin when it starts there or below,
+down at the bottom margin when it starts there or above, and otherwise at the
+screen's edge. So a program run above a row that another one reserved, as apt
+does for its progress bar, does not move onto that row. Origin mode does not
+change this; it decides where CUP and VPA count from and stop. tmux ignores VPR,
+which here moves as CUD does.
+
 A pane can be one column wide, where a wide character does not fit. As in tmux
 the character is kept, in the history too, and is whole again when the pane
 widens: the emulator stores it as a cell with no second half after it, which
