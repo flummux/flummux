@@ -522,7 +522,7 @@ a command line:
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor, its selection and whether it ends at the bottom; `-u` then moves a page up. With `-e`, a copy mode it starts ends when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing. A dead pane (see `remain-on-exit`), or one whose `respawn-pane -k` is still waiting for its old program to end, refuses the paste as it refuses typing, and `-d` then keeps the buffer |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. For half a second after a prompt or an agent's question over the tree goes, none of these keys does anything. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command` and `pane_current_path`, which are read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. For half a second after a prompt or an agent's question over the tree goes, none of these keys does anything. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -825,6 +825,7 @@ active pane is, such as `work:1.0`.
 | `pane_active` | `1` for the window's active pane, else `0` |
 | `pane_width`, `pane_height` | The pane's size in cells |
 | `pane_current_command` | The name of the pane's foreground process, as the kernel keeps it (see `if-pane-command`); empty when it cannot be read |
+| `pane_current_path` | The directory the pane's foreground process is in now, with symbolic links resolved; it follows a `cd`. Empty when it cannot be read: the pane is dead, the process belongs to another user, as under `sudo`, or it was the first program of a pipeline and has ended while the rest runs, as in `git log \| less`. A deleted directory shows its old path, on Linux with ` (deleted)` after it |
 | `pane_pid` | The process id of the pane's program; empty before it starts |
 | `pane_title` | The title the pane's program last set (OSC 0 or 2), at most 1,024 bytes; empty until it sets one |
 | `history_size` | How many lines of history the pane holds: how far back `capture-pane -S` reaches |
@@ -941,8 +942,9 @@ Without `-F`, each listing prints its default line. As formats, they are:
 | `list-panes -a` | `#{session_name}:#{window_index}.#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}] #{pane_id}` |
 
 **Escaping.** A value can hold text from outside flummux: a pane's foreground
-command is a name any program can give itself, a pane's title is whatever its
-program sets, and a window takes the name of the program it started with. A
+command is a name any program can give itself, its directory can have any name
+a program gave one, a pane's title is whatever its program sets, and a window
+takes the name of the program it started with. A
 listing, or `display-message -p`, goes to a terminal, where a control
 character would act as part of an escape sequence, or to a script, where a
 newline would split a row in two. So each control character in a value (C0,
@@ -976,14 +978,19 @@ costly: its rows take more than 524288 steps to expand; list less with -t, or
 use a shorter -F`, or `listing too large: more than 4194304 bytes of text;
 list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so its
 first error stops after the limit and the others end `use a shorter -F`. A
-listing asks each pane for its foreground process, a system call per pane,
-only when the format may show `pane_current_command` (a format with an `E:`
-may). The longest listing the bounds allow holds the server for about 35 ms:
-about 16 ms to look up the foreground processes of 4096 panes, up to about
-17 ms to expand its rows, and the rest to build them. The longest expansion
-takes about 0.4 ms (Apple M2, release build). These times were measured
-without session options, which add a lookup to each step that reads a user
-option.
+listing asks each pane for its foreground process only when the format may show
+`pane_current_command`, and for its directory only when it may show
+`pane_current_path`; a format with an `E:` may show both. The longest listing
+the bounds allow holds the server for about 50 ms: about 16 ms for each of the
+two over 4096 panes, up to about 17 ms to expand its rows, and the rest to
+build them. The longest expansion takes about 0.4 ms (Apple M2, release
+build). These times were measured without session options, which add a lookup
+to each step that reads a user option.
+
+On macOS, reading a directory on a network mount that does not answer holds the
+server until it does. This can happen to a listing, a message or a tree whose
+format may show `pane_current_path`, and to a [status bar](#status-bar) whose
+formats reach it. On Linux the read does not wait.
 
 **Differences from tmux.**
 
@@ -1021,6 +1028,11 @@ option.
   and `-F` with `#{pane_active}` marks the active pane.
 - `pane_title` is empty until the pane's program sets a title. tmux starts it as
   the host name.
+- `pane_current_path` is refused in `set-titles-string`, since no title is sent
+  when a program changes directory. tmux allows it there.
+- `pane_current_path` is empty while the foreground process belongs to another
+  user, or was the first program of a pipeline and has ended while the rest
+  runs. tmux on Linux gives the shell's directory then.
 
 #### Status formats
 
@@ -1454,8 +1466,8 @@ for at least 1 ms, as with `mouse`.
 | `automatic-rename` | Whether a window nobody has named takes the name of its active pane's foreground command (default `true`). See [Window names and titles](#window-names-and-titles) |
 | `allow-rename` | Whether a program in a pane may name its window with `ESC k` (default `false`) |
 | `set-titles` | Whether each client's terminal title is set (default `false`) |
-| `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), since with `automatic-rename` on `#{window_name}` follows the active pane's command |
-| `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). Its terminal is closed, as when a pane closes, so a program left running in the background can no longer read or write it. It keeps its session alive and counts against its agent's `pane-limit`. Typing or pasting into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run, and a paste from the terminal is typing), and `paste-buffer`, which is not a key, does not. `respawn-pane` starts a program in it again (one that cannot start leaves it dead, with why on its last row); `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
+| `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), since with `automatic-rename` on `#{window_name}` follows the active pane's command. `#{pane_current_path}` is refused in the same way, since no title is sent when a program changes directory; a shell can put its directory in `#{pane_title}` |
+| `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid`, `pane_current_command` and `pane_current_path` are empty, `if-pane-command` matches nothing). Its terminal is closed, as when a pane closes, so a program left running in the background can no longer read or write it. It keeps its session alive and counts against its agent's `pane-limit`. Typing or pasting into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run, and a paste from the terminal is typing), and `paste-buffer`, which is not a key, does not. `respawn-pane` starts a program in it again (one that cannot start leaves it dead, with why on its last row); `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
 | `bell-action` | Which windows' bells reach the session's clients: `any` (default) every window's, `none` no window's, `current` only the active window's, `other` every window's but the active one. However many bells ring, each client is alerted at most once per frame; bells in a session no client is attached to are dropped |
 | `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` as a [message](#messages) instead, `both` does both |
 | `pane-base-index` | Number of the first pane of each window, in layout order (at most 2147483647; default 0): what `pane_index` and `display-panes` show |
@@ -1818,6 +1830,14 @@ pane, and the separator against the session's active pane, so every
 [format variable](#formats) is available. All clients of a session see the
 same bar, each laid out at its own width. The five format options are
 [status formats](#status-formats).
+
+The bar reads directories only when one of its formats names
+`pane_current_path`, itself or through the user options its `#{E:@name}` expand;
+an `E:` of an option that does not reach it reads none. When it does, the bar
+reads the directory of the active pane of every window of the session each time
+it is expanded. On macOS a directory on a network mount that does not answer
+holds the server until it does, so leave the variable out of the bar if you work
+on such mounts.
 
 A part whose expansion fails (past a bound, an `E:` of a user option that is not
 a format, or a user option that makes no valid style) shows the error's text
