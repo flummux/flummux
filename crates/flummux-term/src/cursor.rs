@@ -49,7 +49,7 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
     emu.dec.origin = emu.saved.origin;
 }
 
-/// The column that erasing, inserting and deleting to the right, and tabs,
+/// The column that erasing, inserting and deleting to the right, HT and CBT
 /// start from: the cursor's, or the one after it while a wrap is pending and
 /// wrap mode is on. In the last column that is past the end of the row, so,
 /// as in tmux and not in alacritty, they leave the row alone (X42). A cursor
@@ -204,7 +204,8 @@ pub(crate) fn tab(emu: &mut Emulator) {
 }
 
 /// CHT: `count` tab stops right, stopping at the last column. Unlike HT it
-/// marks no cell.
+/// marks no cell, counts from the cursor's own column and keeps a pending
+/// wrap.
 pub(crate) fn forward_tabs(emu: &mut Emulator, count: u16) {
     let last = emu.grid.cols() - 1;
     for _ in 0..count.min(emu.grid.cols()) {
@@ -329,8 +330,8 @@ mod tests {
     }
 
     /// Widening leaves the wrap of a saved cursor pending, in what is then
-    /// the middle of the row. As in tmux, tabs count from the column after
-    /// it, and the next character stays on the row.
+    /// the middle of the row. As in tmux, HT and CBT count from the column
+    /// after it, and the next character stays on the row.
     #[test]
     fn x42_a_tab_from_a_wrap_restored_after_widening_cancels_it() {
         for (cols, before, after, row) in [
