@@ -988,9 +988,10 @@ build). These times were measured without session options, which add a lookup
 to each step that reads a user option.
 
 On macOS, reading a directory on a network mount that does not answer holds the
-server until it does. This can happen to a listing, a message or a tree whose
-format may show `pane_current_path`, and to a [status bar](#status-bar) whose
-formats reach it. On Linux the read does not wait.
+server until it does. This can happen to a listing, a message, a tree or the
+line `new-session -P` prints when its format may show `pane_current_path`, and
+to a [status bar](#status-bar) whose formats reach it. On Linux the read does
+not wait.
 
 **Differences from tmux.**
 

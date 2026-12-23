@@ -1643,10 +1643,11 @@ or audit line an agent gets holds search text it did not supply.
   bar only when its formats reach the variable (`Format::reaches`). Linux reads
   a procfs link, which waits on nothing. macOS asks the directory's file system
   for its attributes first, so a network mount that does not answer holds the
-  state task, as it holds tmux. A listing, a message and a tree count an `E:` as
-  showing the variable. The status bar does not, because it is expanded without
-  anybody asking: someone who never named the variable must not be held by it.
-  Reading it elsewhere would make every listing and message a late reply.
+  state task, as it holds tmux. A listing, a message, a tree and the line
+  `new-session -P` prints count an `E:` as showing the variable. The status bar
+  does not, because it is expanded without anybody asking: someone who never
+  named the variable must not be held by it. Reading it elsewhere would make
+  every listing and message a late reply.
 - The status bar's `#()` commands run off the state task. Each tick queues a
   run, as an effect, of each command that is not still running, so a command
   has at most one run at a time and there are at most 16. A run is an async
