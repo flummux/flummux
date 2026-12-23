@@ -808,6 +808,7 @@ active pane is, such as `work:1.0`.
 | `session_id` | The session's id, `$N` |
 | `session_windows` | How many windows the session has |
 | `session_attached` | How many clients are attached to the session |
+| `session_activity` | When the session was last used, in whole seconds since the Unix epoch: when a client last attached or moved to it, or last sent input while attached to it (a key, a paste, a mouse or a focus report); the time it was created if nobody has used it. `switch-client -t` counts even when the client shows the session already. While a prompt or an agent's question has the keys, only the mouse counts, not what is typed into it. Listing the session, output from its panes and a command from a shell or an agent that moves no client to it do not change it. Sessions used within the same second have the same value, as the two that a key switches between do |
 | `session_format` | `1` on a session's row (a `list-sessions` line, a session line of `choose-tree`), else `0` |
 | `window_format` | `1` on a window's row, else `0` |
 | `pane_format` | `1` on a pane's row, else `0` |
@@ -2319,7 +2320,8 @@ to do). Once greeted, the client waits for the command, however long it takes.
 `detach-client`, `send-prefix` and `switch-client -T` are refused. A command
 that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and
-the wheel are uses, and so is attaching or being moved to the session; a focus
+the wheel are uses, and so is attaching, being moved to the session or being
+told by `switch-client -t` to show the session it shows already; a focus
 report and pointer motion are not. tmux differs in three of these: it counts a
 focus report and the pointer motion its terminal reports, and does not count a
 move by `switch-client`. `display-message`, `display-panes` and `choose-tree`

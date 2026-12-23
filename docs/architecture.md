@@ -156,8 +156,10 @@ Consequences:
     not say which it was;
   - apply a window's last preset layout again (`select-layout` with no name);
   - use formats in `display-message`;
-  - read a session's user options, which an agent can set but not read, and
-    whether a window is highlighted (`window_highlight_flag`).
+  - read a session's user options, which an agent can set but not read,
+    whether a window is highlighted (`window_highlight_flag`) and when a
+    session was last used (`session_activity`): an agent's listing does not
+    say.
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
   into pulses for 3 s, and every agent command is logged with the agent,
@@ -213,10 +215,15 @@ leaves the bytes that carry that bracket on to the program.
 `switch-client -t` moves the client to another session instead of switching its
 key table: it dispatches the `AttachClient` that choosing a session in
 `choose-tree` does, of kind `client.attach`, both built by
-`State::move_to_session`. A read stops after it too, since the new session's
-pane may be in copy mode. Through `State::attach_client` it leaves the old
-session by `State::client_left`, so it ends a `destroy-unattached` session it
-was the last client of.
+`Command::show_session`. The command always dispatches it, so naming the session
+the client shows already is a use of that session, as in tmux, but
+`State::attach_client` then has nothing drawn again unless pane numbers go down.
+A choice in a tree goes through `State::move_to_session`, which leaves the step
+out for the session shown: the key that made the choice is a use already. A read
+stops after the command too, since the new session's pane may be in copy mode.
+Through `State::attach_client` the client leaves the old session by
+`State::client_left`, which ends a `destroy-unattached` session it was the last
+client of.
 
 A command line has no client of its own, so one that acts on a client takes the
 client used most recently of those attached to the session it looks in:
@@ -227,6 +234,18 @@ client may have moved, and its session may have been renamed, since it
 attached, so the server sends the session's name with a requested detach
 (`DetachReason::Requested`, protocol 16) for the client to print as it exits.
 The client keeps no session name.
+
+Each session keeps the wall-clock second it was last used in
+(`Session::activity`), which the format variable `session_activity` shows. It
+starts as the time the session was created, and `state/activity.rs` alone
+updates it: when a client attaches, and for whatever a client's decoder decodes
+(`State::note_input`), before that is acted on, so a key that moves the client
+counts for the session it was typed in. As in tmux, this includes the focus
+reports and pointer motion that do not make a client the one used last, and
+leaves out all but the mouse while a prompt, a confirmation or a question has
+the keys (`Taker::asks`). Marking input is no `Command`: like
+`ClientEntry::touched`, it records that input came. `State::usage`, the order a
+bare attach picks from, is separate, and follows creating and attaching alone.
 
 ## Workspace layout
 
@@ -993,8 +1012,10 @@ with the rows the trees were last drawn from: a tree is drawn again when they
 differ, whatever changed them (a command, pane output setting a title, a pane
 exiting, a client leaving), or when a command ran, since a command can change
 what a tree draws beyond its rows (a user option its format reads). History
-sizes count only when a tree's format reads `history_size`, so output scrolling
-in a pane not on show redraws no tree that does not show it.
+sizes count only when a tree's format reads `history_size`, and the time a
+session was last used only when one reads `session_activity`, so output
+scrolling in a pane not on show or input in a session redraws no tree that does
+not show it.
 `pane_current_command` is probed, not pushed, so it is read afresh only when the
 tree is drawn again for another reason. A tree expands its line format only for
 the lines on screen. A choice runs as whoever opened the tree: the person on

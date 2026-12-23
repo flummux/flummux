@@ -778,6 +778,17 @@ id=$(printf '%s\n' "$out" | sed -n 2p | cut -d ' ' -f 1)
 
 `new` uses the default server, so on a `-L` server it needs `-L` too.
 
+To offer the sessions you used most recently first, sort on `session_activity`,
+the time each was last used, and cut it off again:
+
+```sh
+flummux list-sessions -F '#{session_activity} #{session_id} #{session_name}' |
+  sort -s -k 1,1nr | cut -d ' ' -f 2-
+```
+
+It prints what `list-sessions` prints in the scripts above, in that order.
+Sessions used within the same second stay in name order.
+
 ### An ephemeral session
 
 A picker that runs as the terminal's command wants a session that goes away
