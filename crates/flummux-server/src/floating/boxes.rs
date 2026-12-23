@@ -173,10 +173,11 @@ impl Boxes {
     ///
     /// The mouse and host focus reports and pastes pass. A key of any table
     /// but the root one (after the prefix or a switch to a named table) is
-    /// swallowed. Other keys are typed as the bytes the pane's
-    /// modes give them: Enter answers, Escape, `C-c` and `C-g` cancel. The
-    /// box is laid out again for the new text, and ends when it no longer
-    /// fits `screen`.
+    /// swallowed. Other keys are typed as the bytes the pane's modes give
+    /// them: Enter answers, Escape, `C-c` and `C-g` cancel. The box is laid
+    /// out again for the new text. Text that would leave the box no room on
+    /// `screen` is swallowed and changes nothing, so that the box stays and
+    /// the keys after it go on to it, not to what is under it.
     pub(crate) fn type_into(
         &mut self,
         action: &InputAction,
@@ -185,7 +186,7 @@ impl Boxes {
         position: BoxPosition,
     ) -> Option<Take> {
         let shown = self.shown.iter_mut().rfind(|up| takes_keys(up))?;
-        let Body::Line { content, entry } = &mut shown.float.body else {
+        let Body::Line { content, entry } = &shown.float.body else {
             return None;
         };
         let encoded;
@@ -203,19 +204,26 @@ impl Boxes {
             InputAction::Key { .. } => return Some(Take::Swallow),
             InputAction::Forward(bytes) => bytes.as_slice(),
         };
-        Some(match entry.type_bytes(bytes) {
-            Typed::Entered => Take::End(Ending::Entered),
+        let mut entry = entry.clone();
+        let typed = entry.type_bytes(bytes);
+        let content = content.with_body(entry.text());
+        let float = Float {
+            body: Body::Line { content, entry },
+            ..shown.float.clone()
+        };
+        Some(match typed {
+            Typed::Entered => {
+                shown.float = float;
+                Take::End(Ending::Entered)
+            }
             Typed::Cancelled => Take::End(Ending::Dismissed),
             Typed::Unchanged => Take::Swallow,
             Typed::Changed => {
-                *content = content.with_body(entry.text());
-                match panel_for(&shown.float, screen.into(), position) {
-                    Some(panel) => {
-                        shown.panel = panel;
-                        Take::Swallow
-                    }
-                    None => Take::End(Ending::CannotShow),
+                if let Some(panel) = panel_for(&float, screen.into(), position) {
+                    shown.float = float;
+                    shown.panel = panel;
                 }
+                Take::Swallow
             }
         })
     }

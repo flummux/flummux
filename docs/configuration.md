@@ -1572,22 +1572,24 @@ cancel. While the prompt is up every key is decoded, so a key or character split
 across two reads still reaches it whole, and a lone Escape cancels once
 `escape-time` has passed. Keys that arrive in the same read after the Enter or
 the cancel act as if typed on their own. Arrow keys and other escape sequences
-are ignored. Nothing typed reaches a pane and no binding runs while the prompt
-is up, a paste is swallowed whole, and the mouse and focus reports pass as for
-every prompt, though a `choose-tree` tree under it still takes the mouse. The
-box goes where `position` under `[options.prompt]` says. The prompt has no time
-limit and ends, renaming nothing, when its client detaches or the screen has no
-room for it. When there is no room, a [message](#messages) says `the screen is
-too small for the rename prompt`, and for a prompt opened while there are
-already eight prompts and trees, shown and waiting, it says `too many boxes are
-waiting for the rename prompt`; the search prompt says the same with `the search
-prompt`. Enter with text renames the window or session the prompt was opened for
-(what `-t` named, or what the client was looking at), as you, even if the window
-you are looking at has changed since; a refusal (a duplicate or invalid session
-name, a target that has gone) shows as a message. Enter with an empty line
-renames nothing. The copy-mode search prompt is the same box (see [Copy
-mode](#copy-mode)), which starts empty and searches on Enter; these are the only
-prompts flummux has; there is no general `command-prompt`.
+are ignored, and so is a character the box would have no room for on the screen.
+Nothing typed reaches a pane and no binding runs while the prompt is up, a paste
+is swallowed whole, and the mouse and focus reports pass as for every prompt,
+though a `choose-tree` tree under it still takes the mouse. The box goes where
+`position` under `[options.prompt]` says. The prompt has no time limit and ends,
+renaming nothing, when its client detaches or the screen has no room for it when
+it opens or after a resize. When there is no room, a
+[message](#messages) says `the screen is too small for the rename prompt`, and
+for a prompt opened while there are already eight prompts and trees, shown and
+waiting, it says `too many boxes are waiting for the rename prompt`; the search
+prompt says the same with `the search prompt`. Enter with text renames the
+window or session the prompt was opened for (what `-t` named, or what the client
+was looking at), as you, even if the window you are looking at has changed
+since; a refusal (a duplicate or invalid session name, a target that has gone)
+shows as a message. Enter with an empty line renames nothing. The copy-mode
+search prompt is the same box (see [Copy mode](#copy-mode)), which starts empty
+and searches on Enter; these are the only prompts flummux has; there is no
+general `command-prompt`.
 
 `allow-rename = true` lets a program name its window: `ESC k NAME ESC \` (or
 ended by BEL) renames the window of the pane that wrote it, made visible as

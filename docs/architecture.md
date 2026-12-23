@@ -782,16 +782,18 @@ The second kind of box that asks takes a line of text: the rename prompt, opened
 by `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no
 name, run from a key). The copy-mode search prompt (`/`, `?`, a `send-keys -X
 search-forward` or `search-backward` with no pattern, run from a key) is a
-second user of the same box (`Opener::Search`), which starts empty and runs
-the search as the person on Enter. A name takes no hidden character (a
-control, bidi formatting or zero-width character); a search takes every
-character a copy's text can hold, so a zero-width joiner typed into it is
-searched for, and the box shows each hidden one as U+FFFD. It is typed into at
-once: it has no answer guard, since it takes no key a person was already typing,
-and what reaches it goes through a byte parser (`LineEntry`) that edits one line
-and ignores escape sequences and invalid UTF-8. Enter answers it and Escape
-cancels it. Keys that come in the same read after the Enter or the cancel act as
-the rule above says. While the prompt is up every byte is decoded, whatever the
+second user of the same box (`Opener::Search`), which starts empty and runs the
+search as the person on Enter. A name takes no hidden character (a control, bidi
+formatting or zero-width character); a search takes every character a copy's
+text can hold, so a zero-width joiner typed into it is searched for, and the box
+shows each hidden one as U+FFFD. It is typed into at once: it has no answer
+guard, since it takes no key a person was already typing, and what reaches it
+goes through a byte parser (`LineEntry`) that edits one line and ignores escape
+sequences and invalid UTF-8. A character that would leave the box unable to
+show is swallowed and not added. Text never closes the prompt, since the
+keys after it would go to a tree under it. Enter answers it and Escape cancels
+it. Keys that come in the same read after the Enter or the cancel act as the
+rule above says. While the prompt is up every byte is decoded, whatever the
 bindings, mouse and focus settings, so the prompt is given only whole keys,
 whole characters and whole pastes however the input is split across reads, and a
 lone Escape cancels it once `escape-time` has passed, as in tmux. An Escape that

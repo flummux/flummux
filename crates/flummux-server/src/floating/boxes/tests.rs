@@ -251,7 +251,7 @@ fn a_box_with_a_line_takes_keys_as_text() {
 }
 
 #[test]
-fn a_box_with_a_line_follows_its_text_and_ends_when_it_cannot_show_it() {
+fn a_box_with_a_line_follows_its_text_and_takes_none_it_cannot_show() {
     let mut f = Boxes::default();
     f.open(line_box(""), SMALL, CENTER, Instant::now());
     let rows = |f: &Boxes| f.shown().unwrap().panel.rect.rows;
@@ -262,11 +262,23 @@ fn a_box_with_a_line_follows_its_text_and_ends_when_it_cannot_show_it() {
         Some(Take::Swallow)
     );
     assert_eq!(rows(&f), 4, "the text wraps onto a second line");
+    let before = f.shown().unwrap().float.clone();
     let thirty_two = forward(b"abcdefghijklmnopqrstuvwxyzabcdef");
     assert_eq!(
         f.type_into(&thirty_two, MODES, SMALL, CENTER),
-        Some(Take::End(Ending::CannotShow))
+        Some(Take::Swallow)
     );
+    assert_eq!(f.shown().unwrap().float, before, "the text is as it was");
+    assert_eq!(rows(&f), 4);
+    let backspace = forward(b"\x7f");
+    assert_eq!(
+        f.type_into(&backspace, MODES, SMALL, CENTER),
+        Some(Take::Swallow)
+    );
+    assert_eq!(f.shown().unwrap().float.content().body, "abcdefghijklmno");
+    let enter = forward(b"\r");
+    let entered = f.type_into(&enter, MODES, SMALL, CENTER);
+    assert_eq!(entered, Some(Take::End(Ending::Entered)));
 }
 
 #[test]
