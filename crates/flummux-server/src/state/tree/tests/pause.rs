@@ -237,18 +237,26 @@ fn a_tree_pauses_after_a_question_over_it_goes_however_it_ended() {
     let resized = |h: &mut Harness| {
         h.resize(1, Size::new(20, 10)).unwrap();
     };
-    let ways: [(&str, &End); 5] = [
-        ("an answer", &answered),
-        ("C-g", &dismissed),
-        ("the time ran out", &times_out),
-        ("a withdrawal", &withdrawn),
-        ("a resize", &resized),
-    ];
+    let ways: [(&str, &End); 2] = [("an answer", &answered), ("C-g", &dismissed)];
     for (after, end) in ways {
         let (mut h, _rx) = questioned_over_a_tree();
         end(&mut h);
         assert_waits(&h, after);
         assert_pauses(&mut h, after);
+    }
+    let ways_of_its_own: [(&str, &End); 3] = [
+        ("the time ran out", &times_out),
+        ("a withdrawal", &withdrawn),
+        ("a resize", &resized),
+    ];
+    for (after, end) in ways_of_its_own {
+        let (mut h, _rx) = questioned_over_a_tree();
+        end(&mut h);
+        h.clock.advance(ANSWER_GUARD.saturating_sub(MS_1));
+        h.input(1, b"\r");
+        assert_waits(&h, after);
+        h.clock.advance(ANSWER_GUARD);
+        assert_enter_chooses(&mut h, after);
     }
 }
 

@@ -62,6 +62,9 @@ pub(crate) struct Boxes {
     /// How many boxes and messages the client has been shown, so that each
     /// has a number of its own.
     brought: u64,
+    /// The pause in which the client's keys go nowhere, since a question that
+    /// had them went without the person ending it.
+    hush: Option<QuietGuard>,
 }
 
 impl Boxes {
@@ -284,8 +287,8 @@ impl Boxes {
         let Some(top) = self.shown.iter().rposition(takes_keys) else {
             return Ended::new();
         };
-        let mut ended = vec![(self.shown.remove(top).float, ending)];
-        self.pause_tree(&ended, now);
+        let gone = vec![(self.shown.remove(top), ending)];
+        let mut ended = self.leave(gone, now);
         ended.extend(self.bring_forward(screen.into(), position, now));
         ended
     }
@@ -300,8 +303,8 @@ impl Boxes {
     ) -> Ended {
         let is_due = |up: &mut Shown| up.due.is_some_and(|due| due <= now);
         let due = self.shown.extract_if(.., is_due);
-        let mut ended: Ended = due.map(|up| (up.float, Ending::TimedOut)).collect();
-        self.pause_tree(&ended, now);
+        let gone = due.map(|up| (up, Ending::TimedOut)).collect();
+        let mut ended = self.leave(gone, now);
         ended.extend(self.bring_forward(screen.into(), position, now));
         ended
     }
@@ -316,7 +319,8 @@ impl Boxes {
         now: Instant,
     ) -> Squeezed {
         let screen = screen.into();
-        let mut squeezed = Squeezed::default();
+        let mut unshown = Vec::new();
+        let mut gone = Vec::new();
         for mut up in std::mem::take(&mut self.shown) {
             if let Some(panel) = panel_for(&up.float, screen, position) {
                 up.lay_out_as(panel);
@@ -324,20 +328,19 @@ impl Boxes {
             } else if let Some(layer) = up.float.layer.of_messages()
                 && let Body::Message(notice) = up.float.body
             {
-                squeezed.unshown.push(Unshown {
+                unshown.push(Unshown {
                     notice,
                     layer,
                     expiry: up.due,
                     nth: up.nth,
                 });
             } else {
-                squeezed.ended.push((up.float, Ending::CannotShow));
+                gone.push((up, Ending::CannotShow));
             }
         }
-        self.pause_tree(&squeezed.ended, now);
-        let refused = self.bring_forward(screen, position, now);
-        squeezed.ended.extend(refused);
-        squeezed
+        let mut ended = self.leave(gone, now);
+        ended.extend(self.bring_forward(screen, position, now));
+        Squeezed { ended, unshown }
     }
 
     /// Ends the first box `wanted` picks, those on screen before those
@@ -352,8 +355,8 @@ impl Boxes {
     ) -> Ended {
         let mut ended = Ended::new();
         if let Some(at) = self.shown.iter().rposition(|up| wanted(&up.float)) {
-            ended.push((self.shown.remove(at).float, Ending::Withdrawn));
-            self.pause_tree(&ended, now);
+            let gone = vec![(self.shown.remove(at), Ending::Withdrawn)];
+            ended = self.leave(gone, now);
         } else if let Some(at) = self.waiting.iter().position(wanted) {
             let float = self.waiting.remove(at);
             ended.extend(float.map(|float| (float, Ending::Withdrawn)));
@@ -363,8 +366,10 @@ impl Boxes {
     }
 
     /// Ends every box, those on screen first, topmost first, as
-    /// [`Ending::Gone`], and forgets the warnings that wait for the line.
+    /// [`Ending::Gone`], and forgets the warnings that wait for the line and
+    /// the pause after a question.
     pub(crate) fn close_all(&mut self) -> Ended {
+        self.hush = None;
         self.waiting_lines.clear();
         let shown = self.shown.drain(..).rev().map(|up| up.float);
         shown
@@ -418,16 +423,54 @@ impl Boxes {
             .is_some_and(|until| at < until)
     }
 
-    /// Has the tree on screen, if there is one, do nothing with keys for
-    /// [`ANSWER_GUARD`] from `now` if a prompt or a question is among `gone`,
-    /// the boxes that just left the screen.
-    fn pause_tree(&mut self, gone: &[(Float, Ending)], now: Instant) {
-        let asked =
-            |(float, _): &(Float, Ending)| matches!(float.layer, Layer::Prompt | Layer::Question);
-        if gone.iter().any(asked)
+    /// What is left of `gone`, the boxes that just left the screen, each with
+    /// how it ended. If a prompt or a question is among them, the tree on
+    /// screen, if there is one, does nothing with keys for [`ANSWER_GUARD`]
+    /// from `now`. If a question that had the keys is, and the person did not
+    /// end it, [`Boxes::hushes`] holds until they have paused.
+    fn leave(&mut self, gone: Vec<(Shown, Ending)>, now: Instant) -> Ended {
+        let asks = |up: &Shown| matches!(up.float.layer, Layer::Prompt | Layer::Question);
+        if gone.iter().any(|(up, _)| asks(up))
             && let Some(up) = self.shown.iter_mut().find(|up| up.float.tree().is_some())
         {
             up.paused_until = Some(now + ANSWER_GUARD);
+        }
+        let went_by_itself = |(up, ending): &(Shown, Ending)| {
+            up.float.layer == Layer::Question
+                && up.has_keys
+                && !matches!(ending, Ending::Chosen(_) | Ending::Dismissed)
+        };
+        if gone.iter().any(went_by_itself) {
+            self.hush = Some(QuietGuard::new(now));
+        }
+        gone.into_iter()
+            .map(|(up, ending)| (up.float, ending))
+            .collect()
+    }
+
+    /// Whether what the client types at `at` goes nowhere: a question that
+    /// had the keys went without the person ending it, they have not paused
+    /// for [`ANSWER_GUARD`] since, and no box but a tree takes the keys.
+    pub(crate) fn hushes(&self, at: Instant) -> bool {
+        let tree_or_none = |up: &Shown| up.float.tree().is_some();
+        self.hush.is_some_and(|hush| !hush.has_passed(at))
+            && self.top_taking_keys().is_none_or(tree_or_none)
+    }
+
+    /// Notes that the person typed at each of `times`. That starts the pause
+    /// of the box that had the keys again, as [`Shown::note_typed`] says, and
+    /// the one [`Boxes::hushes`] tells of, unless a question or a prompt had
+    /// the keys, which has rules of its own.
+    pub(crate) fn note_typed(&mut self, times: &[Instant]) {
+        let mut asks = false;
+        if let Some(up) = self.top_taking_keys_mut() {
+            up.note_typed(times);
+            asks = matches!(up.float.layer, Layer::Question | Layer::Prompt);
+        }
+        if !asks && let Some(hush) = &mut self.hush {
+            for &at in times {
+                hush.lets(at);
+            }
         }
     }
 

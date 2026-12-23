@@ -23,6 +23,9 @@ pub(crate) enum Taker {
         /// How it takes keys.
         kind: BoxKind,
     },
+    /// Nothing: keys are swallowed until the person pauses, for a question
+    /// that had them just went by itself.
+    Nobody,
 }
 
 /// How a floating box takes keys.
@@ -87,12 +90,11 @@ impl Taker {
         matches!(self, Self::Numbers { .. })
     }
 
-    /// Whether it is on the client's screen over the pane, so that what it
-    /// is given never reaches the pane. A key begun while it took the keys
-    /// is its own: if it goes before the key ends, the rest of the key is
-    /// swallowed.
+    /// Whether what it is given never reaches the pane, as of all that is on
+    /// the client's screen over it. A key begun while it took the keys is its
+    /// own: if it goes before the key ends, the rest of the key is swallowed.
     pub(crate) fn covers_pane(self) -> bool {
-        matches!(self, Self::Numbers { .. } | Self::Box { .. })
+        self.covers_pane_and(|_| true)
     }
 
     /// Whether it takes a chord typed after the prefix, so that a prefix
@@ -105,7 +107,7 @@ impl Taker {
     fn covers_pane_and(self, holds: impl Fn(BoxKind) -> bool) -> bool {
         match self {
             Self::Pane | Self::ClosingPane => false,
-            Self::Numbers { .. } => true,
+            Self::Numbers { .. } | Self::Nobody => true,
             Self::Box { kind, .. } => holds(kind),
         }
     }

@@ -1,6 +1,7 @@
 //! How much of the mouse each client's host terminal is asked to report.
 
 use super::State;
+use crate::keys::Taker;
 use crate::model::ClientId;
 use crate::screen::MouseReport;
 
@@ -10,12 +11,16 @@ impl State {
     /// active window asked for that (1003), and otherwise clicks and drags;
     /// with it off, what the program in the session's active pane asked for,
     /// or nothing while that pane is in copy mode or a box that takes keys or
-    /// the pane numbers cover it.
+    /// the pane numbers cover it. The pause after a question
+    /// ([`Taker::Nobody`]) holds back keys alone.
     pub(crate) fn host_mouse(&self, client: ClientId) -> MouseReport {
         if !self.config.keys.mouse() {
             return self
                 .focus(client)
-                .filter(|_| !self.taker(client).covers_pane())
+                .filter(|_| {
+                    let taker = self.taker(client);
+                    taker == Taker::Nobody || !taker.covers_pane()
+                })
                 .filter(|focus| !self.in_copy_mode(focus.pane))
                 .and_then(|focus| self.pane_input_modes(focus.pane))
                 .map_or(MouseReport::Off, |modes| modes.mouse);

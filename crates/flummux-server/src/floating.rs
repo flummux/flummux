@@ -36,8 +36,9 @@ pub(crate) const MAX_FLOATS: usize = 8;
 /// How long an asking box ignores keys once it is shown, so a person already
 /// typing into the pane beneath cannot answer it by accident. Also how long a
 /// tree does nothing with the keys it takes once a prompt or a question over it
-/// goes, so a key meant for that cannot choose a line. Keys inside it are
-/// swallowed, not queued.
+/// goes, so a key meant for that cannot choose a line, and how long a person
+/// pauses before their keys act again once a question goes by itself. Keys
+/// inside it are swallowed, not queued.
 pub(crate) const ANSWER_GUARD: Duration = Duration::from_millis(500);
 
 /// The most characters a title keeps.

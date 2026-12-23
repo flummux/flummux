@@ -74,7 +74,8 @@ impl State {
     /// [`State::clear_message`] does; no later one does, so a message the
     /// read itself shows stays.
     /// Whatever it shows to be typed, an action or not, restarts the pause of
-    /// a question that has the keys, as [`Shown::note_typed`] says.
+    /// a question that has the keys or just had them, as
+    /// [`Boxes::note_typed`] says.
     /// An unknown client gets no actions and its read is done.
     pub(crate) fn decode_step(
         &mut self,
@@ -98,9 +99,7 @@ impl State {
         entry.keys.set_base(base);
         entry.keys.set_taker(taker);
         let step = entry.keys.decode_next(bytes, now, &self.config.keys);
-        if let Some(up) = entry.boxes.top_taking_keys_mut() {
-            up.note_typed(&step.typed);
-        }
+        entry.boxes.note_typed(&step.typed);
         if entry.keys.take_use() {
             self.mark_used(client);
         }
@@ -115,11 +114,17 @@ impl State {
     /// What takes the next key `client` types: the topmost box on its screen
     /// that takes keys, else the pane numbers, else its focused pane, which
     /// that key closes if the pane is dead and was kept until one is typed.
+    /// Just after a question went by itself, nothing does rather than a tree
+    /// or what is under the boxes, as [`Boxes::hushes`] says.
     /// Everything that asks who gets a key, a chord or a new paste asks this.
     pub(crate) fn taker(&self, client: ClientId) -> Taker {
-        let boxed = self.clients.get(&client).and_then(|c| c.boxes.taker());
-        if let Some(taker) = boxed {
-            return taker;
+        if let Some(entry) = self.clients.get(&client) {
+            if entry.boxes.hushes(self.now()) {
+                return Taker::Nobody;
+            }
+            if let Some(taker) = entry.boxes.taker() {
+                return taker;
+            }
         }
         if let Some(picker) = self.picker_on_show(client) {
             return Taker::Numbers { nth: picker.nth };
@@ -284,8 +289,8 @@ impl State {
     /// Whether bytes of `client`'s paste are swallowed: all of a paste that
     /// began, at the bytes that hold its start bracket (`starts`), while a
     /// box that takes keys or the pane numbers were on the client's screen,
-    /// even once they have gone; none of one that began without them, even
-    /// once they are up. A question may take it as text
+    /// even once they have gone, or while [`Taker::Nobody`] took the keys;
+    /// none of one that began otherwise, even once they are up. A question may take it as text
     /// ([`State::paste_into_question`]). It never answers a box nor closes
     /// one, and one that begins at the numbers takes them down.
     pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
@@ -386,6 +391,8 @@ impl State {
     }
 }
 
+#[cfg(test)]
+mod hush_tests;
 #[cfg(test)]
 mod question_tests;
 #[cfg(test)]

@@ -176,8 +176,9 @@ root table between keys) is switched by `switch-client -T`, a `Command` of kind
 `client.switch`, so a binding in a branch of an `if-pane-command` can switch it
 as a key can. A client's read is therefore decoded one action at a time. The
 server asks `State::taker` what takes the client's keys now (`Taker`: the pane,
-a dead pane a key closes, the pane numbers or a box), decodes one action, acts
-on it, then decodes the next. So whatever a key changes (a table, a box or the
+a dead pane a key closes, the pane numbers, a box, or nobody in the pause after
+a question went by itself), decodes one action, acts on it, then decodes the
+next. So whatever a key changes (a table, a box or the
 numbers, copy mode, the focus) holds for the next key, however the client's
 input is split into reads: the key after `C-b r` in one read is read in the
 table `r` entered, and the keys after `C-b s` reach the tree it opened. A run of
@@ -805,8 +806,17 @@ big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
   box is in the pause. Keys do not extend it. Keys after the prefix, and in a
   table entered with `switch-client -T`, run their bindings. The mouse is not
   paused, as it never chooses.
+- **Pause after a question goes by itself.** An agent decides when it withdraws
+  a question, so the rest of an answer, Enter included, could run in the shell
+  beneath. When a question that has the keys goes without the person ending it
+  (its time is up, it is withdrawn, it no longer fits), nobody takes the keys
+  (`Taker::Nobody`) until the person has paused for 0.5 s, everything typed
+  starting the pause again. Chords and pastes are swallowed too, and a tree
+  beneath gets nothing. A box that comes up meanwhile takes the keys as ever.
+  The mouse works as if the question had never been there.
 - **Input order.** Keys go to the topmost box that takes any, else the pane
-  numbers, else the bindings and the pane. `State::taker` alone decides this:
+  numbers, else the bindings and the pane, but in the pause above to nobody
+  unless a box other than a tree is up. `State::taker` alone decides this:
   decoding, the base table, the routing of actions, the pane numbers, the paste
   rule and the mouse reports asked of the host all use its answer. So a key that
   closes a warning over a tree never chooses a line that the warning hides, and

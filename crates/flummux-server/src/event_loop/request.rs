@@ -418,7 +418,8 @@ impl State {
     /// the actions of `read`. A paste is judged first, by what took the keys
     /// when it began, as [`State::paste_swallowed`] says, and one that a
     /// question took may go into it. A mouse event is for the box that takes
-    /// the mouse where it is, as [`State::mouse_in_box`] says. The rest
+    /// the mouse where it is, as [`State::mouse_in_box`] says. A key that
+    /// [`Taker::Nobody`] takes goes no further. The rest
     /// is for the box that takes the client's keys: a tree, as
     /// [`State::tree_takes`] says, or any other, as [`State::float_takes`]
     /// says.
@@ -436,6 +437,9 @@ impl State {
             } else {
                 Boxed::Pass
             };
+        }
+        if self.taker(client) == Taker::Nobody && action.is_typed() {
+            return Boxed::Taken;
         }
         if self.tree_has_keys(client) {
             return match self.tree_takes(client, action, read) {
