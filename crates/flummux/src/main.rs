@@ -44,18 +44,15 @@ const DEFAULT_PRINT_FORMAT: &str = "#{session_name}:";
     bin_name = "flummux",
     version,
     about,
-    disable_help_subcommand = true
+    disable_help_subcommand = true,
+    after_help = help::server_commands()
 )]
 struct Cli {
-    /// Name of the server to talk to; each name is a separate server. A
-    /// command word run inside a pane talks to the pane's own server unless
-    /// this is given; `new`, `attach` and `server` use the default socket
-    /// unless it is. After a command word, `-L` belongs to the command.
-    #[arg(short = 'L', global = true)]
+    /// Server to use, by name; each name is a separate server
+    #[arg(short = 'L', value_name = "NAME", global = true)]
     socket_name: Option<String>,
-    /// Config file to read when this starts a server; ignored if one is
-    /// already running.
-    #[arg(short = 'f', global = true)]
+    /// Config file, read only if this starts a server
+    #[arg(short = 'f', value_name = "FILE", global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -63,12 +60,13 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create a session and attach to it (the default), or with `-A`, attach
-    /// to the one that is already there.
-    #[command(alias = "new")]
+    /// Create a session and attach to it (the default)
+    ///
+    /// With `-A`, attach to the session that is already there instead.
+    #[command(visible_alias = "new", verbatim_doc_comment)]
     NewSession(NewSession),
     /// Attach to an existing session.
-    #[command(aliases = ["attach", "a"])]
+    #[command(visible_aliases = ["attach", "a"])]
     AttachSession {
         /// Session to attach to: its name, `=NAME` for a name that starts with
         /// `$` or `=`, or its id `$N`; if absent, the one you created or
@@ -79,11 +77,13 @@ enum Command {
     /// Run the server in the foreground. Started automatically when needed.
     #[command(hide = true)]
     Server,
-    /// Serve flummux's agent tools over MCP on stdin and stdout, for an agent
-    /// host to launch. Starts the server if needed. A server that is already
-    /// running keeps its own config, `[agents]` policy included: `-f` is read
-    /// only when this starts the server. A build without the default `mcp`
+    /// Serve flummux's agent tools over MCP on stdin and stdout
+    ///
+    /// For an agent host to launch. Starts the server if needed. A server that is
+    /// already running keeps its own config, `[agents]` policy included: `-f` is
+    /// read only when this starts the server. A build without the default `mcp`
     /// feature has no MCP support and refuses this.
+    #[command(verbatim_doc_comment)]
     Mcp,
     /// Print this help, or the help of one command
     Help {
@@ -150,8 +150,14 @@ impl NewSession {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(cli) {
+    let result = match Cli::try_parse() {
+        Ok(cli) => run(cli),
+        Err(misuse) if misuse.use_stderr() => misuse.exit(),
+        Err(answer) => {
+            command::write_output(&answer.render().to_string()).map(|()| ExitCode::SUCCESS)
+        }
+    };
+    match result {
         Ok(code) => code,
         Err(err) => {
             // `writeln!`, not `eprintln!`: if stderr is gone there is nobody

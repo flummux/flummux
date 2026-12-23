@@ -5,9 +5,17 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 use clap::{CommandFactory, Parser};
-use flummux_server::{CommandHelp, HelpText, command_help};
+use flummux_server::{CommandGroup, CommandHelp, HelpText, command_help, command_helps};
 
 use crate::{Cli, command};
+
+/// The heading over the server commands in the help of `flummux` itself.
+const HEADING: &str = "Server commands, which need a running server and do not start one:";
+/// What follows them.
+const CLOSING_NOTE: &str = "\
+`flummux help COMMAND` or `flummux COMMAND --help` shows how to use a command.
+Give -L before a server command. Without it, one run inside a pane goes to the
+pane's own server.";
 
 /// Writes to stdout the help of the command `word` names, by its name or its
 /// alias, or without one the help of `flummux` itself.
@@ -66,17 +74,45 @@ fn layout(help: &CommandHelp) -> String {
     lines.join("\n") + "\n"
 }
 
+/// Every server command with its alias and its summary, by group, under a
+/// heading and with a note on their use. Without a final newline.
+pub(crate) fn server_commands() -> String {
+    let mut commands: Vec<CommandHelp> = command_helps().collect();
+    commands.sort_by_key(|help| help.name);
+    let width = commands.iter().map(|help| help.name.len()).max();
+    let width = width.unwrap_or_default();
+    let mut text = format!("{HEADING}\n\n");
+    for group in CommandGroup::ALL {
+        text += group.title();
+        text += ":\n";
+        for help in commands.iter().filter(|help| help.text.group == group) {
+            text += &row(help.name, width, help.text.summary);
+            text += &help
+                .alias
+                .map_or(String::new(), |a| format!(" [alias: {a}]"));
+            text += "\n";
+        }
+        text += "\n";
+    }
+    text + CLOSING_NOTE
+}
+
 /// An indented line for each of `rows`, its first cell padded to the longest.
 fn columns(rows: &[(&str, &str)]) -> impl Iterator<Item = String> {
     let width = rows.iter().map(|(label, _)| label.len()).max();
     let width = width.unwrap_or_default();
     rows.iter()
-        .map(move |(label, text)| format!("  {label:width$}  {text}"))
+        .map(move |(label, text)| row(label, width, text))
+}
+
+/// `label`, indented and padded to `width`, and `text` beside it.
+fn row(label: &str, width: usize, text: &str) -> String {
+    format!("  {label:width$}  {text}")
 }
 
 #[cfg(test)]
 mod tests {
-    use flummux_server::command_helps;
+    use flummux_server::{CommandGroup, command_helps};
 
     use super::*;
 
@@ -154,5 +190,80 @@ Arguments:
                 assert!(cli.find_subcommand(word).is_none(), "{word}");
             }
         }
+    }
+
+    #[test]
+    fn the_top_level_help_lists_every_command_on_one_line() {
+        let help = text(None).unwrap();
+        for command in command_helps() {
+            let alias = command
+                .alias
+                .map(|a| format!(" [alias: {a}]"))
+                .unwrap_or_default();
+            let line = format!("  {:<15}  {}{alias}", command.name, command.text.summary);
+            assert!(help.lines().any(|l| l == line), "{line}");
+        }
+        for own in [
+            "  new-session     Create a session and attach to it (the default) [alias: new]",
+            "  attach-session  Attach to an existing session [aliases: attach, a]",
+            "  mcp             Serve flummux's agent tools over MCP on stdin and stdout",
+            "  help            Print this help, or the help of one command",
+        ] {
+            assert!(help.lines().any(|l| l == own), "{own}\n{help}");
+        }
+        assert!(!help.contains("Run the server in the foreground"));
+    }
+
+    #[test]
+    fn the_server_commands_are_grouped_and_in_order() {
+        let help = server_commands();
+        let titles: Vec<_> = help
+            .lines()
+            .filter(|l| {
+                CommandGroup::ALL
+                    .iter()
+                    .any(|g| *l == format!("{}:", g.title()))
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Sessions and clients:",
+                "Windows:",
+                "Panes:",
+                "Paste buffers:",
+                "Config:",
+                "Server:",
+            ]
+        );
+        let buffers = "Paste buffers:\n  \
+            delete-buffer    Delete a paste buffer [alias: deleteb]\n  list-buffers ";
+        assert!(help.contains(buffers), "{help}");
+        let heading = "Server commands, which need a running server and do not start one:\n\n";
+        assert!(help.starts_with(heading), "{help}");
+        let note = "\n\n`flummux help COMMAND` or `flummux COMMAND --help` shows how to use a command.\n\
+            Give -L before a server command. Without it, one run inside a pane goes to the\n\
+            pane's own server.";
+        assert!(help.ends_with(note), "{help}");
+    }
+
+    #[test]
+    fn the_top_level_help_is_one_text_80_columns_wide() {
+        let help = text(None).unwrap();
+        for args in [["flummux", "-h"], ["flummux", "--help"], ["fx", "--help"]] {
+            let clap = Cli::try_parse_from(args).expect_err("help");
+            assert_eq!(clap.render().to_string(), help);
+        }
+        for line in help.lines() {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_long_entries_keep_their_detail_in_their_own_help() {
+        let mcp = text(Some("mcp")).unwrap();
+        assert!(mcp.contains("`[agents]`"), "{mcp}");
+        let new = text(Some("new-session")).unwrap();
+        assert!(new.contains("With `-A`, attach"), "{new}");
     }
 }

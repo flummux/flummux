@@ -70,3 +70,50 @@ async fn help_to_a_reader_that_has_gone_is_no_error() {
     let (status, stderr) = h.script_to_closed_reader(&["help", "list-panes"]).await;
     assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
 }
+
+#[tokio::test]
+async fn the_top_level_help_is_the_same_however_it_is_asked_for() {
+    let h = Harness::new("h6");
+    h.write_default_config("not toml");
+    let help = h.script_ok(&["--help"]).await;
+    assert!(help.contains("list-panes"), "{help}");
+    for word in ["-h", "help"] {
+        assert_eq!(h.script_ok(&[word]).await, help, "{word}");
+    }
+    assert_no_server(&h);
+}
+
+#[tokio::test]
+async fn help_on_a_terminal_is_plain() {
+    let h = Harness::new("h7");
+    let (out, status) = h.run_held(&["--help"]).release().await;
+    assert!(status.success(), "{status}: {out}");
+    assert!(out.contains("list-panes"), "{out}");
+    assert!(!out.contains("\x1b["), "{out:?}");
+}
+
+#[tokio::test]
+async fn the_version_is_one_line() {
+    let h = Harness::new("h8");
+    let version = concat!("flummux ", env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(h.script_ok(&["--version"]).await, version);
+}
+
+#[tokio::test]
+async fn clap_texts_to_a_reader_that_has_gone_are_no_error() {
+    let h = Harness::new("h9");
+    for flag in ["--help", "--version"] {
+        let (status, stderr) = h.script_to_closed_reader(&[flag]).await;
+        assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
+    }
+}
+
+#[tokio::test]
+async fn a_usage_error_still_goes_to_stderr() {
+    let h = Harness::new("h10");
+    let out = h.script(&["new", "--nonsense"]).await;
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stdout, b"");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--nonsense"), "{stderr}");
+}
