@@ -83,8 +83,9 @@ impl From<bool> for State {
 pub(crate) struct DecModes {
     /// Column mode (DECCOLM) was last set. The width never changes (X25).
     column: bool,
-    /// Positions are relative to the scroll region, and the cursor stays
-    /// inside it.
+    /// Row positions count from the scroll region's top, and a move to one
+    /// stays inside the region. Moves up or down by a count ignore this mode
+    /// (X45).
     pub(crate) origin: bool,
     /// Printing past the last column wraps to the next row. When off, the
     /// last column is overwritten instead.

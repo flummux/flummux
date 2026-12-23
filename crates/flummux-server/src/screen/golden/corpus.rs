@@ -19,6 +19,7 @@
 //! motion (CUU, CUD, CNL, CPL, CHA, HPA) in origin mode (X11), saving the
 //! shift or origin mode (X12), DECALN with margins or a cursor to keep
 //! (X13), and resetting origin mode without a cursor move after it (X14).
+//! It also rules out CUU, CUD, CNL, CPL and VPR past a scroll margin (X45).
 //!
 //! The app cases are captured streams, recorded at 80 x 24 as
 //! `apps/README.md` describes. Nothing filters them, but none of them

@@ -1,8 +1,9 @@
 //! Cursor motion, tab stops, and saving and restoring the cursor.
 //!
-//! Moves are clamped to the screen, or to the scroll region in origin mode,
-//! and every move but CHT cancels a pending wrap. Tab counts are clamped to
-//! the columns before looping.
+//! Relative moves up and down stop at the scroll margins. Other moves are
+//! clamped to the screen, or to the scroll region in origin mode. Every move
+//! but CHT cancels a pending wrap. Tab counts are clamped to the columns
+//! before looping.
 
 use flummux_protocol::CellWidth;
 
@@ -91,8 +92,8 @@ pub(crate) fn carriage_return(emu: &mut Emulator) {
     emu.cursor.pending_wrap = false;
 }
 
-/// The first and last row the cursor can be on: the region's in origin
-/// mode, the screen's otherwise.
+/// The first and last row an addressed or sideways move can end on: the
+/// region's in origin mode, the screen's otherwise.
 fn row_limits(emu: &Emulator) -> (u16, u16) {
     let last = emu.grid.rows() - 1;
     if emu.dec.origin {
@@ -146,16 +147,31 @@ fn position(emu: &Emulator) -> (usize, usize) {
     (usize::from(emu.cursor.row), usize::from(emu.cursor.col))
 }
 
-/// CUU: `count` rows up.
+/// CUU: `count` rows up. It stops at the top margin from there or below, and
+/// at the screen's first row from above it, whatever origin mode is (X45).
 pub(crate) fn up(emu: &mut Emulator, count: u16) {
-    let (row, col) = position(emu);
-    goto(emu, row.saturating_sub(usize::from(count)), col);
+    let row = emu.cursor.row;
+    let first = if row < emu.region.top {
+        0
+    } else {
+        emu.region.top
+    };
+    emu.cursor.row = row.saturating_sub(count).max(first);
+    emu.cursor.pending_wrap = false;
 }
 
-/// CUD and VPR: `count` rows down.
+/// CUD and VPR: `count` rows down. It stops at the bottom margin from there
+/// or above, and at the screen's last row from below it, whatever origin mode
+/// is (X45).
 pub(crate) fn down(emu: &mut Emulator, count: u16) {
-    let (row, col) = position(emu);
-    goto(emu, row + usize::from(count), col);
+    let row = emu.cursor.row;
+    let end = if row < emu.region.bottom {
+        emu.region.bottom
+    } else {
+        emu.grid.rows()
+    };
+    emu.cursor.row = row.saturating_add(count).min(end - 1);
+    emu.cursor.pending_wrap = false;
 }
 
 /// CUF and HPR: `count` columns right.
@@ -170,16 +186,16 @@ pub(crate) fn backward(emu: &mut Emulator, count: u16) {
     goto(emu, row, col.saturating_sub(usize::from(count)));
 }
 
-/// CNL: to the first column, `count` rows down.
+/// CNL: to the first column, `count` rows down as [`down`] goes.
 pub(crate) fn next_line(emu: &mut Emulator, count: u16) {
-    let (row, _) = position(emu);
-    goto(emu, row + usize::from(count), 0);
+    down(emu, count);
+    carriage_return(emu);
 }
 
-/// CPL: to the first column, `count` rows up.
+/// CPL: to the first column, `count` rows up as [`up`] goes.
 pub(crate) fn previous_line(emu: &mut Emulator, count: u16) {
-    let (row, _) = position(emu);
-    goto(emu, row.saturating_sub(usize::from(count)), 0);
+    up(emu, count);
+    carriage_return(emu);
 }
 
 /// CHA and HPA: to column `col` of the cursor's row.
@@ -278,7 +294,8 @@ fn is_stop(emu: &Emulator, col: u16) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{at, cell, restored_after_widening, rows, term};
+    use crate::Size;
+    use crate::testing::{at, cell, restored_after_widening, rows, term, text};
 
     /// X42: alacritty wraps to the next row.
     #[test]
@@ -370,5 +387,115 @@ mod tests {
             assert_eq!(rows(&t), [row, "", ""], "{cols} {after:?}");
             assert_eq!(cell(&t, 0, 1).ch, ' ', "{cols} {after:?}");
         }
+    }
+
+    /// X45: alacritty stops these at the screen's edges.
+    #[test]
+    fn x45_a_relative_move_from_inside_the_margins_stops_there() {
+        for (bytes, end) in [
+            ("\x1b[3;5r\x1b[5;4H\x1b[99A", (2, 3)),
+            ("\x1b[3;5r\x1b[5;4H\x1b[A", (3, 3)),
+            ("\x1b[3;5r\x1b[5;4H\x1b[65535A", (2, 3)),
+            ("\x1b[3;5r\x1b[3;4H\x1b[A", (2, 3)),
+            ("\x1b[3;5r\x1b[5;4H\x1b[99F", (2, 0)),
+            ("\x1b[2;4r\x1b[3;4H\x1b[99B", (3, 3)),
+            ("\x1b[2;4r\x1b[2;4H\x1b[B", (2, 3)),
+            ("\x1b[2;4r\x1b[2;4H\x1b[0B", (2, 3)),
+            ("\x1b[2;4r\x1b[3;4H\x1b[65535B", (3, 3)),
+            ("\x1b[2;4r\x1b[4;4H\x1b[B", (3, 3)),
+            ("\x1b[2;4r\x1b[3;4H\x1b[99e", (3, 3)),
+            ("\x1b[2;4r\x1b[3;4H\x1b[99E", (3, 0)),
+        ] {
+            assert_eq!(at(&term(10, 6, bytes.as_bytes())), end, "{bytes:?}");
+        }
+    }
+
+    /// X45: a move into the region stops at its far margin, and one away
+    /// from it at the screen's edge. alacritty stops both at the edge.
+    #[test]
+    fn x45_a_relative_move_from_outside_the_margins() {
+        for (bytes, end) in [
+            ("\x1b[3;5r\x1b[2;4H\x1b[99A", (0, 3)),
+            ("\x1b[3;5r\x1b[1;4H\x1b[99B", (4, 3)),
+            ("\x1b[3;5r\x1b[1;4H\x1b[99E", (4, 0)),
+            ("\x1b[2;4r\x1b[6;4H\x1b[99A", (1, 3)),
+            ("\x1b[2;4r\x1b[6;4H\x1b[99F", (1, 0)),
+            ("\x1b[2;4r\x1b[5;4H\x1b[99B", (5, 3)),
+        ] {
+            assert_eq!(at(&term(10, 6, bytes.as_bytes())), end, "{bytes:?}");
+        }
+    }
+
+    /// X45: DECRC can bring back origin mode with the cursor outside a
+    /// region set since. A relative move then starts from the cursor's row,
+    /// as with origin mode off, where alacritty jumps into the region.
+    #[test]
+    fn x45_a_relative_move_from_outside_the_margins_in_origin_mode() {
+        for (row, margins, step, end) in [
+            (2, "3;5", "\x1b[A", (0, 3)),
+            (2, "3;5", "\x1b[B", (2, 3)),
+            (1, "3;5", "\x1b[99E", (4, 0)),
+            (6, "2;4", "\x1b[A", (4, 3)),
+            (5, "2;4", "\x1b[B", (5, 3)),
+            (6, "2;4", "\x1b[99F", (1, 0)),
+        ] {
+            let bytes = format!("\x1b[?6h\x1b[{row};4H\x1b7\x1b[{margins}r\x1b8{step}");
+            assert_eq!(at(&term(10, 6, bytes.as_bytes())), end, "{bytes:?}");
+        }
+    }
+
+    /// X45: a move the margin stops still cancels a pending wrap, as in tmux.
+    #[test]
+    fn x45_a_move_stopped_at_a_margin_cancels_a_pending_wrap() {
+        for (row, step, line) in [
+            (4, "\x1b[B", "abcdX"),
+            (2, "\x1b[A", "abcdX"),
+            (4, "\x1b[E", "Xbcde"),
+            (2, "\x1b[F", "Xbcde"),
+        ] {
+            let bytes = format!("\x1b[2;4r\x1b[{row};1Habcde{step}X");
+            let t = term(5, 6, bytes.as_bytes());
+            assert_eq!(text(&t, row - 1), line, "{bytes:?}");
+        }
+    }
+
+    /// X45: a program run above a row another reserved, as apt does for its
+    /// progress bar, stays off that row. alacritty writes over it.
+    #[test]
+    fn x45_cursor_down_leaves_a_reserved_row_alone() {
+        for (step, last) in [("\x1b[B", "lastx"), ("\x1b[E", "xast")] {
+            let bytes = format!("\x1b[1;3r\x1b[4;1Hstatus\x1b[3;1Hlast{step}x");
+            let t = term(10, 4, bytes.as_bytes());
+            assert_eq!(rows(&t), ["", "", last, "status"], "{step:?}");
+        }
+    }
+
+    /// CUP and VPA still reach rows outside the margins.
+    #[test]
+    fn addressing_a_row_passes_the_margins_without_origin_mode() {
+        for (bytes, end) in [
+            ("\x1b[2;4r\x1b[3;4H\x1b[6;4H", (5, 3)),
+            ("\x1b[2;4r\x1b[3;4H\x1b[6d", (5, 3)),
+            ("\x1b[3;5r\x1b[4;4H\x1b[1d", (0, 3)),
+        ] {
+            assert_eq!(at(&term(10, 6, bytes.as_bytes())), end, "{bytes:?}");
+        }
+    }
+
+    /// Once the margins are the whole screen again, relative moves reach its
+    /// edges.
+    #[test]
+    fn relative_moves_reach_the_edges_without_margins() {
+        for gone in ["\x1b[r", "\x1bc"] {
+            let bytes = format!("\x1b[2;4r{gone}\x1b[3;4H\x1b[99B");
+            assert_eq!(at(&term(10, 6, bytes.as_bytes())), (5, 3), "{gone:?}");
+        }
+        let mut t = term(10, 6, b"\x1b[2;4r");
+        t.resize(Size::new(10, 8));
+        t.feed(b"\x1b[3;4H\x1b[99B");
+        assert_eq!(at(&t), (7, 3));
+        t.feed(b"\x1b[99A");
+        assert_eq!(at(&t), (0, 3));
+        assert_eq!(at(&term(5, 1, b"ab\x1b[99B\x1b[99A")), (0, 2));
     }
 }

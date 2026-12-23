@@ -19,6 +19,9 @@
 //! cleared lines in history) are kept out by the rules for ED 2, that ED 0 and
 //! RIS. X40 (RIS keeping the cursor's shape)
 //! is not read either, since the dump leaves the cursor's style out.
+//! X45 (a relative move stopping at a scroll margin) takes margins from one
+//! feed and a move from another, so no single feed is to blame and it is not
+//! read; no seed reaches it.
 
 use flummux_term::char_width;
 
