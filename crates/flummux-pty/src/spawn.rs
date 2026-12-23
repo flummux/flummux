@@ -25,6 +25,8 @@ use std::os::fd::OwnedFd;
 use std::process::Stdio;
 use std::ptr;
 
+#[cfg(target_os = "linux")]
+use rustix::fs::{Mode, OFlags, RawDir};
 use tokio::io::unix::AsyncFd;
 use tokio::process::{Child, Command};
 
@@ -75,9 +77,12 @@ pub(crate) fn spawn_on(
     // async-signal-safe operations are sound. `prepare_child` calls `setsid`,
     // `ioctl(TIOCSCTTY)`, `signal`, `sigemptyset`, `sigprocmask` and `fcntl`,
     // and, as bare system calls, `close_range` on Linux and `proc_pidinfo` on
-    // macOS, all async-signal-safe, and builds its errors with
-    // `from_raw_os_error` or `last_os_error`: it does not allocate, take
-    // locks, log or touch any state shared with the parent's other threads.
+    // macOS, all async-signal-safe. Where Linux lacks `close_range` it lists
+    // `/proc/self/fd` with `open`, `getdents64` and `close`, also bare system
+    // calls, into a buffer on the stack, and parses the names in place. It
+    // builds its errors from raw OS error codes or with `last_os_error`: it
+    // does not allocate, take locks, log or touch any state shared with the
+    // parent's other threads.
     unsafe {
         command.pre_exec(prepare_child);
     }
@@ -151,9 +156,13 @@ fn close_inherited_on_exec() -> io::Result<()> {
 ///
 /// They are marked, not closed here, because std reports a failed `exec` to
 /// the parent through one of them.
+///
+/// When neither way of finding them works, the first error is the one kept:
+/// the listing's own "No such file or directory" would read as a missing
+/// program.
 #[cfg(target_os = "linux")]
 fn close_inherited_on_exec() -> io::Result<()> {
-    mark_range()
+    mark_range().or_else(|unsupported| mark_listed().map_err(|_| unsupported))
 }
 
 /// A number above every descriptor open in this process.
@@ -176,7 +185,6 @@ fn descriptor_bound() -> io::Result<c_int> {
 
 /// Marks `fd` close-on-exec. A number that is not open is left alone, which
 /// is the call's only failure here.
-#[cfg(target_os = "macos")]
 fn set_close_on_exec(fd: c_int) {
     // SAFETY: the call touches no memory of the process, and POSIX lists
     // `fcntl` as async-signal-safe.
@@ -205,4 +213,27 @@ fn mark_range() -> io::Result<()> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// Marks every descriptor from [`FIRST_INHERITED`] up close-on-exec, one by
+/// one as `/proc` lists them, for kernels without `close_range`.
+#[cfg(target_os = "linux")]
+pub(crate) fn mark_listed() -> io::Result<()> {
+    let directory = rustix::fs::open(
+        c"/proc/self/fd",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let mut buffer = [MaybeUninit::<u8>::uninit(); 1024];
+    let mut entries = RawDir::new(directory, &mut buffer);
+    while let Some(entry) = entries.next() {
+        let entry = entry?;
+        let number = entry.file_name().to_str().ok().map(str::parse::<c_int>);
+        if let Some(Ok(fd)) = number
+            && fd >= FIRST_INHERITED
+        {
+            set_close_on_exec(fd);
+        }
+    }
+    Ok(())
 }

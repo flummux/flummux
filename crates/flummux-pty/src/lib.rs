@@ -122,10 +122,11 @@ impl Pty {
 /// the slave as its stdin, stdout and stderr. No other descriptor of this
 /// process reaches it, whether or not it is close-on-exec, such as one the
 /// server inherited from the shell that started its client; the start fails
-/// if they cannot be marked. This crate still opens its own descriptors
-/// close-on-exec from creation (`open.rs`), because other children of this
-/// process do not go through the hook that marks the rest. The child
-/// starts in cooked mode with the attributes `attrs` sets: UTF-8-aware
+/// if they cannot be marked, which on Linux before 5.11 needs `/proc`. This
+/// crate still opens its own descriptors close-on-exec from creation
+/// (`open.rs`), because other children of this process do not go through the
+/// hook that marks the rest. The child starts in cooked mode with the
+/// attributes `attrs` sets: UTF-8-aware
 /// erase, [`ERASE`] as the erase character, 38400 baud and no tab expansion.
 /// It starts with every standard signal at its default disposition and none
 /// blocked, whatever this process ignores or blocks.

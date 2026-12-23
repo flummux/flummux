@@ -356,6 +356,25 @@ async fn inherited_descriptors_do_not_reach_the_child() {
     assert!(in_pty.is_disjoint(&leaked), "{in_pty:?}");
 }
 
+/// What panes rely on where the kernel has no `close_range`.
+#[cfg(target_os = "linux")]
+#[test]
+fn listed_descriptors_are_marked_close_on_exec() {
+    // More than one read of the listing returns.
+    const COUNT: usize = 150;
+    if !in_rerun() {
+        rerun_alone("listed_descriptors_are_marked_close_on_exec", ":");
+        return;
+    }
+    let file = std::fs::File::open("/dev/null").expect("/dev/null opens");
+    let open: Vec<_> = (0..COUNT).map(|_| inheritable(&file, 3)).collect();
+    spawn::mark_listed().expect("/proc is mounted");
+    for fd in &open {
+        let flags = rustix::io::fcntl_getfd(fd).expect("still open");
+        assert_eq!(flags, rustix::io::FdFlags::CLOEXEC, "{fd:?}");
+    }
+}
+
 /// Other children of the process do not go through this crate's hook, so the
 /// flag alone keeps a pane's terminal out of them.
 #[test]
