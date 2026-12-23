@@ -44,6 +44,14 @@ process id of the server, which holds that file open for its whole life.
 `$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
 `/tmp/flummux-UID` (see [SECURITY.md](../SECURITY.md#the-socket)).
 
+**A server that does not answer.** If a server hangs or is stopped, every
+command, `kill-server` included, gives up after 5 seconds with `flummux: the
+server on PATH did not answer within 5 seconds`. The command was not run. (tmux
+waits until you interrupt it.) A server that was only suspended goes on after
+`kill -CONT PID`. To end one that hangs, find its process id with `lsof` as
+above and run `kill PID`, then `kill -KILL PID` if it is still there. Either way
+its sessions are lost, and the next `flummux` starts a new server.
+
 **Bad files are refused.** Before starting a server, `flummux` checks the file
 and prints the problem. It does not start a server with a bad config. See
 [Reading a config error](#reading-a-config-error).
