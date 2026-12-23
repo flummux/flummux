@@ -389,14 +389,16 @@ pub enum AgentRequest {
         value: Option<String>,
     },
     /// Asks a person a question in a box on the attached client used most
-    /// recently. Answered [`AgentReply::Prompted`] once the question ends; a
+    /// recently. Answered [`AgentReply::Prompted`] once the question ends, or
+    /// with [`PromptEnd::Pending`] once `wait_ms` runs out; a
     /// question that waits its turn holds back no other request. The server
     /// refuses a question that breaks a bound said to be refused below.
     PromptUser {
         /// The agent's name for the question, for
+        /// [`AgentRequest::AwaitPrompt`] and
         /// [`AgentRequest::WithdrawPrompt`]: 1 to [`MAX_PROMPT_ID`] bytes
         /// with no hidden character, and of none of the agent's questions
-        /// that have not ended. Any other is refused.
+        /// that have not ended or whose result is kept. Any other is refused.
         id: String,
         /// A line over the text.
         title: Option<String>,
@@ -413,6 +415,12 @@ pub enum AgentRequest {
         /// within [`PROMPT_MS_RANGE`]. The server refuses any other value.
         /// `None` leaves it until it is answered.
         timeout_ms: Option<u64>,
+        /// Answers this request [`PromptEnd::Pending`] this many milliseconds
+        /// after it arrives if the question has not ended by then, within
+        /// [`PROMPT_MS_RANGE`]. The server refuses any other value. The
+        /// question stays, for [`AgentRequest::AwaitPrompt`] to wait for.
+        /// `None` waits until the question ends.
+        wait_ms: Option<u64>,
     },
     /// Takes back the agent's own question `id`, which then ends
     /// [`PromptEnd::Withdrawn`]. Answered `Done` whether or not there is one;
@@ -420,6 +428,18 @@ pub enum AgentRequest {
     WithdrawPrompt {
         /// The `id` its [`AgentRequest::PromptUser`] gave.
         id: String,
+    },
+    /// Waits for the agent's own question `id`, which an earlier request left
+    /// [`PromptEnd::Pending`]. Answered as [`AgentRequest::PromptUser`] is,
+    /// also when the question ended in between. Refused for a question the
+    /// server does not know, or that another request waits for.
+    AwaitPrompt {
+        /// The `id` its [`AgentRequest::PromptUser`] gave.
+        id: String,
+        /// Answers this request [`PromptEnd::Pending`] this many milliseconds
+        /// after it arrives if the question has not ended by then, within
+        /// [`PROMPT_MS_RANGE`]. The server refuses any other value.
+        wait_ms: u64,
     },
 }
 
@@ -432,7 +452,7 @@ pub struct PromptOption {
     pub description: Option<String>,
 }
 
-/// How an [`AgentRequest::PromptUser`] ended.
+/// How an [`AgentRequest::PromptUser`] ended, or that it has not yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PromptEnd {
     /// The person answered it.
@@ -456,6 +476,8 @@ pub enum PromptEnd {
     CannotShow,
     /// The agent has the most unfinished questions it may have.
     TooMany,
+    /// It has not ended: the time its request may wait ran out first.
+    Pending,
 }
 
 /// What [`AgentRequest::DisplayMessage`] shows its message as.
@@ -544,9 +566,10 @@ pub const MAX_MESSAGE_MS: u32 = 60_000;
 pub const MAX_WAIT_TEXT: usize = 65_536;
 /// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.
 pub const MAX_WAIT_PATTERN: usize = 1_024;
-/// The milliseconds an [`AgentRequest::PromptUser`]'s `timeout_ms` may be, a
-/// second to a day. The server refuses a value outside this range; it never
-/// clamps one.
+/// The milliseconds the `timeout_ms` and `wait_ms` of an
+/// [`AgentRequest::PromptUser`] and the `wait_ms` of an
+/// [`AgentRequest::AwaitPrompt`] may be, a second to a day. The server refuses
+/// a value outside this range; it never clamps one.
 pub const PROMPT_MS_RANGE: RangeInclusive<u64> = 1_000..=86_400_000;
 /// The most options an [`AgentRequest::PromptUser`] may have.
 pub const MAX_PROMPT_OPTIONS: usize = 9;
@@ -738,9 +761,10 @@ pub enum AgentReply {
         /// asking the user first).
         output_at: Option<u64>,
     },
-    /// An [`AgentRequest::PromptUser`] ended.
+    /// An [`AgentRequest::PromptUser`] or [`AgentRequest::AwaitPrompt`] is
+    /// done waiting.
     Prompted {
-        /// How.
+        /// How the question ended, if it did.
         end: PromptEnd,
     },
 }
@@ -1305,8 +1329,9 @@ mod tests {
                     multiple: true,
                     allow_text: false,
                     timeout_ms: Some(1_000),
+                    wait_ms: Some(2_000),
                 },
-                b"\x25\x01q\x01\x01t\x02x?\x02\x01a\x01\x01d\x01b\x00\x01\x00\x01\xe8\x07",
+                b"\x25\x01q\x01\x01t\x02x?\x02\x01a\x01\x01d\x01b\x00\x01\x00\x01\xe8\x07\x01\xd0\x0f",
             ),
             (
                 AgentRequest::PromptUser {
@@ -1317,12 +1342,20 @@ mod tests {
                     multiple: false,
                     allow_text: true,
                     timeout_ms: None,
+                    wait_ms: None,
                 },
-                b"\x25\x01q\x00\x01x\x00\x00\x01\x00",
+                b"\x25\x01q\x00\x01x\x00\x00\x01\x00\x00",
             ),
             (
                 AgentRequest::WithdrawPrompt { id: "q".into() },
                 b"\x26\x01q",
+            ),
+            (
+                AgentRequest::AwaitPrompt {
+                    id: "q".into(),
+                    wait_ms: 1_000,
+                },
+                b"\x27\x01q\xe8\x07",
             ),
         ];
         for (request, expected) in table {
@@ -1349,6 +1382,7 @@ mod tests {
             (PromptEnd::NoClient, b"\x0d\x05"),
             (PromptEnd::CannotShow, b"\x0d\x06"),
             (PromptEnd::TooMany, b"\x0d\x07"),
+            (PromptEnd::Pending, b"\x0d\x08"),
         ];
         for (end, expected) in table {
             let reply = AgentReply::Prompted { end };

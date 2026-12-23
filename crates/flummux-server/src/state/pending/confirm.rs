@@ -16,7 +16,7 @@ use crate::floating::{
     Body, BoxSize, Content, Ending, Float, KeyRule, Layer, MAX_BODY_CHARS, Opener,
 };
 use crate::keys::{Key, KeyCode, Mods};
-use crate::model::{AgentId, ClientId, PaneId};
+use crate::model::{ClientId, PaneId};
 use crate::policy::Denied;
 use crate::state::State;
 use crate::state::authorize::Confirmed;
@@ -76,8 +76,8 @@ struct Confirmation {
     commands: Vec<Command>,
     /// The kinds the policy asked about.
     kinds: Vec<CommandKind>,
-    /// The id of the agent's question it is about, if it is about one.
-    question: Option<String>,
+    /// The number of the agent's question it is about, if it is about one.
+    question: Option<u64>,
     /// The number of its prompt, which the prompt's box carries.
     prompt: u64,
     /// The client whose screen holds its prompt; `None` while it waits its
@@ -101,11 +101,6 @@ impl fmt::Debug for Confirmation {
 }
 
 impl Confirmation {
-    /// Whether it is about `agent`'s question `id`.
-    fn is_about(&self, agent: Option<AgentId>, id: &str) -> bool {
-        self.actor.agent() == agent && self.question.as_deref() == Some(id)
-    }
-
     /// Takes its prompt down, if it is up, and logs that it ended as `how`.
     fn take_down(&self, state: &mut State, how: &dyn fmt::Display) {
         if let Some(client) = self.asked {
@@ -172,17 +167,17 @@ fn log_ended(
 impl State {
     /// Holds `commands`, which `actor` asked for as request `ticket` and
     /// the policy asked the person about for `kinds`, until the person
-    /// answers; `then` answers the request. `question` is the id of the
-    /// agent's question that they ask, if they do. With no client attached to
-    /// ask, or when its prompt would not hold all of `commands`, it is denied
-    /// at once.
+    /// answers; `then` answers the request. `question` is the number of
+    /// the agent's question that they ask, if they do. With no client attached
+    /// to ask, or when its prompt would not hold all of `commands`, it is
+    /// denied at once.
     pub(crate) fn confirm_later(
         &mut self,
         ticket: Ticket,
         actor: Actor,
         commands: Vec<Command>,
         kinds: Vec<CommandKind>,
-        question: Option<String>,
+        question: Option<u64>,
         then: Then,
     ) {
         let unasked = if self.most_recent_client().is_none() {
@@ -214,24 +209,13 @@ impl State {
         self.ask_next_confirmation();
     }
 
-    /// Whether the person is still to allow `agent`'s question `id`.
-    pub(super) fn confirms_question(&mut self, agent: Option<AgentId>, id: &str) -> bool {
-        let about = |c: &Confirmation| c.is_about(agent, id);
-        self.pending.find_mut(about).is_some()
-    }
-
-    /// Ends, unanswered, the confirmation of `agent`'s question `id`, if the
-    /// person is still to allow it, and gives back the request it leaves for
-    /// the caller to answer.
-    pub(super) fn withdraw_confirmation(
-        &mut self,
-        agent: Option<AgentId>,
-        id: &str,
-    ) -> Option<Ticket> {
-        let about = |c: &Confirmation| c.is_about(agent, id);
-        let (ticket, confirmation) = self.pending.take_first(about)?;
-        confirmation.take_down(self, &Ending::Withdrawn);
-        Some(ticket)
+    /// Ends, telling nobody, the confirmation of question `number`, if the
+    /// person is still to answer it.
+    pub(super) fn withdraw_confirmation(&mut self, number: u64) {
+        let about = |c: &Confirmation| c.question == Some(number);
+        if let Some((_, confirmation)) = self.pending.take_first(about) {
+            confirmation.take_down(self, &Ending::Withdrawn);
+        }
     }
 
     /// Puts up the prompt of the oldest confirmation waiting its turn, when

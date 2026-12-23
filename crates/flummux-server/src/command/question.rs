@@ -32,14 +32,14 @@ pub struct Choice {
     pub description: Option<String>,
 }
 
-/// Why a request to ask or withdraw a question is refused.
+/// Why a request to ask, await or withdraw a question is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum QuestionError {
     /// The id is empty, too long or holds a hidden character.
     #[error("id must be 1 to {MAX_PROMPT_ID} bytes with no hidden characters")]
     Id,
     /// A question of the agent's with this id, which is a valid one, has not
-    /// ended.
+    /// ended, or its result is kept.
     #[error("id {0:?} is still in use by another of your questions")]
     IdInUse(String),
     /// The text is empty or blank.
@@ -64,6 +64,26 @@ pub(crate) enum QuestionError {
         /// What was asked for.
         ms: u64,
     },
+    /// The time to wait, in milliseconds, is out of range.
+    #[error(
+        "wait must be {} to {} ms, not {ms}",
+        PROMPT_MS_RANGE.start(),
+        PROMPT_MS_RANGE.end()
+    )]
+    Wait {
+        /// What was asked for.
+        ms: u64,
+    },
+    /// The agent has no question with this id, which is a valid one, and none
+    /// whose result is kept.
+    #[error(
+        "no question {0:?} to wait for: it was never asked on this connection, was withdrawn, or \
+         its result was already given or dropped"
+    )]
+    Unknown(String),
+    /// Another call waits for the question with this id.
+    #[error("another call already waits for question {0:?}")]
+    Awaited(String),
 }
 
 impl QuestionText {
@@ -113,4 +133,16 @@ pub(crate) fn question_lasts(timeout_ms: Option<u64>) -> Result<Option<Duration>
         Some(ms) if !PROMPT_MS_RANGE.contains(&ms) => Err(QuestionError::Timeout { ms }),
         ms => Ok(ms.map(Duration::from_millis)),
     }
+}
+
+/// How long a call waits for a question whose request says `wait_ms`.
+///
+/// # Errors
+///
+/// [`QuestionError::Wait`] when that is outside [`PROMPT_MS_RANGE`].
+pub(crate) fn question_wait(wait_ms: u64) -> Result<Duration, QuestionError> {
+    if !PROMPT_MS_RANGE.contains(&wait_ms) {
+        return Err(QuestionError::Wait { ms: wait_ms });
+    }
+    Ok(Duration::from_millis(wait_ms))
 }

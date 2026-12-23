@@ -286,7 +286,8 @@ impl State {
 
     /// Takes down the message lines, boxes, pane numbers and requested
     /// highlights whose time is up, acts on every Escape the clients held that is now due, as if it
-    /// had just been typed, and ends every pending reply that is due.
+    /// had just been typed, and settles what else is due
+    /// ([`State::settle_due`]).
     pub(crate) fn on_deadline(&mut self) {
         self.expire_message_lines();
         self.expire_floats();

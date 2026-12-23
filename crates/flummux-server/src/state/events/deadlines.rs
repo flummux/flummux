@@ -73,6 +73,7 @@ impl State {
             .chain(self.name_deadline())
             .chain(self.mouse_deadline())
             .chain(self.pending.next_deadline())
+            .chain(self.questions.next_deadline())
             .chain(self.next_question_due())
             .chain(self.status_due(now))
             .min()

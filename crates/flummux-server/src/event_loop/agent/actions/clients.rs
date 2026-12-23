@@ -11,12 +11,12 @@ use flummux_protocol::{
 use super::super::{Confirming, Reply, unmapped};
 use super::same_variants;
 use crate::command::{
-    Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, Outcome,
-    QuestionError, QuestionText, check_question_id, question_lasts,
+    Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, QuestionError,
+    QuestionText, check_question_id, question_lasts, question_wait,
 };
 use crate::model::{ClientId, PaneId, SessionId};
 use crate::settings::lasting;
-use crate::state::State;
+use crate::state::{Asking, State, Waited};
 
 /// The longest message an agent may show, in bytes: it is stored for every
 /// client it reaches.
@@ -50,6 +50,7 @@ pub(super) fn answer(
             multiple,
             allow_text,
             timeout_ms,
+            wait_ms,
         } => {
             let choice = |option: PromptOption| Choice {
                 label: option.label,
@@ -62,19 +63,17 @@ pub(super) fn answer(
                 multiple,
                 allow_text,
             };
-            ask(state, actor, id, asks, timeout_ms)
-                .unwrap_or_else(|refused| Reply::Now(Err(refused.to_string())))
+            Reply::waited(ask(state, actor, id, asks, timeout_ms, wait_ms))
         }
         request => unmapped(state, actor, origin, request),
     }
 }
 
-/// The reply to asking a person `asks` as `actor`'s question `id`, for
-/// `timeout_ms` milliseconds: later, once the question has ended, or now, if
-/// it is over before it can wait. The policy judges it before anything is said
-/// of the person's side: whether anyone is there to ask, or whether it would
-/// show. One the person would be asked to allow is not put to them if it is
-/// [over already](State::question_over_already).
+/// What the call gets that asks a person `asks` as `actor`'s question `id`,
+/// for `timeout_ms` milliseconds, and waits for `wait_ms`: its reply later, or
+/// now, if the question is over before it can wait. The policy judges it before
+/// anything is said of the person's side: whether anyone is there to ask, or
+/// whether it would show.
 ///
 /// # Errors
 ///
@@ -85,35 +84,26 @@ fn ask(
     id: String,
     asks: QuestionText,
     timeout_ms: Option<u64>,
-) -> Result<Reply, QuestionError> {
+    wait_ms: Option<u64>,
+) -> Result<Waited, QuestionError> {
     check_question_id(&id)?;
     asks.check()?;
     let lasts = question_lasts(timeout_ms)?;
+    let wait = wait_ms.map(question_wait).transpose()?;
     if state.has_question(actor, &id) {
         return Err(QuestionError::IdInUse(id));
     }
-    let (asker, question, wording) = (*actor, id.clone(), asks.clone());
-    let allowed = move |state: &mut State, outcome| match outcome {
-        Outcome::QuestionAllowed(asks) => {
-            let entry = state.question_entry(asker, id, asks, lasts);
-            Ok(entry.map_or_else(
-                |end| Reply::Now(Ok(AgentReply::Prompted { end })),
-                Reply::Later,
-            ))
-        }
-        other => Err(other),
+    let until = wait.map(|wait| state.now() + wait);
+    let asking = Asking {
+        actor: *actor,
+        id,
+        asks: asks.clone(),
+        lasts,
     };
-    let reply = state.run(actor, Ok(Command::PromptUser(asks)), allowed);
-    Ok(match reply {
-        Reply::Confirm(confirming) => match state.question_over_already(actor, &question, &wording)
-        {
-            Some(end) => Reply::Now(Ok(AgentReply::Prompted { end })),
-            None => Reply::Confirm(Confirming {
-                question: Some(question),
-                ..confirming
-            }),
-        },
-        reply => reply,
+    Ok(match state.dispatch(actor, Command::PromptUser(asks)) {
+        Ok(_) => state.ask_question(asking, until),
+        Err(CommandError::NeedsConfirmation(ask)) => state.confirm_question(asking, *ask, until),
+        Err(err) => Err(Err(err.to_string())),
     })
 }
 
@@ -228,7 +218,6 @@ fn fan_out(
                     actor: *actor,
                     commands: std::iter::once(command).chain(commands).collect(),
                     kinds,
-                    question: None,
                     map: Box::new(|_, _| Reply::Now(Ok(AgentReply::Done))),
                 });
             }

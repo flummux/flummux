@@ -1046,10 +1046,11 @@ A resize lays out both, and one that wraps the summary again forgets that its
 end was seen. It is drawn as the question is, `Your answer:` in bold.
 
 **Questions.** `prompt-user` is `Command::PromptUser`, which the policy judges
-as `client.prompt`; it changes nothing itself. The reply is held in the registry
-of late replies (`state/pending/question.rs`) until the question ends, and every
-way it can end is a result (`PromptEnd`); only a request that breaks a rule, a
-refusal, a cancel and a stopping server are errors. `State::ask_next_question`
+as `client.prompt`; it changes nothing itself. The question is held in
+`Questions` (`state/pending/question.rs`) until it ends, apart from the call
+that waits for it, which is one late reply (`QuestionCall`). Every way it can
+end is a result (`PromptEnd`); only a request that breaks a rule, a refusal, a
+cancel and a stopping server are errors. `State::ask_next_question`
 runs after every message: it puts the oldest waiting question on the attached
 client used most recently, if that client shows none and has no gap running, so
 another client that comes into use is asked the next. A question held back by
@@ -1068,6 +1069,27 @@ is open does not count towards the four, so they are counted again after the
 withdrawing one long over makes the next with that id end `withdrawn`. A reload
 judges the questions again as it does waits, and ends those it would refuse or
 ask about.
+
+**A question outlives its call.** Hosts move or end calls that take minutes, so
+`prompt-user` may say how long it waits (`wait_ms`), from when it reaches the
+server, the time in the queue or at the permission included. When that runs out
+the call alone ends, with `PromptEnd::Pending`; nothing on the screen changes.
+`await-prompt` then waits for the question by its id. It is no `Command` and has
+no kind: like `withdraw-prompt` it reaches only what its own connection was
+allowed to ask. One call waits at a time. With none, a question lasts 30 s
+(`ORPHAN_LIMIT`), so that an agent that stopped leaves no box, and is then taken
+down as if withdrawn, with the prompt that asks to allow it if that is still up.
+The gap follows if it had been on the screen. A question that ends meanwhile
+keeps its result, an error of a reload or a refusal included, for the rest of
+the same 30 s, in memory only. An agent has at most four such results, and a
+fifth drops the oldest; they do not count towards the four unfinished questions,
+but their ids are in use. A withdrawal drops one, and then does not remember the
+id. The cancel of a `prompt-user` ends the question; that of an `await-prompt`
+only starts the 30 s, since hosts cancel calls for reasons of their own and the
+person may be typing. What is due in one turn is settled in the order of
+`State::on_deadline`: a box's own timeout, held keys, the calls that waited long
+enough, then the questions without a call. A message handled before that turn
+wins, so an answer or an `await-prompt` that came in time is never lost.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
@@ -1754,7 +1776,8 @@ feature](#the-mcp-feature)).
   either, is refused before it runs, reads included, with `too
   many requests waiting for a reply, at most 32 at once: cancel one or wait
   for one to be answered`. A request that reuses the id of one still waiting
-  is refused too.
+  is refused too. A question that no call waits for counts as one of the 32,
+  except against the `await-prompt` that would take its place.
 - If the server goes away (it exits, or drops an agent whose reply it cannot
   queue), the bridge fails its calls and exits with one line on stderr. A
   call in flight then has an unknown outcome, since the server may already

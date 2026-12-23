@@ -163,15 +163,10 @@ fn command(
             | AgentRequest::PromptUser { .. }) => {
                 return Err(clients::answer(state, actor, origin, request));
             }
-            request @ (AgentRequest::SendKeys { .. }
-            | AgentRequest::CapturePane { .. }
-            | AgentRequest::ListSessions
-            | AgentRequest::ListWindows { .. }
-            | AgentRequest::ListPanes { .. }
-            | AgentRequest::WaitPane { .. }
-            | AgentRequest::WithdrawPrompt { .. }
-            | AgentRequest::Cancel { .. }) => return Err(unmapped(state, actor, origin, request)),
+            request @ AgentRequest::SendKeys { .. } => return Err(unmapped(state, actor, origin, request)),
+            request @ read_request!() => return Err(unmapped(state, actor, origin, request)),
             request @ buffer_request!() => return Err(unmapped(state, actor, origin, request)),
+            request @ admission_request!() => return Err(unmapped(state, actor, origin, request)),
         }
     })
 }

@@ -118,12 +118,14 @@ fn wait_end(ended: WaitEnd) -> &'static str {
     }
 }
 
-/// How a question ended, with the answer if it was answered.
+/// How a question ended, with the answer if it was answered, or that it is
+/// still open.
 fn prompt_end(end: PromptEnd) -> Value {
     let reason = match end {
         PromptEnd::Answered { chosen, text } => {
             return json!({ "result": "answered", "chosen": chosen, "text": text });
         }
+        PromptEnd::Pending => return json!({ "result": "pending" }),
         PromptEnd::Dismissed => "dismissed",
         PromptEnd::Timeout => "timeout",
         PromptEnd::Withdrawn => "withdrawn",
@@ -219,6 +221,7 @@ mod tests {
                 answered,
                 json!({ "result": "answered", "chosen": [0, 2], "text": null }),
             ),
+            (PromptEnd::Pending, json!({ "result": "pending" })),
             (PromptEnd::Dismissed, unanswered("dismissed")),
             (PromptEnd::Timeout, unanswered("timeout")),
             (PromptEnd::Withdrawn, unanswered("withdrawn")),

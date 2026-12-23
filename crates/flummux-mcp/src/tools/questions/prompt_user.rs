@@ -113,6 +113,7 @@ impl Tool for PromptUser {
             multiple: params.multiple,
             allow_text: params.allow_text,
             timeout_ms: timeout_ms.map(u64::from),
+            wait_ms: None,
         })
     }
 }
@@ -145,6 +146,7 @@ mod tests {
                 multiple: false,
                 allow_text: false,
                 timeout_ms: None,
+                wait_ms: None,
             }
         );
     }
@@ -174,6 +176,7 @@ mod tests {
                 multiple: true,
                 allow_text: true,
                 timeout_ms: Some(1_500),
+                wait_ms: None,
             }
         );
     }

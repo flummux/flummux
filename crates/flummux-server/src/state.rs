@@ -97,11 +97,12 @@ mod windows;
 use capture::CAPTURE_CELLS;
 use highlight::HighlightLog;
 use output::Backlog;
-#[cfg(test)]
-pub(crate) use pending::Probe;
 pub(crate) use pending::{
-    Awaiting, Matcher, PendingReplies, Reload, Start, StartReply, Then, Ticket, WaitReport,
+    Asking, Awaiting, MAX_PENDING, Matcher, PendingReplies, Questions, Reload, Start, StartReply,
+    Then, Ticket, WaitReport, Waited,
 };
+#[cfg(test)]
+pub(crate) use pending::{ORPHAN_LIMIT, Probe};
 pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use sessions::is_safe_name;
@@ -218,8 +219,8 @@ pub(crate) struct State {
     touches: u64,
     /// The number the next confirmation prompt is given.
     next_prompt: u64,
-    /// The number the next question an agent asks is given.
-    next_question: u64,
+    /// The questions agents asked, and the results they have not taken.
+    pub(crate) questions: Questions,
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
@@ -285,7 +286,7 @@ impl State {
             matchers_started: 0,
             touches: 0,
             next_prompt: 0,
-            next_question: 0,
+            questions: Questions::default(),
             stopping: false,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
@@ -436,7 +437,7 @@ impl State {
             } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
-            Command::PromptUser(asks) => Ok(Outcome::QuestionAllowed(asks)),
+            Command::PromptUser(_) => Ok(Outcome::QuestionAllowed),
 
             Command::ListSessions => self.list_sessions(),
             Command::ListWindows { scope } => self.list_windows(scope),
@@ -510,6 +511,7 @@ impl State {
         if let Some(seat) = removed.and_then(|entry| entry.agent) {
             self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
+            self.drop_questions(seat.id);
         }
         self.settle_gone(id);
     }
