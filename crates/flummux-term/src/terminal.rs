@@ -421,9 +421,10 @@ impl Terminal {
     /// line keeps cells and there is no blank row at the bottom of the
     /// screen to make room, its character stays in history and the cursor
     /// goes to the top left instead. The alternate screen is cut or padded
-    /// at the right; widening it moves a cursor waiting to wrap at the old
-    /// last column to the column after it, so the next character lands there
-    /// as on the primary screen (X30). Rows go from the top into history, or
+    /// at the right; widening it moves a cursor waiting to wrap to the column
+    /// after the last character printed, so the next character lands there as
+    /// on the primary screen (X30), unless a wide character widened from one
+    /// column fills the row (X2). Rows go from the top into history, or
     /// come back from it, to keep the cursor's row on screen. Only lines that
     /// left the screen after it was last cleared, by ED 2, a reset or ED 0
     /// from the top left (X41), come back; the lines in history by then stay
@@ -438,8 +439,8 @@ impl Terminal {
     ///
     /// Wide characters are kept in a screen of one column, each in a single
     /// cell, and get their second column back when the screen widens (X2).
-    /// One that fills a row of two columns then leaves no column after it, so
-    /// a cursor waiting to wrap there goes on waiting.
+    /// On either screen, one that fills a row of two columns then leaves no
+    /// column after it, so a cursor waiting to wrap there goes on waiting.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));
     }

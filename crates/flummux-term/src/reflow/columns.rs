@@ -1,7 +1,8 @@
 //! Changing the width: the primary screen and its history reflow as one
 //! text, the alternate screen is cut or padded. Widening takes a pending
-//! wrap off the cursor on both screens, leaving it after the last cell
-//! printed (X30).
+//! wrap off the cursor on both screens, leaving it in the column after the
+//! last character printed (X30), unless a wide character widened from one
+//! column fills the row (X2).
 //!
 //! The lines are walked from the oldest line of history down to the bottom
 //! of the screen. A line's `below` is its distance from the bottom row, so
@@ -338,12 +339,12 @@ fn takes_more(state: &Width, line: &[Slot]) -> bool {
 /// Widens `lines`, pulling the start of each wrapped continuation up onto
 /// the line before it.
 ///
-/// On either screen, and with autowrap on or off, a wrap pending at the old
-/// last column becomes the column after it, which on the alternate screen,
-/// not reflowed, is on the same row (X30). alacritty takes it back only
-/// when it reflows. Only a wide character that fills a row of two columns,
-/// widened from one, leaves no column after it: the wrap stays pending there
-/// (X2).
+/// On either screen, and with autowrap on or off, a wrap pending after the
+/// last character printed becomes the column after it, which on the
+/// alternate screen, not reflowed, is on the same row (X30). alacritty takes
+/// it back only when it reflows. Only a wide character that fills a row of
+/// two columns, widened from one, leaves no column after it: the wrap stays
+/// pending there (X2).
 fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     if state.cursor.col + 1 < state.cols {
         state.take_pending_wrap();
