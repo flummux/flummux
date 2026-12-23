@@ -290,7 +290,8 @@ impl Piece {
 
     /// The first cell of each match of `needle` that does not overlap, left
     /// to right, and the cell just past its last: a wide last character
-    /// covers two columns. One walk of the characters serves every match.
+    /// covers two columns, or one in a copy of a one-column screen (X2).
+    /// One walk of the characters serves every match.
     pub(super) fn spans<'a>(
         &'a self,
         copy: &'a CopyMode,
