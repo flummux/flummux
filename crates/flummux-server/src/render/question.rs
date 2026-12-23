@@ -185,8 +185,14 @@ enum Need {
 type Hint = (Need, String);
 
 /// What the keys do in `question` while its row `highlighted` is, if one is,
-/// in a box that `scrolls` or not, in the order its footer names them.
-fn key_hints(question: &Question, highlighted: Option<usize>, scrolls: bool) -> Vec<Hint> {
+/// and Enter `answers` it or does nothing, in a box that `scrolls` or not, in
+/// the order its footer names them.
+fn key_hints(
+    question: &Question,
+    highlighted: Option<usize>,
+    answers: bool,
+    scrolls: bool,
+) -> Vec<Hint> {
     let options = question.choices.len();
     let on_option = highlighted.is_some_and(|at| at < options);
     let on_text = highlighted == Some(options);
@@ -197,15 +203,17 @@ fn key_hints(question: &Question, highlighted: Option<usize>, scrolls: bool) -> 
         options if options > 1 && !on_text => Some(format!("1-{options} choose")),
         _ => Some("Up/Down choose".to_owned()),
     };
-    [
-        (Need::Leave, "Esc dismisses".to_owned()),
-        (Need::Enter, "Enter answers".to_owned()),
-    ]
-    .into_iter()
-    .chain(toggling)
-    .chain(choosing.map(|choosing| (Need::Choose, choosing)))
-    .chain(scroll_hint(scrolls))
-    .collect()
+    let enter = if question.multiple {
+        "Enter reviews"
+    } else {
+        "Enter answers"
+    };
+    std::iter::once((Need::Leave, "Esc dismisses".to_owned()))
+        .chain(answers.then(|| (Need::Enter, enter.to_owned())))
+        .chain(toggling)
+        .chain(choosing.map(|choosing| (Need::Choose, choosing)))
+        .chain(scroll_hint(scrolls))
+        .collect()
 }
 
 /// How to see the rest of a box that `scrolls`.
@@ -245,12 +253,13 @@ struct Page<'a> {
 }
 
 /// The footer of `question` in a box that `scrolls` or not, then those it has
-/// with each other row highlighted.
+/// with each row highlighted and something for Enter to answer with.
 fn question_footers(question: &Question, scrolls: bool) -> Vec<Vec<Hint>> {
+    let answers = question.answer().is_some();
     let rows = (0..=question.choices.len()).map(Some).chain([None]);
-    std::iter::once(question.highlighted())
-        .chain(rows)
-        .map(|row| key_hints(question, row, scrolls))
+    std::iter::once((question.highlighted(), answers))
+        .chain(rows.map(|row| (row, true)))
+        .map(|(row, answers)| key_hints(question, row, answers, scrolls))
         .collect()
 }
 
@@ -266,7 +275,7 @@ fn summary_footers(_: &Question, scrolls: bool) -> Vec<Vec<Hint>> {
 /// Lays `question`, which `asker` asks, out on `screen` at `position`, in a
 /// box that scrolls when it is too tall. `None` when the area is too small for
 /// one, or has no room for the asker's id in the title. Its size is the same
-/// whichever row is highlighted.
+/// whichever row is highlighted and whichever options are toggled.
 pub(crate) fn lay_out_question(
     asker: &Asker,
     question: &Question,
@@ -415,6 +424,15 @@ mod tests {
     use crate::keys::{Key, KeyCode, Mods};
 
     const SIZE: Size = Size { cols: 60, rows: 20 };
+    /// The key `1`.
+    const ONE: Key = Key {
+        code: KeyCode::Char('1'),
+        mods: Mods {
+            ctrl: false,
+            meta: false,
+            shift: false,
+        },
+    };
 
     /// `question` drawn on a client of `size`, and its box's first column and
     /// row.
@@ -470,7 +488,7 @@ mod tests {
                 "│    reset nightly                               │",
                 "│ 2. production                                  │",
                 "│ > move here to type an answer                  │",
-                "╰─ Esc dismisses, Enter answers, 1-2 choose ─────╯",
+                "╰─ Esc dismisses, 1-2 choose ────────────────────╯",
             ]
         );
         question.press(DOWN);
@@ -508,44 +526,39 @@ mod tests {
     #[test]
     fn a_footer_leaves_out_whole_the_keys_that_do_not_fit() {
         let end = "Esc dismisses";
-        let answer = "Esc dismisses, Enter answers";
-        let one = colours(false, true);
-        let several = colours(true, true);
-        for (asked, shown) in [
-            (one.clone(), ", 1-3 choose"),
-            (several.clone(), ", Space ticks, 1-3 choose"),
-            (tall(one), ", 1-3 choose, PgDn scrolls"),
-            (tall(several), ", Space ticks, 1-3 choose, PgDn scrolls"),
-        ] {
-            let mut question = new(&asked);
-            question.press(DOWN);
-            let shown = format!("{answer}{shown}");
-            let expected = [end, answer, &shown];
-            assert_eq!(
-                [24, 40, 80].map(|cols| footer_of(&question, cols)),
-                expected
-            );
+        let one = (colours(false, true), "Enter answers");
+        let several = (colours(true, true), "Enter reviews, Space ticks");
+        for (asked, keys) in [one, several] {
+            let enter = format!("{end}, {}", &keys[.."Enter answers".len()]);
+            for (asked, scrolls) in [(asked.clone(), ""), (tall(asked), ", PgDn scrolls")] {
+                let mut question = new(&asked);
+                question.press(ONE);
+                let shown = format!("{end}, {keys}, 1-3 choose{scrolls}");
+                let expected = [end, &enter, &shown];
+                let footers = [24, 40, 80].map(|cols| footer_of(&question, cols));
+                assert_eq!(footers, expected);
+            }
         }
     }
 
     #[test]
     fn a_footer_gives_up_choosing_then_toggling_then_scrolling() {
         let mut question = new(&tall(colours(true, true)));
-        question.press(DOWN);
-        let hints = "Esc dismisses, Enter answers, Space ticks, 1-3 choose, PgDn scrolls";
+        question.press(ONE);
+        let hints = "Esc dismisses, Enter reviews, Space ticks, 1-3 choose, PgDn scrolls";
         let (all, no_choosing) = (hints.len(), hints.len() - ", 1-3 choose".len());
         let no_toggling = no_choosing - ", Space ticks".len();
         for (room, shown) in [
             (all, hints),
             (
                 all - 1,
-                "Esc dismisses, Enter answers, Space ticks, PgDn scrolls",
+                "Esc dismisses, Enter reviews, Space ticks, PgDn scrolls",
             ),
             (
                 no_choosing - 1,
-                "Esc dismisses, Enter answers, PgDn scrolls",
+                "Esc dismisses, Enter reviews, PgDn scrolls",
             ),
-            (no_toggling - 1, "Esc dismisses, Enter answers"),
+            (no_toggling - 1, "Esc dismisses, Enter reviews"),
         ] {
             let cols = u16::try_from(room).expect("few") + 8;
             assert_eq!(footer_of(&question, cols), shown);
@@ -560,24 +573,66 @@ mod tests {
                 allow_text: true,
                 ..asks(labels)
             }));
+            question.press(ONE);
             for _ in 0..=labels.len() {
-                question.press(DOWN);
+                assert!(footer_of(&question, 80).contains("Enter reviews"));
                 assert_eq!(footer_of(&question, 80), footer_of(&question, 200));
+                question.press(DOWN);
             }
         }
     }
 
+    /// Asserts the footers of `question` on clients of 40 and 80 columns.
+    #[track_caller]
+    fn assert_footers(question: &Question, narrow: &str, wide: &str) {
+        let footers = [40, 80].map(|cols| footer_of(question, cols));
+        assert_eq!(footers, [narrow, wide]);
+    }
+
     #[test]
-    fn a_footer_names_only_the_keys_of_the_highlighted_row() {
+    fn a_footer_of_several_answers_names_only_the_keys_that_work() {
         let mut question = new(&colours(true, true));
-        let first = "Esc dismisses, Enter answers, 1-3 choose";
-        assert_eq!(footer_of(&question, 80), first, "Space ticks nothing yet");
+        let choose = "Esc dismisses, 1-3 choose";
+        assert_footers(&question, choose, choose);
         question.press(DOWN);
-        let option = "Esc dismisses, Enter answers, Space ticks, 1-3 choose";
-        assert_eq!(footer_of(&question, 80), option);
+        let option = "Esc dismisses, Space ticks, 1-3 choose";
+        assert_footers(&question, "Esc dismisses, Space ticks", option);
+        question.press(ONE);
+        let enter = "Esc dismisses, Enter reviews";
+        let ticked = "Esc dismisses, Enter reviews, Space ticks, 1-3 choose";
+        assert_footers(&question, enter, ticked);
         question.press(UP);
+        let typing = "Esc dismisses, Enter reviews, Up/Down choose";
+        assert_footers(&question, enter, typing);
+        question.press(DOWN);
+        question.press(ONE);
+        assert_footers(&question, "Esc dismisses, Space ticks", option);
+        question.press(UP);
+        let empty = "Esc dismisses, Up/Down choose";
+        assert_footers(&question, empty, empty);
+        question.paste(b"x");
+        assert_footers(&question, enter, typing);
+    }
+
+    #[test]
+    fn a_footer_of_one_answer_names_only_the_keys_that_work() {
+        let mut question = new(&colours(false, true));
+        let choose = "Esc dismisses, 1-3 choose";
+        assert_footers(&question, choose, choose);
+        question.press(DOWN);
+        let enter = "Esc dismisses, Enter answers";
+        let option = "Esc dismisses, Enter answers, 1-3 choose";
+        assert_footers(&question, enter, option);
+        question.press(UP);
+        let empty = "Esc dismisses, Up/Down choose";
+        assert_footers(&question, empty, empty);
+        question.paste(b"x");
         let typing = "Esc dismisses, Enter answers, Up/Down choose";
-        assert_eq!(footer_of(&question, 80), typing);
+        assert_footers(&question, enter, typing);
+        let mut text = new(&asks(&[]));
+        assert_footers(&text, "Esc dismisses", "Esc dismisses");
+        text.paste(b"x");
+        assert_footers(&text, enter, enter);
     }
 
     #[test]
@@ -596,6 +651,11 @@ mod tests {
                         question.press(DOWN);
                         let panel = centred(&question, size).expect("fits");
                         assert_eq!(panel.rect, before, "{size:?}");
+                    }
+                    for key in [DOWN, ONE, ONE] {
+                        question.press(key);
+                        let panel = centred(&question, size).expect("fits");
+                        assert_eq!(panel.rect, before, "{size:?}, Enter comes and goes");
                     }
                 }
             }
@@ -621,7 +681,7 @@ mod tests {
             (&["a"; 2], ", 1-2 choose"),
             (&["a"; 9], ", 1-9 choose"),
         ] {
-            let expected = format!("Esc dismisses, Enter answers{choosing}");
+            let expected = format!("Esc dismisses{choosing}");
             assert_eq!(footer_of(&new(&with(labels)), 80), expected);
         }
     }

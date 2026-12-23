@@ -128,7 +128,7 @@ impl Shown {
             return Some(Take::Swallow);
         };
         if self.shows_summary() {
-            return Some(self.press_summary(*key, read.alone));
+            return Some(self.press_summary(*key, read.alone, now));
         }
         let Body::Question { question, .. } = &mut self.float.body else {
             return None;

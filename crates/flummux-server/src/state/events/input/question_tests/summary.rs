@@ -81,6 +81,14 @@ fn escape(h: &mut Harness) {
     h.state.render_dirty();
 }
 
+/// Asserts that after a pause Enter ends client 1's question.
+#[track_caller]
+fn assert_enter_sends(h: &mut Harness) {
+    pause(h);
+    h.input(1, b"\r");
+    assert!(question(h).is_none());
+}
+
 /// The rows of client 1's screen.
 fn screen(h: &mut Harness) -> Vec<String> {
     let rows = h.state.clients[&ClientId(1)].size.rows;
@@ -252,9 +260,7 @@ fn a_question_gone_back_to_can_be_changed_and_answered() {
         question(&h).is_some(),
         "a new summary has a pause of its own"
     );
-    pause(&mut h);
-    h.input(1, b"\r");
-    assert!(question(&h).is_none());
+    assert_enter_sends(&mut h);
 }
 
 #[test]
@@ -270,8 +276,6 @@ fn other_keys_and_pastes_do_nothing_in_the_summary() {
         b"k",
         b"x",
         b" ",
-        b"\x03",
-        b"\x07",
         b"\x7f",
         b"\x1b[A",
         b"\x1b[B",
@@ -311,32 +315,77 @@ fn a_paste_cut_off_by_the_summary_never_goes_on() {
     assert_eq!(text(&h), "a");
 }
 
+/// The summary of [`tall`], 13 of whose 34 lines are in view, scrolled to its
+/// end with Enter: after each pause it is typed `times` times, 30 ms apart, of
+/// which only the first scrolls and none sends.
+#[track_caller]
+fn entered_to_the_end(times: usize) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = summed_up_on(Size::new(80, 15), &tall(), &[b"1", b"3"]);
+    for top in [13, 21] {
+        pause(&mut h);
+        for _ in 0..times {
+            type_each(&mut h, &[b"\r"]);
+            assert!(question(&h).is_some(), "nothing is sent");
+            let boxes = &h.state.clients[&ClientId(1)].boxes;
+            assert_eq!(boxes.shown().unwrap().scroll.top, top);
+            h.clock.advance(Duration::from_millis(30));
+        }
+    }
+    (h, rx)
+}
+
 #[test]
 fn enter_sends_only_once_the_end_of_the_summary_was_in_view() {
-    let (mut h, _rx) = summed_up_on(Size::new(80, 15), &tall(), &[b"1", b"3"]);
-    let shows = |h: &mut Harness, text| screen(h).iter().any(|row| row.contains(text));
-    let last = |h: &mut Harness| shows(h, "3. [x] blue");
-    assert!(shows(&mut h, "Enter sends, PgDn scrolls"));
+    let (mut h, _rx) = entered_to_the_end(1);
+    let rows = screen(&mut h);
+    assert!(
+        rows.iter().any(|row| row.contains("3. [x] blue")),
+        "{rows:#?}"
+    );
     pause(&mut h);
-    // 34 lines, of which 13 are in view.
-    for _ in 0..2 {
-        assert!(!last(&mut h), "{:#?}", drawn_box(&mut h));
-        type_each(&mut h, &[b"\r"]);
-        assert!(question(&h).is_some());
-    }
-    assert!(last(&mut h), "{:#?}", drawn_box(&mut h));
-    type_each(&mut h, &[b"\x1b[5~"]);
-    assert!(!last(&mut h), "PageUp");
-    h.input(1, b"\r");
+    type_each(&mut h, &[b"\x1b[5~", b"\r"]);
     assert!(question(&h).is_none(), "it was in view before");
 }
 
 #[test]
-fn page_down_shows_the_end_of_the_summary_too() {
+fn an_enter_that_scrolls_the_summary_begins_its_pause_again() {
+    let (mut h, _rx) = entered_to_the_end(50);
+    assert_enter_sends(&mut h);
+}
+
+#[test]
+fn an_enter_held_from_the_question_on_sends_nothing() {
+    let (mut h, _rx) = typed_on(Size::new(80, 24), &deploy(), &[b"1"]);
+    type_each(&mut h, &[b"\r"]);
+    h.clock.advance(Duration::from_millis(499));
+    for _ in 0..100 {
+        type_each(&mut h, &[b"\r"]);
+        assert!(shows_summary(&mut h));
+        h.clock.advance(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn the_page_keys_show_the_end_of_the_summary_and_begin_no_pause() {
     let (mut h, _rx) = summed_up_on(Size::new(80, 15), &tall(), &[b"1"]);
     pause(&mut h);
-    type_each(&mut h, &[b"\x1b[6~", b"\x1b[6~", b"\r"]);
+    type_each(&mut h, &[b"\x1b[6~", b"\x1b[6~", b"\x1b[5~", b"\r"]);
     assert!(question(&h).is_none());
+}
+
+#[test]
+fn c_c_and_c_g_go_back_as_escape_does() {
+    for key in [b"\x03", b"\x07"] {
+        let (mut before, _rx) = typed_on(Size::new(80, 24), &tall(), &[b"1"]);
+        let (mut h, _rx) = summed_up(&tall(), &[b"1"]);
+        type_each(&mut h, &[key]);
+        assert!(shows_summary(&mut h), "not in the pause");
+        pause(&mut h);
+        type_each(&mut h, &[key]);
+        assert_eq!(screen(&mut h), screen(&mut before));
+        h.input(1, key);
+        assert!(question(&h).is_none(), "it dismisses the question");
+    }
 }
 
 #[test]
@@ -347,9 +396,7 @@ fn a_covered_summary_stays_and_waits_for_a_pause_again() {
     pause(&mut h);
     type_each(&mut h, &[b"y", b"\r"]);
     assert!(shows_summary(&mut h));
-    pause(&mut h);
-    h.input(1, b"\r");
-    assert!(question(&h).is_none());
+    assert_enter_sends(&mut h);
 }
 
 #[test]

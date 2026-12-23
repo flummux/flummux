@@ -68,16 +68,18 @@ impl Shown {
         self.quiet = QuietGuard::new(now);
     }
 
-    /// Acts on `key`, typed without the prefix after the pause, on a summary:
-    /// Enter, `alone` in its read, sends the answer once the end of the
-    /// summary was in view and scrolls towards it until then, Escape goes back
-    /// to the question, and the page keys scroll. No other key does anything.
-    pub(super) fn press_summary(&mut self, key: Key, alone: bool) -> Take {
+    /// Acts at `now` on `key`, typed without the prefix after the pause, on a
+    /// summary: Enter, `alone` in its read, sends the answer once the end of
+    /// the summary was in view. Until then it scrolls towards that and begins
+    /// the pause again, so that no Enter typed right after it sends what has
+    /// only just come into view. Escape, `C-c` and `C-g` go back to the
+    /// question, and the page keys scroll. No other key does anything.
+    pub(super) fn press_summary(&mut self, key: Key, alone: bool, now: Instant) -> Take {
         if key.mods != Mods::default() {
             return Take::Swallow;
         }
         match key.code {
-            KeyCode::Escape => {
+            KeyCode::Escape | KeyCode::Char('\x03' | '\x07') => {
                 if let Some(summary) = self.summary.take() {
                     self.swap_view(summary.behind);
                 }
@@ -86,7 +88,10 @@ impl Shown {
                 Some(summary) if summary.seen_to_end => {
                     return Take::End(Ending::Chosen(summary.answer.clone()));
                 }
-                _ => self.scroll_views(1),
+                _ => {
+                    self.scroll_views(1);
+                    self.quiet = QuietGuard::new(now);
+                }
             },
             KeyCode::PageUp => self.scroll_views(-1),
             KeyCode::PageDown => self.scroll_views(1),

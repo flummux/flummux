@@ -532,24 +532,27 @@ typed nothing for 0.5 s, so that what you were typing answers nothing.
   `mouse = true` the wheel scrolls it and a click highlights a row; neither
   answers.
 
-The box's bottom edge names the keys that work on the highlighted row:
-`Esc dismisses`, `Enter answers`, `Space ticks` on an option under `multiple`,
+The box's bottom edge names the keys that do something on the highlighted row:
+`Esc dismisses`, `Enter answers` (`Enter reviews` under `multiple`) once there
+is something to answer with, `Space ticks` on an option under `multiple`,
 `1-3 choose` (as many digits as there are options), and `PgDn scrolls` when the
 question is too tall. On the `>` row, or with a single option, it says
-`Up/Down choose` in place of the digits. A terminal of 80 columns has room for
-all of them. On a narrower one the keys that choose are left out first, then
-Space, then PgDn, then Enter.
+`Up/Down choose` in place of the digits. A terminal of 80 columns has room for all of
+them. On a narrower one the keys that choose are left out first, then Space,
+then PgDn, then Enter.
 
 #### The summary
 
 Under `multiple`, Enter first shows your answer once more in the same box: the
 question, `Your answer:`, the label of each option you ticked, and the text you
 typed, if any. The box again ignores your keys until you have typed nothing for
-0.5 s, so a second Enter typed at once sends nothing.
+0.5 s, so a second Enter typed at once sends nothing. Nor does an Enter held
+down, unless your keyboard waits longer than that before it repeats a key.
 
 - Enter sends the answer. If the end of the summary was not yet in view, Enter
-  scrolls on towards it first.
-- Escape goes back to the question as you left it, and there dismisses it.
+  scrolls on towards it first, and the box ignores your keys for 0.5 s again.
+- Escape, `C-c` and `C-g` go back to the question as you left it, and there
+  dismiss it.
 - PageUp, PageDown and the wheel scroll. Other keys, pastes and clicks do
   nothing.
 

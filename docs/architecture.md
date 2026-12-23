@@ -1019,10 +1019,11 @@ mouse highlights and scrolls but never answers. A paste goes into its text row,
 if that was highlighted and the pause over when the paste began, and never
 answers either. With options the row is not highlighted at first, and its
 placeholder says to move there, since nothing typed before that is text and
-Enter may then answer with an option. The footer names only keys that work on
-the highlighted row (`key_hints`), and leaves out whole those that do not fit,
-the least needed first (`Need`); the box is wide enough for the longest footer
-of any row, so it keeps its size as the highlight moves. It is the one box that
+Enter may then answer with an option. The footer names only keys that do
+something on the highlighted row (`key_hints`), Enter only while there is an
+answer, and leaves out whole those that do not fit, the least needed first
+(`Need`); the box is wide enough for the longest footer of any row, so it keeps
+its size as the highlight moves and options are toggled. It is the one box that
 scrolls, down to a screen of 24x5. Its text is never cut: over a limit, the
 question is not shown (`TooLong`). Its frame says who asks, by the id the server
 gave the agent, then its own name, then the place of its pane. The name is
@@ -1034,10 +1035,13 @@ which no text of the agent's is, so that no text passes for a row.
 shows it once more in the same box (`floating/question/summary.rs`), since what
 is toggled may be out of view. The box on screen (`Shown`) holds the `Summary`:
 the answer, fixed when it shows, and the question as it was left, its layout,
-scroll position and what was seen of it, which Escape puts back. The question
-itself does not change, so whatever ends or covers it does so to the summary
-too. The summary begins a pause of its own, so that a held Enter sends nothing,
-and Enter sends only once a frame with its last line was queued for the client.
+scroll position and what was seen of it, which Escape, `C-c` and `C-g` put back.
+The question itself does not change, so whatever ends or covers it does so to
+the summary too. Enter sends only once a frame with the summary's last line was
+queued for the client, and scrolls towards that until then. The summary begins a
+pause of its own when it shows, and again with each Enter that scrolls it, so no
+Enter within 0.5 s of either sends. An Enter held down restarts the pause with
+each repeat, so it sends nothing unless its first repeat comes later than 0.5 s.
 A resize lays out both, and one that wraps the summary again forgets that its
 end was seen. It is drawn as the question is, `Your answer:` in bold.
 

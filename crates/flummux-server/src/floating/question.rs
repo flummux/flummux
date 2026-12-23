@@ -329,7 +329,7 @@ impl Question {
     /// options are allowed, those toggled and the text typed; else the
     /// highlighted option or, from the text row, the text. Text of nothing
     /// but spaces is none.
-    fn answer(&self) -> Option<Answer> {
+    pub(crate) fn answer(&self) -> Option<Answer> {
         let typed = self.entry.as_ref().map(LineEntry::text);
         let text = typed
             .filter(|text| !text.trim().is_empty())
