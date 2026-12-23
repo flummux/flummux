@@ -336,6 +336,7 @@ mod tests {
         for (cols, before, after, row) in [
             ((5, 20), "abcde\x1b7fgh", "\tx", "abcdefghx"),
             ((5, 20), "abcde\x1b7", "\tx", "abcde\t  x"),
+            ((5, 6), "abcde\x1b7", "\t", "abcde"),
             ((5, 6), "abcde\x1b7", "\tx", "abcdex"),
             ((8, 20), "abcdefgh\x1b7ij", "\tx", "abcdefghij      x"),
             ((9, 20), "abcdefghi\x1b7jk", "\x1b[Zx", "abcdefghxjk"),
