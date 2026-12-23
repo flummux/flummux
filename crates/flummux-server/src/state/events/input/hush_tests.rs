@@ -213,14 +213,19 @@ fn a_tree_beneath_gets_no_key_until_the_pause() {
     assert_eq!(h.session(0).windows.len(), 2, "Enter chooses");
 }
 
-#[test]
-fn pane_numbers_beneath_get_no_key_until_the_pause() {
-    let (mut h, _rx) = Harness::viewing_pair();
-    ask(&mut h);
+/// Puts the pane numbers up on client 1.
+fn show_pane_numbers(h: &mut Harness) {
     let show = Command::DisplayPanes {
         client: ClientId(1),
     };
     h.run(human(1), show).unwrap();
+}
+
+#[test]
+fn pane_numbers_beneath_get_no_key_until_the_pause() {
+    let (mut h, _rx) = Harness::viewing_pair();
+    ask(&mut h);
+    show_pane_numbers(&mut h);
     withdrawn(&mut h);
     h.input(1, b"1");
     assert_eq!(h.focus_of(0).0, crate::model::PaneId(0), "none picked");
@@ -290,4 +295,33 @@ fn the_mouse_is_the_panes_at_once() {
     h.state.render_dirty();
     h.input(1, b"\x1b[<0;3;3M");
     assert_eq!(typed(&h), b"\x1b[<0;3;3M");
+}
+
+/// Asserts that with the `mouse` option off client 1's host is asked for no
+/// mouse report by `%0`'s program, while a question is over what `cover` puts
+/// up and in the pause once that question went by itself.
+fn assert_covered_from_the_mouse(cover: impl FnOnce(&mut Harness)) {
+    let (mut h, _rx) = Harness::viewing_pair();
+    h.state
+        .pane_output(crate::state::harness::P0, b"\x1b[?1002h\x1b[?1006h");
+    let host_mouse = |h: &Harness| h.state.host_mouse(ClientId(1));
+    assert_eq!(host_mouse(&h), MouseReport::Drag);
+    cover(&mut h);
+    assert_eq!(host_mouse(&h), MouseReport::Off, "covered");
+    ask(&mut h);
+    assert_eq!(host_mouse(&h), MouseReport::Off, "under the question");
+    withdrawn(&mut h);
+    assert_eq!(host_mouse(&h), MouseReport::Off, "in the pause");
+    h.clock.advance(ANSWER_GUARD);
+    assert_eq!(host_mouse(&h), MouseReport::Off, "after the pause");
+}
+
+#[test]
+fn the_mouse_stays_from_the_pane_in_the_pause_over_a_tree() {
+    assert_covered_from_the_mouse(|h| open_tree(h, tree_options(None)));
+}
+
+#[test]
+fn the_mouse_stays_from_the_pane_in_the_pause_over_pane_numbers() {
+    assert_covered_from_the_mouse(show_pane_numbers);
 }

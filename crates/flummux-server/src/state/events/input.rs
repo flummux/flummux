@@ -120,13 +120,18 @@ impl State {
     /// `at` is when the read that held it arrived, however long the keys
     /// before it took, so that one read never outlasts a pause.
     pub(crate) fn taker(&self, client: ClientId, at: Instant) -> Taker {
-        if let Some(entry) = self.clients.get(&client) {
-            if entry.boxes.hushes(at) {
-                return Taker::Nobody;
-            }
-            if let Some(taker) = entry.boxes.taker() {
-                return taker;
-            }
+        let entry = self.clients.get(&client);
+        if entry.is_some_and(|entry| entry.boxes.hushes(at)) {
+            return Taker::Nobody;
+        }
+        self.taker_but_for_the_pause(client)
+    }
+
+    /// What [`State::taker`] says when no question just went by itself.
+    pub(in crate::state) fn taker_but_for_the_pause(&self, client: ClientId) -> Taker {
+        let entry = self.clients.get(&client);
+        if let Some(taker) = entry.and_then(|entry| entry.boxes.taker()) {
+            return taker;
         }
         if let Some(picker) = self.picker_on_show(client) {
             return Taker::Numbers { nth: picker.nth };
