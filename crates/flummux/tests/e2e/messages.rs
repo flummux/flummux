@@ -72,3 +72,14 @@ async fn flags_say_how_one_message_is_shown() {
     h.script_ok(&["display-message", "-T", "line", "hi"]).await;
     assert_line_until_a_key(&mut term, "hi").await;
 }
+
+#[tokio::test]
+async fn two_messages_share_the_top_right() {
+    let h = Harness::new("feed");
+    let mut term = attached(&h, LONG_LASTING).await;
+    for text in ["old", "new"] {
+        h.script_ok(&["display-message", text]).await;
+    }
+    term.read_until_screen(|rows| rows[1].contains("│ new ") && rows[4].contains("│ old "))
+        .await;
+}

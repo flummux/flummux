@@ -73,8 +73,8 @@ impl State {
 
     /// Lays `client`'s boxes out again for its new size, status bar or
     /// `[options.prompt]` position. A tree, question or prompt that no longer
-    /// fits ends; a message goes on the message line for the rest of its time, as
-    /// [`move_to_the_line`] says.
+    /// fits ends. Messages that no longer fit alone and displaced warnings
+    /// are offered to the line by [`move_to_the_line`].
     pub(in crate::state) fn resize_floats(&mut self, client: ClientId) {
         let now = self.clock.now();
         let Some((boxes, screen, position)) = self.boxes_and_place(client) else {

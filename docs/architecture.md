@@ -793,8 +793,8 @@ shows (`Body`), which keys it takes (`KeyRule`), whether it takes the mouse, how
 big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
 (`Opener`). One store per client, `Boxes`, holds them all.
 
-- **Layers.** Bottom to top: a `choose-tree` tree, a message, an agent's
-  question, a warning, a prompt (a confirmation, a rename or a search). The
+- **Layers.** From bottom to top come a `choose-tree` tree, messages, an agent's
+  question, warnings and a prompt (a confirmation, a rename or a search). The
   tree, question and prompt layers each show one box and queue the rest, so a
   prompt waits only behind another prompt. A box that a higher one covers keeps
   its state, such as a tree's selection, and has the keys again once the other
@@ -871,17 +871,36 @@ too narrow for the id counts as one that does not fit. An agent's
 `display_time_ms` is refused above `MAX_MESSAGE_MS`, a minute, since no key
 closes a box that has a time.
 
-A client has one box for its messages and warnings together (`MAX_NOTICES`). A
-new one replaces a message's; only a warning replaces a warning's. A message
-goes on the client's message line instead when its type is `line`, when its box
-does not fit, when a warning's box leaves it no room, or when a resize leaves
-its box no room, for the rest of its time. The line is a field of its own
-beside `Boxes`. Fresh and displaced notices use the same admission rule. A
-notice takes the line if it is free or holds an older ordinary message. A
-blocked warning waits in the bounded queue in `Boxes`, and a blocked
-ordinary message is dropped. A key or paste that reaches the line clears it
-and goes on. A waiting warning then takes the free line. The
-`Message::warning` flag draws a warning line over the message boxes.
+Each client can show up to eight message and warning boxes in all
+(`MAX_NOTICES`). `Boxes::shown` stays in paint order, oldest first within each
+layer. `feed::layout` groups the measured frames by position and uses
+`Shown::nth` to place the newest first in each stack, regardless of layer.
+Frames touch. The top stacks grow down and the bottom stacks grow up inside
+the window. The newest `center` frame is centred on the whole terminal and
+older ones follow below. Closing a box closes the gap without changing any
+deadline. Each dismissal key closes just the newest warning box.
+
+Resolve a stack's height limit before the client's count limit. Dropping a
+box at another position cannot free a row in the full stack and could cost
+the client two boxes when losing one would do. In either case the oldest
+ordinary message goes first, then the oldest warning. Admission is tentative
+until the new box fits. If warnings leave an ordinary arrival no room, it
+goes to the line and every earlier box stays. Only another warning can evict
+a warning on arrival.
+
+Resize and status bar changes remeasure the boxes at their original positions.
+A box that no longer fits alone goes to the line for the rest of its time.
+Of those that fit alone but overflow their stack, ordinary messages go away
+and warnings go to the line, newest first.
+
+The line and the bounded queue of warnings waiting for it are separate from
+the eight boxes. Explicit lines, boxes that cannot fit and displaced notices
+all use `move_to_the_line`. A notice takes the line if it is free or holds
+an older ordinary message. A blocked ordinary message is dropped. A visible
+warning keeps the line, and up to eight blocked warnings wait in `Boxes`.
+A key or paste that reaches the line clears it and goes on. The newest waiting
+warning then takes the free line. The `Message::warning` flag draws a warning
+line over the message boxes.
 
 **Boxes that ask.** A tree or a prompt asks: for one of its keys, for a line of
 text, or for a choice from a tree. (An agent's question has rules of its own,

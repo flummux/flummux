@@ -1,6 +1,7 @@
 //! Every box on one client's screen and those waiting for a place there, in
 //! layers: which are up, which of them takes the keys, and what ends each.
 
+use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -16,8 +17,10 @@ use crate::floating::tree::Tree;
 use crate::keys::{InputAction, Taker, encode_key};
 use crate::render::Panel;
 
+mod feed;
+
 /// The most messages and warnings one client shows in boxes, together.
-const MAX_NOTICES: usize = 1;
+const MAX_NOTICES: usize = 8;
 /// The most warnings that wait for one client's message line.
 const MAX_WAITING: usize = 8;
 
@@ -43,14 +46,15 @@ pub(crate) struct Unshown {
 pub(crate) struct Squeezed {
     /// The trees, questions and prompts, which ended [`Ending::CannotShow`].
     pub(crate) ended: Ended,
-    /// The messages and warnings, which keep what is left of their time.
+    /// Notices that no longer fit alone and warnings displaced by a shorter
+    /// stack. The newest warning has first claim on the line.
     pub(crate) unshown: Vec<Unshown>,
 }
 
 /// One client's boxes. A layer shows one tree, question or prompt at a time
 /// and keeps the rest waiting, so one waits only while another of its layer
 /// is on screen. Messages and warnings never wait for a box: at most
-/// [`MAX_NOTICES`] of them have one, and the others go on the message line.
+/// [`MAX_NOTICES`] of them have one, sharing the space at each position.
 #[derive(Debug, Default)]
 pub(crate) struct Boxes {
     /// The boxes on screen, bottom layer first, each layer's oldest first.
@@ -101,29 +105,57 @@ impl Boxes {
         screen: impl Into<Screen>,
         now: Instant,
     ) -> Vec<Unshown> {
+        let screen = screen.into();
         let float = Float::message(notice.clone(), layer);
         // A message has a position of its own, so this one is not used.
-        let Some(panel) = panel_for(&float, screen.into(), BoxPosition::Center) else {
+        let Some(panel) = panel_for(&float, screen, BoxPosition::Center) else {
             return vec![self.on_the_line(notice, layer, now)];
         };
-        let messages = self
-            .shown
-            .iter()
-            .filter(|up| up.float.layer.holds_messages());
-        if messages.count() >= MAX_NOTICES {
-            let oldest = |layer| self.shown.iter().position(|up| up.float.layer == layer);
-            let message = oldest(Layer::Message);
-            let replaced = match layer {
-                MessageLayer::Message => message,
-                MessageLayer::Warning => message.or_else(|| oldest(Layer::Warning)),
-            };
-            let Some(replaced) = replaced else {
-                return vec![self.on_the_line(notice, layer, now)];
-            };
-            self.shown.remove(replaced);
+        let up = self.new_shown(float, panel, now);
+        let nth = up.nth;
+        let at = self.insert(up);
+        let rows = feed::layout(&self.shown, screen);
+        if !rows.iter().any(|&(number, _)| number == nth) {
+            let expiry = self.shown.remove(at).due;
+            return vec![Unshown {
+                notice,
+                layer,
+                expiry,
+                nth,
+            }];
         }
-        self.put_up(float, panel, now);
+        self.apply_rows(&rows);
+        self.note_who_has_keys(now);
         Vec::new()
+    }
+
+    /// Closes gaps after removals and returns warnings squeezed out by a resize.
+    fn reflow(&mut self, screen: Screen) -> Vec<Unshown> {
+        let rows = feed::layout(&self.shown, screen);
+        self.apply_rows(&rows)
+    }
+
+    /// Moves retained panels in place so paint order and deadlines survive.
+    fn apply_rows(&mut self, rows: &[(u64, u16)]) -> Vec<Unshown> {
+        let displaced = self.shown.extract_if(.., |up| {
+            if let Some(&(_, row)) = rows.iter().find(|&&(nth, _)| nth == up.nth) {
+                up.panel.rect.row = row;
+                false
+            } else {
+                up.float.layer.holds_messages()
+            }
+        });
+        displaced
+            .filter_map(|up| match up.float.body {
+                Body::Message(notice) if up.float.layer == Layer::Warning => Some(Unshown {
+                    notice,
+                    layer: MessageLayer::Warning,
+                    expiry: up.due,
+                    nth: up.nth,
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// `notice`, first shown at `now`, for the line rather than a box in
@@ -146,14 +178,16 @@ impl Boxes {
     /// [`Boxes::next_waiting`] gives it. Past [`MAX_WAITING`] the one that
     /// would have the line last goes.
     pub(crate) fn wait_for_the_line(&mut self, warning: Unshown) {
-        if self.waiting_lines.len() >= MAX_WAITING {
+        let at = self
+            .waiting_lines
+            .partition_point(|other| other.nth < warning.nth);
+        self.waiting_lines.insert(at, warning);
+        if self.waiting_lines.len() > MAX_WAITING {
             self.waiting_lines.remove(0);
         }
-        self.waiting_lines.push(warning);
     }
 
-    /// The warning that has the line next, once it is free: the last to have
-    /// lost its box.
+    /// The newest warning waiting for the line, once it is free.
     pub(crate) fn next_waiting(&mut self) -> Option<Unshown> {
         self.waiting_lines.pop()
     }
@@ -291,9 +325,7 @@ impl Boxes {
             return Ended::new();
         };
         let gone = vec![(self.shown.remove(top), ending)];
-        let mut ended = self.leave(gone, now);
-        ended.extend(self.bring_forward(screen.into(), position, now));
-        ended
+        self.after_removal(gone, screen.into(), position, now)
     }
 
     /// Ends every box on screen whose time is up at `now`, and shows the next
@@ -307,9 +339,7 @@ impl Boxes {
         let is_due = |up: &mut Shown| up.due.is_some_and(|due| due <= now);
         let due = self.shown.extract_if(.., is_due);
         let gone = due.map(|up| (up, Ending::TimedOut)).collect();
-        let mut ended = self.leave(gone, now);
-        ended.extend(self.bring_forward(screen.into(), position, now));
-        ended
+        self.after_removal(gone, screen.into(), position, now)
     }
 
     /// Lays every box on screen out again on `screen`, a message at its own
@@ -340,6 +370,9 @@ impl Boxes {
                 gone.push((up, Ending::CannotShow));
             }
         }
+        unshown.extend(self.reflow(screen));
+        unshown
+            .sort_unstable_by_key(|lost| (lost.layer == MessageLayer::Message, Reverse(lost.nth)));
         let mut ended = self.leave(gone, now);
         ended.extend(self.bring_forward(screen, position, now));
         Squeezed { ended, unshown }
@@ -355,15 +388,31 @@ impl Boxes {
         position: BoxPosition,
         now: Instant,
     ) -> Ended {
-        let mut ended = Ended::new();
         if let Some(at) = self.shown.iter().rposition(|up| wanted(&up.float)) {
             let gone = vec![(self.shown.remove(at), Ending::Withdrawn)];
-            ended = self.leave(gone, now);
-        } else if let Some(at) = self.waiting.iter().position(wanted) {
+            return self.after_removal(gone, screen.into(), position, now);
+        }
+        let mut ended = Ended::new();
+        if let Some(at) = self.waiting.iter().position(wanted) {
             let float = self.waiting.remove(at);
             ended.extend(float.map(|float| (float, Ending::Withdrawn)));
         }
         ended.extend(self.bring_forward(screen.into(), position, now));
+        ended
+    }
+
+    fn after_removal(
+        &mut self,
+        gone: Vec<(Shown, Ending)>,
+        screen: Screen,
+        position: BoxPosition,
+        now: Instant,
+    ) -> Ended {
+        if gone.iter().any(|(up, _)| up.float.layer.holds_messages()) {
+            self.reflow(screen);
+        }
+        let mut ended = self.leave(gone, now);
+        ended.extend(self.bring_forward(screen, position, now));
         ended
     }
 
@@ -383,11 +432,15 @@ impl Boxes {
 
     /// Takes down every message's box that has no time limit, no warning's,
     /// and says whether there was one.
-    pub(crate) fn close_untimed(&mut self) -> bool {
+    pub(crate) fn close_untimed(&mut self, screen: Screen) -> bool {
         let before = self.shown.len();
         self.shown
             .retain(|up| up.float.layer != Layer::Message || up.due.is_some());
-        self.shown.len() < before
+        if self.shown.len() == before {
+            return false;
+        }
+        self.reflow(screen);
+        true
     }
 
     /// The boxes to draw, each with its layer, bottom layer first.
@@ -519,7 +572,8 @@ impl Boxes {
             if self.shown.iter().any(|up| up.float.layer == float.layer) {
                 self.waiting.push_back(float);
             } else if let Some(panel) = panel_for(&float, screen, position) {
-                self.put_up(float, panel, now);
+                let up = self.new_shown(float, panel, now);
+                self.insert(up);
             } else {
                 ended.push((float, Ending::CannotShow));
             }
@@ -528,13 +582,17 @@ impl Boxes {
         ended
     }
 
-    /// Puts `float`, laid out as `panel`, on screen from `now`, over the
-    /// boxes of its layer and those below.
-    fn put_up(&mut self, float: Float, panel: Panel, now: Instant) {
+    /// Inserts a box above the others in its layer, returning its paint index.
+    fn insert(&mut self, up: Shown) -> usize {
         let at = self
             .shown
-            .partition_point(|up| up.float.layer <= float.layer);
-        let up = Shown {
+            .partition_point(|other| other.float.layer <= up.float.layer);
+        self.shown.insert(at, up);
+        at
+    }
+
+    fn new_shown(&mut self, float: Float, panel: Panel, now: Instant) -> Shown {
+        Shown {
             nth: self.number(),
             due: float.lasts.map(|lasts| now + lasts),
             float,
@@ -546,9 +604,7 @@ impl Boxes {
             has_keys: false,
             seen: SeenLines::default(),
             summary: None,
-        };
-        self.shown.insert(at, up);
-        self.note_who_has_keys(now);
+        }
     }
 
     /// Notes which box is the topmost that takes keys at `now`. One that was
@@ -594,7 +650,7 @@ impl Boxes {
             .chain(&self.waiting)
     }
 
-    /// What each message's box says, oldest first.
+    /// What each message's box says, in paint order.
     pub(crate) fn texts(&self) -> Vec<String> {
         let text = |up: &Shown| match &up.float.body {
             Body::Message(notice) => Some(notice.boxed.iter().map(|s| s.text.as_str()).collect()),

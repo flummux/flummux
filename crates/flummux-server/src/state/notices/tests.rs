@@ -58,7 +58,7 @@ fn warned(toml: &str) -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
-/// What client 1's message boxes say.
+/// What client 1's message boxes say, in paint order.
 fn boxes(h: &Harness) -> Vec<String> {
     h.state.notices_on(ClientId(1))
 }
@@ -126,6 +126,44 @@ fn a_message_opens_a_box_at_the_top_right() {
     assert!(!screen.row_text(0).contains("Message"));
 }
 
+fn show_for(h: &mut Harness, text: &str, lasts: Option<Duration>) {
+    let notice = Notice {
+        lasts,
+        ..h.state.text_notice(text.to_owned())
+    };
+    h.state.show_notice(ClientId(1), notice).unwrap();
+}
+
+#[test]
+fn middle_expiry_closes_the_gap() {
+    let (mut h, _rx) = viewing("");
+    let t0 = h.state.now();
+    for (text, ms) in [("a", 750), ("b", 100), ("c", 300)] {
+        show_for(&mut h, text, Some(Duration::from_millis(ms)));
+    }
+    h.clock.advance(Duration::from_millis(100));
+    h.state.on_deadline();
+    assert_eq!(boxes(&h), ["a", "c"]);
+    let places = h.state.notice_places(ClientId(1));
+    assert_eq!((places[0].row, places[1].row), (3, 0));
+    assert_eq!(due(&h), Some(t0 + Duration::from_millis(300)));
+    h.clock.advance(Duration::from_millis(200));
+    h.state.on_deadline();
+    assert_eq!(place(&h).row, 0);
+    assert_eq!(due(&h), Some(t0 + DISPLAY_TIME));
+}
+
+#[test]
+fn untimed_closure_repacks() {
+    let (mut h, _rx) = viewing("");
+    show_for(&mut h, "timed", Some(DISPLAY_TIME));
+    show_for(&mut h, "untimed", None);
+    h.input(1, b"x");
+    assert_eq!(boxes(&h), ["timed"]);
+    assert_eq!(place(&h).row, 0);
+    assert_eq!(h.typed(0).concat(), b"x");
+}
+
 #[test]
 fn the_state_wakes_when_a_box_is_due() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
@@ -187,25 +225,21 @@ fn a_box_and_a_line_take_their_styles_from_their_own_base() {
 #[test]
 fn boxes_and_lines_leave_each_other_alone() {
     let (mut h, _rx) = showing("");
-    let line = Notice {
-        kind: MessageType::Line,
-        ..h.state.text_notice("line".to_owned())
-    };
-    h.state.show_notice(ClientId(1), line).unwrap();
+    show_line(&mut h, "line", Some(DISPLAY_TIME));
     assert_eq!(boxes(&h), ["hi"]);
     assert_eq!(row_message(&h).as_deref(), Some("line"));
     h.show_message(1, "new");
-    assert_eq!(boxes(&h), ["new"]);
+    assert_eq!(boxes(&h), ["hi", "new"]);
     assert_eq!(row_message(&h).as_deref(), Some("line"));
 }
 
 #[test]
-fn a_message_that_comes_while_a_warning_is_up_is_a_line() {
+fn a_message_can_share_the_screen_with_a_warning() {
     let (mut h, _rx) = warned("");
     h.clock.advance(DISPLAY_TIME);
     h.show_message(1, "hi");
-    assert_eq!(boxes(&h), ["w"]);
-    assert_eq!(row_message(&h).as_deref(), Some("hi"));
+    assert_eq!(boxes(&h), ["hi", "w"]);
+    assert_eq!(row_message(&h), None);
     assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
 }
 
@@ -314,17 +348,58 @@ fn a_warning_whose_box_goes_waits_for_the_line_to_be_free() {
     }
 }
 
+fn two_warnings() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = warned("");
+    warn(&mut h, "second");
+    (h, rx)
+}
+
 #[test]
-fn of_two_warnings_a_resize_puts_on_the_line_a_key_takes_down_one() {
-    let (mut h, _rx) = warned("");
-    warn_on_the_line(&mut h, "second");
+fn warnings_close_one_at_a_time() {
+    let (mut h, _rx) = two_warnings();
+    h.input(1, b"x");
+    assert_eq!(boxes(&h), ["w"]);
+    assert_eq!(place(&h).row, 0);
+    h.input(1, b"y");
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_eq!(h.typed(0), NOTHING);
+}
+
+#[test]
+fn resize_preserves_warnings() {
+    let (mut h, _rx) = two_warnings();
     h.resize(1, TINY).unwrap();
     assert_only_line(&h, Some("second"));
     h.input(1, b"x");
     assert_only_line(&h, Some("w"));
     h.input(1, b"y");
     assert_only_line(&h, None);
-    assert_eq!(h.typed(0).concat(), b"xy", "a line takes no key");
+    assert_eq!(h.typed(0).concat(), b"xy");
+}
+
+#[test]
+fn a_visible_warning_keeps_the_line_ahead_of_displaced_boxes() {
+    let (mut h, _rx) = two_warnings();
+    warn_on_the_line(&mut h, "line");
+    warn(&mut h, "third");
+    h.resize(1, TINY).unwrap();
+    for text in ["line", "third", "second", "w"] {
+        assert_only_line(&h, Some(text));
+        h.input(1, b"x");
+    }
+    assert_only_line(&h, None);
+    assert_eq!(h.typed(0).concat(), b"xxxx", "a line takes no key");
+}
+
+#[test]
+fn a_shorter_stack_moves_the_oldest_warning_to_the_line() {
+    let (mut h, _rx) = two_warnings();
+    h.resize(1, Size::new(80, 4)).unwrap();
+    assert_eq!(boxes(&h), ["second"]);
+    assert_eq!(row_message(&h).as_deref(), Some("w"));
+    h.input(1, b"x");
+    assert_only_line(&h, Some("w"));
+    assert_eq!(h.typed(0), NOTHING);
 }
 
 #[test]
@@ -336,6 +411,37 @@ fn a_waiting_warning_goes_with_the_clients_other_messages() {
     h.show_message(1, "hi");
     h.input(1, b"x");
     assert_eq!(row_message(&h), None);
+}
+
+fn barless_client(rows: u16) -> (Harness, OutboxReceiver) {
+    let config = config_from(&without_bar("top-right"));
+    Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, rows))
+}
+
+#[test]
+fn bar_change_reduces_capacity() {
+    let (mut h, _rx) = barless_client(6);
+    h.show_message(1, "old");
+    h.show_message(1, "new");
+    assert_eq!(boxes(&h), ["old", "new"]);
+    h.state
+        .apply_config(config_from("[options]\nstatus-position = \"top\"\n"));
+    assert_eq!(boxes(&h), ["new"]);
+    assert_eq!(place(&h).row, 1);
+    assert_eq!(row_message(&h), None);
+}
+
+#[test]
+fn warning_paints_over_a_newer_position() {
+    let (mut h, _rx) = barless_client(3);
+    warn(&mut h, "w");
+    let notice = Notice {
+        position: BoxPosition::BottomRight,
+        ..h.state.text_notice("x".to_owned())
+    };
+    h.state.show_notice(ClientId(1), notice).unwrap();
+    assert_eq!(boxes(&h), ["x", "w"]);
+    assert!(h.frame_row(1, 1).contains('w'));
 }
 
 #[test]
@@ -558,7 +664,7 @@ fn the_rest_of_a_key_begun_under_a_box_that_has_gone_is_swallowed() {
 fn warned_over_a_line() -> (Harness, OutboxReceiver) {
     let toml = format!("{UNTIMED}[root-bindings]\nF6 = \"display-message new\"\n");
     let (mut h, rx) = warned(&toml);
-    h.show_message(1, "line");
+    show_line(&mut h, "line", None);
     assert_eq!(left(&h), (vec!["w".to_owned()], Some("line".to_owned())));
     (h, rx)
 }
@@ -667,7 +773,7 @@ fn a_paste_begun_before_a_box_clears_the_line_under_it() {
         let (mut h, _rx) = viewing("");
         h.input(1, begun);
         warn(&mut h, "w");
-        h.show_message(1, "line");
+        show_line(&mut h, "line", None);
         h.input(1, b"b");
         let box_only = (vec!["w".to_owned()], None);
         assert_eq!(left(&h), box_only, "{begun:?}");
@@ -767,7 +873,7 @@ fn killing_tree(options: &str) -> (Harness, OutboxReceiver) {
 fn warned_over_a_tree() -> (Harness, OutboxReceiver) {
     let (mut h, rx) = killing_tree(UNTIMED);
     warn(&mut h, "w");
-    h.show_message(1, "line");
+    show_line(&mut h, "line", None);
     assert_eq!(left(&h), (vec!["w".to_owned()], Some("line".to_owned())));
     (h, rx)
 }
@@ -1127,7 +1233,9 @@ fn one_message_can_go_somewhere_else() {
     assert_eq!(place(&h), place(&configured));
     assert_eq!(due(&h), Some(h.state.now() + DISPLAY_TIME));
     h.show_message(1, "hi");
-    assert_eq!(place(&h).row, 0);
+    let places = h.state.notice_places(ClientId(1));
+    assert_eq!(places[0], place(&configured));
+    assert_eq!(places[1].row, 0);
 }
 
 #[test]
@@ -1150,7 +1258,8 @@ fn one_message_can_last_another_time() {
     show_with(&mut h, lasting(Some(five)));
     assert_eq!(due(&h), Some(h.state.now() + five));
     h.show_message(1, "hi");
-    assert_eq!(due(&h), None);
+    assert_eq!(boxes(&h), ["hi", "hi"]);
+    assert_eq!(due(&h), Some(h.state.now() + five));
 }
 
 #[test]

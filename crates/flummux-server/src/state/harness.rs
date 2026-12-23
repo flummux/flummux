@@ -662,8 +662,8 @@ impl Harness {
         rx
     }
 
-    /// The message client `n` shows, if any: in its newest message box, else
-    /// on its message line.
+    /// What the last message box in paint order says on client `n`, or
+    /// its message line when there is no such box.
     pub(super) fn shown(&self, n: u64) -> Option<String> {
         let entry = &self.state.clients[&ClientId(n)];
         let line = entry.message.as_ref().map(crate::model::Message::text);

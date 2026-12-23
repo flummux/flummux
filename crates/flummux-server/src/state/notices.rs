@@ -164,10 +164,11 @@ impl State {
     /// takes it: its message line, which a warning that waits for it then
     /// has, and its messages' boxes with no time limit.
     pub(in crate::state) fn clear_message(&mut self, client: ClientId) {
+        let bar = self.config.status.position;
         self.change_messages(client, |entry| {
             let line = entry.message.take().is_some();
             fill_the_line(entry);
-            entry.boxes.close_untimed() || line
+            entry.boxes.close_untimed(screen_of(entry.size, bar)) || line
         });
     }
 
@@ -184,7 +185,7 @@ impl State {
         }
     }
 
-    /// What each of `client`'s message boxes says, oldest first; none for an
+    /// What each of `client`'s message boxes says, in paint order. None for an
     /// unknown client.
     #[cfg(test)]
     pub(crate) fn notices_on(&self, client: ClientId) -> Vec<String> {
@@ -199,7 +200,7 @@ impl State {
         entry.message.as_ref().map(Message::text)
     }
 
-    /// Where each of `client`'s message boxes is, oldest first; none for an
+    /// Where each of `client`'s message boxes is, in paint order. None for an
     /// unknown client.
     #[cfg(test)]
     pub(crate) fn notice_places(&self, client: ClientId) -> Vec<Rect> {
