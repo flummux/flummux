@@ -439,6 +439,8 @@ impl Terminal {
     ///
     /// Wide characters are kept in a screen of one column, each in a single
     /// cell, and get their second column back when the screen widens (X2).
+    /// The alternate screen, cut and not reflowed, keeps only those that
+    /// were in its first column.
     /// On either screen, one that fills a row of two columns then leaves no
     /// column after it, so a cursor waiting to wrap there goes on waiting.
     pub fn resize(&mut self, size: Size) {
