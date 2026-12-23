@@ -129,10 +129,7 @@ impl ServerHandler for Bridge {
         let prepared = route
             .prepare(request.arguments.unwrap_or_default())
             .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
-        let name = context
-            .peer
-            .peer_info()
-            .map(|info| info.client_info.name.clone());
+        let name = context.client_info().map(|info| info.name);
         let result = match self
             .link
             .call(prepared.request, name, context.ct.cancelled())

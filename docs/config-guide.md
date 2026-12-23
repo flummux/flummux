@@ -909,4 +909,21 @@ These are deliberately not built yet.
   It works for servers started after you add it, and the path leads to the
   agent of the latest login. For `DISPLAY` and the like, `export` the new value
   in the pane's shell.
+- An emoji made of several characters takes two columns, as in tmux, but there
+  is no `codepoint-widths` and no `variation-selector-always-wide`. A few emoji
+  printed alone, such as `☝` and `✌`, take one column where tmux gives them
+  two. In the status bar, a message or a box, an emoji whose parts are joined by
+  a zero-width joiner, such as a family, shows as its parts with `U+FFFD`
+  between them.
+- While it draws, flummux turns off line wrapping in your terminal. When it
+  exits, it has the terminal restore your own setting. Some terminals cannot
+  save that setting, among them Alacritty, WezTerm, Windows Terminal, iTerm2
+  before 3.7.10, the terminals in VS Code and JetBrains' editors, the Linux
+  console, and GNU screen, Zellij, mosh and tmux if you run flummux inside
+  them. There, line wrapping is on after flummux exits. If you had turned it
+  off (`printf '\033[?7l'`), turn it off again.
+- If you run flummux inside tmux, an emoji made of several characters can lose
+  parts at the right edge of the screen, such as its skin tone. A soft hyphen
+  there covers the letter before it, and some vowel signs, such as the Bengali
+  `U+09BE`, show on the wrong letter.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

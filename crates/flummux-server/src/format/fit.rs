@@ -16,8 +16,8 @@ pub(super) enum Fit {
 }
 
 /// `text` fitted as `fit` says. A wide character that would cross the limit
-/// of a cut is left out, and so are the combining marks of a character a cut
-/// leaves out.
+/// of a cut is left out, and with a character a cut leaves out go the
+/// characters that join it: its combining marks, or the rest of its emoji.
 pub(super) fn fit(text: &str, fit: Fit) -> String {
     match fit {
         Fit::First(cells) => text[..taken(clusters(text), cells)].to_owned(),
@@ -71,6 +71,14 @@ mod tests {
         assert_eq!(fit("ae\u{301}b", Fit::Last(2)), "e\u{301}b");
         assert_eq!(fit("ae\u{301}b", Fit::First(2)), "ae\u{301}");
         assert_eq!(fit("\u{301}b", Fit::Last(1)), "\u{301}b");
+    }
+
+    #[test]
+    fn an_emoji_of_several_characters_is_cut_whole() {
+        let text = "\u{26a0}\u{fe0f}x";
+        assert_eq!(fit(text, Fit::First(1)), "");
+        assert_eq!(fit(text, Fit::First(2)), "\u{26a0}\u{fe0f}");
+        assert_eq!(fit(text, Fit::PadRight(4)), format!("{text} "));
     }
 
     #[test]

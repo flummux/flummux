@@ -123,7 +123,7 @@ fn reachable_cells(spans: &[Span], reach: usize, before_current: bool) -> Vec<Ce
 
 /// The end of `spans` that is at most `cells` wide: their last `cells`
 /// cells, or a cell less where a wide character crosses the cut. A
-/// character left out takes its combining marks with it.
+/// character left out takes those that join it along.
 fn spans_end(spans: &[Span], cells: usize) -> Vec<Span> {
     let mut left = cells;
     let mut kept = Vec::new();
