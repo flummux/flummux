@@ -273,10 +273,10 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
 /// left, with no wrap pending, and CUP or HVP put it there with no cell written
 /// since ([`Emulator::homed_at`]). As in tmux, and not in alacritty, that
 /// keeps the screen in history as ED 2 does (X41), because `ESC [ H ESC [ J`
-/// is how the `tmux-256color` and `screen-256color` terminal types clear. A
-/// shell that draws its prompt again on the top row, as at every resize, gets
-/// there by CR or a relative move after writing cells: tmux takes that for a
-/// clear too, and adds a copy of the prompt to history each time.
+/// is how the `tmux-256color` and `screen-256color` terminal types clear.
+/// zsh, drawing its prompt again on the top row as at every resize, gets there
+/// by CR or a relative move after writing cells: tmux takes that for a clear
+/// too, and adds a copy of the prompt to history each time.
 fn clears_from_home(emu: &Emulator) -> bool {
     !emu.modes.alt_screen
         && emu.cursor == CursorState::default()

@@ -319,10 +319,10 @@ ED 0 from the top left counts because `ESC [ H ESC [ J` is how the
 `tmux-256color` and `screen-256color` terminal types clear, so Ctrl-L keeps the
 screen in history whatever `default-terminal` is, as in tmux. It counts only
 when CUP or HVP put the cursor there and no cell was written since; a combining
-mark added to a cell does not count as one. A shell sends ED 0 each time it
-draws its prompt again, after every resize for one, and reaches the top row by
-a carriage return or a relative move; tmux takes that for a clear too and adds
-a copy of the prompt to the history each time. The cost is that a program that
+mark added to a cell does not count as one. zsh sends ED 0 each time it draws
+its prompt again, after every resize for one, and reaches the top row by a
+carriage return or a relative move; tmux takes that for a clear too and adds a
+copy of the prompt to the history each time. The cost is that a program that
 reaches the top left that way and then sends ED 0 loses its screen here, where
 tmux keeps it.
 
