@@ -599,8 +599,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   the cursor, under emacs keys it stops before it, as in tmux.
   `select-line` selects whole lines, a wrapped line counting as one, and
   `rectangle-toggle` makes the selection the rectangle between the anchor and
-  the cursor; that setting lasts until copy mode ends. `other-end` swaps the
-  anchor and the cursor.
+  the cursor; that setting lasts until copy mode ends. Under emacs keys a
+  rectangle leaves out the cursor's column only when the cursor is to the right
+  of the anchor, as in tmux, so one made leftward keeps the column it began in.
+  `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the
   key (from the command line, the client `display-message` would show on),

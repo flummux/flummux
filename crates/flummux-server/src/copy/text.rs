@@ -209,7 +209,7 @@ mod tests {
 
     use super::Text;
     use crate::buffers::MAX_BUFFER_BYTES as MAX;
-    use crate::copy::tests::{copy_of, ctx, vi_at_top};
+    use crate::copy::tests::{copy_of, ctx, rect_of, vi_at_top};
     use crate::copy::{CopyMode, Motion, Pos};
 
     #[test]
@@ -317,6 +317,73 @@ mod tests {
         c.set_rect(true);
         c.move_to(Pos { line: 2, col: 3 }, &vi);
         assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "ab\nx\nab");
+    }
+
+    #[test]
+    fn a_rectangle_leaves_out_only_a_cursor_column_right_of_the_anchor() {
+        let cases = [
+            ((0, 5), (1, 2), "cdef\ncdef", "cdef\ncdef"),
+            ((1, 5), (0, 2), "cdef\ncdef", "cdef\ncdef"),
+            ((0, 5), (0, 2), "cdef", "cdef"),
+            ((0, 2), (1, 2), "c\nc", "c\nc"),
+            ((1, 2), (0, 2), "c\nc", "c\nc"),
+            ((0, 2), (0, 2), "c", "c"),
+            ((0, 2), (1, 5), "cde\ncde", "cdef\ncdef"),
+            ((1, 2), (0, 5), "cde\ncde", "cdef\ncdef"),
+        ];
+        for (anchor, cursor, emacs, vi) in cases {
+            for (keys, want) in [(ModeKeys::Emacs, emacs), (ModeKeys::Vi, vi)] {
+                let c = rect_of(20, b"abcdefgh\r\nabcdefgh", keys, anchor, cursor);
+                assert_eq!(
+                    c.selection_text(keys, MAX),
+                    want,
+                    "{keys:?} {anchor:?} {cursor:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn other_end_changes_the_side_a_rectangle_is_cut_on() {
+        for (anchor, cursor, before, after) in [
+            ((0, 2), (1, 5), "cde\ncde", "cdef\ncdef"),
+            ((0, 5), (1, 2), "cdef\ncdef", "cde\ncde"),
+        ] {
+            let mut c = rect_of(20, b"abcdefgh\r\nabcdefgh", ModeKeys::Emacs, anchor, cursor);
+            assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), before);
+            c.other_end(&ctx(3, ModeKeys::Emacs));
+            assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), after);
+        }
+    }
+
+    #[test]
+    fn a_rectangle_made_leftward_from_past_the_text_ends_at_the_text() {
+        for cols in [20, 8] {
+            let c = rect_of(
+                cols,
+                b"abcdefgh\r\nabcdefgh",
+                ModeKeys::Emacs,
+                (0, 8),
+                (1, 2),
+            );
+            assert_eq!(
+                c.selection_text(ModeKeys::Emacs, MAX),
+                "cdefgh\ncdefgh",
+                "{cols}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rectangle_made_leftward_from_a_wide_character_keeps_it_whole() {
+        let c = rect_of(
+            20,
+            "a漢c\r\nabcd".as_bytes(),
+            ModeKeys::Emacs,
+            (0, 1),
+            (1, 0),
+        );
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "a漢\nab");
     }
 
     #[test]
