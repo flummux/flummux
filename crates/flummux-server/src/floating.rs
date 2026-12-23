@@ -12,21 +12,25 @@ use crate::copy::SearchDirection;
 use crate::keys::{BoxKind, Button, InputAction, Key, MouseEvent, MouseKind, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
-use crate::render::{Panel, Wrap, full_panel, lay_out, lay_out_scrolling};
+use crate::render::{Panel, Wrap, full_panel, lay_out, lay_out_question, lay_out_scrolling};
 
 mod boxes;
 mod entry;
 mod notice;
+pub(crate) mod question;
 pub(crate) mod tree;
 
 pub(crate) use boxes::{Boxes, Ended, Unshown};
 pub(crate) use entry::LineEntry;
 use entry::Typed;
 pub(crate) use notice::{NOTICE_TITLE, Notice};
+pub(crate) use question::{Answer, Asker, Question, QuietGuard};
+#[cfg(test)]
+pub(crate) use question::{Choice, QuestionText};
 use tree::Tree;
 
 /// The most trees and prompts one client holds, counting those on screen. A
-/// message or a warning is not one of them.
+/// message, a warning or a question is not one of them.
 pub(crate) const MAX_FLOATS: usize = 8;
 /// How long an asking box ignores keys once it is shown, so a person already
 /// typing into the pane beneath cannot answer it by accident. Also how long a
@@ -68,6 +72,18 @@ impl Content {
             title: safe(title, MAX_TITLE_CHARS, false),
             body: safe(body, MAX_BODY_CHARS, true),
             footer: footer.map(|f| safe(f, MAX_FOOTER_CHARS, false)),
+            wrap: Wrap::Words,
+            caret: false,
+        }
+    }
+
+    /// The labels of a box whose body is laid out apart, both safe to draw
+    /// already and whole.
+    pub(crate) fn framing(title: String, footer: &str) -> Content {
+        Content {
+            title,
+            body: String::new(),
+            footer: Some(footer.to_owned()),
             wrap: Wrap::Words,
             caret: false,
         }
@@ -142,6 +158,8 @@ pub(crate) enum Opener {
     /// The prompt for a search's text, which searches a pane's copy when
     /// Enter answers it.
     Search(Searching),
+    /// The agent's question with this number, which waits for an answer.
+    Question(u64),
     /// Nobody: it is a message or a warning, which no one waits for.
     Nobody,
 }
@@ -187,6 +205,13 @@ pub(crate) enum Body {
     },
     /// A message, which says where its box goes.
     Message(Notice),
+    /// A question an agent asks.
+    Question {
+        /// Who asks, which its frame says.
+        asker: Asker,
+        /// The question, with what is answered so far.
+        question: Box<Question>,
+    },
 }
 
 /// Which keys a box takes.
@@ -301,6 +326,8 @@ pub(crate) enum Layer {
     Tree,
     /// A message, which takes no keys.
     Message,
+    /// A question an agent asks.
+    Question,
     /// A warning, which any key closes.
     Warning,
     /// A confirmation, or a prompt for a name or a search.
@@ -313,7 +340,7 @@ impl Layer {
         match self {
             Layer::Message => Some(MessageLayer::Message),
             Layer::Warning => Some(MessageLayer::Warning),
-            Layer::Tree | Layer::Prompt => None,
+            Layer::Tree | Layer::Question | Layer::Prompt => None,
         }
     }
 
@@ -321,6 +348,15 @@ impl Layer {
     /// their turn.
     pub(crate) fn holds_messages(self) -> bool {
         self.of_messages().is_some()
+    }
+
+    /// Whether its boxes, on screen or waiting, are bounded by
+    /// [`MAX_FLOATS`]. Whoever asks a question bounds those.
+    fn is_bounded(self) -> bool {
+        match self {
+            Layer::Tree | Layer::Prompt => true,
+            Layer::Message | Layer::Question | Layer::Warning => false,
+        }
     }
 }
 
@@ -403,14 +439,14 @@ impl Float {
         }
     }
 
-    /// What it says, unless it is a message.
+    /// What it says, unless it is a message or a question.
     #[cfg(test)]
     pub(crate) fn content(&self) -> &Content {
         match &self.body {
             Body::Text(content) | Body::Line { content, .. } | Body::Tree { content, .. } => {
                 content
             }
-            Body::Message(notice) => panic!("{notice:?} is a message"),
+            body @ (Body::Message(_) | Body::Question { .. }) => panic!("{body:?} has none"),
         }
     }
 
@@ -418,7 +454,7 @@ impl Float {
     pub(crate) fn tree(&self) -> Option<&Tree> {
         match &self.body {
             Body::Tree { tree, .. } => Some(tree),
-            Body::Text(_) | Body::Line { .. } | Body::Message(_) => None,
+            Body::Text(_) | Body::Line { .. } | Body::Message(_) | Body::Question { .. } => None,
         }
     }
 }
@@ -474,6 +510,10 @@ impl From<Size> for Screen {
 fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Panel> {
     let content = match &float.body {
         Body::Message(notice) => return notice.panel(&float.keys, screen),
+        Body::Question { asker, question } => {
+            return lay_out_question(asker, question, screen, position)
+                .or_else(|| lay_out_question(asker, question, screen, BoxPosition::Center));
+        }
         Body::Text(content) | Body::Line { content, .. } | Body::Tree { content, .. } => content,
     };
     match float.size {
@@ -491,12 +531,12 @@ fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Pan
 }
 
 /// How a box ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ending {
     /// One of its named keys was typed.
     Answered(Key),
-    /// A key cancelled it, for a line of text or a tree, or closed it, for a
-    /// warning.
+    /// A key cancelled it, for a line of text, a tree or a question, or closed
+    /// it, for a warning.
     Dismissed,
     /// Its time ran out.
     TimedOut,
@@ -511,6 +551,8 @@ pub(crate) enum Ending {
     Withdrawn,
     /// Enter answered a box that takes a line of text.
     Entered,
+    /// Enter answered a question with this.
+    Chosen(Answer),
 }
 
 impl fmt::Display for Ending {
@@ -524,6 +566,7 @@ impl fmt::Display for Ending {
             Ending::CannotShow => f.write_str("cannot show"),
             Ending::Withdrawn => f.write_str("withdrawn"),
             Ending::Entered => f.write_str("entered"),
+            Ending::Chosen(_) => f.write_str("chosen"),
         }
     }
 }
@@ -539,6 +582,10 @@ pub(crate) struct Shown {
     pub(crate) scroll: Scroll,
     /// When it was shown.
     pub(crate) since: Instant,
+    /// The pause its keys wait for, if it is a question.
+    quiet: QuietGuard,
+    /// Whether it is the topmost box that takes keys.
+    has_keys: bool,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
     /// For a tree, until when it does nothing with keys, once a prompt over
@@ -550,7 +597,7 @@ pub(crate) struct Shown {
 }
 
 /// What a client's input action does to a box on its screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Take {
     /// Nothing: the action goes on as if no box were up.
     Pass,
@@ -572,6 +619,9 @@ pub(crate) struct ReadSoFar {
     /// taken down the client's message, so that no later key takes down one
     /// the read itself showed.
     pub(crate) message_cleared: bool,
+    /// Whether what is being acted on is known to be all that the read types:
+    /// nothing typed came before it, and nothing at all comes after it.
+    pub(crate) alone: bool,
     /// When the keys being acted on were typed: when the read arrived, or
     /// for a key given up on at its deadline, when the read that left it
     /// held did.
@@ -585,6 +635,7 @@ impl ReadSoFar {
         Self {
             pasted,
             message_cleared: false,
+            alone: false,
             at,
         }
     }
@@ -592,16 +643,23 @@ impl ReadSoFar {
 
 impl Shown {
     /// Shows it laid out as `panel`, from the line it was scrolled to if
-    /// that leaves the view full.
+    /// that leaves the view full, and with the highlighted row of a question
+    /// in view.
     fn lay_out_as(&mut self, panel: Panel) {
         self.panel = panel;
         self.scroll_by(0);
+        self.reveal_highlight();
+    }
+
+    /// How many lines it shows at once.
+    fn rows_in_view(&self) -> usize {
+        usize::from(self.panel.body_size().rows)
     }
 
     /// Scrolls it down by `lines`, or up when they are negative, as far as
     /// [`Scroll::by`] lets it.
     fn scroll_by(&mut self, lines: i32) {
-        let rows = usize::from(self.panel.body_size().rows);
+        let rows = self.rows_in_view();
         self.scroll.by(lines, self.panel.lines(), rows);
         self.panel.scroll_to(self.scroll);
     }
@@ -731,6 +789,10 @@ pub(crate) mod tests {
             (Ending::CannotShow, "cannot show"),
             (Ending::Withdrawn, "withdrawn"),
             (Ending::Entered, "entered"),
+            (
+                Ending::Chosen(question::tests::answer(&[1], Some("secret"))),
+                "chosen",
+            ),
         ];
         for (ending, text) in read {
             assert_eq!(ending.to_string(), text);
@@ -758,6 +820,8 @@ pub(crate) mod tests {
             panel,
             scroll: Scroll::default(),
             since,
+            quiet: QuietGuard::new(since),
+            has_keys: true,
             due: None,
             paused_until: None,
             nth: 1,

@@ -11,10 +11,10 @@ use std::time::Duration;
 use super::decode::ESC;
 
 /// The bytes a host terminal sends before a paste.
-pub(super) const PASTE_START: &[u8] = b"\x1b[200~";
+pub(crate) const PASTE_START: &[u8] = b"\x1b[200~";
 
 /// The bytes a host terminal sends after a paste.
-pub(super) const PASTE_END: &[u8] = b"\x1b[201~";
+pub(crate) const PASTE_END: &[u8] = b"\x1b[201~";
 
 /// How long a paste may go without input before it counts as over.
 pub(crate) const PASTE_IDLE: Duration = Duration::from_secs(5);

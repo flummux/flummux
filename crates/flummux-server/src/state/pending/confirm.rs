@@ -232,7 +232,7 @@ impl State {
     /// other ending denies it, saying why, or answers `server exited` while
     /// the server stops. Nothing for a prompt whose confirmation has already
     /// ended.
-    pub(crate) fn prompt_ended(&mut self, prompt: u64, client: ClientId, ending: Ending) {
+    pub(crate) fn prompt_ended(&mut self, prompt: u64, client: ClientId, ending: &Ending) {
         let Some((_, confirmation)) = self
             .pending
             .take_first(|c: &Confirmation| c.prompt == prompt)
@@ -246,9 +246,9 @@ impl State {
             then,
             ..
         } = *confirmation;
-        log_ended(&actor, &kinds, Some(client), &ending);
+        log_ended(&actor, &kinds, Some(client), ending);
         let result = match ending {
-            Ending::Answered(key) if key == ALLOW => {
+            Ending::Answered(key) if *key == ALLOW => {
                 Ok(Confirmed::new(actor, commands, kinds, client))
             }
             Ending::Answered(_) => Err(denial(&kinds, REFUSED)),

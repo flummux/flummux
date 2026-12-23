@@ -336,14 +336,17 @@ impl State {
         let now = self.now();
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes), now);
         let mut failures = Failures::default();
+        let mut typed_before = false;
         let mut rest = bytes;
         loop {
             let step = self.decode_step(client, rest, now, &mut read);
             read.pasted |= holds_paste_action(&step.actions);
             let typed = ReadSoFar {
                 at: step.typed_at,
+                alone: step.done && !typed_before,
                 ..read
             };
+            typed_before |= step.actions.iter().any(InputAction::is_typed);
             self.act_on_read(client, step.actions, typed, &mut failures);
             if step.done {
                 break;
@@ -413,21 +416,22 @@ impl State {
 
     /// What the boxes on `client`'s screen, if any, do with `action`, one of
     /// the actions of `read`. A paste is judged first, by what took the keys
-    /// when it began, as [`State::paste_swallowed`] says. A mouse event is for
-    /// the box that takes the mouse, as [`State::mouse_in_box`] says. The rest
+    /// when it began, as [`State::paste_swallowed`] says, and one that a
+    /// question took may go into it. A mouse event is for the box that takes
+    /// the mouse where it is, as [`State::mouse_in_box`] says. The rest
     /// is for the box that takes the client's keys: a tree, as
     /// [`State::tree_takes`] says, or any other, as [`State::float_takes`]
     /// says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
-        if let InputAction::Paste { starts, .. } = action {
-            return if self.paste_swallowed(client, *starts) {
-                Boxed::Taken
-            } else {
-                Boxed::Pass
-            };
+        if let InputAction::Paste { bytes, starts } = action {
+            if !self.paste_swallowed(client, *starts) {
+                return Boxed::Pass;
+            }
+            self.paste_into_question(client, bytes, *starts, read.at);
+            return Boxed::Taken;
         }
         if let InputAction::Mouse(event) = action {
-            return if self.mouse_in_box(client, *event) {
+            return if self.mouse_in_box(client, *event, read.at) {
                 Boxed::Taken
             } else {
                 Boxed::Pass

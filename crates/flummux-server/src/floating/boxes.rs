@@ -8,8 +8,8 @@ use flummux_config::BoxPosition;
 use flummux_protocol::TermModes;
 
 use super::{
-    ANSWER_GUARD, Body, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice, Screen,
-    Scroll, Shown, Take, Typed, panel_for,
+    ANSWER_GUARD, Body, BoxSize, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice,
+    QuietGuard, Screen, Scroll, Shown, Take, Typed, panel_for,
 };
 use crate::bindings::TableId;
 use crate::floating::tree::Tree;
@@ -41,21 +41,21 @@ pub(crate) struct Unshown {
 /// What a client's screen no longer has room for.
 #[derive(Debug, Default)]
 pub(crate) struct Squeezed {
-    /// The trees and prompts, which ended [`Ending::CannotShow`].
+    /// The trees, questions and prompts, which ended [`Ending::CannotShow`].
     pub(crate) ended: Ended,
     /// The messages and warnings, which keep what is left of their time.
     pub(crate) unshown: Vec<Unshown>,
 }
 
-/// One client's boxes. A layer shows one tree or prompt at a time and keeps
-/// the rest waiting, so one waits only while another of its layer is on
-/// screen. Messages and warnings never wait for a box: at most
+/// One client's boxes. A layer shows one tree, question or prompt at a time
+/// and keeps the rest waiting, so one waits only while another of its layer
+/// is on screen. Messages and warnings never wait for a box: at most
 /// [`MAX_NOTICES`] of them have one, and the others go on the message line.
 #[derive(Debug, Default)]
 pub(crate) struct Boxes {
     /// The boxes on screen, bottom layer first, each layer's oldest first.
     shown: Vec<Shown>,
-    /// The trees and prompts behind them, oldest first.
+    /// The trees, questions and prompts behind them, oldest first.
     waiting: VecDeque<Float>,
     /// The warnings that wait for the message line, the next to have it last.
     waiting_lines: Vec<Unshown>,
@@ -65,10 +65,10 @@ pub(crate) struct Boxes {
 }
 
 impl Boxes {
-    /// Queues `float`, a tree or a prompt, showing it at once if its layer
-    /// shows no other. When there are [`MAX_FLOATS`] already it is refused,
-    /// ending [`Ending::Displaced`]: none of them is dropped unanswered for
-    /// it.
+    /// Queues `float`, no message, showing it at once if its layer shows no
+    /// other. A tree or a prompt is refused when there are [`MAX_FLOATS`] of
+    /// them already, ending [`Ending::Displaced`]: none of them is dropped
+    /// unanswered for it.
     pub(crate) fn open(
         &mut self,
         float: Float,
@@ -76,7 +76,7 @@ impl Boxes {
         position: BoxPosition,
         now: Instant,
     ) -> Ended {
-        if self.len() >= MAX_FLOATS {
+        if float.layer.is_bounded() && self.len() >= MAX_FLOATS {
             return vec![(float, Ending::Displaced)];
         }
         self.waiting.push_back(float);
@@ -158,9 +158,39 @@ impl Boxes {
         self.shown.iter().rfind(|up| takes_keys(up))
     }
 
-    /// The topmost box that takes the mouse, if one does.
-    pub(crate) fn top_taking_mouse(&self) -> Option<&Shown> {
-        self.shown.iter().rfind(|up| up.float.mouse)
+    /// [`Boxes::top_taking_keys`], to change.
+    pub(crate) fn top_taking_keys_mut(&mut self) -> Option<&mut Shown> {
+        self.shown.iter_mut().rfind(|up| takes_keys(up))
+    }
+
+    /// The `nth` of the boxes and messages shown to the client, while it is
+    /// on screen, whatever is over it.
+    pub(crate) fn nth_mut(&mut self, nth: u64) -> Option<&mut Shown> {
+        self.shown.iter_mut().find(|up| up.nth == nth)
+    }
+
+    /// The question on screen, if there is one, whatever is over it.
+    pub(crate) fn shown_question_mut(&mut self) -> Option<&mut Shown> {
+        let mut shown = self.shown.iter_mut();
+        shown.find(|up| up.float.layer == Layer::Question)
+    }
+
+    /// The box a mouse event on the client's `col` and `row` is for, if any,
+    /// and whether it may act on it: the topmost of those that take the mouse
+    /// and are there. One that fills the window is everywhere but `on_bar`,
+    /// the status bar's row; any other is only inside its frame. It may not
+    /// act while a warning or a prompt is over it.
+    pub(crate) fn box_at(&self, (col, row): (u16, u16), on_bar: bool) -> Option<(&Shown, bool)> {
+        let at = self.shown.iter().rposition(|up| {
+            up.float.mouse
+                && match up.float.size {
+                    BoxSize::Fill => !on_bar,
+                    BoxSize::Fit | BoxSize::Scroll => up.panel.rect.contains(col, row),
+                }
+        })?;
+        let (upto, over) = self.shown.split_at(at + 1);
+        let covers = |up: &Shown| up.float.layer >= Layer::Warning;
+        Some((upto.last()?, !over.iter().any(covers)))
     }
 
     /// How the topmost box that takes keys takes them, if one does.
@@ -190,7 +220,7 @@ impl Boxes {
         screen: impl Into<Screen>,
         position: BoxPosition,
     ) -> Option<Take> {
-        let shown = self.shown.iter_mut().rfind(|up| takes_keys(up))?;
+        let shown = self.top_taking_keys_mut()?;
         let Body::Line { content, entry } = &shown.float.body else {
             return None;
         };
@@ -364,7 +394,9 @@ impl Boxes {
             .iter_mut()
             .find_map(|up| match &mut up.float.body {
                 Body::Tree { tree, .. } => Some(&mut **tree),
-                Body::Text(_) | Body::Line { .. } | Body::Message(_) => None,
+                Body::Text(_) | Body::Line { .. } | Body::Message(_) | Body::Question { .. } => {
+                    None
+                }
             })
     }
 
@@ -394,11 +426,9 @@ impl Boxes {
 
     /// How many trees and prompts there are, counting those on screen.
     fn len(&self) -> usize {
-        let shown = self
-            .shown
-            .iter()
-            .filter(|up| !up.float.layer.holds_messages());
-        shown.count() + self.waiting.len()
+        let shown = self.shown.iter().map(|up| &up.float);
+        let all = shown.chain(&self.waiting);
+        all.filter(|float| float.layer.is_bounded()).count()
     }
 
     /// The number of the box or message the client is shown next.
@@ -421,6 +451,7 @@ impl Boxes {
                 ended.push((float, Ending::CannotShow));
             }
         }
+        self.note_who_has_keys(now);
         ended
     }
 
@@ -438,8 +469,25 @@ impl Boxes {
             scroll: Scroll::default(),
             since: now,
             paused_until: None,
+            quiet: QuietGuard::new(now),
+            has_keys: false,
         };
         self.shown.insert(at, up);
+        self.note_who_has_keys(now);
+    }
+
+    /// Notes which box is the topmost that takes keys at `now`. One that was
+    /// not begins its pause then: what is typed was meant for the box that
+    /// covered it.
+    fn note_who_has_keys(&mut self, now: Instant) {
+        let top = self.shown.iter().rposition(takes_keys);
+        for (at, up) in self.shown.iter_mut().enumerate() {
+            let has_keys = Some(at) == top;
+            if has_keys && !up.has_keys {
+                up.quiet = QuietGuard::new(now);
+            }
+            up.has_keys = has_keys;
+        }
     }
 }
 
@@ -451,14 +499,19 @@ fn takes_keys(up: &Shown) -> bool {
 /// What tests ask of a client's boxes.
 #[cfg(test)]
 impl Boxes {
-    /// The topmost prompt or tree on screen.
+    /// The question on screen, whatever is over it.
+    pub(crate) fn shown_question(&self) -> Option<&Shown> {
+        self.shown.iter().find(|up| up.question().is_some())
+    }
+
+    /// The topmost box on screen that is not a message.
     pub(crate) fn shown(&self) -> Option<&Shown> {
         let mut topmost = self.shown.iter().rev();
         topmost.find(|up| !up.float.layer.holds_messages())
     }
 
-    /// Every tree and prompt, those on screen first, topmost first, then
-    /// those waiting, oldest first.
+    /// Every box that is not a message, those on screen first, topmost first,
+    /// then those waiting, oldest first.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Float> {
         let shown = self.shown.iter().rev().map(|up| &up.float);
         shown

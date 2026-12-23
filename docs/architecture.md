@@ -792,11 +792,12 @@ shows (`Body`), which keys it takes (`KeyRule`), whether it takes the mouse, how
 big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
 (`Opener`). One store per client, `Boxes`, holds them all.
 
-- **Layers.** Bottom to top: a `choose-tree` tree, a message, a warning, a
-  prompt (a confirmation, a rename or a search). The tree layer and the prompt
-  layer each show one box and queue the rest, so a prompt waits only behind
-  another prompt. A box that a higher one covers keeps its state, such as a
-  tree's selection, and has the keys again once the other goes.
+- **Layers.** Bottom to top: a `choose-tree` tree, a message, an agent's
+  question, a warning, a prompt (a confirmation, a rename or a search). The
+  tree, question and prompt layers each show one box and queue the rest, so a
+  prompt waits only behind another prompt. A box that a higher one covers keeps
+  its state, such as a tree's selection, and has the keys again once the other
+  goes.
 - **Pause.** For 0.5 s after a prompt goes, however it ended, a tree under it
   still takes the keys it would otherwise act on but does nothing with them, so
   a key meant for the prompt never chooses a line. A key counts as typed when
@@ -810,14 +811,18 @@ big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
   rule and the mouse reports asked of the host all use its answer. So a key that
   closes a warning over a tree never chooses a line that the warning hides, and
   a chord typed under a tree runs though pane numbers are up beneath it.
-- **Mouse.** `State::mouse_in_box` gives a mouse event to the topmost box that
-  takes the mouse, which only a tree does. A tree fills the window area, so it
-  takes every event but those on the status bar's row, whatever is over it. It
-  acts on one only while it has the keys, so no selection moves under a
-  confirmation, and only with the `mouse` option on.
+- **Mouse.** `State::mouse_in_box` gives a mouse event to the topmost box under
+  it that takes the mouse, which a tree and a question do. A tree fills the
+  window area, so it takes every event but those on the status bar's row. A
+  question takes those inside its frame; the others go where they would without
+  it. A drag or a release that belongs to a press made before the question
+  opened goes on to whoever took the press. Neither box acts on an event while a
+  warning or a prompt is over it, so no selection moves under a confirmation,
+  nor with the `mouse` option off.
 - **Draw order.** Panes, pane numbers, the status bar, a tree, an ordinary
-  message line, message boxes, a warning's message line, a prompt: each over the
-  ones before it. So no message box hides a warning, wherever it is shown.
+  message line, a message's box, a question, a warning's box, a warning's
+  message line, a prompt: each over the ones before it. So no message box hides
+  a warning, wherever it is shown.
 - **Position.** A box goes where its `BoxPosition` says: `[options.message]`
   or the message's own for a message, `[options.prompt]` for a prompt. Every
   position but `center` is inside the rows the status bar leaves.
@@ -859,43 +864,43 @@ it is only marked as one (`Message::warning`), by which it is drawn over the
 message boxes, whether its type, its size or a resize put it there.
 
 **Boxes that ask.** A tree or a prompt asks: for one of its keys, for a line of
-text, or for a choice from a tree. Each client has at most eight, shown and
-waiting (`MAX_FLOATS`); messages and warnings do not count. A layer shows its
-oldest first. Past the bound the new box is refused, and whoever opened it is
-told, since none may be dropped unanswered. One that asks for a key is answered
-only by one decoded key that is one of its keys: a run of typed bytes that is
-exactly that key, or a bound root key that is one. In a read without a paste it
-is judged key by key, not read by read, so in one read of `y` followed by a
-prefix chord the `y` answers the box and the chord then runs. The answer must
-come at least 0.5 s after the box appears. A key inside that half second is
-swallowed and forgotten. A key counts as typed when its read arrived, so one
-that arrived before the box appeared, in the read whose earlier key uncovered
-it, never answers it, however long acting on that read takes, nor once held, as
-a lone Escape is, until its deadline. Every other key is swallowed too, the
-prefix and the key after it included, so nothing reaches the pane beneath. While
-a box that takes keys is up the host is asked to bracket pastes, and the decoder
-marks every byte of a bracketed paste as pasted, however many reads it comes in.
-Pasted bytes never answer or close a box, and nor does a key in a read that
-holds a paste, as pasted text can carry its own end and start brackets around a
-`y`: a box swallows it. A paste is judged by where it began. One begun while
-such a box is up is swallowed to its end bracket, or until it goes quiet for 5
-s, even if the box closes first. One begun before the box appeared reaches the
-pane whole. The mouse is not taken, as it cannot type an answer, but by a tree,
-whatever is over it. A prompt that does not fit the client at its position is
-centred, so that a position setting never loses a question, and ends as "cannot
-show" if it does not fit there either. Opening a prompt is not a `Command`: it
-is how a command's effect, or a question from the policy, reaches a person.
-Closing one is a client's key, decided where its input is acted on. Keys that
-come in the same read after the key that closes a box act on what is there then,
-as if typed on their own; a tree uncovered by a prompt pauses first, as above. A
-key belongs to what was taking keys when it began: if that box is gone before
-the key ends (a resize, its time running out), the rest of the key is swallowed,
-and so is a prefix typed into it, except under a tree, which lets chords pass. A
-prefix the decoder holds after the action that ends a box passes to what takes
-the keys next (`PrefixDecoder::hand_on`). The paste rule and the rule on a run
-of typed bytes are about a whole read on purpose, since they only ever refuse: a
-run answers a box that asks for a key only with no part of another key after it
-in the read.
+text, or for a choice from a tree. (An agent's question has rules of its own,
+below.) Each client has at most eight, shown and waiting (`MAX_FLOATS`);
+messages and warnings do not count. A layer shows its oldest first. Past the
+bound the new box is refused, and whoever opened it is told, since none may be
+dropped unanswered. One that asks for a key is answered only by one decoded key
+that is one of its keys: a run of typed bytes that is exactly that key, or a
+bound root key that is one. In a read without a paste it is judged key by key,
+not read by read, so in one read of `y` followed by a prefix chord the `y`
+answers the box and the chord then runs. The answer must come at least 0.5 s
+after the box appears. A key inside that half second is swallowed and forgotten.
+A key counts as typed when its read arrived, so one that arrived before the box
+appeared, in the read whose earlier key uncovered it, never answers it, however
+long acting on that read takes, nor once held, as a lone Escape is, until its
+deadline. Every other key is swallowed too, the prefix and the key after it
+included, so nothing reaches the pane beneath. While a box that takes keys is up
+the host is asked to bracket pastes, and the decoder marks every byte of a
+bracketed paste as pasted, however many reads it comes in. Pasted bytes never
+answer or close a box, and nor does a key in a read that holds a paste, as
+pasted text can carry its own end and start brackets around a `y`: a box
+swallows it. A paste is judged by where it began. One begun while such a box is
+up is swallowed to its end bracket, or until it goes quiet for 5 s, even if the
+box closes first. One begun before the box appeared reaches the pane whole. The
+mouse is not taken, as it cannot type an answer, but by a tree. A prompt that
+does not fit the client at its position is centred, so that a position setting
+never loses a question, and ends as "cannot show" if it does not fit there
+either. Opening a prompt is not a `Command`: it is how a command's effect, or a
+question from the policy, reaches a person. Closing one is a client's key,
+decided where its input is acted on. Keys that come in the same read after the
+key that closes a box act on what is there then, as if typed on their own; a
+tree uncovered by a prompt pauses first, as above. A key belongs to what was
+taking keys when it began: if that box is gone before the key ends (a resize,
+its time running out), the rest of the key is swallowed, and so is a prefix
+typed into it, except under a tree, which lets chords pass. A prefix the decoder
+holds after the action that ends a box passes to what takes the keys next
+(`PrefixDecoder::hand_on`). The paste rule and the rule on a run of typed bytes
+are about a whole read on purpose, since they only ever refuse: a run answers a
+box that asks for a key only with no part of another key after it in the read.
 
 The second kind of box that asks takes a line of text: the rename prompt, opened
 by `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no
@@ -973,6 +978,23 @@ the lines on screen. A choice runs as whoever opened the tree: the person on
 that client, or the agent, through the policy, so a tree never lends an agent a
 person's authority. Keys after the key that closes the tree act on what is there
 then.
+
+**A question's box.** `Question` holds what an agent asks and the answer so
+far: a highlighted row, the options toggled and a line of text. Nothing opens
+one yet. It differs from the boxes above in what keeps a person from answering
+by accident. It ignores keys until they have paused for 0.5 s (`QuietGuard`),
+each ignored key starting the pause again, as does a box over it going away.
+Enter answers only when nothing else came in its read, only when there is
+something to answer, and only with the highlighted row in view; otherwise it
+scrolls there. The mouse highlights and scrolls but never answers. A paste goes
+into its text row, if that was highlighted and the pause over when the paste
+began, and never answers either. It is the one box that scrolls
+(`BoxSize::Scroll`), down to a screen of 24x5. Its text is never cut: over a
+limit, the question is not shown (`TooLong`). Its frame says who asks, by the
+id the server gave the agent, then its own name, then the place of its pane. The
+name is shortened first, since the agent chose it and could imitate a place,
+and a box too narrow for the id does not fit. What flummux writes before a row
+is bold, which no text of the agent's is, so that no text passes for a row.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the

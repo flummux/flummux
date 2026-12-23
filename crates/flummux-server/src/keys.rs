@@ -16,6 +16,7 @@ pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;
 #[cfg(test)]
 pub(crate) use paste::PASTE_IDLE;
+pub(crate) use paste::{PASTE_END, PASTE_START};
 pub(crate) use taker::{BoxKind, Taker};
 
 use crate::bindings::TableId;

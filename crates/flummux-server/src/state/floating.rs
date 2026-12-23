@@ -19,12 +19,12 @@ fn prompt_name(opener: &Opener) -> Option<&'static str> {
     match opener {
         Opener::Rename(_) => Some(RENAME_PROMPT),
         Opener::Search(_) => Some(SEARCH_PROMPT),
-        Opener::Confirm(_) | Opener::Tree | Opener::Nobody => None,
+        Opener::Confirm(_) | Opener::Tree | Opener::Question(_) | Opener::Nobody => None,
     }
 }
 
 impl State {
-    /// Queues `float`, a tree or a prompt, on `client`, showing it at once if
+    /// Queues `float`, no message, on `client`, showing it at once if
     /// its layer shows no other. A client that is unknown or attached to no
     /// session cannot see it, so the box ends [`Ending::Gone`].
     pub(crate) fn open_float(&mut self, client: ClientId, float: Float) {
@@ -71,8 +71,8 @@ impl State {
     }
 
     /// Lays `client`'s boxes out again for its new size, status bar or
-    /// `[options.prompt]` position. A tree or prompt that no longer fits
-    /// ends; a message goes on the message line for the rest of its time, as
+    /// `[options.prompt]` position. A tree, question or prompt that no longer
+    /// fits ends; a message goes on the message line for the rest of its time, as
     /// [`move_to_the_line`] says.
     pub(in crate::state) fn resize_floats(&mut self, client: ClientId) {
         let now = self.clock.now();
@@ -150,27 +150,30 @@ impl State {
     /// every box goes.
     fn float_ended(&mut self, client: ClientId, ended: Ended) {
         for (float, ending) in ended {
-            let entered = if let (Ending::Entered, Body::Line { entry, .. }) = (ending, &float.body)
-            {
-                Some(entry.text())
-            } else {
-                if let Some(what) = prompt_name(&float.opener) {
-                    self.tell_why_it_closed(client, ending, what);
-                }
-                None
-            };
+            let entered =
+                if let (Ending::Entered, Body::Line { entry, .. }) = (&ending, &float.body) {
+                    Some(entry.text())
+                } else {
+                    if let Some(what) = prompt_name(&float.opener) {
+                        self.tell_why_it_closed(client, &ending, what);
+                    }
+                    None
+                };
             match float.opener {
-                Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
+                Opener::Confirm(prompt) => self.prompt_ended(prompt, client, &ending),
                 Opener::Rename(renaming) => {
                     if let Some(text) = entered {
                         self.rename_entered(client, renaming, text);
                     }
                 }
-                Opener::Tree => self.tree_ended(client, ending),
+                Opener::Tree => self.tree_ended(client, &ending),
                 Opener::Search(searching) => {
                     if let Some(text) = entered {
                         self.search_entered(client, searching, text);
                     }
+                }
+                Opener::Question(number) => {
+                    tracing::debug!(%client, number, %ending, "question closed");
                 }
                 Opener::Nobody => {}
             }
@@ -185,7 +188,7 @@ impl State {
     pub(in crate::state) fn tell_why_it_closed(
         &mut self,
         client: ClientId,
-        ending: Ending,
+        ending: &Ending,
         what: &str,
     ) -> bool {
         let text = match ending {
@@ -199,7 +202,7 @@ impl State {
         true
     }
 
-    /// `client`'s trees and prompts, those on screen first, topmost first;
+    /// `client`'s boxes that are not messages, those on screen first, topmost first;
     /// none for an unknown client.
     #[cfg(test)]
     pub(crate) fn floats_on(&self, client: ClientId) -> Vec<&Float> {

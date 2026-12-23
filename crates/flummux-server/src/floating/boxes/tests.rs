@@ -5,6 +5,8 @@ use std::time::Duration;
 use flummux_config::MessageType;
 use flummux_protocol::Size;
 
+mod question;
+
 use super::*;
 use crate::command::{Actor, TreeOptions};
 use crate::floating::tests::{

@@ -3,12 +3,11 @@
 use flummux_protocol::Size;
 
 use super::{active_window, choose, selected, trees, under_a_tree};
-use crate::command::Axis;
 use crate::floating::ANSWER_GUARD;
 use crate::floating::tests::{Y, float};
 use crate::model::{ClientId, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
-use crate::state::harness::{Harness, INPUT_BACKLOG, human};
+use crate::state::harness::{Harness, human};
 use crate::testing::config_from;
 
 const MOUSE_ON: &str = "[options]\nmouse = true\n";
@@ -186,11 +185,7 @@ fn the_bar_keeps_its_mouse_beside_a_tree() {
 
 #[test]
 fn a_tree_ends_the_press_a_program_heard_so_it_hears_no_release() {
-    let config = config_from(MOUSE_ON);
-    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-    h.split(0, Axis::LeftRight, false);
-    h.state.pane_output(PaneId(0), b"\x1b[?1002h\x1b[?1006h");
-    h.state.render_dirty();
+    let (mut h, _rx) = Harness::pointing_beside(MOUSE_ON);
     h.input(1, b"\x1b[<0;5;6M");
     assert_eq!(h.typed(0), [b"\x1b[<0;5;6M".to_vec()]);
     choose(&mut h, human(1)).unwrap();

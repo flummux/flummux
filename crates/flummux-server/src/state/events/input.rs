@@ -200,11 +200,7 @@ impl State {
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
-        let typed = if read.pasted {
-            None
-        } else {
-            self.type_into_float(client, action, modes)
-        };
+        let typed = self.type_into_float(client, action, modes, read);
         let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read)) else {
             return false;
         };
@@ -255,17 +251,24 @@ impl State {
         })
     }
 
-    /// Types `action` into the topmost box on `client`'s screen that takes
-    /// keys if it takes a line of text, and has the client redrawn when the
-    /// box swallowed it. `None` when it does not, or there is none.
+    /// Gives `action` of `read` to the topmost box on `client`'s screen that
+    /// takes keys if it is a question, or types it there if the box takes a
+    /// line of text and the read held no paste, and has the client redrawn
+    /// when the box swallowed it. `None` when it is neither, or there is none.
     fn type_into_float(
         &mut self,
         client: ClientId,
         action: &InputAction,
         modes: TermModes,
+        read: ReadSoFar,
     ) -> Option<Take> {
         let (boxes, screen, position) = self.boxes_and_place(client)?;
-        let take = boxes.type_into(action, modes, screen, position)?;
+        let top = boxes.top_taking_keys_mut()?;
+        let take = match top.press_question(action, read, screen, position) {
+            Some(take) => take,
+            None if read.pasted => return None,
+            None => boxes.type_into(action, modes, screen, position)?,
+        };
         if take == Take::Swallow {
             self.redraw_client(client);
         }
@@ -276,8 +279,9 @@ impl State {
     /// began, at the bytes that hold its start bracket (`starts`), while a
     /// box that takes keys or the pane numbers were on the client's screen,
     /// even once they have gone; none of one that began without them, even
-    /// once they are up. A paste never answers a box nor closes one, and
-    /// one that begins at the numbers takes them down.
+    /// once they are up. A question may take it as text
+    /// ([`State::paste_into_question`]). It never answers a box nor closes
+    /// one, and one that begins at the numbers takes them down.
     pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
         if starts {
             let taker = self.taker(client);
@@ -291,6 +295,31 @@ impl State {
         self.clients
             .get(&client)
             .is_some_and(|entry| entry.paste_taker.covers_pane())
+    }
+
+    /// Gives `bytes` of `client`'s paste, typed at `at`, to the question on
+    /// its screen that had the keys when the paste began, if one had, and has
+    /// the client redrawn. `starts` is as for [`State::paste_swallowed`],
+    /// which judges the paste first.
+    pub(crate) fn paste_into_question(
+        &mut self,
+        client: ClientId,
+        bytes: &[u8],
+        starts: bool,
+        at: Instant,
+    ) {
+        let taker = self.clients.get(&client).map(|entry| entry.paste_taker);
+        if let Some(Taker::Box {
+            nth,
+            kind: BoxKind::Every,
+        }) = taker
+            && let Some((boxes, screen, position)) = self.boxes_and_place(client)
+        {
+            if let Some(up) = boxes.nth_mut(nth) {
+                up.paste_into_question((bytes, starts), at, screen, position);
+            }
+            self.redraw_client(client);
+        }
     }
 
     /// Has `client`'s session redrawn, so what is drawn over its panes
@@ -351,6 +380,8 @@ impl State {
     }
 }
 
+#[cfg(test)]
+mod question_tests;
 #[cfg(test)]
 mod read_tests;
 

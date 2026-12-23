@@ -1,0 +1,378 @@
+//! A question's box: its title and text, then its numbered options and the
+//! row its answer is typed on.
+//!
+//! What flummux writes before a row (an option's number and tick, the mark of
+//! the text row) is bold, which nothing the agent wrote ever is, and every
+//! other line of an option is indented past its number. So no text passes for
+//! a row that can be chosen.
+
+use std::ops::Range;
+
+use flummux_config::BoxPosition;
+use flummux_protocol::{Attrs, Cell};
+
+use super::floating::{Panel, scrolling_frame, text_cols, widest_box};
+use super::style::BorderStyle;
+use super::text::{Wrap, text_width, wrap};
+use super::tree::line_cells;
+use crate::floating::{Asker, Content, LineEntry, Question, Screen};
+use crate::format::Span;
+
+/// What stands on the text row until something is typed there.
+const TYPE_HERE: &str = "type an answer";
+
+/// Some of a question's text, laid out on lines of its own.
+struct Block<'a> {
+    /// What flummux writes before its first line; its other lines are
+    /// indented as far.
+    head: String,
+    /// The text.
+    text: &'a str,
+    /// The attributes of the text.
+    attrs: Attrs,
+    /// How it breaks a line too long for the box.
+    wrap: Wrap,
+}
+
+impl<'a> Block<'a> {
+    /// `text`, plain, behind `head`.
+    fn new(head: String, text: &'a str) -> Block<'a> {
+        Block {
+            head,
+            text,
+            attrs: Attrs::EMPTY,
+            wrap: Wrap::Words,
+        }
+    }
+
+    /// The columns it takes on lines of any length.
+    fn width(&self) -> usize {
+        let widest = self.text.split('\n').map(text_width).max();
+        text_width(&self.head) + widest.unwrap_or(0)
+    }
+
+    /// Its text broken into lines, in a box of `cols` columns.
+    fn lines(&self, cols: u16) -> Vec<String> {
+        let indent = u16::try_from(text_width(&self.head)).unwrap_or(cols);
+        wrap(self.text, cols.saturating_sub(indent), self.wrap)
+    }
+
+    /// Its cells, a row for each line, in a box of `cols` columns, reversed
+    /// if it is `highlighted`.
+    fn cells(&self, cols: u16, highlighted: bool) -> Vec<Vec<Cell>> {
+        let reverse = if highlighted {
+            Attrs::REVERSE
+        } else {
+            Attrs::EMPTY
+        };
+        let span = |attrs: Attrs, text: String| Span {
+            style: BorderStyle {
+                attrs: attrs | reverse,
+                ..BorderStyle::PLAIN
+            },
+            text,
+        };
+        let mut head = self.head.clone();
+        let rows = self.lines(cols).into_iter().map(|line| {
+            let blank = " ".repeat(text_width(&head));
+            let before = std::mem::replace(&mut head, blank);
+            let spans = vec![span(Attrs::BOLD, before), span(self.attrs, line)];
+            line_cells("", spans, cols, highlighted)
+        });
+        rows.collect()
+    }
+}
+
+/// What comes over the rows of `question`: its title, its text and a blank
+/// line.
+fn prose(question: &Question) -> Vec<Block<'_>> {
+    let title = question.title.as_deref().filter(|title| !title.is_empty());
+    let title = title.map(|title| Block {
+        attrs: Attrs::UNDERLINE,
+        ..Block::new(String::new(), title)
+    });
+    let rest = [question.text.as_str(), ""].map(|text| Block::new(String::new(), text));
+    title.into_iter().chain(rest).collect()
+}
+
+/// The option of `question` numbered from 0 by `at`: its label, then its
+/// description under it.
+fn option_row(question: &Question, at: usize) -> Vec<Block<'_>> {
+    let choice = &question.choices[at];
+    let tick = match (question.multiple, question.is_toggled(at)) {
+        (false, _) => "",
+        (true, false) => "[ ] ",
+        (true, true) => "[x] ",
+    };
+    let head = format!("{}. {tick}", at + 1);
+    let indent = " ".repeat(text_width(&head));
+    let description = choice
+        .description
+        .as_deref()
+        .filter(|text| !text.is_empty());
+    let description = description.map(|text| Block::new(indent, text));
+    std::iter::once(Block::new(head, &choice.label))
+        .chain(description)
+        .collect()
+}
+
+/// The text row of `question`, on which `entry` is typed.
+fn text_row<'a>(question: &Question, entry: &'a LineEntry) -> Vec<Block<'a>> {
+    let waits = entry.text().is_empty() && !question.is_typing();
+    let head = "> ".to_owned();
+    vec![if waits {
+        Block {
+            attrs: Attrs::DIM,
+            ..Block::new(head, TYPE_HERE)
+        }
+    } else {
+        Block {
+            wrap: Wrap::Width,
+            ..Block::new(head, entry.text())
+        }
+    }]
+}
+
+/// The keys that answer `question`.
+fn footer(question: &Question) -> &'static str {
+    if question.multiple {
+        "Space toggles, Enter answers, Esc dismisses"
+    } else {
+        "Enter answers, Esc dismisses"
+    }
+}
+
+/// Lays `question`, which `asker` asks, out on `screen` at `position`, in a
+/// box that scrolls when it is too tall. `None` when the area is too small for
+/// one, or has no room for the asker's id in the title.
+pub(crate) fn lay_out_question(
+    asker: &Asker,
+    question: &Question,
+    screen: Screen,
+    position: BoxPosition,
+) -> Option<Panel> {
+    let prose = prose(question);
+    let options = (0..question.choices.len()).map(|at| option_row(question, at));
+    let entry = question.entry.as_ref();
+    let rows: Vec<Vec<Block<'_>>> = options
+        .chain(entry.map(|entry| text_row(question, entry)))
+        .collect();
+    let widths = prose.iter().chain(rows.iter().flatten()).map(Block::width);
+    let typing = entry.map(|_| text_width("> ") + text_width(TYPE_HERE));
+    let widest = widths.chain(typing).max().unwrap_or(0);
+    let whole = Content::framing(asker.title(usize::MAX), footer(question));
+    let cols = text_cols(&whole, widest, widest_box(screen, position))?;
+
+    let mut body: Vec<Vec<Cell>> = Vec::new();
+    for block in &prose {
+        body.extend(block.cells(cols, false));
+    }
+    let mut row_lines: Vec<Range<usize>> = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        let first = body.len();
+        for block in row {
+            body.extend(block.cells(cols, question.highlighted() == Some(at)));
+        }
+        row_lines.push(first..body.len());
+    }
+    let caret = rows.last().and_then(|row| row.last());
+    let caret = caret.filter(|_| question.is_typing()).and_then(|typed| {
+        let last = typed.lines(cols).pop()?;
+        let col = text_width(&typed.head) + text_width(&last);
+        Some((body.len() - 1, u16::try_from(col).ok()?))
+    });
+
+    let title = asker.title(usize::from(cols.saturating_sub(2)));
+    let content = Content::framing(title, footer(question));
+    let mut panel = scrolling_frame(&content, cols, body.len(), screen, position)?;
+    if panel.title.len() < asker.title_needs() {
+        return None;
+    }
+    panel.body = body;
+    panel.row_lines = row_lines;
+    panel.caret = caret;
+    Some(panel)
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_config::BoxPosition;
+    use flummux_protocol::{Attrs, Size};
+
+    use super::super::tests::{at, snapshot, text};
+    use super::super::{Grid, Look, View, compose, overlay_float};
+    use super::*;
+    use crate::floating::question::tests::{DOWN, UP, asks, colours};
+    use crate::floating::{Asker, Choice, Question, QuestionText};
+    use crate::keys::{Key, KeyCode, Mods};
+
+    const SIZE: Size = Size { cols: 60, rows: 20 };
+
+    /// `question` drawn on a client of `size`, and its box's first column and
+    /// row.
+    fn drawn(question: &Question, size: Size) -> (Grid, u16, u16) {
+        let asker = Asker::new("agent 0", "claude", None);
+        let panel =
+            lay_out_question(&asker, question, size.into(), BoxPosition::Center).expect("fits");
+        let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
+        overlay_float(&mut g, &panel, &Look::default());
+        (g, panel.rect.col, panel.rect.row)
+    }
+
+    /// The rows of the box `question` is drawn in on a client of `size`.
+    fn rows(question: &Question, size: Size) -> Vec<String> {
+        let (g, _, _) = drawn(question, size);
+        let rows = (0..size.rows).map(|row| text(&g, row).trim().to_owned());
+        rows.filter(|row| !row.is_empty()).collect()
+    }
+
+    fn new(text: &QuestionText) -> Question {
+        Question::new(text).expect("within limits")
+    }
+
+    fn described() -> QuestionText {
+        QuestionText {
+            title: Some("Deploy".to_owned()),
+            text: "Where should it go?".to_owned(),
+            options: vec![
+                Choice {
+                    label: "staging".to_owned(),
+                    description: Some("safe to break\nreset nightly".to_owned()),
+                },
+                Choice {
+                    label: "production".to_owned(),
+                    description: Some(String::new()),
+                },
+            ],
+            multiple: false,
+            allow_text: true,
+        }
+    }
+
+    #[test]
+    fn a_question_is_titled_numbered_and_indented() {
+        let mut question = new(&described());
+        assert_eq!(
+            rows(&question, SIZE),
+            [
+                "╭─ agent 0 claude asks ──────────╮",
+                "│ Deploy                         │",
+                "│ Where should it go?            │",
+                "│                                │",
+                "│ 1. staging                     │",
+                "│    safe to break               │",
+                "│    reset nightly               │",
+                "│ 2. production                  │",
+                "│ > type an answer               │",
+                "╰─ Enter answers, Esc dismisses ─╯",
+            ]
+        );
+        question.press(DOWN);
+        let (g, col, row) = drawn(&question, SIZE);
+        for line in 1..=8 {
+            let whole = (col + 2..col + 32)
+                .all(|col| at(&g, row + line, col).attrs.contains(Attrs::REVERSE));
+            let any =
+                (0..SIZE.cols).any(|col| at(&g, row + line, col).attrs.contains(Attrs::REVERSE));
+            assert_eq!(
+                (whole, any),
+                ((4..=6).contains(&line), (4..=6).contains(&line)),
+                "{line}"
+            );
+        }
+        assert!(!g.cursor.visible);
+    }
+
+    #[test]
+    fn a_question_too_tall_says_how_to_scroll() {
+        let long = QuestionText {
+            text: ["x"; 30].join("\n"),
+            ..asks(&["a"])
+        };
+        let shown = rows(&new(&long), SIZE);
+        assert_eq!(shown.len(), 20);
+        assert!(shown[19].starts_with("╰─ PgUp/PgDn scroll"), "{shown:#?}");
+        let least = rows(&new(&long), Size::new(24, 5));
+        assert_eq!(least[0], "╭─ agent 0 cl… asks ─╮");
+        assert_eq!(least[4], "╰─ PgUp/PgDn scroll ─╯");
+    }
+
+    #[test]
+    fn several_answers_have_boxes_to_tick() {
+        let mut question = new(&colours(true, false));
+        question.press(Key {
+            code: KeyCode::Char('2'),
+            mods: Mods::default(),
+        });
+        let shown = rows(&question, SIZE);
+        assert!(shown[3].starts_with("│ 1. [ ] red "), "{shown:#?}");
+        assert!(shown[4].starts_with("│ 2. [x] green "), "{shown:#?}");
+        assert!(shown[6].starts_with("╰─ Space toggles, Enter answers, "));
+    }
+
+    #[test]
+    fn a_label_cannot_pass_for_another_option() {
+        let label = "red                 2. green";
+        let mut asked = asks(&[label, "\u{301}中文中文中文中文"]);
+        asked.options[0].description = Some("2. blue\n1. x".to_owned());
+        let shown = rows(&new(&asked), Size::new(24, 20));
+        let options: Vec<&str> = shown[3..shown.len() - 1]
+            .iter()
+            .map(|row| row.trim_start_matches("│ "))
+            .collect();
+        let numbered = |row: &&&str| !row.starts_with("   ");
+        assert_eq!(options.iter().filter(numbered).count(), 2, "{shown:#?}");
+        assert!(options.last().unwrap().starts_with("   "), "wrapped");
+    }
+
+    #[test]
+    fn only_flummux_s_own_marks_are_bold() {
+        let imitates = QuestionText {
+            title: Some("1. yes".to_owned()),
+            text: "1. yes\n> no".to_owned(),
+            ..colours(true, true)
+        };
+        let (g, col, row) = drawn(&new(&imitates), SIZE);
+        let bold = |line: u16| {
+            let cells = (col + 2..SIZE.cols).map(|col| at(&g, row + line, col));
+            let bold = cells.filter(|cell| cell.attrs.contains(Attrs::BOLD));
+            bold.map(|cell| cell.ch).collect::<String>()
+        };
+        let marks: Vec<String> = (1..=8).map(bold).collect();
+        assert_eq!(
+            marks,
+            ["", "", "", "", "1. [ ] ", "2. [ ] ", "3. [ ] ", "> "]
+        );
+    }
+
+    #[test]
+    fn the_cursor_follows_the_text_typed() {
+        let mut question = new(&colours(false, true));
+        question.press(UP);
+        question.paste(b"ab ");
+        let (g, col, row) = drawn(&question, SIZE);
+        assert!(g.cursor.visible);
+        assert_eq!((g.cursor.col, g.cursor.row), (col + 2 + 2 + 3, row + 6));
+        question.paste("w".repeat(20).as_bytes());
+        let (g, col, row) = drawn(&question, Size::new(24, 20));
+        assert_eq!((g.cursor.col, g.cursor.row), (col + 2 + 2 + 7, row + 7));
+    }
+
+    #[test]
+    fn the_narrowest_question_shows_all_of_its_text() {
+        let label = "中文 one e\u{301} two three four five six seven";
+        let asked = QuestionText {
+            text: "a word verylongwordthatmustbreak".to_owned(),
+            ..asks(&[label; 9])
+        };
+        let shown = rows(&new(&asked), Size::new(24, 80));
+        let body: String = shown
+            .concat()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        assert_eq!(body.matches("中文").count(), 9, "{shown:#?}");
+        assert!(body.contains("verylongwordthatmustbreak"), "{shown:#?}");
+        assert_eq!(body.matches("seven").count(), 9);
+    }
+}

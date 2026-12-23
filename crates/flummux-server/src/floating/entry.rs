@@ -79,11 +79,7 @@ impl LineEntry {
             max_bytes,
             takes: Takes::Visible,
         };
-        for c in text.chars().filter(|&c| !is_hidden(c)) {
-            if !entry.append(c) {
-                break;
-            }
-        }
+        entry.add(text);
         entry
     }
 
@@ -101,6 +97,18 @@ impl LineEntry {
     /// The text so far.
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Adds the characters of `text` it takes, as text and not as keys, while
+    /// they fit its bound, and says whether there were any.
+    pub(super) fn add(&mut self, text: &str) -> bool {
+        let before = self.text.len();
+        for c in text.chars() {
+            if self.takes.takes(c) && !self.append(c) {
+                break;
+            }
+        }
+        self.text.len() > before
     }
 
     /// Applies `bytes` as typed keys, stopping at an Enter or a cancel.
