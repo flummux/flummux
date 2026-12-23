@@ -905,7 +905,9 @@ inserts that one as text, as `#{@name}` does.
 **Cutting and padding.** `#{=N:NAME}` is the first `N` cells of the value of
 `NAME`, a variable's full name or a user option's `@name`, and `#{=-N:NAME}`
 its last `N` cells; a wide character that would cross the limit is left out,
-and an emoji made of several characters counts as one.
+and an emoji made of several characters counts as one. The exception is an
+emoji whose parts are joined by a zero-width joiner, such as a family: its
+parts are counted and cut one by one, and each joiner is one cell.
 `#{pN:NAME}` pads the value with spaces on the right to at least `N` cells, and
 `#{p-N:NAME}` on the left, as tmux 3.8 does. `N` is 1 to 65535, else `a width
 is 1 to 65535: #{=0:pane_title}`. `#{=21:pane_title}` keeps a long title from
