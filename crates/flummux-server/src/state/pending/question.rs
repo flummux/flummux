@@ -87,15 +87,25 @@ impl State {
         held.is_some() || self.confirms_question(agent, id)
     }
 
-    /// How `actor`'s question `id`, which the person would be asked to allow,
-    /// has ended already, so that they are not: it was withdrawn beforehand,
-    /// which is then forgotten, or the agent has [`MAX_QUESTIONS`], those
-    /// still to be allowed not counted.
-    pub(crate) fn question_over_unasked(&mut self, actor: &Actor, id: &str) -> Option<PromptEnd> {
+    /// How `actor`'s question `id`, which asks `asks`, is over before it can
+    /// wait, if it is: it was withdrawn beforehand, which is then forgotten, a
+    /// part of it is over its limit, or the agent has [`MAX_QUESTIONS`]
+    /// already, those the person is still to allow not counted.
+    pub(crate) fn question_over_already(
+        &mut self,
+        actor: &Actor,
+        id: &str,
+        asks: &QuestionText,
+    ) -> Option<PromptEnd> {
         if self.was_withdrawn(actor, id) {
             return Some(PromptEnd::Withdrawn);
         }
-        self.has_most_questions(actor).then_some(PromptEnd::TooMany)
+        if Question::new(asks).is_err() {
+            return Some(PromptEnd::CannotShow);
+        }
+        let held = self.pending.each_mut::<PendingQuestion>();
+        let too_many = held.filter(|held| held.actor == *actor).count() >= MAX_QUESTIONS;
+        too_many.then_some(PromptEnd::TooMany)
     }
 
     /// The entry of `actor`'s question `id`, which the policy allowed: it
@@ -104,9 +114,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// How it ended when it is over before it can wait: it was withdrawn
-    /// beforehand, a part of it is over its limit, the agent has
-    /// [`MAX_QUESTIONS`] already, or no client is attached.
+    /// How it ended when it is over before it can wait, as
+    /// [`State::question_over_already`] says or because no client is attached.
     pub(crate) fn question_entry(
         &mut self,
         actor: Actor,
@@ -114,14 +123,8 @@ impl State {
         asks: QuestionText,
         lasts: Option<Duration>,
     ) -> Result<Box<dyn Awaiting>, PromptEnd> {
-        if self.was_withdrawn(&actor, &id) {
-            return Err(PromptEnd::Withdrawn);
-        }
-        if Question::new(&asks).is_err() {
-            return Err(PromptEnd::CannotShow);
-        }
-        if self.has_most_questions(&actor) {
-            return Err(PromptEnd::TooMany);
+        if let Some(end) = self.question_over_already(&actor, &id, &asks) {
+            return Err(end);
         }
         if self.most_recent_client().is_none() {
             return Err(PromptEnd::NoClient);
@@ -262,13 +265,6 @@ impl State {
             question.take_down(self, &denial);
             self.reply_to_agent(ticket, Err(denial));
         }
-    }
-
-    /// Whether `actor` has [`MAX_QUESTIONS`] unfinished questions, shown and
-    /// waiting.
-    fn has_most_questions(&mut self, actor: &Actor) -> bool {
-        let held = self.pending.each_mut::<PendingQuestion>();
-        held.filter(|held| held.actor == *actor).count() >= MAX_QUESTIONS
     }
 
     /// Whether `actor` withdrew question `id` before it came, which is then

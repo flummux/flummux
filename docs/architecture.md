@@ -1045,13 +1045,14 @@ at most four unfinished questions, and with no client attached every waiting one
 ends. `withdraw-prompt` ends the agent's own question by the id it chose, also
 while the person is still asked to allow it. An id that names no question is
 remembered, the last 32 of a connection, so a question that comes after its
-withdrawal never shows. Such a question, or one over the four, ends without the
-person being asked to allow it, but only once the policy did not deny it: a
-denied agent gets the denial alone. A question whose confirmation is open does
-not count towards the four, so they are counted again after the `y`. The server
-does not tell a question still to come from one long over, so withdrawing one
-long over makes the next with that id end `withdrawn`. A reload judges the
-questions again as it does waits, and ends those it would refuse or ask about.
+withdrawal never shows. Such a question, one over a limit, or one over the four,
+ends without the person being asked to allow it, but only once the policy did
+not deny it: a denied agent gets the denial alone. A question whose confirmation
+is open does not count towards the four, so they are counted again after the
+`y`. The server does not tell a question still to come from one long over, so
+withdrawing one long over makes the next with that id end `withdrawn`. A reload
+judges the questions again as it does waits, and ends those it would refuse or
+ask about.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the

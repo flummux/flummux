@@ -391,8 +391,7 @@ fn a_question_that_does_not_fit_ends_and_the_next_is_asked() {
 }
 
 #[test]
-fn text_over_a_limit_cannot_show() {
-    let mut s = Scene::new(ALLOW);
+fn text_over_a_limit_cannot_show_nor_is_the_person_asked_about_it() {
     let long = |n: usize| "x".repeat(n);
     let too_long = [
         Ask {
@@ -412,9 +411,12 @@ fn text_over_a_limit_cannot_show() {
             ..Ask::new("a")
         },
     ];
-    for asks in too_long {
-        s.send(AGENT, 1, asks.request());
-        s.assert_over(&[ended(1, PromptEnd::CannotShow)]);
+    for agents in [ALLOW, REQUEST] {
+        let mut s = Scene::new(agents);
+        for asks in too_long.clone() {
+            s.send(AGENT, 1, asks.request());
+            s.assert_over(&[ended(1, PromptEnd::CannotShow)]);
+        }
     }
 }
 
