@@ -33,7 +33,7 @@ impl Text {
     }
 
     /// Appends the cells from column `from` up to `to`: a wide character
-    /// once, with its combining marks, and a control character as a space.
+    /// once, with its marks, and a control character as a space.
     /// Returns whether the limit left out a cell that is more than a space.
     fn push_cells(&mut self, cells: &[Cell], from: u16, to: u16) -> bool {
         let to = usize::from(to).min(cells.len());
@@ -56,7 +56,7 @@ impl Text {
 
 /// The characters `cell` adds to a copy: nothing for the right half of a
 /// wide character, a space for a control character, else the character and
-/// its combining marks.
+/// its marks.
 pub(super) fn cell_chars(cell: &Cell) -> impl Iterator<Item = char> + '_ {
     let (first, marks): (Option<char>, &[char]) = if cell.width == CellWidth::WideSpacer {
         (None, &[])

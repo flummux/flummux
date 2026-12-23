@@ -168,6 +168,7 @@ mod tests {
         for how in [Wrap::Words, Wrap::Width] {
             assert_eq!(wrap("e\u{301}e\u{301}", 1, how), ["e\u{301}", "e\u{301}"]);
             assert_eq!(wrap("世\u{301}世", 1, how), ["\u{FFFD}", "\u{FFFD}"]);
+            assert_eq!(wrap("🇫🇷🇫🇷", 3, how), ["🇫🇷", "🇫🇷"]);
         }
         assert_eq!(wrap("ab \u{301}cd", 4, Wrap::Words), ["ab \u{301}c", "d"]);
         assert_eq!(wrap("abcd \u{301}e", 4, Wrap::Words), ["abcd", " \u{301}e"]);

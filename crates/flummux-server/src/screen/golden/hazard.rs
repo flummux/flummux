@@ -37,11 +37,12 @@ pub(super) fn hazard(bytes: &[u8]) -> Option<&'static str> {
     if leaves_osc_open(bytes) {
         return Some("an OSC left open, which later feeds could grow (X6)");
     }
-    if String::from_utf8_lossy(bytes)
-        .chars()
-        .any(|c| char_width(c) == 2)
-    {
+    let text = String::from_utf8_lossy(bytes);
+    if text.chars().any(|c| char_width(c) == 2) {
         return Some("a wide character (X9, X10, X29, X31)");
+    }
+    if text.contains(|c| matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{1f1e6}'..='\u{1f1ff}')) {
+        return Some("an emoji of several characters (X43)");
     }
     if bytes.contains(&0x0e) {
         return Some("SO, a shift DECSC does not save in the oracle (X12)");
@@ -267,7 +268,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 31] = [
+        let cases: [(&[u8], &str); 34] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[2J", "X38"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
@@ -297,6 +298,9 @@ mod tests {
             (b"\x1b[M", "X44"),
             (b"\x1b[2:5;4:1r", "X5"),
             (b"\x1b[9;10r", "X23"),
+            ("\u{2764}\u{fe0f}".as_bytes(), "X43"),
+            ("e\u{200d}é".as_bytes(), "X43"),
+            ("🇫".as_bytes(), "X43"),
             (b"a\x1b]0;title", "X6"),
             (b"\x1b]0;a\x07\x1b]2;b", "X6"),
         ];

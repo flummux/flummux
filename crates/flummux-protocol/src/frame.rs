@@ -8,7 +8,8 @@ use std::ops::BitOr;
 pub const MAX_COLS: u16 = 512;
 /// Tallest terminal the server accepts, in rows.
 pub const MAX_ROWS: u16 = 256;
-/// Most combining marks kept on one cell.
+/// Most marks kept on one cell: the characters drawn in it after its first
+/// (see [`Marks`]).
 ///
 /// The emulator keeps at most this many marks on a cell, which keeps a frame
 /// of worst-case cells within one message, and decoding rejects a cell with
@@ -167,7 +168,10 @@ pub enum CellWidth {
     WideSpacer,
 }
 
-/// The combining marks of one cell.
+/// The marks of one cell: the characters drawn in it after its first. They are
+/// combining marks and other zero-width characters, the further characters of
+/// an emoji, and any character joined by a zero-width joiner (U+200D), a letter
+/// included. The last two kinds may take columns when printed alone.
 ///
 /// Almost no cell has any, so they are held behind a thin pointer that is null
 /// when there are none, which keeps a [`Cell`] small. It is empty exactly when
@@ -261,7 +265,7 @@ impl<'de> serde::de::Visitor<'de> for MarksVisitor {
     type Value = Marks;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "at most {MAX_ZEROWIDTH} combining marks")
+        write!(f, "at most {MAX_ZEROWIDTH} marks")
     }
 
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Marks, A::Error> {
@@ -283,7 +287,7 @@ pub struct Cell {
     /// from; a renderer draws it, like any control character, as a
     /// space.
     pub ch: char,
-    /// Combining characters attached to `ch`.
+    /// The characters drawn in the cell after `ch` (see [`Marks`]).
     pub zerowidth: Marks,
     /// Column occupancy.
     pub width: CellWidth,

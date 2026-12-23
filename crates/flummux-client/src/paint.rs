@@ -1,5 +1,7 @@
 //! Turns server frames into escape sequences for the host terminal.
 
+mod plain_marks;
+
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
@@ -48,16 +50,35 @@ fn width_is_certain(cell: &Cell) -> bool {
     drawn(cell.ch).is_ascii() && cell.zerowidth.is_empty()
 }
 
-/// Whether `cell` holds a regional indicator, two of which make a flag.
-fn is_regional_indicator(cell: &Cell) -> bool {
-    ('\u{1f1e6}'..='\u{1f1ff}').contains(&cell.ch)
+/// Whether `cell`, whose first column is `col` on a screen of `cols`, is to be
+/// printed while the host terminal wraps lines. With wrapping off, tmux keeps
+/// its cursor on the last column after printing there, and puts a mark on the
+/// character before the one it belongs to, or drops it. Only a cell whose marks
+/// are known to take no columns qualifies: others might wrap.
+fn needs_wrapping(cell: &Cell, col: u16, cols: u16) -> bool {
+    let last = match cell.width {
+        CellWidth::Wide => col.saturating_add(1),
+        CellWidth::Normal | CellWidth::WideSpacer => col,
+    };
+    last.saturating_add(1) == cols
+        && !cell.zerowidth.is_empty()
+        && plain_marks::take_no_columns(cell.zerowidth.as_slice())
 }
 
-/// Draws the cells of `run`. Terminals disagree on the width of anything but
-/// plain ASCII, so after such a cell the cursor is put in place again before
-/// the next one is printed. The two halves of a flag are printed in one piece,
-/// because some terminals may join only what is printed without a break.
-fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
+/// Prints the characters of `cell` in one piece.
+fn queue_characters<W: Write>(out: &mut W, cell: &Cell) -> io::Result<()> {
+    queue!(out, Print(drawn(cell.ch)))?;
+    for &mark in &cell.zerowidth {
+        queue!(out, Print(mark))?;
+    }
+    Ok(())
+}
+
+/// Draws the cells of `run` on a screen of `cols` columns, with the host
+/// terminal's line wrapping off before and after. Terminals disagree on the
+/// width of anything but plain ASCII, so after such a cell the cursor is put
+/// in place again before the next one is printed.
+fn queue_run<W: Write>(out: &mut W, run: &CellRun, cols: u16) -> io::Result<()> {
     queue!(
         out,
         SetAttribute(Attribute::Reset),
@@ -65,28 +86,28 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     )?;
     let mut current = Style::DEFAULT;
     let mut astray = false;
-    let mut half_flag = false;
     for (col, cell) in (run.col..u16::MAX).zip(&run.cells) {
         // Neither the server nor `fold` splits a wide character across runs,
         // so skipping the spacer cannot leave the cursor misplaced.
         if cell.width == CellWidth::WideSpacer {
             continue;
         }
-        let ends_flag = half_flag && is_regional_indicator(cell);
-        if astray && !ends_flag {
+        if astray {
             queue!(out, MoveTo(col, run.row))?;
         }
         astray = !width_is_certain(cell);
-        half_flag = !ends_flag && is_regional_indicator(cell) && cell.zerowidth.is_empty();
         let style = Style::of(cell);
         if style != current {
             queue!(out, SetAttribute(Attribute::Reset))?;
             queue_style(out, style)?;
             current = style;
         }
-        queue!(out, Print(drawn(cell.ch)))?;
-        for &mark in &cell.zerowidth {
-            queue!(out, Print(mark))?;
+        if needs_wrapping(cell, col, cols) {
+            queue!(out, Print(WRAP_ON))?;
+            queue_characters(out, cell)?;
+            queue!(out, Print(WRAP_OFF))?;
+        } else {
+            queue_characters(out, cell)?;
         }
     }
     queue!(out, SetAttribute(Attribute::Reset))
@@ -115,6 +136,20 @@ const BLINKING_DEFAULT: CursorStyle = CursorStyle::DefaultShape { blinking: true
 const BEGIN_SYNC: &str = "\x1b[?2026h";
 /// Ends a synchronized update. Hosts without the mode ignore both sequences.
 const END_SYNC: &str = "\x1b[?2026l";
+
+/// Has the host terminal remember whether it wraps lines.
+const SAVE_WRAP: &str = "\x1b[?7s";
+/// Keeps the host terminal from wrapping lines. A host that draws a character
+/// wider than the server counts it would otherwise wrap at the right edge,
+/// and scroll the screen on the last row.
+const WRAP_OFF: &str = "\x1b[?7l";
+/// Undoes [`WRAP_OFF`].
+const WRAP_ON: &str = "\x1b[?7h";
+/// Gives the host terminal back the setting [`SAVE_WRAP`] saved. Written at
+/// most once for each save, and only when the save is known to have reached the
+/// terminal: VTE forgets a saved mode when it restores it, and a restore with
+/// nothing saved turns the mode off.
+const RESTORE_WRAP: &str = "\x1b[?7r";
 
 /// The sequences that have a terminal whose mouse modes are all off report
 /// `mouse`, with SGR coordinates.
@@ -163,6 +198,19 @@ enum HostTitle {
     Saved,
 }
 
+/// What became of the host terminal's own line wrapping.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum HostWrap {
+    /// It is as the last teardown left it, or was never touched.
+    #[default]
+    Untouched,
+    /// Its save was queued with the first cells, which may not have reached the
+    /// terminal.
+    Saving,
+    /// Its save reached the terminal, and is to be restored.
+    Saved,
+}
+
 /// Paints frames and remembers which terminal modes are currently on, so each
 /// mode is only toggled when the server's state changes.
 #[derive(Debug, Default)]
@@ -172,6 +220,8 @@ pub(crate) struct Painter {
     mouse: MouseReport,
     /// Whether the host terminal is reporting its focus.
     focus_events: bool,
+    /// What became of the host terminal's own line wrapping.
+    wrap: HostWrap,
     /// What became of the host terminal's own title.
     title: HostTitle,
     /// The cursor style last written; `None` while none was and the host
@@ -203,9 +253,7 @@ impl Painter {
         if frame.full {
             queue!(out, Clear(ClearType::All))?;
         }
-        for run in &frame.runs {
-            queue_run(out, run)?;
-        }
+        self.queue_runs(out, &frame.runs, frame.size.cols)?;
         self.queue_modes(out, frame.modes)?;
         queue!(out, MoveTo(frame.cursor.col, frame.cursor.row))?;
         self.set_cursor_style(out, frame.cursor.style)?;
@@ -213,6 +261,38 @@ impl Painter {
             queue!(out, Show)?;
         }
         Ok(())
+    }
+
+    /// Draws `runs` on a screen of `cols` columns with the host terminal's line
+    /// wrapping off, except where [`needs_wrapping`] says otherwise, saving its
+    /// own setting first if these are the first cells drawn.
+    fn queue_runs<W: Write>(&mut self, out: &mut W, runs: &[CellRun], cols: u16) -> io::Result<()> {
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let first = self.wrap == HostWrap::Untouched;
+        if first {
+            queue!(out, Print(SAVE_WRAP))?;
+        }
+        queue!(out, Print(WRAP_OFF))?;
+        for run in runs {
+            queue_run(out, run, cols)?;
+        }
+        queue!(out, Print(WRAP_ON))?;
+        // Set last: when drawing the first cells panics, none of it is
+        // written, and there is nothing to restore.
+        if first {
+            self.wrap = HostWrap::Saving;
+        }
+        Ok(())
+    }
+
+    /// Records that every paint so far reached the terminal, so the setting the
+    /// first of them saved is there to be restored.
+    pub(crate) fn paint_written(&mut self) {
+        if self.wrap == HostWrap::Saving {
+            self.wrap = HostWrap::Saved;
+        }
     }
 
     /// Gives the host terminal's cursor the style `new`, unless it is the one
@@ -227,13 +307,25 @@ impl Painter {
     }
 
     /// Turns every mirrored mode off, ends any synchronized update a paint
-    /// cut short left open, and restores the host terminal's cursor style
-    /// and title, each if one was set; used when the client exits.
+    /// cut short left open, turns line wrapping on if a paint turned it off,
+    /// and restores the host terminal's own line wrapping if it was saved, and
+    /// its cursor style and title, each if one was set; used when the client
+    /// exits.
+    ///
+    /// A second reset leaves line wrapping alone, even if the first is not
+    /// known to have reached the terminal: a second restore could turn it off.
     pub(crate) fn reset_modes<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         // Unconditional: on exit the terminal must be clean even if our
         // mirror of its state has drifted.
         self.modes = TermModes::default();
         queue!(out, Print(END_SYNC))?;
+        let wrap = std::mem::take(&mut self.wrap);
+        if wrap != HostWrap::Untouched {
+            queue!(out, Print(WRAP_ON))?;
+        }
+        if wrap == HostWrap::Saved {
+            queue!(out, Print(RESTORE_WRAP))?;
+        }
         queue_mode(out, false, "\x1b[?1h", "\x1b[?1l")?;
         queue_mode(out, false, "\x1b=", "\x1b>")?;
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
@@ -251,9 +343,9 @@ impl Painter {
     }
 
     /// Records that what [`Painter::reset_modes`] queued reached the
-    /// terminal, so the host's title is no longer saved and its cursor has
-    /// its own style. Until then every reset restores both, so a teardown
-    /// whose write failed and the one tried after it both do.
+    /// terminal, so the host's title is no longer saved and its cursor has its
+    /// own style. Until then every reset restores both, so a teardown whose
+    /// write failed and the one tried after it both do.
     pub(crate) fn reset_written(&mut self) {
         self.title = HostTitle::Untouched;
         self.cursor_style = None;
@@ -335,6 +427,23 @@ mod tests {
         s.chars().map(cell).collect()
     }
 
+    /// The cells of one character: the first char of `cluster` with the others
+    /// as its marks, `wide` or not.
+    fn one_character(cluster: &str, wide: bool) -> Vec<Cell> {
+        let mut chars = cluster.chars();
+        let mut first = cell(chars.next().expect("a character has a first char"));
+        first.zerowidth = chars.collect::<Vec<_>>().into();
+        if !wide {
+            return vec![first];
+        }
+        first.width = CellWidth::Wide;
+        let spacer = Cell {
+            width: CellWidth::WideSpacer,
+            ..cell(' ')
+        };
+        vec![first, spacer]
+    }
+
     fn frame(full: bool, runs: Vec<(u16, u16, Vec<Cell>)>) -> FrameUpdate {
         FrameUpdate {
             size: Size::new(80, 24),
@@ -375,7 +484,7 @@ mod tests {
     /// What painting one run of unstyled cells writes, less the resets around it.
     fn row_bytes(row: u16, col: u16, cells: Vec<Cell>) -> String {
         let out = render(&frame(false, vec![(row, col, cells)]));
-        let (_, rest) = out.split_once("\x1b[?25l\x1b[0m").expect("the run starts");
+        let (_, rest) = out.split_once("\x1b[?7l\x1b[0m").expect("the run starts");
         let (run, _) = rest.split_once("\x1b[0m").expect("the run ends");
         run.to_owned()
     }
@@ -537,31 +646,17 @@ mod tests {
 
     #[test]
     fn wide_spacer_is_not_printed() {
-        let wide = Cell {
-            width: CellWidth::Wide,
-            ..cell('界')
-        };
-        let spacer = Cell {
-            width: CellWidth::WideSpacer,
-            ..cell(' ')
-        };
-        let out = render(&frame(false, vec![(0, 0, vec![wide, spacer, cell('x')])]));
+        let cells = [one_character("界", true), text("x")].concat();
+        let out = render(&frame(false, vec![(0, 0, cells)]));
         assert!(out.contains("界\x1b[1;3Hx"), "{out:?}");
     }
 
     #[test]
-    fn a_flag_is_printed_in_one_piece() {
+    fn a_flag_is_printed_in_one_piece_and_lone_indicators_apart() {
         assert_eq!(
-            row_bytes(1, 4, text("🇩🇪🇫🇷🇩x")),
-            "\x1b[2;5H🇩🇪\x1b[2;7H🇫🇷\x1b[2;9H🇩\x1b[2;10Hx"
+            row_bytes(1, 4, [one_character("🇩🇪", true), text("🇫🇷x")].concat()),
+            "\x1b[2;5H🇩🇪\x1b[2;7H🇫\x1b[2;8H🇷\x1b[2;9Hx"
         );
-    }
-
-    #[test]
-    fn a_regional_indicator_with_a_mark_does_not_start_a_flag() {
-        let mut cells = text("🇩🇪");
-        cells[0].zerowidth = vec!['\u{301}'].into();
-        assert_eq!(row_bytes(0, 0, cells), "\x1b[1;1H🇩\u{301}\x1b[1;2H🇪");
     }
 
     #[test]
@@ -585,11 +680,8 @@ mod tests {
 
     #[test]
     fn zerowidth_chars_follow_the_base() {
-        let c = Cell {
-            zerowidth: vec!['\u{301}'].into(),
-            ..cell('e')
-        };
-        assert!(render(&frame(false, vec![(0, 0, vec![c])])).contains("e\u{301}"));
+        let cells = one_character("e\u{301}", false);
+        assert!(render(&frame(false, vec![(0, 0, cells)])).contains("e\u{301}"));
     }
 
     #[test]
@@ -749,6 +841,144 @@ mod tests {
 
         paint_all(&mut painter, &styled_frame(BLINKING_DEFAULT));
         assert!(written(|out| painter.reset_modes(out)).ends_with("\x1b[?12l\x1b[0 q"));
+    }
+
+    #[test]
+    fn the_host_wraps_nothing_while_the_cells_are_painted() {
+        let full = frame(true, vec![(0, 0, text("ab")), (1, 0, text("cd"))]);
+        let mut painter = Painter::new();
+        for off in ["\x1b[?7s\x1b[?7l", "\x1b[?7l", "\x1b[?7l"] {
+            let out = paint_all(&mut painter, &full);
+            let (before, rest) = out.split_once(off).expect("wrapping goes off");
+            let (cells, after) = rest.split_once("\x1b[?7h").expect("and on again");
+            assert!(cells.contains("ab") && cells.contains("cd"), "{out:?}");
+            for around in [before, after] {
+                assert!(!around.contains("\x1b[?7"), "{out:?}");
+            }
+        }
+        let still = paint_all(&mut painter, &frame(false, vec![]));
+        assert!(!still.contains("\x1b[?7"), "no cells: {still:?}");
+    }
+
+    #[test]
+    fn plain_marks_that_end_a_row_are_printed_while_the_host_wraps() {
+        // The marks, whether the character is wide, and whether the host
+        // wraps while they are printed at the end of a row.
+        let cases = [
+            ("e\u{301}", false, true),
+            ("\u{e01}\u{e34}", false, true),
+            ("\u{304b}\u{3099}", true, true),
+            ("\u{1112}\u{1161}\u{11ab}", true, true),
+            ("\u{647}\u{200d}", false, true),
+            ("\u{647}\u{200d}\u{647}", false, false),
+            ("👨\u{200d}👩", true, false),
+            ("👍🏽", true, false),
+            ("🇩🇪", true, false),
+            ("\u{26a0}\u{fe0f}", true, false),
+            ("c\u{ad}", false, false),
+            ("e\u{301}\u{ad}", false, false),
+            ("\u{d15}\u{d4e}", false, false),
+            ("\u{995}\u{9be}", false, false),
+            ("e", false, false),
+            ("中", true, false),
+        ];
+        for (cluster, wide, wraps) in cases {
+            let cells = one_character(cluster, wide);
+            let last = if wide { 78 } else { 79 };
+            let expected = if wraps {
+                format!("\x1b[1;{}H\x1b[?7h{cluster}\x1b[?7l", last + 1)
+            } else {
+                format!("\x1b[1;{}H{cluster}", last + 1)
+            };
+            assert_eq!(row_bytes(0, last, cells.clone()), expected);
+            let before = row_bytes(0, last - 1, cells);
+            assert_eq!(before, format!("\x1b[1;{last}H{cluster}"));
+        }
+    }
+
+    /// What a host does with a mode it is asked to save and restore.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Saved {
+        /// Keeps it for every restore, as xterm.
+        Kept,
+        /// Gives it back once, and "off" from then on, as VTE.
+        Spent,
+        /// Ignores both sequences, as Alacritty and tmux.
+        Ignored,
+    }
+
+    /// Whether `host`, which wrapped if `on` before, wraps after `output`.
+    fn wraps_after(host: Saved, mut on: bool, output: &str) -> bool {
+        let mut slot = false;
+        for rest in output.split("\x1b[?7").skip(1) {
+            match rest.chars().next() {
+                Some('h') => on = true,
+                Some('l') => on = false,
+                Some('s' | 'r') if host == Saved::Ignored => {}
+                Some('s') => slot = on,
+                Some('r') => {
+                    on = slot;
+                    slot = slot && host == Saved::Kept;
+                }
+                // Cut short, and dropped by the escape that follows.
+                None | Some('\x1b') => {}
+                other => panic!("mode 7 with {other:?} in {output:?}"),
+            }
+        }
+        on
+    }
+
+    #[test]
+    fn the_host_wraps_on_exit_as_it_did_before() {
+        let cells = frame(true, vec![(0, 0, text("ab"))]);
+        for host in [Saved::Kept, Saved::Spent, Saved::Ignored] {
+            for on in [true, false] {
+                let mut painter = Painter::new();
+                let mut out = String::new();
+                for _ in 0..3 {
+                    out += &paint_all(&mut painter, &cells);
+                    painter.paint_written();
+                }
+                assert!(wraps_after(host, on, &out), "{host:?}: between paints");
+                out += &written(|out| painter.reset_modes(out));
+                let expected = on || host == Saved::Ignored;
+                assert_eq!(wraps_after(host, on, &out), expected, "{host:?}, {on}");
+            }
+        }
+    }
+
+    /// A painter that has drawn its first cells, and what that wrote.
+    fn after_first_cells() -> (Painter, String) {
+        let mut painter = Painter::new();
+        let out = paint_all(&mut painter, &frame(true, vec![(0, 0, text("ab"))]));
+        (painter, out)
+    }
+
+    /// Checks that a host that wrapped before still does after `whole`, then
+    /// `failed` cut short anywhere, then `retry`.
+    fn assert_wraps_wherever_cut(whole: &str, failed: &str, retry: &str) {
+        for host in [Saved::Kept, Saved::Spent, Saved::Ignored] {
+            for cut in 0..=failed.len() {
+                let out = [whole, &failed[..cut], retry].concat();
+                assert!(wraps_after(host, true, &out), "{host:?}: {out:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_teardown_cut_anywhere_and_tried_again_leaves_the_host_wrapping() {
+        let (mut painter, cells) = after_first_cells();
+        painter.paint_written();
+        let failed = written(|out| painter.reset_modes(out));
+        let retry = written(|out| painter.reset_modes(out));
+        assert_wraps_wherever_cut(&cells, &failed, &retry);
+    }
+
+    #[test]
+    fn a_first_paint_cut_anywhere_leaves_the_host_wrapping() {
+        let (mut painter, cells) = after_first_cells();
+        let reset = written(|out| painter.reset_modes(out));
+        assert_wraps_wherever_cut("", &cells, &reset);
     }
 
     #[test]
