@@ -1,7 +1,7 @@
 //! Reloading the configuration: `source-file` queues a read, and the result
 //! is applied whole once the event loop has it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
@@ -11,7 +11,7 @@ use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
-use crate::settings::{LoadError, LoadedConfig, ServerConfig};
+use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig};
 
 /// The reload in force: who asked for it and what it reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,39 +29,6 @@ const SUPERSEDED: &str = "superseded by a later source-file";
 /// What a request the server stopped before answering is told: a
 /// `source-file` whose reload had not finished, or a pending reply.
 pub(super) const SERVER_EXITED: &str = "server exited";
-
-/// What the server knows about its own configuration file and environment.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct ReloadEnv {
-    /// Where the server's own config file is looked for: the file `-f`
-    /// named, else the default locations. `source-file` without a path
-    /// searches it again; `None` when there is nowhere to look.
-    pub(crate) source: Option<ConfigSource>,
-    /// The home directory, for `~/` in paths and for a pane whose own
-    /// directory cannot be used to start in.
-    pub(crate) home: Option<PathBuf>,
-    /// `$SHELL`, for resolving `default-shell`.
-    pub(crate) shell: Option<String>,
-}
-
-impl ReloadEnv {
-    /// What a reload of `path` reads: the server's own source when `None`,
-    /// else the file `path` names, a leading `~/` expanded, which must then
-    /// be absolute.
-    pub(super) fn resolve(&self, path: Option<&Path>) -> Result<ConfigSource, CommandError> {
-        let Some(path) = path else {
-            return self.source.clone().ok_or(CommandError::NoConfigFile);
-        };
-        let expanded = match (path.strip_prefix("~"), &self.home) {
-            (Ok(rest), Some(home)) => home.join(rest),
-            _ => path.to_path_buf(),
-        };
-        if !expanded.is_absolute() {
-            return Err(CommandError::RelativeConfigPath(path.to_path_buf()));
-        }
-        Ok(ConfigSource::Explicit(expanded))
-    }
-}
 
 impl State {
     /// Queues a read of the file `path` names. Nothing changes until the
@@ -85,7 +52,11 @@ impl State {
             self.answer_reloads(&superseded);
             self.report(older.requester, superseded);
         }
-        self.effects.push(Effect::LoadConfig { seq, source });
+        let loader = ConfigLoader {
+            source: Some(source),
+            ..self.reload.clone()
+        };
+        self.effects.push(Effect::LoadConfig { seq, loader });
         Ok(Outcome::ReloadQueued)
     }
 
@@ -122,11 +93,6 @@ impl State {
             }
             None => {}
         }
-    }
-
-    /// `$SHELL`, which loading a configuration needs.
-    pub(crate) fn shell_env(&self) -> Option<String> {
-        self.reload.shell.clone()
     }
 
     /// Handles the result of load `seq`. Only the latest request counts, so
@@ -264,17 +230,25 @@ mod tests {
     }
 
     /// The loads queued since the last look, in order.
-    fn loads(h: &mut Harness) -> Vec<(u64, ConfigSource)> {
+    fn queued(h: &mut Harness) -> Vec<(u64, ConfigLoader)> {
         h.state
             .take_effects()
             .into_iter()
             .filter_map(|effect| match effect {
-                Effect::LoadConfig { seq, source } => Some((seq, source)),
+                Effect::LoadConfig { seq, loader } => Some((seq, loader)),
                 Effect::StartPane(_)
                 | Effect::CheckDirectory { .. }
                 | Effect::Match(_)
                 | Effect::Status(_) => None,
             })
+            .collect()
+    }
+
+    /// Like [`queued`], with only what each load reads.
+    fn loads(h: &mut Harness) -> Vec<(u64, ConfigSource)> {
+        queued(h)
+            .into_iter()
+            .map(|(seq, loader)| (seq, loader.source.expect("a load has a source")))
             .collect()
     }
 
@@ -294,7 +268,7 @@ mod tests {
 
     fn reloading(own: Option<&str>, home: Option<&str>) -> Harness {
         let mut h = Harness::safe();
-        h.state.reload = ReloadEnv {
+        h.state.reload = ConfigLoader {
             source: own.map(source),
             home: home.map(PathBuf::from),
             shell: Some("/bin/sh".into()),
@@ -417,6 +391,19 @@ mod tests {
             "source-file needs an absolute path: ~/x.toml"
         );
         assert_eq!(loads(&mut bare), []);
+    }
+
+    #[test]
+    fn a_reload_loads_with_the_servers_home_and_shell() {
+        let mut h = reloading(Some("/own.toml"), Some("/h"));
+        let own = h.state.reload.clone();
+        h.run(human(1), source_file(Some("~/x.toml"))).unwrap();
+        let expected = ConfigLoader {
+            source: Some(source("/h/x.toml")),
+            ..own.clone()
+        };
+        assert_eq!(queued(&mut h), [(1, expected)]);
+        assert_eq!(h.state.reload, own, "the server's own source is kept");
     }
 
     #[test]

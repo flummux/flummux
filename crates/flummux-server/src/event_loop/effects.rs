@@ -12,9 +12,9 @@ use crate::clock::SystemClock;
 use crate::job::{JobLimits, Runs};
 use crate::local_time;
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
-use crate::settings::{LoadError, ServerConfig, load_server_config};
+use crate::settings::{ConfigLoader, LoadError, ServerConfig};
 use crate::start_dir;
-use crate::state::{Effect, Matcher, ReloadEnv, State, StatusReport, StatusWork};
+use crate::state::{Effect, Matcher, State, StatusReport, StatusWork};
 
 /// Where the work the state starts goes.
 #[derive(Debug, Clone)]
@@ -39,14 +39,12 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
         }
         let inbox = outlet.inbox.clone();
         match effect {
-            Effect::LoadConfig { seq, source } => {
-                let shell = state.shell_env();
-                let load = move || load_server_config(&source, shell.as_deref());
+            Effect::LoadConfig { seq, loader } => {
                 let report = move |loaded: Result<_, JoinError>| StateMsg::ConfigLoaded {
                     seq,
                     result: Box::new(loaded.map_err(LoadError::from).and_then(|result| result)),
                 };
-                tokio::spawn(off_the_state_task(load, report, inbox));
+                tokio::spawn(off_the_state_task(move || loader.load(), report, inbox));
             }
             Effect::StartPane(start) => {
                 let pane = start.pane;
@@ -177,7 +175,7 @@ async fn search_off_the_state_task(mut matcher: Matcher, inbox: mpsc::WeakSender
 pub(crate) fn pty_state(
     config: ServerConfig,
     pane_env: Vec<(String, String)>,
-    reload: ReloadEnv,
+    reload: ConfigLoader,
     inbox: &mpsc::Sender<StateMsg>,
     teardowns: mpsc::Sender<()>,
 ) -> State {

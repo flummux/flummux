@@ -28,8 +28,7 @@ use crate::job::{RunsStop, runs};
 use crate::model::ClientId;
 use crate::outbox::{self, OutboxReceiver};
 use crate::pty::TEARDOWN_GRACE;
-use crate::settings::ServerConfig;
-use crate::state::ReloadEnv;
+use crate::settings::{ConfigLoader, ServerConfig};
 
 /// How long a new connection has to say `Hello`. Only a guard so a silent
 /// connection cannot hold a task and a descriptor forever.
@@ -144,7 +143,7 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let (inbox, rx) = mpsc::channel(INBOX);
     let env = pane_env(&paths.socket);
     let warnings = config.warnings();
-    let reload = ReloadEnv {
+    let reload = ConfigLoader {
         source: config_source,
         home,
         shell,
