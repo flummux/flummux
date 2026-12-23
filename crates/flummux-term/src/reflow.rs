@@ -9,8 +9,9 @@
 //! the column after the old edge, as reflow does (X30).
 //! Both keep the cursor's row on screen as rows go, pushing lines into
 //! history or pulling them back. Only lines that left the screen after it
-//! was last cleared, by ED 2 or a reset, come back; where there are too few,
-//! blank rows at the bottom fill the screen (X39).
+//! was last cleared, by ED 2, a reset or ED 0 from the top left (X41), come
+//! back; where there are too few, blank rows at the bottom fill the screen
+//! (X39).
 
 use flummux_protocol::{Cell, CellWidth};
 

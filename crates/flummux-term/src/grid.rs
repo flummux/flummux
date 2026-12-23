@@ -457,8 +457,8 @@ impl History {
     }
 
     /// How many of the oldest lines are settled: they were in history when
-    /// ED 2 or a reset cleared the screen, and never come back onto it
-    /// (X39).
+    /// ED 2, a reset or ED 0 from the top left (X41) cleared the screen, and
+    /// never come back onto it (X39).
     pub(crate) fn settled(&self) -> usize {
         self.settled
     }
