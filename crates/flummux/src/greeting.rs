@@ -5,7 +5,7 @@
 //! sent on such a connection and the server reads requests only after the
 //! handshake, so connecting again is safe for every request.
 //!
-//! A server that hangs or is stopped answers nothing either, but its kernel
+//! A server that hangs or is suspended answers nothing either, but its kernel
 //! still accepts connections. The client gives up on it after
 //! [`ANSWER_LIMIT`], again before it has sent any request.
 
@@ -18,8 +18,8 @@ use anyhow::bail;
 use flummux_protocol::{CodecError, HandshakeError, client_handshake};
 use tokio::net::UnixStream;
 
-/// How long a server has to answer the `Hello`: as long as the server gives a
-/// client to send it.
+/// How long a server has to answer the `Hello`: the same time the server gives
+/// a client to send it.
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
 /// Connects with `connect` and runs the client handshake, and when the server

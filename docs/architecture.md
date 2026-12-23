@@ -58,7 +58,7 @@ once its last session has ended and no client is connected, or when
 `kill-server` or a SIGTERM stops it, and a client that connected just as it
 decided to exit, whose `Hello` is dropped unanswered, connects again once,
 starting a new server if it may.
-A server has 5 s to answer the `Hello`, as long as it gives a client to send
+A server has 5 s to answer the `Hello`, the same time it gives a client to send
 one. After that the client gives up with an error that names the socket. It has
 sent no request by then, and it neither connects again nor starts a server: the
 silent one still holds the name.

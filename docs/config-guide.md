@@ -44,7 +44,7 @@ process id of the server, which holds that file open for its whole life.
 `$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
 `/tmp/flummux-UID` (see [SECURITY.md](../SECURITY.md#the-socket)).
 
-**A server that does not answer.** If a server hangs or is stopped, every
+**A server that does not answer.** If a server hangs or is suspended, every
 command, `kill-server` included, gives up after 5 seconds with `flummux: the
 server on PATH did not answer within 5 seconds`. The command was not run. (tmux
 waits until you interrupt it.) A server that was only suspended goes on after
