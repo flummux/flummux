@@ -217,6 +217,46 @@ fn x2_the_alternate_screen_gives_back_the_wide_character_it_kept() {
 }
 
 #[test]
+fn x2_a_wide_character_printed_into_one_column_widens_too() {
+    let mut t = term(1, 4, "a中\u{301}b".as_bytes());
+    assert_eq!(rows(&t), ["a", "中", "b", ""]);
+    t.resize(Size::new(10, 4));
+    assert_eq!(rows(&t), ["a中 b", "", "", ""]);
+    assert_eq!(cell(&t, 0, 1).zerowidth.as_slice(), ['\u{301}']);
+    assert_eq!(cell(&t, 0, 2).width, CellWidth::WideSpacer);
+    assert_eq!(at(&t), (0, 4));
+}
+
+#[test]
+fn x2_a_wide_character_replaced_in_one_column_does_not_come_back() {
+    for (edit, left) in [
+        ("\x1b[Hx", "x"),
+        ("\x1b[H\x1b[K", ""),
+        ("\x1b[H\x1b[X", ""),
+        ("\x1b[H\x1b[P", ""),
+        ("\x1b[H\x1b[@", ""),
+    ] {
+        let mut t = term(1, 2, "中".as_bytes());
+        t.feed(edit.as_bytes());
+        for cols in [1, 6] {
+            t.resize(Size::new(cols, 2));
+            assert_eq!(rows(&t), [left, ""], "{edit:?} at {cols} columns");
+        }
+    }
+}
+
+#[test]
+fn x2_a_view_scrolled_back_keeps_its_wide_character_on_top() {
+    let mut t = term(1, 2, "中\r\n文\r\nc\r\nd\r\ne".as_bytes());
+    t.scroll(2);
+    for cols in [1, 6] {
+        t.resize(Size::new(cols, 2));
+        assert_eq!(rows(&t), ["文", "c"], "{cols} columns");
+    }
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::WideSpacer);
+}
+
+#[test]
 fn one_column_with_wide_characters_in_history() {
     let mut out = Vec::new();
     for _ in 0..20 {

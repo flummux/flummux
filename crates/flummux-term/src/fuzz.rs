@@ -10,7 +10,8 @@
 //!   a frozen view is as wide as the terminal, each of those screens is as
 //!   high, and there is a tab stop flag per column;
 //! - no half of a wide character stands alone, in any row of those screens
-//!   or of history;
+//!   or of history; only in a terminal of one column does a wide character
+//!   have no spacer;
 //! - the cursor, as tracked and as drawn, is inside the screen;
 //! - the view is no further back than history goes, and history holds every
 //!   line it counts as settled;
@@ -20,8 +21,8 @@
 //!   once its budget is spent, and never takes nothing twice in a row, so
 //!   feeding always gets through its input.
 
-use flummux_protocol::Cell;
 use flummux_protocol::fuzz::FuzzInput;
+use flummux_protocol::{Cell, CellWidth};
 
 use crate::grid::{Grid, orphan_at};
 use crate::rename::NameString;
@@ -62,7 +63,8 @@ const UNLIMITED: u8 = 0xFC;
 ///   high, there is not a tab stop flag per column, or a resize did not give
 ///   the size asked for;
 /// - E2, pairs: a wide cell not followed by its spacer, or a spacer not
-///   preceded by its wide cell, in any of those screens or in history;
+///   preceded by its wide cell, in any of those screens or in history; only
+///   in a terminal of one column does a wide cell have no spacer;
 /// - E3, cursor: the cursor, as the emulator tracks it or as it is drawn,
 ///   is outside the screen;
 /// - E4, view: the view is further back than history goes, or more lines of
@@ -146,7 +148,7 @@ fn check(t: &Terminal) {
     }
     assert_eq!(emu.tabs.len(), usize::from(size.cols), "E1: tab stops");
     for line in emu.history.rows() {
-        check_pairs(&line.cells, "history");
+        check_pairs(&line.cells, size.cols, "history");
     }
     let tracked = (emu.cursor.row, emu.cursor.col);
     let drawn = t.cursor();
@@ -194,16 +196,22 @@ fn check_screen(grid: &Grid, size: Size, what: &str) {
             usize::from(size.cols),
             "E1: the width of row {row} of {what}"
         );
-        check_pairs(cells, what);
+        check_pairs(cells, size.cols, what);
     }
 }
 
-/// Checks that no half of a wide character in `cells` stands alone (E2).
-fn check_pairs(cells: &[Cell], what: &str) {
+/// Checks that no half of a wide character in `cells`, a row of a terminal
+/// of `cols` columns, stands alone (E2).
+fn check_pairs(cells: &[Cell], cols: u16, what: &str) {
     let orphan = (0..cells.len()).find(|&col| orphan_at(cells, col));
     assert!(
         orphan.is_none(),
         "E2: half a wide character stands alone in {what}, column {orphan:?}"
+    );
+    let lone = matches!(cells, [cell] if cell.width == CellWidth::Wide);
+    assert!(
+        !lone || cols == 1,
+        "E2: a wide character has no spacer in {what}, {cols} columns wide"
     );
 }
 

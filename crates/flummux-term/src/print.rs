@@ -8,17 +8,14 @@ use crate::terminal::Emulator;
 use crate::width::printable_width;
 use crate::{charset, edit};
 
-/// What a wide character becomes in a screen too narrow to hold it.
-pub(crate) const TOO_WIDE: char = '?';
-
 /// Prints `c` at the cursor. A control character prints nothing; a
 /// zero-width one joins the cell before the cursor as a mark.
 pub(crate) fn input(emu: &mut Emulator, c: char) {
     match printable_width(c) {
         None => {}
         Some(0) => add_mark(emu, c),
-        Some(1) => print_narrow(emu, charset::map(emu, c)),
-        Some(_) if emu.grid.cols() < 2 => print_narrow(emu, TOO_WIDE),
+        Some(1) => print_one_column(emu, charset::map(emu, c), CellWidth::Normal),
+        Some(_) if emu.grid.cols() < 2 => print_one_column(emu, c, CellWidth::Wide),
         Some(_) => print_wide(emu, c),
     }
 }
@@ -46,12 +43,14 @@ fn add_mark(emu: &mut Emulator, mark: char) {
     }
 }
 
-fn print_narrow(emu: &mut Emulator, c: char) {
+/// Prints `c` in the cursor's cell alone. Only a one-column screen has a
+/// wide character printed so: it has no column for the spacer (X2).
+fn print_one_column(emu: &mut Emulator, c: char, width: CellWidth) {
     if emu.cursor.pending_wrap {
         wrap_line(emu);
     }
     make_room(emu, 1);
-    write(emu, c, CellWidth::Normal);
+    write(emu, c, width);
     advance(emu);
 }
 
@@ -318,10 +317,10 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_char_in_one_column_is_a_question_mark() {
+    fn x2_a_wide_char_in_one_column_takes_one_cell() {
         let t = term(1, 2, "中é".as_bytes());
-        assert_eq!(cell(&t, 0, 0).ch, '?');
-        assert_eq!(cell(&t, 0, 0).width, CellWidth::Normal);
+        assert_eq!(cell(&t, 0, 0).ch, '中');
+        assert_eq!(cell(&t, 0, 0).width, CellWidth::Wide);
         assert_eq!(text(&t, 1), "é");
     }
 

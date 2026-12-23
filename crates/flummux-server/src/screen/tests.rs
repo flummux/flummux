@@ -76,6 +76,15 @@ fn x2_a_wide_character_shows_as_a_question_mark_in_one_column() {
     assert_eq!(s.snapshot(), before);
 }
 
+#[test]
+fn x2_a_capture_of_one_column_gives_the_wide_character() {
+    let (s, _) = screen(1, 2, "\x1b[31m中\u{301}".as_bytes());
+    let captured = |escapes| s.capture(0..1, escapes, 100);
+    assert_eq!(captured(false), Ok(vec!["中\u{301}".to_owned()]));
+    let styled = "\x1b[0;38;5;1m中\u{301}\x1b[0m".to_owned();
+    assert_eq!(captured(true), Ok(vec![styled]));
+}
+
 /// A 10 by 3 screen with room for history.
 fn small_screen() -> Box<dyn Screen> {
     new_screen(Size::new(10, 3), 2000)
