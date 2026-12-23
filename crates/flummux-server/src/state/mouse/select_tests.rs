@@ -8,7 +8,7 @@ use flummux_protocol::{ServerMessage, Size};
 use super::super::buffers::tests::paste;
 use super::super::harness::{
     Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
-    respawn_restarted, row_message, side_by_side, viewed_by_largest,
+    respawn_restarted, side_by_side, viewed_by_largest,
 };
 use crate::command::{Axis, WindowTarget};
 use crate::copy::CopyAction;
@@ -331,9 +331,9 @@ fn a_too_large_mouse_copy_is_shown_and_stays_in_copy_mode() {
     h.run(human(1), act(P0, "history-top")).unwrap();
     mouse(&mut h, RELEASE, 1, 0);
     assert!(
-        row_message(&h).is_some_and(|m| m.contains("too large")),
+        h.shown(1).is_some_and(|m| m.contains("too large")),
         "{:?}",
-        row_message(&h)
+        h.shown(1)
     );
     assert!(copying(&h, 0));
     assert_eq!(buffers(&h), 0);
@@ -456,7 +456,7 @@ fn a_double_click_whose_copy_mode_ended_copies_nothing() {
     h.run(human(1), act(P0, "cancel")).unwrap();
     later(&mut h, 300);
     assert_eq!(buffers(&h), 0);
-    assert_eq!(row_message(&h), None);
+    assert_eq!(h.shown(1), None);
 }
 
 #[test]

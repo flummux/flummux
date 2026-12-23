@@ -23,8 +23,7 @@ impl State {
     /// last render, once per client, and forgets the rings: a session no
     /// client views drops them. `bell-action` picks the windows that alert,
     /// judged against the session's active window now; `visual-bell` makes
-    /// the alert a bell on the host terminal, a message on the message row, or
-    /// both.
+    /// the alert a bell on the host terminal, a message, or both.
     pub(super) fn deliver_bells(&mut self) {
         let rung = std::mem::take(&mut self.rung);
         let sessions: BTreeSet<SessionId> = rung.iter().map(|&(session, _)| session).collect();
@@ -38,7 +37,7 @@ impl State {
                     self.ring_client(client);
                 }
                 if matches!(visual, VisualBell::On | VisualBell::Both)
-                    && let Err(err) = self.show_on_row(client, text.clone())
+                    && let Err(err) = self.display_message(client, text.clone())
                 {
                     tracing::debug!(%client, %err, "bell message not shown");
                 }
@@ -103,7 +102,7 @@ fn alert_text(active: bool, index: u32) -> String {
 mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
-    use super::super::harness::{Harness, INPUT_BACKLOG, P0, P1, P2, drain};
+    use super::super::harness::{Harness, INPUT_BACKLOG, P0, P1, P2, drain, row_message};
     use crate::model::{ClientId, PaneId};
     use crate::outbox::{self, OutboxReceiver};
     use crate::testing::config_from;
@@ -176,6 +175,21 @@ mod tests {
         ring(&mut h, P1, 1);
         assert_eq!(bells(&mut rxs), [1, 1]);
         assert_eq!(h.shown(2).as_deref(), Some("Bell in window 1"));
+    }
+
+    #[test]
+    fn visual_bell_shows_the_configured_type_of_message() {
+        const BELL: &str = "Bell in current window";
+        for (kind, boxes, line) in [("box", vec![BELL], None), ("line", vec![], Some(BELL))] {
+            let options = format!("visual-bell = \"on\"\nmessage.type = \"{kind}\"");
+            let (mut h, _rxs) = ringing(&options);
+            ring(&mut h, P0, 1);
+            assert_eq!(h.state.notices_on(ClientId(1)), boxes, "{kind}");
+            assert_eq!(row_message(&h).as_deref(), line, "{kind}");
+            assert!(h.state.next_deadline().is_some(), "display-time applies");
+            h.input(1, b"x");
+            assert_eq!(h.typed(0), [b"x".to_vec()], "{kind}: takes no input");
+        }
     }
 
     #[test]

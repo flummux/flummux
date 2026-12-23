@@ -2,26 +2,93 @@
 //! `detach-client`. The commands behind them address one client, so each
 //! request runs its command once per client attached to the session.
 
-use flummux_protocol::AgentReply;
+use flummux_config::{BoxPosition, MessageType};
+use flummux_protocol::{AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition};
 
-use super::super::{Confirming, Reply};
-use crate::command::{Actor, Ask, Command, CommandError, DisplayText};
+use super::super::{Confirming, Reply, unmapped};
+use super::same_variants;
+use crate::command::{Actor, Ask, Command, CommandError, DisplayText, MessageOverrides};
 use crate::model::{ClientId, PaneId, SessionId};
+use crate::settings::lasting;
 use crate::state::State;
 
 /// The longest message an agent may show, in bytes: it is stored for every
 /// client it reaches.
 const MAX_MESSAGE_BYTES: usize = 1024;
 
+/// The reply to `request`, one of the two that reach the clients of a
+/// session, from `actor`, whose origin pane is `origin`.
+pub(super) fn answer(
+    state: &mut State,
+    actor: &Actor,
+    origin: Option<PaneId>,
+    request: AgentRequest,
+) -> Reply {
+    match request {
+        AgentRequest::DisplayMessage {
+            session,
+            text,
+            kind,
+            position,
+            display_time_ms,
+        } => match overrides(kind, position, display_time_ms) {
+            Ok(overrides) => display_message(state, actor, origin, session, &text, overrides),
+            Err(why) => Reply::Now(Err(why)),
+        },
+        AgentRequest::DetachClient { session } => detach_clients(state, actor, origin, session),
+        request => unmapped(state, actor, origin, request),
+    }
+}
+
+/// How a message is shown whose request names `kind`, `position` and
+/// `display_time_ms`, or why it is refused: a time over [`MAX_MESSAGE_MS`],
+/// since no key closes a box that has a time limit.
+fn overrides(
+    kind: Option<MessageKind>,
+    position: Option<MessagePosition>,
+    display_time_ms: Option<u32>,
+) -> Result<MessageOverrides, String> {
+    if let Some(ms) = display_time_ms.filter(|&ms| ms > MAX_MESSAGE_MS) {
+        return Err(format!(
+            "display_time must be at most {MAX_MESSAGE_MS} ms, not {ms}; 0 keeps the message \
+             until a key"
+        ));
+    }
+    Ok(MessageOverrides {
+        kind: kind.map(type_of),
+        position: position.map(position_of),
+        lasts: display_time_ms.map(lasting),
+    })
+}
+
+same_variants! {
+    /// The type `kind` names.
+    fn type_of(MessageKind => MessageType) { Box, Line }
+}
+
+same_variants! {
+    /// The position `position` names.
+    fn position_of(MessagePosition => BoxPosition) {
+        TopLeft,
+        Top,
+        TopRight,
+        Center,
+        BottomLeft,
+        Bottom,
+        BottomRight,
+    }
+}
+
 /// The reply to showing `text` on every client attached to `session`, or,
 /// when that is `None`, to the session that holds the agent's origin pane
-/// `origin`.
-pub(super) fn display_message(
+/// `origin`, shown as `[options.message]` says where `overrides` does not.
+fn display_message(
     state: &mut State,
     actor: &Actor,
     origin: Option<PaneId>,
     session: Option<u32>,
     text: &str,
+    overrides: MessageOverrides,
 ) -> Reply {
     if text.len() > MAX_MESSAGE_BYTES {
         let long = format!(
@@ -33,13 +100,14 @@ pub(super) fn display_message(
     let show = |client, _| Command::DisplayMessage {
         client,
         text: DisplayText::plain(text),
+        overrides,
     };
     fan_out(state, actor, origin, session, show)
 }
 
 /// The reply to detaching every client attached to `session`, or, when that
 /// is `None`, to the session that holds the agent's origin pane `origin`.
-pub(super) fn detach_clients(
+fn detach_clients(
     state: &mut State,
     actor: &Actor,
     origin: Option<PaneId>,

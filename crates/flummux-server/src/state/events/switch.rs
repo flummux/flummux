@@ -57,7 +57,7 @@ mod tests {
     use crate::floating::tests::{Y, float};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human, row_message};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
     use crate::testing::config_from;
 
     /// Table `t` has `h` and Escape, which open a window; `r` repeats `h`.
@@ -343,10 +343,10 @@ mod tests {
         let (mut h, _rx) = beside_b();
         h.input(1, b"\x02a");
         assert_eq!(session_shown(&h), Some(SessionId(0)));
-        assert_eq!(row_message(&h), None);
+        assert_eq!(h.shown(1), None);
         h.input(1, b"\x02z");
         assert_eq!(session_shown(&h), Some(SessionId(0)));
-        assert_eq!(row_message(&h).as_deref(), Some("can't find session: zz"));
+        assert_eq!(h.shown(1).as_deref(), Some("can't find session: zz"));
     }
 
     #[test]

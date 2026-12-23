@@ -54,10 +54,7 @@ impl State {
     /// a timer due as soon as possible is due at `now`. Add new timers here.
     fn next_deadline_at(&self, now: Instant) -> Option<Instant> {
         let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
-        let messages = self
-            .clients
-            .values()
-            .filter_map(|c| c.message.as_ref()?.expiry);
+        let messages = self.clients.values().filter_map(ClientEntry::message_due);
         let floats = self.clients.values().filter_map(|c| c.floats.due());
         let pickers = self.clients.values().filter_map(|c| c.picker?.until);
         let panes = self

@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
-use flummux_protocol::ensure_private_dir;
+use flummux_protocol::{Cell, Size, ensure_private_dir};
 use flummux_pty::{PtyCommand, PtyReader, PtySize, PtyWriter, spawn};
+use flummux_server::LonePane;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::process::{Pid, Signal, getuid, kill_process};
 use tempfile::TempDir;
@@ -493,15 +494,49 @@ impl Terminal {
     async fn read_until_from(&mut self, from: usize, needle: &str) {
         let read = async {
             while !String::from_utf8_lossy(&self.seen[from..]).contains(needle) {
-                let mut chunk = [0; 4096];
-                let n = self.reader.read(&mut chunk).await.expect("read the pty");
-                assert_ne!(n, 0, "EOF before {needle:?}: {:?}", self.output());
-                self.seen.extend_from_slice(&chunk[..n]);
+                self.read_more(needle).await;
             }
         };
         timeout(GUARD, read)
             .await
             .unwrap_or_else(|_| panic!("timed out waiting for {needle:?}: {:?}", self.output()));
+    }
+
+    /// Reads what the process writes next, which must come before the output
+    /// ends, as `wanted` has not been seen yet.
+    async fn read_more(&mut self, wanted: &str) {
+        let mut chunk = [0; 4096];
+        let n = self.reader.read(&mut chunk).await.expect("read the pty");
+        assert_ne!(n, 0, "EOF before {wanted:?}: {:?}", self.output());
+        self.seen.extend_from_slice(&chunk[..n]);
+    }
+
+    /// Reads until the screen that everything written so far draws, as one
+    /// string a row without trailing blanks, is one `shown` accepts.
+    pub(crate) async fn read_until_screen(&mut self, shown: impl Fn(&[String]) -> bool) {
+        let read = async {
+            while !shown(&self.screen()) {
+                self.read_more("the screen").await;
+            }
+        };
+        timeout(GUARD, read)
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for the screen: {:#?}", self.screen()));
+    }
+
+    /// The rows of the screen that everything written so far draws, without
+    /// their trailing blanks.
+    fn screen(&self) -> Vec<String> {
+        let mut host = LonePane::new(Size::new(SIZE.cols, SIZE.rows), 0);
+        host.feed(&self.seen);
+        let row = |cells: &[Cell]| {
+            let text: String = cells.iter().map(|cell| cell.ch).collect();
+            text.trim_end().to_owned()
+        };
+        host.cells()
+            .chunks(usize::from(SIZE.cols))
+            .map(row)
+            .collect()
     }
 
     pub(crate) fn output(&self) -> String {

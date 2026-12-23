@@ -357,7 +357,7 @@ bold, and `(zoomed)` when a pane is zoomed:
 The message is a [format](configuration.md#formats): `#S`, `#I` and `#P` are
 the session's name, the window's index and the pane's index, `#{?C,A,B}` picks
 `A` when `C` is true, and `#[bold]` styles the text after it until
-`#[default]` returns to the message row's reverse video. A `#` of your own is
+`#[default]` returns to the message's own style. A `#` of your own is
 written `##`: `display-message 'PR ##29'`. `display-message -t %3 '#T'` shows
 another pane's title.
 
@@ -527,9 +527,12 @@ prefix = "C-a"
 prefix2 = "C-w"
 escape-time = 0
 history-limit = 50000
-display-time = 2000
 focus-events = true
 mouse = true
+
+[options.message]
+type = "line"
+display-time = 2000
 
 [bindings]
 "C-w" = "send-prefix -2"
@@ -560,7 +563,8 @@ r = "source-file"
 | `set -g mouse on` | `mouse = true` |
 | `set -s escape-time 0` | `escape-time = 0` (flummux's default is 10) |
 | `set -g history-limit 50000` | `history-limit = 50000` |
-| `set -g display-time 2000` | `display-time = 2000` |
+| `set -g display-time 2000` | `display-time = 2000` under `[options.message]` |
+| (no tmux line: an addition) | `type = "line"` under `[options.message]`. It shows messages as tmux does, on the status bar's row (the bottom row without a bar), where any key takes them down; without it they show in a box at the top right (see [Messages](configuration.md#messages)) |
 | `set -g focus-events on` | `focus-events = true` |
 | `set -g @name value` | `name = "value"` under `[user-options]`. `set -t SESSION @name value` works as it is, from a shell or a key |
 | `is_vim` and `bind h/j/k/l if-shell "$is_vim" ...` | `if-pane-command` matches the pane's foreground process name with a regular expression, with no shell and no `ps`. The pattern is the `grep` pattern minus the `ps` state prefix. The match is case-sensitive, where the `grep` was `-i`: a stopped Vim is not the foreground process, so no state check is needed |

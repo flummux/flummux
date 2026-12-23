@@ -172,6 +172,7 @@ impl State {
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
         entry.message = None;
+        entry.notices.close_all();
         entry.picker = None;
         if let Some(old) = entry.attached.take() {
             let session = self.session_name(old);
@@ -198,6 +199,7 @@ impl State {
         if let Some(session) = entry.attached {
             self.recompute_size(session);
         }
+        self.resize_notices(client);
         self.resize_floats(client);
         Ok(Outcome::Resized)
     }
@@ -379,11 +381,7 @@ mod tests {
     #[test]
     fn a_message_is_laid_out_for_the_clamped_width() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let show = Command::DisplayMessage {
-            client: ClientId(1),
-            text: "hi".into(),
-        };
-        h.run(human(1), show).unwrap();
+        h.show_message(1, "hi");
         let resize = Command::ResizeClient {
             client: ClientId(1),
             size: Size { cols: 0, rows: 24 },

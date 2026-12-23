@@ -113,6 +113,14 @@ pub enum AgentRequest {
         session: Option<u32>,
         /// The message. The server bounds its length.
         text: String,
+        /// What it is shown as; the server's configured type when `None`.
+        kind: Option<MessageKind>,
+        /// Where its box goes; the server's configured position when `None`.
+        /// A line ignores it.
+        position: Option<MessagePosition>,
+        /// How many milliseconds it stays, at most [`MAX_MESSAGE_MS`], 0 to
+        /// keep it until a key; the server's configured time when `None`.
+        display_time_ms: Option<u32>,
     },
     /// Detaches every client attached to a session (tmux `detach-client -s`).
     DetachClient {
@@ -382,6 +390,35 @@ pub enum AgentRequest {
     },
 }
 
+/// What [`AgentRequest::DisplayMessage`] shows its message as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MessageKind {
+    /// A box over the panes.
+    Box,
+    /// One row of the client's terminal.
+    Line,
+}
+
+/// Where the box of an [`AgentRequest::DisplayMessage`] goes on a client's
+/// terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MessagePosition {
+    /// The top-left corner.
+    TopLeft,
+    /// The top edge, centred across it.
+    Top,
+    /// The top-right corner.
+    TopRight,
+    /// The middle of the whole terminal.
+    Center,
+    /// The bottom-left corner.
+    BottomLeft,
+    /// The bottom edge, centred across it.
+    Bottom,
+    /// The bottom-right corner.
+    BottomRight,
+}
+
 /// One of tmux's preset layouts, in the order `next-layout` visits them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PresetLayout {
@@ -431,6 +468,10 @@ pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
 /// The milliseconds a highlight's `duration_ms` may be. The server refuses a
 /// value outside this range; it never clamps one.
 pub const HIGHLIGHT_MS_RANGE: RangeInclusive<u32> = 100..=10_000;
+/// The most milliseconds an [`AgentRequest::DisplayMessage`]'s
+/// `display_time_ms` may be. The server refuses a longer time; it never
+/// clamps one.
+pub const MAX_MESSAGE_MS: u32 = 60_000;
 /// The most bytes of [`AgentReply::Waited`]'s text: the latest are kept.
 pub const MAX_WAIT_TEXT: usize = 65_536;
 /// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.
@@ -858,8 +899,21 @@ mod tests {
                 AgentRequest::DisplayMessage {
                     session: None,
                     text: "hi".into(),
+                    kind: None,
+                    position: None,
+                    display_time_ms: None,
                 },
-                b"\x0a\x00\x02hi",
+                b"\x0a\x00\x02hi\x00\x00\x00",
+            ),
+            (
+                AgentRequest::DisplayMessage {
+                    session: Some(1),
+                    text: "hi".into(),
+                    kind: Some(MessageKind::Line),
+                    position: Some(MessagePosition::BottomLeft),
+                    display_time_ms: Some(5000),
+                },
+                b"\x0a\x01\x01\x02hi\x01\x01\x01\x04\x01\x88\x27",
             ),
             (
                 AgentRequest::DetachClient { session: Some(0) },
@@ -1049,6 +1103,13 @@ mod tests {
         ]
     }
 
+    /// Asserts that each of `values` is encoded as its place among them.
+    fn assert_encoded_by_index<T: Serialize + std::fmt::Debug>(values: &[T]) {
+        for (index, value) in (0_u8..).zip(values) {
+            assert_eq!(bytes(value), [index], "{value:?}");
+        }
+    }
+
     #[test]
     fn preset_layouts_are_in_tmuxs_cycle_order() {
         use PresetLayout::*;
@@ -1061,10 +1122,23 @@ mod tests {
             MainVerticalMirrored,
             Tiled,
         ];
-        for (index, preset) in cycle.into_iter().enumerate() {
-            let index = u8::try_from(index).expect("seven presets");
-            assert_eq!(bytes(&preset), [index], "{preset:?}");
-        }
+        assert_encoded_by_index(&cycle);
+    }
+
+    #[test]
+    fn how_a_message_is_shown_is_encoded_by_index() {
+        use MessagePosition::*;
+        assert_encoded_by_index(&[MessageKind::Box, MessageKind::Line]);
+        let positions = [
+            TopLeft,
+            Top,
+            TopRight,
+            Center,
+            BottomLeft,
+            Bottom,
+            BottomRight,
+        ];
+        assert_encoded_by_index(&positions);
     }
 
     fn respawn_requests() -> Table<AgentRequest> {

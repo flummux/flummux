@@ -33,8 +33,8 @@ impl State {
     /// does not parse is answered with an `Error`, and nothing is created or
     /// attached to. Without attaching, its line goes out in
     /// `SessionCreated`. When attaching to a session just created, the line
-    /// is shown on the client's message row, as `display-message` would show
-    /// it, once the session's first pane has started. Attaching does not wait
+    /// is shown on the client's screen, as `display-message` would show it,
+    /// once the session's first pane has started. Attaching does not wait
     /// for that. No line shows if the start fails, or if the client is not
     /// attached to the session by then, or if the configuration's start
     /// warnings were waiting for this client: they are shown instead. A line
@@ -109,8 +109,8 @@ impl State {
     /// Attaches `client` to the session just created, `session`, and owes it
     /// `shown`, the line of `new -P`, if one was asked for, once `pane`, the
     /// session's first, has started. No line is owed when start warnings
-    /// were held for the client: attaching shows those, and the line would
-    /// replace them.
+    /// were held for the client: attaching shows those, and where they show
+    /// as a line rather than in a box, this one would replace them.
     fn attach_created(
         &mut self,
         client: ClientId,

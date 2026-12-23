@@ -436,8 +436,8 @@ impl State {
 
     /// Runs `copy-selection-and-cancel` on `pane` as the person at
     /// `client`, whose clipboard the copy goes to. A copy that fails for any
-    /// reason but the pane having left copy mode or closed is shown on the
-    /// client's message row, as a failed key's is.
+    /// reason but the pane having left copy mode or closed is shown to the
+    /// client in a message, as a failed key's is.
     pub(super) fn mouse_copy(&mut self, client: ClientId, pane: PaneId) {
         let copy = Command::CopyModeAction {
             pane,

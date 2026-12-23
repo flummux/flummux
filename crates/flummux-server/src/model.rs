@@ -14,8 +14,9 @@ use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
 use crate::floating::Floats;
 use crate::format::Span;
-use crate::keys::{Button, PrefixDecoder};
+use crate::keys::{BoxKind, Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
+use crate::notices::{Notices, Unshown};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
@@ -844,10 +845,12 @@ pub(crate) struct ClientEntry {
     pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
-    /// The message on its message row: the status bar's row, or the bottom
+    /// The message on its message line: the status bar's row, or the bottom
     /// row without a bar.
     pub(crate) message: Option<Message>,
-    /// The floating boxes shown over its panes, and those waiting.
+    /// The messages in boxes over its panes.
+    pub(crate) notices: Notices,
+    /// The prompts and trees shown over its panes, and those waiting.
     pub(crate) floats: Floats,
     /// The pane numbers `display-panes` put on its screen, while they show.
     pub(crate) picker: Option<Picker>,
@@ -861,9 +864,9 @@ pub(crate) struct ClientEntry {
     pub(crate) waiting_copy: Option<WaitingCopy>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
-    /// Whether the paste in progress began while a floating box or the pane
-    /// numbers were on its screen, so that all of it is swallowed.
-    pub(crate) swallow_paste: bool,
+    /// What took its keys when the paste in progress began, which takes all
+    /// of that paste, whatever comes or goes meanwhile.
+    pub(crate) paste_taker: Taker,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
     pub(crate) agent: Option<AgentSeat>,
@@ -874,6 +877,32 @@ pub(crate) struct ClientEntry {
     /// attached to a session the one with the highest is the one a command
     /// line acts on.
     pub(crate) touched: u64,
+}
+
+impl ClientEntry {
+    /// When the first of its messages, on the line or in a box, goes away by
+    /// itself, if one does.
+    pub(crate) fn message_due(&self) -> Option<Instant> {
+        let line = self.message.as_ref().and_then(|line| line.expiry);
+        line.into_iter().chain(self.notices.due()).min()
+    }
+
+    /// How the box on its screen that takes the keys does so, if one does:
+    /// the topmost as they are drawn, so a prompt, else the newest message
+    /// box that takes input, else a tree. Everything that asks who gets a
+    /// key, a chord or a new paste asks this.
+    pub(crate) fn box_taker(&self) -> Option<Taker> {
+        let float = self.floats.taker();
+        let is_tree = matches!(
+            float,
+            Some(Taker::Box {
+                kind: BoxKind::Tree,
+                ..
+            })
+        );
+        let prompt = float.filter(|_| !is_tree);
+        prompt.or_else(|| self.notices.taker()).or(float)
+    }
 }
 
 /// The pane numbers on a client's screen.
@@ -902,7 +931,7 @@ pub(crate) struct AgentSeat {
     pub(crate) label: String,
 }
 
-/// A message on a client's message row, laid out once for the width it is
+/// A message on a client's message line, laid out once for the width it is
 /// shown at rather than on every frame.
 #[derive(Debug, Clone)]
 pub(crate) struct Message {
@@ -912,16 +941,36 @@ pub(crate) struct Message {
     pub(crate) cells: Vec<Cell>,
     /// The moment it goes away by itself, if it does.
     pub(crate) expiry: Option<Instant>,
+    /// Whether it is a warning, which is drawn over message boxes; any other
+    /// is drawn under them.
+    pub(crate) warning: bool,
+    /// Which of the messages shown to the client it is, as
+    /// [`Unshown::nth`] counts them.
+    nth: u64,
 }
 
 impl Message {
-    /// `spans` laid out for a row of `cols` columns.
-    pub(crate) fn new(spans: Vec<Span>, cols: u16, expiry: Option<Instant>) -> Message {
-        Message {
-            cells: styled_cells(&spans, cols),
-            spans,
+    /// `unshown` laid out for a row of `cols` columns. It is a warning if
+    /// its box would have taken input, which only a warning's does.
+    pub(crate) fn new(unshown: Unshown, cols: u16) -> Message {
+        let Unshown {
+            notice,
             expiry,
+            nth,
+        } = unshown;
+        Message {
+            cells: styled_cells(&notice.line, cols),
+            spans: notice.line,
+            expiry,
+            warning: notice.takes_input,
+            nth,
         }
+    }
+
+    /// Whether it leaves the line to `unshown`, which lost its box: a
+    /// warning never does, nor does a message shown after it.
+    pub(crate) fn yields_to(&self, unshown: &Unshown) -> bool {
+        !self.warning && self.nth < unshown.nth
     }
 
     /// Lays the text out again for a row of `cols` columns.

@@ -81,7 +81,7 @@ pub(in crate::state) mod tests {
 
     use crate::floating::Renaming;
     use crate::model::{ClientId, WindowId};
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, human, row_message};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, human};
     use crate::testing::config_from;
 
     /// Longer than any `escape-time` a test sets.
@@ -125,7 +125,7 @@ pub(in crate::state) mod tests {
         h.input(1, b"\x02$\x15a:b\r");
         assert_eq!(h.session(0).name, "work");
         assert_eq!(
-            row_message(&h).as_deref(),
+            h.shown(1).as_deref(),
             Some(r#"invalid session name: "a:b""#)
         );
     }
@@ -144,7 +144,7 @@ pub(in crate::state) mod tests {
         assert_eq!(titles(&h), NO_TITLES, "Enter closed it");
         assert_eq!(h.window_of(0).name, "sh");
         assert!(h.window_of(0).automatic, "nothing was renamed");
-        assert_eq!(row_message(&h), None);
+        assert_eq!(h.shown(1), None);
         h.input(1, b"\x02,\x02d");
         assert_eq!(titles(&h), ["Rename window"], "still asking");
         assert!(
@@ -162,10 +162,7 @@ pub(in crate::state) mod tests {
             .unwrap();
         h.run(human(1), Command::KillWindow { window }).unwrap();
         h.input(1, b"x\r");
-        assert_eq!(
-            row_message(&h),
-            Some(format!("can't find window: {window}"))
-        );
+        assert_eq!(h.shown(1), Some(format!("can't find window: {window}")));
     }
 
     #[test]
@@ -248,9 +245,10 @@ pub(in crate::state) mod tests {
         h.input(1, b"\r");
         assert_eq!(h.window_of(0).name, long, "not renamed to a cut name");
         assert!(
-            row_message(&h).is_some_and(|m| m.starts_with("invalid window name")),
+            h.shown(1)
+                .is_some_and(|m| m.starts_with("invalid window name")),
             "{:?}",
-            row_message(&h)
+            h.shown(1)
         );
     }
 
@@ -263,12 +261,12 @@ pub(in crate::state) mod tests {
         assert_eq!(h.window_of(0).name, "sh");
     }
 
-    /// Asserts that the rename prompt is gone and the message row says the
+    /// Asserts that the rename prompt is gone and a message says the
     /// screen had no room for it.
     fn assert_no_room(h: &Harness) {
         assert_eq!(titles(h), NO_TITLES);
         assert_eq!(
-            row_message(h).as_deref(),
+            h.shown(1).as_deref(),
             Some("the screen is too small for the rename prompt")
         );
     }
@@ -297,7 +295,7 @@ pub(in crate::state) mod tests {
             .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
             .unwrap();
         assert_eq!(
-            row_message(&h).as_deref(),
+            h.shown(1).as_deref(),
             Some("too many boxes are waiting for the rename prompt")
         );
     }
@@ -307,6 +305,6 @@ pub(in crate::state) mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.input(1, b"\x02,\x07");
         assert_eq!(titles(&h), NO_TITLES);
-        assert_eq!(row_message(&h), None);
+        assert_eq!(h.shown(1), None);
     }
 }

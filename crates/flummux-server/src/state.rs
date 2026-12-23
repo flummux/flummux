@@ -12,11 +12,12 @@ use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
 use crate::format::UserValues;
-use crate::keys::PrefixDecoder;
+use crate::keys::{PrefixDecoder, Taker};
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
     Window, WindowId,
 };
+use crate::notices::Notices;
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::FEED_BUDGET;
@@ -73,6 +74,7 @@ mod kill;
 mod layouts;
 mod mouse;
 mod naming;
+mod notices;
 mod options;
 mod output;
 mod panes;
@@ -418,9 +420,9 @@ impl State {
                 focus,
             } => self.join_pane(pane, beside, axis, focus),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
-            Command::DisplayMessage { client, text } => self.show_message(client, &text),
-            Command::DisplayPanes { client } => self.display_panes(client),
-            Command::ChooseTree { client, options } => self.choose_tree(actor, client, options),
+            Command::DisplayMessage { client, .. }
+            | Command::DisplayPanes { client }
+            | Command::ChooseTree { client, .. } => self.execute_display(actor, client, cmd),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),
@@ -471,6 +473,7 @@ impl State {
                 title: None,
                 keys: PrefixDecoder::default(),
                 message: None,
+                notices: Notices::default(),
                 floats: Floats::default(),
                 picker: None,
                 pickers_shown: 0,
@@ -478,7 +481,7 @@ impl State {
                 clicks: None,
                 waiting_copy: None,
                 host_focused: true,
-                swallow_paste: false,
+                paste_taker: Taker::default(),
                 agent: None,
                 touched: 0,
             },
@@ -520,7 +523,7 @@ impl State {
     }
 
     /// Drops a session, for example because its process exited. Clients that
-    /// were attached to it are left unattached, their floating boxes closed,
+    /// were attached to it are left unattached, their boxes closed,
     /// their mouse gestures ended and their pane numbers taken down; telling
     /// them is the caller's job because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
@@ -530,6 +533,7 @@ impl State {
             if entry.attached == Some(id) {
                 entry.attached = None;
                 entry.picker = None;
+                entry.notices.close_all();
                 unattached.push(client);
             }
         }

@@ -1,6 +1,6 @@
 //! Boxes an agent puts on a person's screen, end to end: the prompt that
 //! asks the person before an action in `[agents] request`, or typing under
-//! `input = "confirm"`, and a message too long for the message row.
+//! `input = "confirm"`, and a message.
 
 use std::time::Duration;
 
@@ -11,6 +11,9 @@ use super::{
     start_session,
 };
 use crate::harness::{Bridge, GUARD, Harness, Terminal};
+use crate::messages::{
+    LONG_LASTING, assert_bottom_left_until_a_key, assert_line_until_a_key, attached,
+};
 
 /// The keys a prompt names on its bottom edge: it is up once these show. The
 /// client moves the cursor after the dot between them, so each is awaited
@@ -192,14 +195,14 @@ async fn source_file_from_an_agent_asks_and_y_reloads() {
 }
 
 #[tokio::test]
-async fn a_message_wider_than_the_client_shows_in_a_box_a_key_closes() {
+async fn a_message_shows_in_a_box_that_a_key_closes_on_its_way_to_the_pane() {
     // Rows of `=` under where the box shows, so closing it redraws them.
     const FILLED: &str = "line=$(printf '%079d' 0 | tr 0 =); \
         for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo \"$line\"; done; \
         printf READY; exec cat";
     let h = Harness::new("mcp-long-message");
     h.write_default_config(
-        "[agents]\nallow = [\"client.message\"]\nwarning = false\n[options]\ndisplay-time = 0\n",
+        "[agents]\nallow = [\"client.message\"]\nwarning = false\n[options.message]\ndisplay-time = 0\n",
     );
     h.new_detached_session("work", FILLED).await;
     let mut term = h.run(&["attach"], &[]);
@@ -210,14 +213,35 @@ async fn a_message_wider_than_the_client_shows_in_a_box_a_key_closes() {
     let words = "a long note from the agent ".repeat(4);
     let showing = format!(r#"{{"target":"$0","text":"{words}"}}"#);
     assert_ok(&bridge.call("display-message", &showing).await);
-    term.read_until("Message").await;
+    term.read_until("From agent 0 e2e-agent").await;
     term.read_until("any key closes").await;
     term.write(b"Z").await;
     term.read_until_next("==========").await;
     term.write(b"typed-after\r").await;
     let capture = capture_showing(&h, "typed-after").await;
     assert!(
-        capture.lines().any(|line| line == "READYtyped-after"),
+        capture.lines().any(|line| line == "READYZtyped-after"),
         "{capture}"
     );
+}
+
+#[tokio::test]
+async fn an_agent_says_how_one_message_is_shown() {
+    let h = Harness::new("mcp-message");
+    let agents = "[agents]\nallow = [\"client.message\"]\nwarning = false\n";
+    let mut term = attached(&h, &format!("{agents}{LONG_LASTING}")).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let boxed =
+        r#"{"target":"$0","text":"hi","type":"box","position":"bottom-left","display_time":0}"#;
+    assert_ok(&bridge.call("display-message", boxed).await);
+    let box_drawn = [
+        "╭─ From agent 0 e2e-agent ─╮",
+        "│ hi                       │",
+        "╰─ any key closes ─────────╯",
+    ];
+    assert_bottom_left_until_a_key(&mut term, &box_drawn).await;
+    let line = r#"{"target":"$0","text":"hi","type":"line"}"#;
+    assert_ok(&bridge.call("display-message", line).await);
+    assert_line_until_a_key(&mut term, "From agent 0 e2e-agent: hi").await;
 }

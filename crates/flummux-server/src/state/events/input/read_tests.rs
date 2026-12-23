@@ -9,7 +9,7 @@ use flummux_protocol::Size;
 use crate::command::Axis;
 use crate::floating::ANSWER_GUARD;
 use crate::floating::Renaming;
-use crate::floating::tests::{Y, float};
+use crate::floating::tests::{Y, float, line_box};
 use crate::model::{ClientId, PaneExit, PaneId, WindowId};
 use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, human};
 use crate::testing::config_from;
@@ -25,6 +25,8 @@ enum Event {
     Wait(Duration),
     /// Another client, a script say, runs `display-panes` for this one.
     Numbers,
+    /// The config warns `w`, in a box that takes input.
+    Warning,
 }
 
 /// The default `escape-time`.
@@ -70,7 +72,8 @@ struct Seen {
     width: Option<u16>,
     /// The name of the window on show.
     name: String,
-    /// The titles of its boxes, the one on screen first.
+    /// The titles of its boxes, the one on screen first, then what its
+    /// message boxes say.
     boxes: Vec<String>,
     numbers: bool,
     copying: bool,
@@ -83,13 +86,14 @@ impl Seen {
         let focus = h.state.focus(ClientId(1)).expect("client 1 is attached");
         let active = focus.pane.0;
         let floats = h.state.floats_on(ClientId(1));
+        let titles = floats.iter().map(|f| f.content.title.clone());
         Seen {
             typed: typed_since_last_look(h),
             windows: h.session(0).windows.len(),
             active,
             width: h.window_of(0).layout.rect_of(P0).map(|rect| rect.cols),
             name: h.window_of(active).name.clone(),
-            boxes: floats.iter().map(|f| f.content.title.clone()).collect(),
+            boxes: titles.chain(h.state.notices_on(ClientId(1))).collect(),
             numbers: h.state.clients[&ClientId(1)].picker.is_some(),
             copying: h.pane(active).copy.is_some(),
         }
@@ -153,6 +157,7 @@ fn happen(h: &mut Harness, event: Event) {
             };
             h.run(human(2), numbers).expect("client 1 is connected");
         }
+        Event::Warning => warn(h),
     }
 }
 
@@ -211,10 +216,17 @@ fn numbered(h: &mut Harness) {
     h.input(1, b"\x02q");
 }
 
-/// Splits as [`split`] does, and shows a box that any key closes.
-fn boxed(h: &mut Harness) {
+/// Splits as [`split`] does, and shows a warning, whose box any key closes.
+fn warned(h: &mut Harness) {
     split(h);
-    h.state.open_float(ClientId(1), float("q", &[], None));
+    warn(h);
+}
+
+/// Shows client 1 a warning, whose box any key closes.
+fn warn(h: &mut Harness) {
+    h.state
+        .display_lasting(ClientId(1), "w".into())
+        .expect("client 1 is connected");
 }
 
 /// Opens the prompt for a new name of client 1's window.
@@ -222,10 +234,10 @@ fn renaming(h: &mut Harness) {
     h.input(1, b"\x02,");
 }
 
-/// Shows a box that any key closes for 1 s.
+/// Shows a box that `y` answers for 1 s.
 fn boxed_for_a_second(h: &mut Harness) {
     h.state
-        .open_float(ClientId(1), float("q", &[], Some(SECOND)));
+        .open_float(ClientId(1), float("q", &[Y], Some(SECOND)));
 }
 
 /// Splits as [`split`] does, and opens a tree whose choice puts the pane
@@ -235,10 +247,10 @@ fn numbers_tree(h: &mut Harness) {
     h.input(1, b"\x02t");
 }
 
-/// Shows a box that any key closes, with the prompt for a new name of `@0`
+/// Shows a prompt that Enter ends, with another for a new name of `@0`
 /// waiting behind it.
-fn prompt_behind_a_box(h: &mut Harness) {
-    h.state.open_float(ClientId(1), float("q", &[], None));
+fn prompt_behind_a_prompt(h: &mut Harness) {
+    h.state.open_float(ClientId(1), line_box("sh"));
     h.state
         .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
         .expect("@0 exists");
@@ -398,9 +410,9 @@ fn the_pane_numbers_take_one_key_however_a_read_is_split() {
 fn a_box_takes_one_key_however_a_read_is_split() {
     check(&[
         Case {
-            name: "a box that shows takes one key",
+            name: "a warning takes one key",
             config: "",
-            before: boxed,
+            before: warned,
             events: &[Event::Keys(b"xy")],
             expect: |seen| {
                 seen.boxes.clear();
@@ -408,9 +420,9 @@ fn a_box_takes_one_key_however_a_read_is_split() {
             },
         },
         Case {
-            name: "a repeatable key a box took opens no window",
+            name: "a repeatable key a warning took opens no window",
             config: "",
-            before: boxed,
+            before: warned,
             events: &[Event::Keys(b"\x02\x1b[1;5C\x1b[1;5C")],
             expect: |seen| {
                 seen.boxes.clear();
@@ -708,6 +720,100 @@ fn a_paste_is_judged_by_where_it_began_when_the_numbers_come_up() {
 }
 
 #[test]
+fn a_paste_begun_under_a_warning_or_the_numbers_is_theirs_to_its_end() {
+    check(&[
+        Case {
+            name: "numbers put up during a paste begun under a warning",
+            config: "",
+            before: warned,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Numbers,
+                Event::Keys(b"1\x1b[201~"),
+            ],
+            expect: |seen| seen.numbers = true,
+        },
+        Case {
+            name: "numbers put up once the warning a paste began under has gone",
+            config: "",
+            before: warned,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Resize(SMALL),
+                Event::Numbers,
+                Event::Keys(b"1\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.numbers = true;
+            },
+        },
+        Case {
+            name: "a warning during a paste begun at the numbers",
+            config: "",
+            before: numbered,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Warning,
+                Event::Keys(b"b\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.numbers = false;
+                seen.boxes = vec!["w".into()];
+            },
+        },
+        Case {
+            name: "the keys after a paste begun at the numbers and a warning",
+            config: "",
+            before: numbered,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Warning,
+                Event::Keys(b"b\x1b[201~"),
+                Event::Keys(b"yx"),
+            ],
+            expect: gone_then_x,
+        },
+    ]);
+}
+
+#[test]
+fn a_paste_on_its_way_to_the_pane_reaches_it_whatever_comes_up() {
+    check(&[
+        Case {
+            name: "a warning during a paste on its way to the pane",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Warning,
+                Event::Keys(b"b\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.boxes = vec!["w".into()];
+                seen.typed = vec![(0, b"\x1b[200~ab\x1b[201~".to_vec())];
+            },
+        },
+        Case {
+            name: "numbers and a warning during a paste on its way to the pane",
+            config: "",
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b[200~a"),
+                Event::Numbers,
+                Event::Warning,
+                Event::Keys(b"1\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.numbers = true;
+                seen.boxes = vec!["w".into()];
+                seen.typed = vec![(0, b"\x1b[200~a1\x1b[201~".to_vec())];
+            },
+        },
+    ]);
+}
+
+#[test]
 fn keys_after_a_prompt_closes_act_however_a_read_is_split() {
     check(&[
         Case {
@@ -776,8 +882,8 @@ fn keys_after_a_box_closes_act_however_a_read_is_split() {
         Case {
             name: "keys after a key that uncovers a prompt",
             config: "",
-            before: prompt_behind_a_box,
-            events: &[Event::Keys(b"z\x15logs\r")],
+            before: prompt_behind_a_prompt,
+            events: &[Event::Keys(b"\r\x15logs\r")],
             expect: |seen| {
                 seen.boxes.clear();
                 seen.name = "logs".into();

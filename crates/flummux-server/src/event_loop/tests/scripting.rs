@@ -247,6 +247,16 @@ fn display_p_prints_the_expansion() {
 }
 
 #[test]
+fn display_p_ignores_how_a_message_is_shown_but_refuses_a_bad_value() {
+    let mut state = one_session(Limits::default(), "w", b"");
+    let line = ["display", "-p", "-T", "line", "-P", "top", "-d", "0", "#S"];
+    assert_eq!(printed(&mut state, &line, None), "w\n");
+    let (error, output) = run(&mut state, &["display", "-p", "-T", "bar", "#S"], None);
+    assert!(error.is_some_and(|error| error.contains("bar")));
+    assert_eq!(output, "");
+}
+
+#[test]
 fn display_p_probes_the_command_only_when_shown() {
     let foreground = Foreground::default();
     *foreground.lock().unwrap() = Some("a\nb".into());

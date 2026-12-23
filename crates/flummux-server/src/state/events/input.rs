@@ -1,26 +1,20 @@
 //! A client's input: decoding its keys one action at a time under what takes
-//! them, what they are bound to, the message a key takes down,
-//! and the keys a floating box takes before anything else sees them: any
-//! key, or the key after the prefix, closes a box that only shows, and a box
-//! that asks swallows every key but its answer.
+//! them, what they are bound to, the messages a key takes down, and the keys
+//! a box takes before anything else sees them. They go to the topmost box, as
+//! [`ClientEntry::box_taker`](crate::model::ClientEntry::box_taker) says. A
+//! prompt swallows every key but its answer. Any key, or the key after the
+//! prefix, closes a message box that takes input; one that does not takes
+//! none of them.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
-use crate::command::{CommandError, DisplayText, InSession, Outcome, PaneFields, Shown};
-use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
-use crate::format::{Context, Span};
+use crate::floating::{Ending, ReadSoFar, Take};
 use crate::keys::{Decoded, InputAction, Key, Taker};
-use crate::model::{ClientEntry, ClientId, Focus, Life, Message, PaneId};
-use crate::render::{MESSAGE_STYLE, text_width};
+use crate::model::{ClientId, Focus, Life, PaneId};
 use crate::state::State;
-
-/// The title of a box holding a message too wide for the message row.
-const MESSAGE_TITLE: &str = "Message";
-/// The footer of a box holding a message too wide for the message row.
-const MESSAGE_FOOTER: &str = "any key closes";
 
 impl State {
     /// Decodes all of `bytes` as `client`'s input, one
@@ -65,8 +59,10 @@ impl State {
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
     /// does, but its session is not fitted to it here:
     /// [`State::client_input`] does that once the whole read has been acted
-    /// on. The first step of `read` that types takes down the client's
-    /// message; no later one does, so a message the read itself shows stays.
+    /// on. The first step of `read` that types something no message box
+    /// takes, as [`State::typed_past_notices`] says, takes down what
+    /// [`State::clear_message`] does; no later one does, so a message the
+    /// read itself shows stays.
     /// An unknown client gets no actions and its read is done.
     pub(crate) fn decode_step(
         &mut self,
@@ -91,7 +87,7 @@ impl State {
         if entry.keys.take_use() {
             self.mark_used(client);
         }
-        let typed = self.took_typing(client, &step.actions);
+        let typed = self.typed_past_notices(client, &step.actions);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
@@ -99,15 +95,12 @@ impl State {
         step
     }
 
-    /// What takes the next key `client` types: the box on its screen, else
-    /// the pane numbers, else its focused pane, which that key closes if the
-    /// pane is dead and was kept until one is typed.
+    /// What takes the next key `client` types: the box on its screen that
+    /// [`ClientEntry::box_taker`](crate::model::ClientEntry::box_taker)
+    /// picks, else the pane numbers, else its focused pane, which that key
+    /// closes if the pane is dead and was kept until one is typed.
     fn taker(&mut self, client: ClientId) -> Taker {
-        let boxed = self
-            .clients
-            .get(&client)
-            .and_then(|entry| entry.floats.taker());
-        if let Some(taker) = boxed {
+        if let Some(taker) = self.box_taker(client) {
             return taker;
         }
         if let Some(picker) = self.picker_on_show(client) {
@@ -124,6 +117,12 @@ impl State {
         }
     }
 
+    /// How the box on `client`'s screen that takes its keys does so, if one
+    /// does; none for an unknown client.
+    fn box_taker(&self, client: ClientId) -> Option<Taker> {
+        self.clients.get(&client)?.box_taker()
+    }
+
     /// Notes that `client` has `key`, decoded for `table`, run now, as
     /// [`PrefixDecoder::key_ran`](crate::keys::PrefixDecoder::key_ran) does.
     pub(crate) fn key_ran(&mut self, client: ClientId, key: &Key, table: TableId) {
@@ -133,40 +132,58 @@ impl State {
         }
     }
 
-    /// Takes `client`'s message down if the decoder just reported a key typed:
-    /// the prefix, or an action that is a key, the bytes of one or a paste.
-    /// Host focus reports and mouse events are not keys.
+    /// Takes `client`'s messages down as [`State::clear_message`] does if the
+    /// decoder just reported a key typed that no message box takes, as
+    /// [`State::typed_past_notices`] says.
     pub(in crate::state) fn clear_message_on_keys(
         &mut self,
         client: ClientId,
         actions: &[InputAction],
     ) {
-        if self.took_typing(client, actions) {
+        if self.typed_past_notices(client, actions) {
             self.clear_message(client);
         }
     }
 
-    /// Whether `client` typed something in the input that decoded to
-    /// `actions`, which [`State::clear_message_on_keys`] says what counts as.
+    /// Whether `client` typed something that no message box takes in the
+    /// input that decoded to `actions`, none of them acted on yet: the
+    /// prefix, or an action that is a key, the bytes of one or a paste. Host
+    /// focus reports and mouse events are not typed. What a message box
+    /// takes does nothing but close it, so it takes no message down.
     /// Forgets that the prefix was pressed, so it counts once.
-    fn took_typing(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
+    fn typed_past_notices(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
         let prefix_pressed = self
             .clients
             .get_mut(&client)
             .is_some_and(|entry| entry.keys.take_prefix_press());
-        let typed = actions
-            .iter()
-            .any(|action| !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)));
-        prefix_pressed || typed
+        let typed = actions.iter().any(|action| match action {
+            InputAction::Mouse(_) | InputAction::Focus(_) => false,
+            InputAction::Key { .. }
+            | InputAction::Forward(_)
+            | InputAction::Paste { starts: true, .. } => !self.notice_is_next(client),
+            InputAction::Paste { starts: false, .. } => !self
+                .clients
+                .get(&client)
+                .is_some_and(|entry| matches!(entry.paste_taker, Taker::Notice { .. })),
+        });
+        typed || (prefix_pressed && !self.notice_is_next(client))
+    }
+
+    /// Whether a message box takes the next key `client` types, a chord's
+    /// included.
+    fn notice_is_next(&self, client: ClientId) -> bool {
+        matches!(self.box_taker(client), Some(Taker::Notice { .. }))
     }
 
     /// Whether a box on `client`'s screen took `action`, ending the box if it
-    /// should. A key of a `read` that held a paste never answers or closes a
-    /// box, which swallows it: pasted text can hold its own end and start
-    /// brackets around a `y`. Typed bytes that the read follows with part of
-    /// a key do not answer one either: they were not typed alone. A key that
-    /// ends a box does nothing else; the keys after it act on what is there
-    /// then, a prefix the decoder holds after it among them.
+    /// should. What a message box does with a key is for
+    /// [`State::notice_takes`] to say. A key of a `read` that held a paste
+    /// never answers or closes a box, which swallows it: pasted text can hold
+    /// its own end and start brackets around a `y`. Typed bytes that the read
+    /// follows with part of a key do not answer one either: they were not
+    /// typed alone. A key that ends a box does nothing else; the keys after
+    /// it act on what is there then, a prefix the decoder holds after it
+    /// among them.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
@@ -190,12 +207,40 @@ impl State {
             Take::Swallow => true,
             Take::End(ending) => {
                 self.end_shown_float(client, ending);
-                let taker = self.taker(client);
-                if let Some(entry) = self.clients.get_mut(&client) {
-                    entry.keys.hand_on(taker);
-                }
+                self.hand_on(client);
                 true
             }
+        }
+    }
+
+    /// Whether a message box on `client`'s screen that takes input took
+    /// `action`, which it does not under a prompt: every key, which closes
+    /// the newest and does nothing else, unless its `read` held a paste, when
+    /// the box stays. The mouse and host focus reports pass, and so does a
+    /// paste, which [`State::paste_swallowed`] judges first.
+    pub(crate) fn notice_takes(
+        &mut self,
+        client: ClientId,
+        action: &InputAction,
+        read: ReadSoFar,
+    ) -> bool {
+        let is_key = matches!(action, InputAction::Key { .. } | InputAction::Forward(_));
+        if !is_key || !self.notice_is_next(client) {
+            return false;
+        }
+        if !read.pasted && self.close_notice(client) {
+            self.hand_on(client);
+        }
+        true
+    }
+
+    /// Hands what `client`'s decoder holds, which came after the key that
+    /// just ended a box, to what takes the keys now, as
+    /// [`PrefixDecoder::hand_on`](crate::keys::PrefixDecoder::hand_on) does.
+    fn hand_on(&mut self, client: ClientId) {
+        let taker = self.taker(client);
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.hand_on(taker);
         }
     }
 
@@ -234,8 +279,8 @@ impl State {
         action: &InputAction,
         modes: TermModes,
     ) -> Option<Take> {
-        let entry = self.clients.get_mut(&client)?;
-        let take = entry.floats.type_into(action, modes, entry.size)?;
+        let (floats, screen, position) = self.floats_and_place(client)?;
+        let take = floats.type_into(action, modes, screen, position)?;
         if take == Take::Swallow {
             self.redraw_client(client);
         }
@@ -244,10 +289,10 @@ impl State {
 
     /// Whether bytes of `client`'s paste are swallowed: all of a paste that
     /// began, at the bytes that hold its start bracket (`starts`), while a
-    /// box or the pane numbers were on the client's screen, even once they
-    /// have gone; none of one that began without them, even once they are
-    /// up. A paste never answers or closes a box, and one that begins at the
-    /// numbers takes them down.
+    /// box that takes input or the pane numbers were on the client's screen,
+    /// even once they have gone; none of one that began without them, even
+    /// once they are up. A paste never answers a box, nor closes one that
+    /// takes input, and one that begins at the numbers takes them down.
     pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
         if starts {
             let taker = self.taker(client);
@@ -255,146 +300,12 @@ impl State {
                 self.close_picker(client);
             }
             if let Some(entry) = self.clients.get_mut(&client) {
-                entry.swallow_paste = taker.covers_pane();
+                entry.paste_taker = taker;
             }
         }
         self.clients
             .get(&client)
-            .is_some_and(|entry| entry.swallow_paste)
-    }
-
-    /// Shows the message `text` to `client`, as [`State::display_message`]
-    /// does: a plain text as it is written, a format expanded against its
-    /// pane, with its styles on the row.
-    ///
-    /// # Errors
-    ///
-    /// [`CommandError::PaneNotFound`] if a format's pane has gone,
-    /// [`CommandError::Format`] if its expansion passes a bound, and
-    /// [`CommandError::ClientNotFound`] if `client` has gone.
-    pub(in crate::state) fn show_message(
-        &mut self,
-        client: ClientId,
-        text: &DisplayText,
-    ) -> Result<Outcome, CommandError> {
-        let spans = match text.shown() {
-            Shown::Plain(text) => plain(text.clone()),
-            Shown::Format { format, pane } => {
-                let row = self.pane_row(*pane, PaneFields::written_by(Some(format)))?;
-                let ctx = Context {
-                    row: &row,
-                    user: self.user_values(row.session_id()),
-                };
-                format.expand_styled(&ctx, MESSAGE_STYLE)?
-            }
-        };
-        self.display_spans(client, spans, self.config.display_time)
-    }
-
-    /// Shows `text` to `client`: on its message row, as
-    /// [`State::show_on_row`] does, when the text fits the row or the client
-    /// is attached to nothing; otherwise in a box over its panes, which lasts
-    /// `display-time` from when it is shown, or until a key when that is
-    /// zero.
-    pub(crate) fn display_message(
-        &mut self,
-        client: ClientId,
-        text: String,
-    ) -> Result<Outcome, CommandError> {
-        self.display_spans(client, plain(text), self.config.display_time)
-    }
-
-    /// Shows `spans` to `client`, as [`State::display_message`] shows a
-    /// text: the box shows their text without its styles. The message lasts
-    /// `lasts` from when it is shown, or until a key when that is `None`.
-    pub(in crate::state) fn display_spans(
-        &mut self,
-        client: ClientId,
-        spans: Vec<Span>,
-        lasts: Option<Duration>,
-    ) -> Result<Outcome, CommandError> {
-        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
-        let too_wide = self.clients.get(&client).is_some_and(|entry| {
-            entry.attached.is_some() && text_width(&text) > usize::from(entry.size.cols)
-        });
-        if !too_wide {
-            return self.show_spans_on_row(client, spans, lasts);
-        }
-        self.clear_message(client);
-        let float = Float {
-            content: Content::new(MESSAGE_TITLE, &text, Some(MESSAGE_FOOTER)),
-            keys: Vec::new(),
-            lasts,
-            opener: Opener::Message,
-            entry: None,
-            tree: None,
-        };
-        self.open_float(client, float);
-        Ok(Outcome::MessageShown)
-    }
-
-    /// Shows `text` on `client`'s message row for `display-time`, or until
-    /// the client types a key when that is zero, replacing any message
-    /// already there.
-    pub(in crate::state) fn show_on_row(
-        &mut self,
-        client: ClientId,
-        text: String,
-    ) -> Result<Outcome, CommandError> {
-        self.show_spans_on_row(client, plain(text), self.config.display_time)
-    }
-
-    /// Shows `spans` on `client`'s message row, as [`State::show_on_row`]
-    /// shows a text, but for `lasts` from now, or until a key when that is
-    /// `None`.
-    pub(in crate::state) fn show_spans_on_row(
-        &mut self,
-        client: ClientId,
-        spans: Vec<Span>,
-        lasts: Option<Duration>,
-    ) -> Result<Outcome, CommandError> {
-        let expiry = lasts.map(|time| self.clock.now() + time);
-        self.show_on_client(client, |entry| {
-            entry.message = Some(Message::new(spans, entry.size.cols, expiry));
-        })
-    }
-
-    /// Changes what `client` shows over its panes with `show`, and has its
-    /// session redrawn.
-    ///
-    /// # Errors
-    ///
-    /// [`CommandError::ClientNotFound`] if `client` is not connected.
-    pub(in crate::state) fn show_on_client(
-        &mut self,
-        client: ClientId,
-        show: impl FnOnce(&mut ClientEntry),
-    ) -> Result<Outcome, CommandError> {
-        let entry = self
-            .clients
-            .get_mut(&client)
-            .ok_or(CommandError::ClientNotFound(client))?;
-        show(entry);
-        self.redraw_client(client);
-        Ok(Outcome::MessageShown)
-    }
-
-    /// Takes `client`'s message off its screen, if it has one.
-    fn clear_message(&mut self, client: ClientId) {
-        if let Some(entry) = self.clients.get_mut(&client)
-            && entry.message.take().is_some()
-        {
-            self.redraw_client(client);
-        }
-    }
-
-    /// Takes down every message whose time is up.
-    pub(crate) fn expire_messages(&mut self) {
-        let now = self.clock.now();
-        let due = self.clients_due(now, |entry| entry.message.as_ref()?.expiry);
-        for id in due {
-            self.clear_message(id);
-        }
+            .is_some_and(|entry| entry.paste_taker.covers_pane())
     }
 
     /// Has `client`'s session redrawn, so what is drawn over its panes
@@ -455,14 +366,6 @@ impl State {
     }
 }
 
-/// `text` as a message in the row's own style.
-pub(in crate::state) fn plain(text: String) -> Vec<Span> {
-    vec![Span {
-        style: MESSAGE_STYLE,
-        text,
-    }]
-}
-
 #[cfg(test)]
 mod read_tests;
 
@@ -470,29 +373,31 @@ mod read_tests;
 mod tests {
     use std::time::Duration;
 
-    use flummux_config::Options;
+    use flummux_config::{MessageType, Options};
     use flummux_protocol::Size;
 
     use super::*;
-    use crate::floating::tests::{ESCAPE, N, Y, float};
-    use crate::floating::{ANSWER_GUARD, LineEntry, Shown};
+    use crate::command::MessageOverrides;
+    use crate::floating::tests::{ESCAPE, N, Y, float, line_box};
+    use crate::floating::{ANSWER_GUARD, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human, row_message};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
     use crate::testing::config_from;
 
     /// Opens a box taking a line of text, which starts as `prefill`, on
     /// client 1.
     fn open_line_box(h: &mut Harness, prefill: &str) {
-        let entry = LineEntry::new(prefill, 64);
-        let float = Float::taking_line("Rename", None, entry, Opener::Message);
-        h.state.open_float(ClientId(1), float);
+        h.state.open_float(ClientId(1), line_box(prefill));
     }
 
-    /// Client 1 viewing a session with root `F6` bound to `command`.
+    /// Client 1 viewing a session with root `F6` bound to `command`, where a
+    /// message lasts until a key.
     fn f6_runs(command: &str) -> (Harness, OutboxReceiver) {
-        let config = config_from(&format!("[root-bindings]\nF6 = \"{command}\"\n"));
+        let config = config_from(&format!(
+            "[options.message]\ndisplay-time = 0\n[root-bindings]\nF6 = \"{command}\"\n"
+        ));
         Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24))
     }
 
@@ -504,10 +409,10 @@ mod tests {
         ] {
             let (mut h, _rx) = f6_runs(command);
             h.input(1, b"\x1b[17~x");
-            assert_eq!(row_message(&h).as_deref(), Some(failure));
+            assert_eq!(h.shown(1).as_deref(), Some(failure));
             assert_eq!(h.typed(0), [b"x".to_vec()], "the key after it still acts");
             h.input(1, b"y");
-            assert_eq!(row_message(&h), None, "a key of the next read clears it");
+            assert_eq!(h.shown(1), None, "a key of the next read clears it");
         }
     }
 
@@ -516,14 +421,14 @@ mod tests {
         let (mut h, _rx) = f6_runs("display-message new");
         h.show_message(1, "old");
         h.input(1, b"a\x1b[17~b");
-        assert_eq!(row_message(&h).as_deref(), Some("new"));
+        assert_eq!(h.shown(1).as_deref(), Some("new"));
     }
 
     #[test]
     fn the_last_failure_of_a_read_is_the_one_shown() {
         let (mut h, _rx) = f6_runs("send-keys -X cancel");
         h.input(1, b"\x1b[17~\x029");
-        assert_eq!(row_message(&h).as_deref(), Some("can't find window: 9"));
+        assert_eq!(h.shown(1).as_deref(), Some("can't find window: 9"));
     }
 
     /// Has client 1 type `bytes`, as the event loop acts on them.
@@ -752,20 +657,21 @@ mod tests {
         let show = |client: u64, text: &str| Command::DisplayMessage {
             client: ClientId(client),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         h.run(human(1), show(1, "first")).unwrap();
         h.run(human(1), show(1, "second")).unwrap();
-        let shown = h.state.clients[&ClientId(1)].message.clone();
-        assert_eq!(shown.map(|m| m.text()).as_deref(), Some("second"));
+        assert_eq!(h.shown(1).as_deref(), Some("second"));
         let err = h.run(human(1), show(7, "x")).unwrap_err();
         assert_eq!(err.to_string(), "can't find client: client 7");
     }
 
-    /// Shows `text` on client 1's message row.
+    /// Shows client 1 the message `text`.
     fn show_message(h: &mut Harness, text: &str) {
         let cmd = Command::DisplayMessage {
             client: ClientId(1),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         h.run(human(1), cmd).unwrap();
     }
@@ -783,13 +689,13 @@ mod tests {
     /// client 1, which stays until a key because `display-time` is 0.
     fn harness_with_lasting_message(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
         showing_message(Harness::with_options(|o| {
-            o.display_time = 0;
+            o.message.display_time = 0;
             edit(o);
         }))
     }
 
     fn has_message(h: &Harness) -> bool {
-        h.state.clients[&ClientId(1)].message.is_some()
+        h.shown(1).is_some()
     }
 
     #[test]
@@ -825,7 +731,7 @@ mod tests {
     /// Options for a lasting message, with `M-h` bound at the root so that an
     /// Escape typed without the prefix is held for `escape-time`.
     const ROOT_BOUND: &str =
-        "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+        "[options.message]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
 
     #[test]
     fn the_prefix_alone_clears_the_message() {
@@ -846,13 +752,15 @@ mod tests {
 
     #[test]
     fn a_repeat_window_partial_resolved_by_the_deadline_clears_the_message() {
-        let options = "[options]\ndisplay-time = 0\n";
+        let options = "[options.message]\ndisplay-time = 0\n";
         assert_deadline_clears_the_message(options, b"\x02\x1b[1;5A", b"\x1b[");
     }
 
     #[test]
     fn message_is_laid_out_again_when_the_client_resizes() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (mut h, _rx) = Harness::viewing_with_options(|o| {
+            o.message.kind = MessageType::Line;
+        });
         show_message(&mut h, "a long message");
         let cells = |h: &Harness| {
             h.state.clients[&ClientId(1)]
@@ -906,19 +814,6 @@ mod tests {
     }
 
     #[test]
-    fn a_showing_box_swallows_the_key_that_closes_it() {
-        let (mut h, _rx) = boxed(&[]);
-        assert_closes(&mut h, b"x");
-        h.input(1, b"y");
-        assert_eq!(h.typed(0), [b"y".to_vec()]);
-
-        h.state.open_float(ClientId(1), float("q", &[], None));
-        h.input(1, b"\x02c");
-        assert!(shown(&h).is_none());
-        assert_eq!(windows(&h), 1, "the key after the prefix only closed it");
-    }
-
-    #[test]
     fn an_asking_box_keeps_every_other_key_from_the_pane() {
         let (mut h, _rx) = boxed(&[Y, N]);
         h.clock.advance(ANSWER_GUARD);
@@ -937,10 +832,11 @@ mod tests {
 
     #[test]
     fn a_box_uncovered_by_a_read_is_never_answered_by_the_rest_of_it_however_long_it_takes() {
-        let (mut h, _rx) = boxed(&[]);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        open_line_box(&mut h, "sh");
         h.state.open_float(ClientId(1), float("ok?", &[Y], None));
         h.clock.step_each_read(ANSWER_GUARD);
-        h.input(1, b"xy");
+        h.input(1, b"\ry");
         assert_still_asked(&h);
     }
 
@@ -952,10 +848,10 @@ mod tests {
         let by_next_read = |h: &mut Harness| h.input(1, b"z");
         for give_up in [&by_deadline as &dyn Fn(&mut Harness), &by_next_read] {
             let (mut h, _rx) = Harness::viewing_with_options(|o| o.escape_time = millis);
-            h.state.open_float(ClientId(1), float("q", &[], None));
+            open_line_box(&mut h, "sh");
             h.state
                 .open_float(ClientId(1), float("ok?", &[ESCAPE], None));
-            h.input(1, b"x\x1b");
+            h.input(1, b"\r\x1b");
             h.clock.advance(escape_time);
             give_up(&mut h);
             assert_still_asked(&h);
@@ -1009,14 +905,6 @@ mod tests {
     }
 
     #[test]
-    fn the_prefix_alone_leaves_a_showing_box_up() {
-        let (mut h, _rx) = boxed(&[]);
-        assert_swallowed(&mut h, &[b"\x02"]);
-        assert_closes(&mut h, b"c");
-        assert_eq!(windows(&h), 1);
-    }
-
-    #[test]
     fn a_burst_is_judged_key_by_key() {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
@@ -1051,33 +939,6 @@ mod tests {
         h.input(1, b"c");
         assert_eq!(h.typed(0), [b"c".to_vec()]);
         assert_eq!(windows(&h), 1, "the prefix went with the box");
-    }
-
-    #[test]
-    fn a_message_too_long_for_the_row_opens_a_box() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let long = "w".repeat(81);
-        show_message(&mut h, &long);
-        assert!(!has_message(&h));
-        let s = shown(&h).expect("a box shows the message");
-        let content = &s.float.content;
-        assert_eq!(content.body, long);
-        assert_eq!(content.title, MESSAGE_TITLE);
-        assert_eq!(content.footer.as_deref(), Some(MESSAGE_FOOTER));
-        assert_eq!(s.float.lasts, h.state.config.display_time);
-        assert_eq!(s.due, Some(s.since + Duration::from_millis(750)));
-        assert_eq!(s.float.opener, Opener::Message);
-        assert!(!s.float.asks());
-
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        show_message(&mut h, &"w".repeat(80));
-        assert!(has_message(&h));
-        assert!(shown(&h).is_none());
-
-        let (mut h, _rx) = harness_with_lasting_message(|_| {});
-        show_message(&mut h, &long);
-        assert!(!has_message(&h), "the box takes the row's message down");
-        assert_eq!(shown(&h).map(|s| s.due), Some(None));
     }
 
     #[test]

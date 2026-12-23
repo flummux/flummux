@@ -11,7 +11,7 @@ use super::super::harness::{
 };
 use crate::command::{
     Actor, Axis, CaptureRange, Check, Command, CommandError, CommandKind, Direction, LayoutChoice,
-    PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope, tree_options,
+    MessageOverrides, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope, tree_options,
 };
 use crate::copy::{AtCell, CopyAction, CopySearch};
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
@@ -147,6 +147,7 @@ fn client_and_session_cases() -> Cases {
     let message = Command::DisplayMessage {
         client: C1,
         text: String::from("hi").into(),
+        overrides: MessageOverrides::default(),
     };
     let tree = Command::ChooseTree {
         client: C1,

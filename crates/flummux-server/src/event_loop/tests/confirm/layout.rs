@@ -36,10 +36,9 @@ fn asking_to_split(size: Size, script: &str) -> Scene {
     s
 }
 
-/// The rows of text inside the prompt's frame as the person's screen of
-/// `size` draws them, each without the blanks that pad it to the box's
-/// width.
-fn drawn_prompt(s: &mut Scene, size: Size) -> Vec<String> {
+/// The rows of the person's screen of `size`, blank but for what they were
+/// sent since the last look.
+fn drawn_rows(s: &mut Scene, size: Size) -> Vec<String> {
     s.wire.state.render_dirty();
     let mut screen = vec![vec![' '; usize::from(size.cols)]; usize::from(size.rows)];
     for msg in s.wire.queued(PERSON) {
@@ -51,10 +50,16 @@ fn drawn_prompt(s: &mut Scene, size: Size) -> Vec<String> {
             }
         }
     }
-    screen
-        .into_iter()
+    screen.into_iter().map(String::from_iter).collect()
+}
+
+/// The rows of text inside the prompt's frame as the person's screen of
+/// `size` draws them, each without the blanks that pad it to the box's
+/// width.
+pub(super) fn drawn_prompt(s: &mut Scene, size: Size) -> Vec<String> {
+    drawn_rows(s, size)
+        .iter()
         .filter_map(|row| {
-            let row: String = row.into_iter().collect();
             let inside = row.split('│').nth(1)?;
             let text = inside.strip_prefix(' ')?;
             Some(text.trim_end().to_owned())
@@ -81,6 +86,25 @@ fn a_prompt_wraps_by_width_and_a_space_at_a_break_starts_the_next_row() {
         s.answer(PERSON, b"n");
         let refused = "pane.split denied: the user refused it";
         assert_eq!(s.replies(AGENT), [denied(1, refused)]);
+    }
+}
+
+#[test]
+fn a_prompt_is_at_its_configured_position_or_centred_when_too_tall_for_it() {
+    let toml = format!("[options.prompt]\nposition = \"bottom-right\"\n[agents]\n{REQUEST_KILL}\n");
+    for (rows, edges) in [(24, (18, 46, 79)), (5, (0, 23, 56))] {
+        let mut s = Scene::configured(&toml);
+        let size = Size { rows, ..BIG };
+        s.wire.request(PERSON, ClientMessage::Resize(size));
+        s.send(AGENT, 1, kill(0));
+        let drawn = drawn_rows(&mut s, size);
+        let top = drawn.iter().enumerate().find_map(|(n, row)| {
+            let col = |corner| row.chars().position(|ch| ch == corner);
+            Some((n, col('╭')?, col('╮')?))
+        });
+        assert_eq!(top, Some(edges), "{drawn:#?}");
+        s.answer(PERSON, b"y");
+        s.assert_settled(done(1), false);
     }
 }
 

@@ -350,10 +350,7 @@ impl State {
     /// Who `actor` is to a person: an agent's id and its label.
     fn asked_by(&self, actor: &Actor) -> String {
         match actor {
-            Actor::Agent { id, .. } => match self.agent_label(*id) {
-                Some(label) if !label.is_empty() => format!("{id} {label}"),
-                _ => id.to_string(),
-            },
+            Actor::Agent { id, .. } => self.agent_text(*id),
             Actor::Human { client } => client.to_string(),
         }
     }
@@ -371,7 +368,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::{TOO_LONG, Then};
-    use crate::command::{Command, CommandKind};
+    use crate::command::{Command, CommandKind, MessageOverrides};
     use crate::floating::{Content, Ending, MAX_BODY_CHARS, Opener};
     use crate::model::{ClientId, PaneId};
     use crate::state::buffers::tests::{paste, set, writing};
@@ -384,6 +381,7 @@ mod tests {
         let shown = |text: String| Command::DisplayMessage {
             client: ClientId(1),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         let kinds = [CommandKind::DisplayMessage];
         let empty = h

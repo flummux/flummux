@@ -9,7 +9,9 @@ use flummux_protocol::{
 
 use super::{Limits, StartReply, State, Ticket};
 pub(super) use crate::command::Command;
-use crate::command::{Actor, Ask, Axis, CommandError, CommandKind, Outcome, PaneTarget, WaitFor};
+use crate::command::{
+    Actor, Ask, Axis, CommandError, CommandKind, MessageOverrides, Outcome, PaneTarget, WaitFor,
+};
 use crate::floating::MAX_FLOATS;
 use crate::floating::tests::{Y, float};
 use crate::model::{AgentId, ClientId, Pane, PaneExit, Session, SessionId, Window};
@@ -408,11 +410,12 @@ impl Harness {
         assert!(self.state.clients[&ClientId(1)].tx.frame_waiting());
     }
 
-    /// Client `n`'s human shows `text` on its message row.
+    /// Client `n`'s human shows it `text` as a message.
     pub(super) fn show_message(&mut self, n: u64, text: &str) {
         let show = Command::DisplayMessage {
             client: ClientId(n),
             text: text.into(),
+            overrides: MessageOverrides::default(),
         };
         self.run(human(n), show).unwrap();
     }
@@ -616,16 +619,12 @@ impl Harness {
         rx
     }
 
-    /// The message client `n` shows, if any: on its message row, or in a box
-    /// when it is too wide for the row.
+    /// The message client `n` shows, if any: in its newest message box, else
+    /// on its message line.
     pub(super) fn shown(&self, n: u64) -> Option<String> {
         let entry = &self.state.clients[&ClientId(n)];
-        let boxed = entry.floats.shown().map(|s| s.float.content.body.clone());
-        entry
-            .message
-            .as_ref()
-            .map(crate::model::Message::text)
-            .or(boxed)
+        let line = entry.message.as_ref().map(crate::model::Message::text);
+        entry.notices.texts().pop().or(line)
     }
 
     /// Asserts agent `n` may type into `%pane` and agent `n + 1` may not.
@@ -941,7 +940,7 @@ pub(super) fn assert_start_answered(h: &mut Harness, cli: &mut OutboxReceiver) {
     assert!(h.state.locate(P1).is_none());
 }
 
-/// The text on client 1's message row, if it shows one.
+/// The text on client 1's message line, if it shows one.
 pub(super) fn row_message(h: &Harness) -> Option<String> {
     let message = h.state.clients[&ClientId(1)].message.as_ref();
     message.map(crate::model::Message::text)
