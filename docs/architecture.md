@@ -1457,6 +1457,16 @@ an agent gets holds search text it did not supply.
   rather than blocking on one that nobody reads. That can be later than the
   exit: a program left behind that keeps printing keeps the pane live while
   its output is read.
+- A terminal that fails does not close by itself. When a read from a pane's
+  PTY or a write to it fails while its process runs, the server stops reading,
+  but the pane's foreground probe still holds the master, so the kernel sends
+  no hang-up. The server sends `SIGHUP` to the process group itself. After a
+  failed read it then waits for the process without a limit, as tmux does, so
+  a process that ignores the hang-up keeps its pane, on a screen that no
+  longer changes, until the pane is closed. After a failed write such a
+  process is killed `TEARDOWN_GRACE` later, as when its pane closes. The end
+  of the output is not a failure: a process that closes its terminal and runs
+  on is sent nothing.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`), like an agent's request that
   creates one, is answered once the pane's process has started or failed to,

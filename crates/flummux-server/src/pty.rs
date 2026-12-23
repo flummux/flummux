@@ -563,7 +563,7 @@ impl PaneReader for PtyReader {
 
 /// Forwards output until EOF, a failed read or the hang-up, then reports the
 /// exit. After a failed read, or once the write task reports a failed write,
-/// it hangs up the process group itself; after EOF it sends no signal.
+/// it hangs up the process group itself; EOF alone sends no signal.
 ///
 /// One read is in flight at a time: after sending an
 /// [`Output`](PaneEvent::Output), the task reads again only once its
