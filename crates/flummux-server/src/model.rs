@@ -884,6 +884,11 @@ impl ClientEntry {
         self.line_due().into_iter().chain(self.boxes.due()).min()
     }
 
+    /// How the frame it took last is laid out.
+    pub(crate) fn placement(&self) -> &Placement {
+        self.offsets.shown(self.tx.frame_waiting())
+    }
+
     /// When its message line goes away by itself, if it does.
     pub(crate) fn line_due(&self) -> Option<Instant> {
         self.message.as_ref()?.expiry

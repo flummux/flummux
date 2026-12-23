@@ -158,6 +158,11 @@ impl Boxes {
         self.shown.iter().rfind(|up| takes_keys(up))
     }
 
+    /// The topmost box that takes the mouse, if one does.
+    pub(crate) fn top_taking_mouse(&self) -> Option<&Shown> {
+        self.shown.iter().rfind(|up| up.float.mouse)
+    }
+
     /// How the topmost box that takes keys takes them, if one does.
     pub(crate) fn taker(&self) -> Option<Taker> {
         let top = self.top_taking_keys()?;

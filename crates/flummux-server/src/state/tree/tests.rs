@@ -33,6 +33,7 @@ pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandEr
 }
 
 mod choice;
+mod mouse;
 
 /// Client 1 viewing a session, under a tree it opened.
 fn tree_on_one_pane() -> (Harness, OutboxReceiver) {
@@ -250,10 +251,11 @@ fn under_a_tree(config: ServerConfig) -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
-/// The line client 1's tree has its selection on, once drawn.
+/// The line client 1's tree has its selection on, once drawn, whatever is
+/// over it.
 fn selected(h: &mut Harness) -> usize {
     h.state.render_dirty();
-    let shown = h.state.clients[&ClientId(1)].boxes.shown().unwrap();
+    let shown = h.state.clients[&ClientId(1)].boxes.shown_tree().unwrap();
     shown.float.tree().unwrap().view.selected_at()
 }
 

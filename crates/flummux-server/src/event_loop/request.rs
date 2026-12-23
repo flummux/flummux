@@ -413,9 +413,11 @@ impl State {
 
     /// What the boxes on `client`'s screen, if any, do with `action`, one of
     /// the actions of `read`. A paste is judged first, by what took the keys
-    /// when it began, as [`State::paste_swallowed`] says. The rest is for a
-    /// tree, as [`State::tree_takes`] says, or for any other box, as
-    /// [`State::float_takes`] says.
+    /// when it began, as [`State::paste_swallowed`] says. A mouse event is for
+    /// the box that takes the mouse, as [`State::mouse_in_box`] says. The rest
+    /// is for the box that takes the client's keys: a tree, as
+    /// [`State::tree_takes`] says, or any other, as [`State::float_takes`]
+    /// says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
         if let InputAction::Paste { starts, .. } = action {
             return if self.paste_swallowed(client, *starts) {
@@ -424,7 +426,14 @@ impl State {
                 Boxed::Pass
             };
         }
-        if self.is_for_tree(client, action) {
+        if let InputAction::Mouse(event) = action {
+            return if self.mouse_in_box(client, *event) {
+                Boxed::Taken
+            } else {
+                Boxed::Pass
+            };
+        }
+        if self.tree_has_keys(client) {
             return match self.tree_takes(client, action, read.pasted) {
                 TreeTake::Taken => Boxed::Taken,
                 TreeTake::Chose(choice) => Boxed::Chose(choice),
@@ -438,16 +447,10 @@ impl State {
         }
     }
 
-    /// Whether `action` is for the tree on `client`'s screen: a mouse event
-    /// is whatever is over the tree, which fills the window, and anything
-    /// else when the tree takes the client's keys, as [`State::taker`] says.
-    fn is_for_tree(&self, client: ClientId, action: &InputAction) -> bool {
-        if let InputAction::Mouse(_) = action {
-            return self.shows_tree(client);
-        }
-        let taker = self.taker(client);
+    /// Whether a tree takes `client`'s keys, as [`State::taker`] says.
+    pub(crate) fn tree_has_keys(&self, client: ClientId) -> bool {
         matches!(
-            taker,
+            self.taker(client),
             Taker::Box {
                 kind: BoxKind::Unprefixed,
                 ..

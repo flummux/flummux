@@ -567,6 +567,7 @@ fn tree_box() -> Float {
             tree: Box::new(tree),
         },
         keys: KeyRule::Unprefixed,
+        mouse: true,
         size: BoxSize::Fill,
         layer: Layer::Tree,
         ..float("", &[], None)

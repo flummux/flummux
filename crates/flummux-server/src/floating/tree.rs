@@ -1,11 +1,12 @@
 //! `choose-tree`'s tree: the items it lists, which of them show, and the
-//! selection the person moves with keys. Pure: the state gives it the items
-//! in tree order on every frame and every key, so it never holds a stale
-//! one.
+//! selection the person moves with keys and the mouse. Pure: the state gives
+//! it the items in tree order on every frame, key and mouse event, so it
+//! never holds a stale one.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::command::{Actor, Direction, TreeOptions};
+use crate::floating::BoxMouse;
 use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::render::Glyphs;
@@ -123,12 +124,12 @@ impl Line {
     }
 }
 
-/// What a key did to the tree.
+/// What a key or the mouse did to the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Press {
     /// The view changed and is drawn again.
     Redraw,
-    /// The key changed nothing.
+    /// It changed nothing.
     Ignored,
     /// The person chose this item.
     Choose(Item),
@@ -368,11 +369,41 @@ impl TreeView {
             Action::Quit => None,
         };
         if let Some(target) = target {
-            self.at = target;
-            self.selected = lines[target].node.item;
+            self.select(target, &lines);
         }
         self.settle(nodes, rows);
-        if *self == before {
+        self.changed_from(&before)
+    }
+
+    /// Acts on `input`, the mouse in a tree of `nodes` on a screen of `rows`
+    /// lines: a turn of the wheel moves the selection a line, stopping at
+    /// the ends, and a press selects the line on its row, if there is one.
+    /// It never chooses.
+    pub(crate) fn point(&mut self, input: BoxMouse, nodes: &[Node], rows: usize) -> Press {
+        let lines = self.settle(nodes, rows);
+        let target = match input {
+            BoxMouse::Wheel { back: true } => self.at.saturating_sub(1),
+            BoxMouse::Wheel { back: false } => self.at + 1,
+            BoxMouse::Press { row } => self.top + row,
+        };
+        if target >= lines.len() {
+            return Press::Ignored;
+        }
+        let before = self.clone();
+        self.select(target, &lines);
+        self.settle(nodes, rows);
+        self.changed_from(&before)
+    }
+
+    /// Selects line `at` of `lines`.
+    fn select(&mut self, at: usize, lines: &[Line]) {
+        self.at = at;
+        self.selected = lines[at].node.item;
+    }
+
+    /// What was done to the view, which was `before`.
+    fn changed_from(&self, before: &TreeView) -> Press {
+        if self == before {
             Press::Ignored
         } else {
             Press::Redraw

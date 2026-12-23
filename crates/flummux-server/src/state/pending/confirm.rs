@@ -287,6 +287,7 @@ impl State {
         let float = Float {
             body: Body::Text(prompt_content(&body)),
             keys: KeyRule::Named(vec![ALLOW, DENY, ESCAPE]),
+            mouse: false,
             size: BoxSize::Fit,
             layer: Layer::Prompt,
             lasts: Some(self.config.policy.confirm_timeout()),

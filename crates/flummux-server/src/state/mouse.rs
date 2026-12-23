@@ -1,7 +1,7 @@
 //! Mouse events: which pane or border a pointer is over, border drags,
 //! forwarding to programs that asked for the mouse, and selecting in copy
-//! mode; and what each client's terminal is asked to report. With the mouse
-//! option off only the forwarding is left.
+//! mode; which events a floating box takes; and what each client's terminal is
+//! asked to report. With the mouse option off only the forwarding is left.
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
 //! is. Only the button being held and the last clicks are remembered here,
@@ -9,6 +9,7 @@
 //! whoever took its press: the program, or copy mode.
 
 mod bar;
+mod boxes;
 mod host;
 mod pass;
 mod select;
@@ -175,8 +176,8 @@ impl State {
     /// went into copy mode meanwhile, as long as its pane is still on show to
     /// the client. A release is not sent when the pane was hidden, closed or
     /// respawned meanwhile, when a press the program did not hear replaced
-    /// its grab, or when the gesture was dropped because the mouse was
-    /// turned off or the client left.
+    /// its grab, or when the gesture was dropped because a tree opened, the
+    /// mouse was turned off or the client left.
     pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
@@ -221,7 +222,7 @@ impl State {
         let Some(entry) = self.clients.get(&client) else {
             return ClientView::Current(Placement::default(), 0..0);
         };
-        let placement = entry.offsets.shown(entry.tx.frame_waiting()).clone();
+        let placement = entry.placement().clone();
         if !placement.places_on(window) {
             return ClientView::Stale(placement);
         }

@@ -579,9 +579,9 @@ gesture belongs to whoever took its press: a program that heard a press hears
 that gesture's release, even if its pane entered copy mode meanwhile, and
 never a report of a gesture copy mode took. The release is not sent when the
 pane is no longer on show to that client (hidden, closed or respawned
-meanwhile) or the gesture was dropped (the mouse turned off by a reload, or
-the client gone). Each piece of a client's gesture state is bound to one
-thing and ends with it. There are four: the held button (`Grab`), a
+meanwhile) or the gesture was dropped (a `choose-tree` opened, the mouse
+turned off by a reload, or the client gone). Each piece of a client's gesture
+state is bound to one thing and ends with it. There are four: the held button (`Grab`), a
 selecting drag's edge scrolling (part of its grab), the run of clicks that
 counts a double or triple click, and a double or triple click's waiting
 copy. The first three are the client's uninterrupted gesture. A grab
@@ -691,9 +691,9 @@ panes, to show that client a message or to ask it something. The box is drawn
 into that client's frame alone. It is not in the layout, has no PTY and needs
 no change to the wire protocol. Its text has control, bidi and zero-width
 characters replaced, and its length is bounded. Every box is a `Float`: what it
-shows (`Body`), which keys it takes (`KeyRule`), how big it is (`BoxSize`), its
-layer (`Layer`) and who hears how it ended (`Opener`). One store per client,
-`Boxes`, holds them all.
+shows (`Body`), which keys it takes (`KeyRule`), whether it takes the mouse, how
+big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
+(`Opener`). One store per client, `Boxes`, holds them all.
 
 - **Layers.** Bottom to top: a `choose-tree` tree, a message, a warning, a
   prompt (a confirmation, a rename or a search). The tree layer and the prompt
@@ -706,6 +706,11 @@ layer (`Layer`) and who hears how it ended (`Opener`). One store per client,
   rule and the mouse reports asked of the host all use its answer. So a key that
   closes a warning over a tree never chooses a line that the warning hides, and
   a chord typed under a tree runs though pane numbers are up beneath it.
+- **Mouse.** `State::mouse_in_box` gives a mouse event to the topmost box that
+  takes the mouse, which only a tree does. A tree fills the window area, so it
+  takes every event but those on the status bar's row, whatever is over it. It
+  acts on one only while it has the keys, so no selection moves under a
+  confirmation, and only with the `mouse` option on.
 - **Draw order.** Panes, pane numbers, the status bar, a tree, an ordinary
   message line, message boxes, a warning's message line, a prompt: each over the
   ones before it. So no message box hides a warning, wherever it is shown.
@@ -847,8 +852,9 @@ too small for it. While it takes the keys, the client's decoder runs in
 keys-only mode (what the decoder does for a tree): every byte is decoded, and
 every key typed without the prefix, a bound root key or one that would be
 forwarded included, is given to the tree as a key. Keys after the prefix and in
-key tables run their bindings as anywhere. While a client shows a tree, every
-render pass builds the tree's rows, what `list-sessions`, `list-windows` and
+key tables run their bindings as anywhere. The wheel moves the selection a line
+without wrapping, and a left press selects the line under it; neither chooses.
+While a client shows a tree, every render pass builds the tree's rows, what `list-sessions`, `list-windows` and
 `list-panes` would give, and compares them with the rows the trees were last
 drawn from: a tree is drawn again when they differ, whatever changed them (a
 command, pane output setting a title, a pane exiting, a client leaving), or when

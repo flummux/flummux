@@ -9,7 +9,7 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::copy::SearchDirection;
-use crate::keys::{BoxKind, InputAction, Key, encode_key};
+use crate::keys::{BoxKind, Button, InputAction, Key, MouseEvent, MouseKind, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
 use crate::render::{Panel, Wrap, full_panel, lay_out};
@@ -216,6 +216,41 @@ impl KeyRule {
     }
 }
 
+/// What the mouse does in a box that takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxMouse {
+    /// The wheel turns a notch, `back` when it turns up.
+    Wheel {
+        /// Whether it turns up.
+        back: bool,
+    },
+    /// The left button is pressed inside the frame.
+    Press {
+        /// The row it is on, counted from the first body row on screen.
+        row: usize,
+    },
+}
+
+impl BoxMouse {
+    /// What `event`, placed on the client's terminal, does in the box laid
+    /// out as `panel`: `None` for an event outside it, a press on its frame,
+    /// and any event that is neither a turn of the upright wheel nor a press
+    /// of the left button.
+    pub(crate) fn of(event: MouseEvent, panel: &Panel) -> Option<BoxMouse> {
+        if !panel.rect.contains(event.col, event.row) {
+            return None;
+        }
+        match event.kind {
+            MouseKind::WheelUp => Some(BoxMouse::Wheel { back: true }),
+            MouseKind::WheelDown => Some(BoxMouse::Wheel { back: false }),
+            MouseKind::Press(Button::Left) => panel
+                .body_row_at(event.col, event.row)
+                .map(|row| BoxMouse::Press { row }),
+            _ => None,
+        }
+    }
+}
+
 /// How big a box is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxSize {
@@ -281,6 +316,8 @@ pub(crate) struct Float {
     pub(crate) body: Body,
     /// Which keys it takes.
     pub(crate) keys: KeyRule,
+    /// Whether it takes the mouse.
+    pub(crate) mouse: bool,
     /// How big it is.
     pub(crate) size: BoxSize,
     /// Which boxes it belongs over.
@@ -307,6 +344,7 @@ impl Float {
         Float {
             body: Body::Line { content, entry },
             keys: KeyRule::Every,
+            mouse: false,
             size: BoxSize::Fit,
             layer: Layer::Prompt,
             lasts: None,
@@ -324,6 +362,7 @@ impl Float {
                 MessageLayer::Warning => KeyRule::AnyCloses,
                 MessageLayer::Message => KeyRule::Nothing,
             },
+            mouse: false,
             size: BoxSize::Fit,
             layer: layer.into(),
             opener: Opener::Nobody,
@@ -512,8 +551,10 @@ impl ReadSoFar {
 impl Shown {
     /// What `action`, typed at `now` into a pane in `modes`, does to this box.
     ///
-    /// The mouse and host focus reports pass. So does a paste: it never
-    /// answers or closes a box, and is judged by where it began, in
+    /// The mouse, which is for
+    /// [`State::mouse_in_box`](crate::state::State::mouse_in_box), and host
+    /// focus reports pass. So does a paste: it never answers or closes a box,
+    /// and is judged by where it began, in
     /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). Any
     /// key closes a warning, at once. Any other box is answered only by an
     /// action that is exactly one of its keys, a root key or the bytes the
@@ -564,7 +605,7 @@ impl Shown {
 pub(crate) mod tests {
     use super::*;
     use crate::command::Direction;
-    use crate::keys::{Button, KeyCode, Mods, MouseEvent, MouseKind};
+    use crate::keys::{KeyCode, Mods};
 
     #[test]
     fn content_marks_hidden_characters_and_keeps_line_breaks() {
@@ -614,6 +655,7 @@ pub(crate) mod tests {
         Float {
             body: Body::Text(Content::new("Box", text, None)),
             keys: KeyRule::Named(keys.to_vec()),
+            mouse: false,
             size: BoxSize::Fit,
             layer: Layer::Prompt,
             lasts,

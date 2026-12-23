@@ -307,6 +307,51 @@ fn top_follows_the_selection() {
     assert_eq!(view.top(), 0, "a taller screen shows from the top");
 }
 
+const WHEEL_BACK: BoxMouse = BoxMouse::Wheel { back: true };
+const WHEEL_ON: BoxMouse = BoxMouse::Wheel { back: false };
+
+#[test]
+fn the_wheel_moves_a_line_and_stops_at_both_ends() {
+    let (nodes, mut view) = opened(Collapsed::Nothing, w(0));
+    assert_eq!(view.point(WHEEL_BACK, &nodes, 20), Press::Redraw);
+    assert_eq!(selected(&view, &nodes), s(0));
+    assert_eq!(view.point(WHEEL_BACK, &nodes, 20), Press::Ignored);
+    assert_eq!(selected(&view, &nodes), s(0), "no wrapping to the end");
+    view.press(key("G"), &nodes, 20);
+    assert_eq!(view.point(WHEEL_ON, &nodes, 20), Press::Ignored);
+    assert_eq!(selected(&view, &nodes), p(3), "no wrapping to the start");
+}
+
+#[test]
+fn the_wheel_scrolls_past_the_bottom_row() {
+    let (nodes, mut view) = opened(Collapsed::Nothing, s(0));
+    for _ in 0..3 {
+        view.point(WHEEL_ON, &nodes, 2);
+    }
+    assert_eq!((view.selected_at(), view.top()), (3, 2));
+}
+
+#[test]
+fn a_click_selects_the_line_on_its_row_and_never_chooses() {
+    let (nodes, mut view) = opened(Collapsed::Nothing, s(0));
+    view.press(key("G"), &nodes, 3);
+    assert_eq!(view.top(), 6);
+    let click = |row| BoxMouse::Press { row };
+    assert_eq!(view.point(click(1), &nodes, 3), Press::Redraw);
+    assert_eq!((view.selected_at(), view.top()), (7, 6));
+    assert_eq!(view.point(click(1), &nodes, 3), Press::Ignored);
+    assert_eq!(view.point(click(9), &nodes, 20), Press::Ignored);
+    assert_eq!(view.selected_at(), 7, "no line is on that row");
+}
+
+#[test]
+fn the_mouse_in_an_empty_tree_does_nothing() {
+    let mut view = TreeView::new(Collapsed::Nothing, s(0));
+    for input in [WHEEL_BACK, WHEEL_ON, BoxMouse::Press { row: 0 }] {
+        assert_eq!(view.point(input, &[], 10), Press::Ignored);
+    }
+}
+
 #[test]
 fn shortcuts_cover_36_lines() {
     assert_eq!(shortcut(0), Some(key("0")));
