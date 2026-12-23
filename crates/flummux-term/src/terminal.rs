@@ -422,8 +422,8 @@ impl Terminal {
     /// screen to make room, its character stays in history and the cursor
     /// goes to the top left instead. The alternate screen is cut or padded
     /// at the right; widening it moves a cursor waiting to wrap to the column
-    /// after the last character printed, so the next character lands there as
-    /// on the primary screen (X30), unless a wide character widened from one
+    /// after the character it is on, so the next character lands there as on
+    /// the primary screen (X30), unless a wide character widened from one
     /// column fills the row (X2). Rows go from the top into history, or
     /// come back from it, to keep the cursor's row on screen. Only lines that
     /// left the screen after it was last cleared, by ED 2, a reset or ED 0
