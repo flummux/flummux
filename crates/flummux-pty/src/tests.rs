@@ -427,6 +427,22 @@ async fn foreground_is_the_exec_child() {
 }
 
 #[tokio::test]
+async fn the_directory_follows_the_foreground_process() {
+    let script = "read _; cd bin; printf moved; read _";
+    let mut cmd = command(&["/bin/sh", "-c", script]);
+    cmd.cwd = Some("/usr".into());
+    let (pty, mut child) = spawn(&cmd, SIZE).unwrap();
+    let probe = pty.foreground();
+    let (mut reader, mut writer) = pty.split();
+    assert_eq!(probe.directory().as_deref(), Some("/usr"));
+    writer.write_all(b"\n").await.unwrap();
+    read_until(&mut reader, "moved", 1).await;
+    assert_eq!(probe.directory().as_deref(), Some("/usr/bin"));
+    drop((reader, writer));
+    wait(&mut child).await;
+}
+
+#[tokio::test]
 async fn foreground_none_after_exit() {
     let (pty, mut child) = spawn(&command(&["/bin/sh", "-c", "printf done"]), SIZE).unwrap();
     let probe = pty.foreground();
@@ -435,6 +451,7 @@ async fn foreground_none_after_exit() {
     wait(&mut child).await;
     assert_eq!(probe.command(), None);
     assert_eq!(probe.group(), None);
+    assert_eq!(probe.directory(), None);
 }
 
 #[tokio::test]
@@ -444,6 +461,7 @@ async fn a_probe_does_not_keep_the_master_open() {
     drop(pty.split());
     wait(&mut child).await;
     assert_eq!(probe.group(), None);
+    assert_eq!(probe.directory(), None);
 }
 
 /// `_POSIX_VDISABLE`, which differs between the platforms.
