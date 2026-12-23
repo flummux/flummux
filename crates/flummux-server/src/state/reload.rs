@@ -175,7 +175,7 @@ impl State {
     /// Runs on `config` from now on. Windows and panes that exist keep their
     /// indices and owners, and every session is fitted to its clients under
     /// the new `window-size`; clients start over with the new keys and
-    /// redraw, a tree on screen laid out again in the rows the status bar now
+    /// redraw, their boxes laid out again in the rows the status bar now
     /// leaves. Bytes a client's decoder held and hands on are acted on as
     /// input, and a client whose handed-on input is a use becomes the one
     /// `window-size = "latest"` follows. The warnings the server started
@@ -215,6 +215,7 @@ impl State {
             .collect();
         for id in attached {
             self.send_host_modes(id);
+            self.resize_notices(id);
             self.resize_floats(id);
         }
         held.sort_unstable_by_key(|(id, _)| *id);
@@ -504,11 +505,6 @@ mod tests {
         (h, outbox)
     }
 
-    fn message(h: &Harness) -> Option<String> {
-        let entry = &h.state.clients[&ClientId(1)];
-        entry.message.as_ref().map(crate::model::Message::text)
-    }
-
     #[test]
     fn reload_from_key_shows_result() {
         let (mut h, _outbox) = viewing_reloader();
@@ -521,29 +517,26 @@ mod tests {
             .expect("a reload is pending");
         assert_eq!(pending.requester, Some(Requester::Attached(ClientId(1))));
         assert_eq!(
-            message(&h).as_deref(),
+            h.shown(1).as_deref(),
             None,
             "nothing to say until the file is read"
         );
         h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
-        assert_eq!(message(&h).as_deref(), Some("Reloaded /path/config.toml"));
+        assert_eq!(h.shown(1).as_deref(), Some("Reloaded /path/config.toml"));
     }
 
     #[test]
     fn reload_clears_a_message_when_it_forwards_a_half_typed_key() {
-        let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+        let text =
+            "[options.message]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
         let resolved =
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
         let (mut h, _rx) = Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24));
-        let show = Command::DisplayMessage {
-            client: ClientId(1),
-            text: "hi".into(),
-        };
-        h.run(human(1), show).unwrap();
+        h.show_message(1, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b[1;"), []);
-        assert_eq!(message(&h).as_deref(), Some("hi"));
+        assert_eq!(h.shown(1).as_deref(), Some("hi"));
         h.state.apply_config(config_from(text));
-        assert_eq!(message(&h).as_deref(), None);
+        assert_eq!(h.shown(1).as_deref(), None);
     }
 
     #[test]
@@ -554,7 +547,7 @@ mod tests {
         let error = load_error("/path/config.toml");
         let shown = error.to_string();
         h.state.config_loaded(1, Err(error));
-        assert_eq!(message(&h).as_deref(), Some(shown.as_str()));
+        assert_eq!(h.shown(1).as_deref(), Some(shown.as_str()));
         assert_eq!(h.state.config, before);
     }
 
@@ -564,17 +557,17 @@ mod tests {
         h.run(human(1), source_file_from(1)).unwrap();
         h.run(human(1), source_file_from(1)).unwrap();
         assert_eq!(
-            message(&h).as_deref(),
+            h.shown(1).as_deref(),
             Some("superseded by a later source-file")
         );
         h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(
-            message(&h).as_deref(),
+            h.shown(1).as_deref(),
             Some("superseded by a later source-file"),
             "the older result is dropped"
         );
         h.state.config_loaded(2, Ok(loaded_config(config_from(""))));
-        assert_eq!(message(&h).as_deref(), Some("Reloaded /path/config.toml"));
+        assert_eq!(h.shown(1).as_deref(), Some("Reloaded /path/config.toml"));
     }
 
     #[test]
@@ -582,7 +575,7 @@ mod tests {
         let (mut h, _outbox) = viewing_reloader();
         h.run(human(1), source_file(None)).unwrap();
         h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
-        assert_eq!(message(&h).as_deref(), None);
+        assert_eq!(h.shown(1).as_deref(), None);
     }
 
     fn source_file_from_cli(client: u64) -> Command {
@@ -613,7 +606,7 @@ mod tests {
         assert_eq!(results(&mut cli), Vec::<Option<String>>::new());
         h.state.config_loaded(1, Ok(loaded_config(config_from(""))));
         assert_eq!(results(&mut cli), [None]);
-        assert_eq!(message(&h).as_deref(), None);
+        assert_eq!(h.shown(1).as_deref(), None);
     }
 
     #[test]

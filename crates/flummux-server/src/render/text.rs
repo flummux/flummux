@@ -156,21 +156,8 @@ mod tests {
 
     use super::*;
     use crate::render::MESSAGE_STYLE;
+    use crate::render::tests::{RED, span};
     use crate::screen::new_screen;
-
-    /// A red style, apart from the message row's own.
-    const RED: BorderStyle = BorderStyle {
-        fg: Color::Indexed(1),
-        ..MESSAGE_STYLE
-    };
-
-    /// A span of `text` in `style`.
-    fn span(style: BorderStyle, text: &str) -> Span {
-        Span {
-            style,
-            text: text.into(),
-        }
-    }
 
     #[test]
     fn marks_that_start_a_span_join_the_cell_before() {

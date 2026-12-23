@@ -3,7 +3,7 @@
 
 use flummux_protocol::Size;
 
-use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human, row_message};
+use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human};
 use super::super::prompt::tests::{NO_TITLES, titles};
 use super::tests::{act, acts, drawn, enter};
 use crate::command::CommandError;
@@ -233,18 +233,15 @@ fn escape_or_an_empty_answer_searches_nothing() {
 }
 
 #[test]
-fn a_failed_search_shows_on_the_message_row() {
+fn a_failed_search_shows_in_a_message() {
     let (mut h, _rx) = vi_at_top(b"one");
     h.input(1, b"/zzz\r");
-    assert_eq!(row_message(&h).as_deref(), Some("no match for \"zzz\""));
+    assert_eq!(h.shown(1).as_deref(), Some("no match for \"zzz\""));
     let config = config_from("[root-bindings]\nF5 = \"send-keys -X search-forward\"\n");
     let (mut r, _rrx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
     r.input(1, b"\x1b[15~");
     assert_eq!(titles(&r), NO_TITLES, "no prompt outside copy mode");
-    assert_eq!(
-        row_message(&r).as_deref(),
-        Some("pane %0 is not in copy mode")
-    );
+    assert_eq!(r.shown(1).as_deref(), Some("pane %0 is not in copy mode"));
 }
 
 #[test]
@@ -253,10 +250,7 @@ fn a_prompt_whose_pane_left_copy_mode_shows_why() {
     h.input(1, b"/");
     h.run(human(1), act(P0, "cancel")).unwrap();
     h.input(1, b"one\r");
-    assert_eq!(
-        row_message(&h).as_deref(),
-        Some("pane %0 is not in copy mode")
-    );
+    assert_eq!(h.shown(1).as_deref(), Some("pane %0 is not in copy mode"));
 }
 
 /// `pane`'s copy-mode cursor moved to `col`, `row` of its view, then

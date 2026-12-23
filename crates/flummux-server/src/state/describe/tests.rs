@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::ConfigSource;
+use flummux_config::{BoxPosition, ConfigSource, MessageType};
 use flummux_protocol::Size;
 
 use super::*;
 use crate::command::{
-    Axis, CaptureRange, Direction, DisplayText, LayoutChoice, LineBound, PaneFields, PaneScope,
-    PaneTarget, Preset, WaitFor, WaitPattern, WindowScope, WindowTarget,
+    Axis, CaptureRange, Direction, DisplayText, LayoutChoice, LineBound, MessageOverrides,
+    PaneFields, PaneScope, PaneTarget, Preset, WaitFor, WaitPattern, WindowScope, WindowTarget,
 };
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
@@ -417,6 +417,7 @@ fn rows_acting() -> Vec<Row> {
             Command::DisplayMessage {
                 client,
                 text: "hi".into(),
+                overrides: MessageOverrides::default(),
             },
             vec![],
             "display-message: \"hi\"",
@@ -1051,6 +1052,7 @@ fn every_text_a_command_carries_is_shown_whole() {
         Command::DisplayMessage {
             client: ClientId(3),
             text: long.clone().into(),
+            overrides: MessageOverrides::default(),
         },
         Command::SourceFile {
             path: Some(PathBuf::from(format!("/{long}"))),
@@ -1074,12 +1076,41 @@ fn every_text_a_command_carries_is_shown_whole() {
 }
 
 #[test]
+fn a_message_is_described_with_the_flags_that_override_how_it_is_shown() {
+    let h = setup();
+    let none = MessageOverrides::default();
+    let placed = MessageOverrides {
+        kind: Some(MessageType::Box),
+        position: Some(BoxPosition::Top),
+        ..none
+    };
+    let lasting = |lasts| MessageOverrides {
+        lasts: Some(lasts),
+        ..none
+    };
+    let five = Duration::from_secs(5);
+    for (overrides, line) in [
+        (placed, "display-message -T box -P top: \"hi\""),
+        (lasting(None), "display-message -d 0: \"hi\""),
+        (lasting(Some(five)), "display-message -d 5000: \"hi\""),
+    ] {
+        let message = Command::DisplayMessage {
+            client: ClientId(3),
+            text: "hi".into(),
+            overrides,
+        };
+        assert_eq!(described(&h, &message, &[]), line);
+    }
+}
+
+#[test]
 fn a_message_from_a_format_is_described_as_written() {
     let h = setup();
     let format = Format::parse("#S #[fg=red]#{pane_id}", Scope::Pane, "display-message");
     let message = Command::DisplayMessage {
         client: ClientId(3),
         text: DisplayText::format(format.unwrap(), P0),
+        overrides: MessageOverrides::default(),
     };
     assert_eq!(
         described(&h, &message, &[]),
@@ -1093,6 +1124,7 @@ fn untrusted_text_stays_on_one_line_inside_its_quotes() {
     let message = Command::DisplayMessage {
         client: ClientId(3),
         text: "hi\"\nkill-pane %3 (vim)".into(),
+        overrides: MessageOverrides::default(),
     };
     assert_eq!(
         described(&h, &message, &[]),

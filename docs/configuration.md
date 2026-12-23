@@ -61,7 +61,6 @@ escape-time = 10                     # ms a lone Escape is held, at least 1 even
 mouse = false                        # click to focus, drag borders, select, scroll
 focus-events = false                 # tell panes that ask when focus moves
 history-limit = 2000                 # lines of scrollback in each new pane
-display-time = 750                   # ms a message stays on screen; 0 keeps it until any key
 base-index = 0
 renumber-windows = false
 default-shell = ""                   # "" means $SHELL, else /bin/sh
@@ -111,6 +110,14 @@ window-status-separator = " "
 wrap-search = true                   # a copy-mode search goes on from the other end
 copy-mode-match-style = "bg=cyan,fg=black"            # search matches in copy mode
 copy-mode-current-match-style = "bg=magenta,fg=black" # the match at the cursor
+
+[options.message]                    # see Messages
+type = "box"                         # box | line: a box over the panes, or one row as in tmux
+position = "top-right"               # top-left | top | top-right | center | bottom-left | bottom | bottom-right
+display-time = 750                   # ms a message stays on screen; 0 keeps it until any key
+
+[options.prompt]
+position = "center"                  # where prompts go; the same values
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -215,10 +222,10 @@ may be in both tables. A key table of your own is a third place keys live: see
 [Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
-`mouse` or `focus-events` is on, or a box (a rename prompt or a `choose-tree`
-tree, say), the pane numbers or a dead pane that a key closes is up, or, for a
-client whose terminal has been asked for mouse reports, by `mouse = true` or by
-a program (see [mouse](#mouse)), from then until it detaches. With none
+`mouse` or `focus-events` is on, or a prompt, a `choose-tree` tree, a warning's
+box, the pane numbers or a dead pane that a key closes is up, or, for a client
+whose terminal has been asked for mouse reports, by `mouse = true` or by a
+program (see [mouse](#mouse)), from then until it detaches. With none
 of these, every byte goes to the pane except the prefix, and
 outside a paste. With one of the first three, or once the terminal was asked,
 a key that is not bound still reaches the pane byte for byte, as typed; under a
@@ -350,11 +357,12 @@ back to the root table:
    chaining: `a`, then `b`, then `c`.
 9. A reload returns every client to the root table.
 
-For a box over the panes, a key typed in a table is like one typed after the
-prefix: it closes a box that only shows, without running its binding, and
-never answers a box that asks. Such a box swallows it, and the client returns
-to the root table. A repeatable key that a box takes opens no repeat window,
-so the next key is not run as a repeat.
+For a prompt or a warning's box over the panes, a key typed in a table is like
+one typed after the prefix: it closes the warning, without running its
+binding, and never answers a prompt, which swallows it. Either way the client
+returns to the root table. A repeatable key that such a box takes opens no
+repeat window, so the next key is not run as a repeat. Any other
+[message](#messages) box takes no keys, so a table works under it as anywhere.
 
 While the client's active pane is in copy mode, its **base table**, the one
 keys typed without the prefix are looked up in, is `copy-mode`, or
@@ -367,8 +375,8 @@ not: as in rule 3 above, a key it does not bind does nothing. A
 paste still reaches the pane. If a command enters copy mode just after an
 Escape reached the program, the bytes after it that could still make it the
 start of a paste reach the program too, and copy mode reads from the first
-byte that cannot. While a box, a `choose-tree` tree included, or the pane numbers of
-`display-panes` are on the client's screen the base table is the root table:
+byte that cannot. While a prompt, a `choose-tree` tree, a warning's box or the
+pane numbers of `display-panes` are on the client's screen the base table is the root table:
 they take the keys typed without the prefix, and copy mode reads them again once they close.
 Which base table applies is worked out from the
 client's active pane before each key, so a reload that changes
@@ -382,8 +390,8 @@ from a fast typist) reads `h` in the table `r` entered, as tmux does. In
 pane. Whatever a key changes, including a focus change, holds for the next key:
 `C-b o x` types `x` into the other pane, or drops it if that pane is in copy
 mode. Splitting a read this way does not change what a paste does:
-in a read that holds a paste, or that begins inside one, no key answers or
-closes a box, however the read is split.
+in a read that holds a paste, or that begins inside one, no key answers a
+prompt or closes a warning's box, however the read is split.
 
 ### Command lines
 
@@ -493,10 +501,10 @@ a command line:
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the pane's own directory (see below); one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` (absolute) sets the working directory; if it cannot be used the command fails with an error that names it, and a program still running in the pane is left running, even with `-k`. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`, while a ripple moves from its edge, inward across the pane's cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so (see `highlight-ripple-depth`). A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or text, and prints nothing from the command line. A pane in a window other than its session's active one also flags that window (`window_highlight_flag`, `^` in `window_flags`) until a client shows it; the flag stays with the window when the highlight ends or the pane moves to another window. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Unbound by default |
-| `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the status bar's row (the bottom row with the bar off), in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
+| `display-message [-p] [-d MS] [-P POSITION] [-T TYPE] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, as a [message](#messages): by default in a box at the top right for 750 ms. `-T` (`box` or `line`), `-P` (a position, such as `bottom-left`) and `-d` (milliseconds, from 0 to 4294967295; `0` keeps it until a key) take the place of `type`, `position` and `display-time` under `[options.message]` for this message; each one left out comes from there. Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to the message's own style. The flags come before `TEXT`. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read, and `-d`, `-P` and `-T` then change nothing. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. A bracketed paste begun at them also takes them down, and is swallowed; one begun before they came up goes on to the pane and leaves them up. From the command line it shows on the client used most recently of those attached to the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
-| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, PATH being the file that was read, or the error, on the client that pressed it. If no file was found it shows `PATH not found: using the defaults` instead, and that message stays until a key. If the file warns (see [Agent policy](#agent-policy)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key. From the command line each warning, and that no file was found, goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
+| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, PATH being the file that was read, or the error, on the client that pressed it. If no file was found it shows `PATH not found: using the defaults` instead, and that message stays until a key. If the file warns (see [Agent policy](#agent-policy)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key, as a warning does (see [Messages](#messages)). From the command line each warning, and that no file was found, goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. If it was the current window, the one used before it takes over, or with none the one with the nearest lower index, else the nearest higher. The session closes with its last window |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client's exit line names the session's name at the time it detaches, so after a rename it shows the new name. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
@@ -514,7 +522,7 @@ a command line:
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor, its selection and whether it ends at the bottom; `-u` then moves a page up. With `-e`, a copy mode it starts ends when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing. A dead pane (see `remain-on-exit`), or one whose `respawn-pane -k` is still waiting for its old program to end, refuses the paste as it refuses typing, and `-d` then keeps the buffer |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows on the status bar's row, or with the bar off on the bottom row, drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree that cannot wait behind the boxes already open, because eight of them wait for an answer, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree that cannot wait behind the boxes already open, because eight of them wait for an answer, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -548,11 +556,9 @@ split-window`.
 
 When a bound key's command fails (`select-window -t 9` with no window 9,
 `last-pane` with no last pane, a split of a pane too small to split,
-including the branch an `if-pane-command` runs), the error shows on the message
-row of the client that pressed the key, as `display-message` would, for
-`display-time`, as in tmux. An error too wide for the row shows in a box over
-the panes instead, for `display-time` or until a key, and that key does
-nothing else. Other clients attached to the session see nothing.
+including the branch an `if-pane-command` runs), the error shows as a
+[message](#messages) on the client that pressed the key, as `[options.message]`
+says. Other clients attached to the session see nothing.
 A command line run as `flummux ...` prints its error instead (see "The command
 line").
 
@@ -624,7 +630,7 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   fails with `no search to repeat`, as if there were none. Every
   match on show is drawn in `copy-mode-match-style`, the one at the cursor in
   `copy-mode-current-match-style`, until copy mode ends. A search that finds
-  nothing fails with `no match for "TEXT"` on the message row and moves
+  nothing fails with the message `no match for "TEXT"` and moves
   nothing. One search stops once it has read 2 MiB of the copy's text, so a
   key never holds the server up for long; past that it stops with
   `search for "TEXT" stopped part way: search again to go on`, and `n` goes
@@ -862,8 +868,9 @@ the answer is known. `#{!:A}` is `1` when `A` is false, else `0`, and
 with the words of [Styles](#styles): `#[fg=red,bold]`, `#[noreverse]`,
 `#[default]`. A `#` in a format starts a sequence, so a `#rrggbb` colour is
 written `##rrggbb` there, `#[fg=##89b4fa]`, or comes from a user option,
-`#[fg=#{@accent}]`. On the message row, `#[default]` returns to the row's own
-reverse video, and `#[none]` or `#[noreverse]` leaves it. Text output (the
+`#[fg=#{@accent}]`. In a [message](#messages), `#[default]` returns to the message's
+own style: the terminal's default colours in a box, reverse video on a line,
+which `#[none]` or `#[noreverse]` leaves. Text output (the
 listings and `display-message -p`) prints a style back as `#[STYLE]`, as
 `tmux display -p` does, so a script can pass it on: each `#` is doubled and
 whitespace between words is written as a space, so `#[fg=##89b4fa]` prints as
@@ -929,8 +936,9 @@ a value is changed, and the format's own text is never escaped. The text of a
 style, which may hold values, is written back in format syntax instead, each
 `#` doubled and each whitespace character written as a space, so it reads back
 as the same style (a valid style holds no backslash and no other control
-character). On the message row values are
-not escaped: a control character shows as a space. Comparisons and conditions
+character). In a message values are not escaped: a control character shows as
+a space on a line and as U+FFFD in a box, where a linefeed starts a new row.
+Comparisons and conditions
 see values as they are. An agent's `list-panes` tool does not escape: in a
 pane's title and command name it gets each control, bidi formatting and
 zero-width character as U+FFFD.
@@ -1259,11 +1267,12 @@ the pane. Bytes that arrive in the same read are always one sequence.
 
 A key sequence that stopped part way (the start of a mouse report, say) is
 always held for at least 1 ms, even when `escape-time` is 0. While input is
-decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or any box,
-the pane numbers or a dead pane that a key closes, or, for a client whose
-terminal has been asked for mouse reports, by `mouse = true` or by a program,
-from then until it detaches), a lone Escape typed without the prefix is held in
-the same way. This is so that a key or report split across two reads, as
+decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or a prompt, a
+`choose-tree` tree, a warning's box, the pane numbers or a dead pane that a key
+closes, or, for a client whose terminal has been asked for mouse reports, by
+`mouse = true` or by a program, from then until it detaches), a lone Escape
+typed without the prefix is held in the same way. This is so that a key or
+report split across two reads, as
 happens over SSH, is still one. A sequence cut off after the prefix is given up
 on in the same way: the prefix is spent then, and what is typed next is typed
 as usual. Over a slow connection that splits an arrow key by more than
@@ -1283,8 +1292,8 @@ show asks for it (mode 1003)) and the server acts on it:
   or the next (down), by index, wrapping, as `previous-window` and
   `next-window` do. A click or the wheel anywhere else on the bar
   (`status-left`, `status-right`, a separator, the `<` and `>` markers) does
-  nothing and reaches no pane, and so does a click while a message covers the
-  bar.
+  nothing and reaches no pane, and so does a click while a message on a line
+  covers the bar, or a box covers the entry.
 - A pane whose program asked for mouse reporting also receives the events
   inside it, with coordinates relative to the pane, in SGR form if the program
   asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
@@ -1356,7 +1365,8 @@ but a program that asks for it still gets it, as in tmux. While the program in
 the active pane asks for mouse reports (mode 1000, 1002 or 1003, as Neovim does
 with `mouse=a`), the client asks the host terminal for the same kind, and stops
 when the program turns that off, its pane closes, another pane becomes active,
-the pane enters copy mode, or a box or the pane numbers cover it. A report goes
+the pane enters copy mode, or a prompt, a `choose-tree` tree, a warning's box or
+the pane numbers cover it. An ordinary message leaves it alone. A report goes
 to the program under the pointer, if that program asked, in its pane's
 coordinates: another pane whose program asked too hears a click on it, and stays
 inactive. Nothing is selected, scrolled, resized or focused. A gesture stays
@@ -1394,7 +1404,10 @@ for at least 1 ms, as with `mouse`.
 | `mouse` | See above |
 | `focus-events` | See above |
 | `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
-| `display-time` | Milliseconds a message stays on a client's screen, on the status bar's row (the bottom row with the bar off), unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not. A message too wide for the row shows in a box over the panes instead, for as long or until a key, and that key does nothing else: the prefix alone leaves the box up, and the key after it closes the box without running its binding |
+| `message.type` | `type` under `[options.message]`: `"box"` (default) shows a [message](#messages) in a box over the panes, `"line"` on one row, as in tmux |
+| `message.position` | `position` under `[options.message]`: where a message's box goes: `"top-left"`, `"top"`, `"top-right"` (default), `"center"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. It is checked but not used when `type` is `"line"` |
+| `message.display-time` | `display-time` under `[options.message]`: milliseconds a message stays on a client's screen (default 750, at most 4294967295); `0` keeps it until that client types a key. A key takes a line down sooner, as in tmux, but not a box. Warnings ignore it |
+| `prompt.position` | `position` under `[options.prompt]`: where the confirmation, rename and search prompts go, with the values of `message.position` (default `"center"`). A prompt that does not fit there is centred |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh`. With an empty `default-command` a new pane runs it as a login shell, as tmux does: its argv[0] is `-` and the shell's file name (`-zsh`), so it reads your login files (`.zprofile`, `.bash_profile`, `.profile`) and gets the `PATH` a new terminal window gets. `ps` shows `-zsh`; window names and `#{pane_current_command}` still say `zsh`. A pane started with a command of its own is not a login shell |
@@ -1417,7 +1430,7 @@ for at least 1 ms, as with `mouse`.
 | `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), since with `automatic-rename` on `#{window_name}` follows the active pane's command |
 | `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). It keeps its session alive and counts against its agent's `pane-limit`. Typing or pasting into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run, and a paste from the terminal is typing), and `paste-buffer`, which is not a key, does not. `respawn-pane` starts a program in it again (one that cannot start leaves it dead, with why on its last row); `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
 | `bell-action` | Which windows' bells reach the session's clients: `any` (default) every window's, `none` no window's, `current` only the active window's, `other` every window's but the active one. However many bells ring, each client is alerted at most once per frame; bells in a session no client is attached to are dropped |
-| `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` as a message for `display-time` instead, `both` does both |
+| `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` as a [message](#messages) instead, `both` does both |
 | `pane-base-index` | Number of the first pane of each window, in layout order (at most 2147483647; default 0): what `pane_index` and `display-panes` show |
 | `display-panes-time` | Milliseconds `display-panes` keeps the numbers up unless the client types a key first (default 1000); `0` keeps them until a key |
 | `display-panes-colour`, `display-panes-active-colour` | Colours of the numbers `display-panes` draws over the other panes (default `blue`) and the active pane (default `red`); a colour as in [Styles](#styles). A pane at least 5 rows tall and wide enough shows its number in big digits painted in the colour, a smaller one in plain digits |
@@ -1448,6 +1461,87 @@ its terminal: at most one read (64 KiB) per pane waits to be fed. Memory stays
 bounded. See
 [terminal emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
 
+### Messages
+
+`display-message`, an error of a key binding, a reload's result, a bell under
+`visual-bell`, the line of `flummux new -P` and the config's warnings all show
+as messages on a client's screen. `[options.message]` says how:
+
+```toml
+[options.message]
+type = "box"
+position = "bottom-right"
+display-time = 2000
+```
+
+**Upgrading.** `display-time` used to be an `[options]` entry. It is now under
+`[options.message]`, and a config that still has it under `[options]` fails to
+load with ``unknown field `display-time` ``. Move the line to fix it.
+
+`display-message` can change each of the three for one message, with `-T`, `-P`
+and `-d`, and so can an agent, for at most a minute (see
+[the MCP guide](mcp.md)). A message from an agent says so, in its box's title or
+at the start of its line:
+
+```sh
+flummux display-message -T box -P bottom-left -d 5000 "Build done"
+```
+
+**Boxes.** With `type = "box"` a message shows in a box titled `Message`, drawn
+over the panes at `position`. The box is at most half as wide as the terminal,
+or 24 columns if that is more, and wraps its text at words; it is wider only
+when it would otherwise be too tall. Text past 1024 characters is cut and ends
+in `…`. Every position but `center` keeps clear of the status bar; `center` is
+the middle of the whole terminal, the bar included. The box takes no input:
+what you type and paste reaches the pane or runs its binding as if the box were
+not there, the cursor stays where it was, and typing does not close the box. It
+goes when `display-time` is over. With `display-time = 0` it says
+`any key closes` on its bottom edge, and the next key or paste closes it and
+still does what it does without the box.
+
+No key closes a box that has a time limit. To remove one early, show another
+message in a box, which replaces it (`flummux display-message -T box -d 1 ok`
+is gone at once), or detach and attach again.
+
+**Lines.** With `type = "line"` a message shows as in tmux: on one row, in
+reverse video, cut at the terminal's width. The row is the status bar's, or the
+bottom one when there is no bar. `position` is then ignored. The next key or
+paste takes the line down, even before `display-time` is over, and still does
+what it does without the line. Escape and the prefix count as keys; host focus
+reports and mouse events do not, for a box or a line. A new line replaces the
+one before it.
+
+**When there is no room.** A message whose box does not fit the terminal shows
+as a line. So does one whose box no longer fits after a resize or a reload, for
+the rest of its time, unless the line has a newer message or a warning: that one
+stays. A warning whose box goes then waits, and shows once the line is free;
+any other message is dropped.
+
+**One box at a time.** A new message's box replaces the one on screen, except a
+warning's: while a warning's box is up, a message that is not a warning shows as
+a line. A warning's box replaces any other, an earlier warning's included. A box
+does not take down a line, nor a line a box; where they meet, the box is drawn
+over the line, but under it if the line is a warning.
+
+**Warnings.** What the config warns about shows on the first client that
+attaches to a new server, and on the client that reloaded the config with a key
+or confirmed an agent's reload. It has the same `type` and `position` but stays
+until a key, whatever `display-time` is. Unlike any other message box, a
+warning's box takes that key: it closes the box and does nothing else, so
+neither a pane nor a binding gets it. The prefix alone leaves the box up, and
+the key after it closes the box without running its binding. A paste is
+swallowed whole and leaves the box up; the mouse passes. A warning shown as a
+line takes nothing: the key that takes it down still reaches the pane, and a new
+line replaces it like any other.
+
+**Prompts.** The confirmation, rename and search prompts are drawn over messages
+and get what you type first, so a message neither hides a prompt nor holds one
+back. They go where `position` under `[options.prompt]` says, or in the middle
+when they do not fit there. Messages are drawn over a `choose-tree` tree too. A
+warning's box over it takes the next key, which does nothing in the tree; the
+key after that is the tree's. Under any other message the tree gets its keys as
+if the message were not there.
+
 ### Window names and titles
 
 A window is named after the program its first pane started. While
@@ -1468,26 +1562,27 @@ reload that turns it on again resumes it for the windows nobody named.
 `rename-session` with no `NAME`, in `[actions]`, `[bindings]`,
 `[root-bindings]` or an `if-pane-command` branch) open a prompt on the client
 that pressed the key: a box titled `Rename window` or `Rename session`, holding
-the current name, with the cursor after it. Type to add characters (at most
-64 bytes; control, bidirectional and zero-width characters are never
-inserted), Backspace removes the last, `C-u` clears the line, Enter renames and
-Escape, `C-c` or `C-g` cancel. While the prompt is up every key is decoded, so
-a key or character split across two reads still reaches it whole, and a lone
-Escape cancels once `escape-time` has passed. Keys that arrive in the same read
-after the Enter or the cancel act as if typed on their own. Arrow keys and other
-escape sequences are ignored. Nothing typed reaches a pane and no binding runs while the prompt is
-up, a paste is swallowed whole, and the mouse and focus reports pass as for
-every box. The prompt has no time limit and ends, renaming nothing, when its
-client detaches or the screen has no room for it. When there is no room, the
-message row says `the screen is too small for the rename prompt`, and a prompt
-that cannot wait behind eight boxes that ask says `too many boxes are waiting
-for the rename prompt`; the search prompt says the same with `the search
-prompt`. Enter with text renames the
-window or session the prompt was opened for (what `-t` named, or what the
+the current name, with the cursor after it. Type to add characters (at most 64
+bytes; control, bidirectional and zero-width characters are never inserted),
+Backspace removes the last, `C-u` clears the line, Enter renames and Escape,
+`C-c` or `C-g` cancel. While the prompt is up every key is decoded, so a key or
+character split across two reads still reaches it whole, and a lone Escape
+cancels once `escape-time` has passed. Keys that arrive in the same read after
+the Enter or the cancel act as if typed on their own. Arrow keys and other
+escape sequences are ignored. Nothing typed reaches a pane and no binding runs
+while the prompt is up, a paste is swallowed whole, and the mouse and focus
+reports pass as for every prompt. The box goes where `position` under
+`[options.prompt]` says. The prompt has no time limit and ends, renaming
+nothing, when its client detaches or the screen has no room for it. When there
+is no room, a [message](#messages) says `the screen is too small for the rename
+prompt`, and for a prompt that cannot wait behind the eight prompts and trees
+already open it says `too many boxes are waiting for the rename prompt`; the
+search prompt says the same with `the search prompt`. Enter with text renames
+the window or session the prompt was opened for (what `-t` named, or what the
 client was looking at), as you, even if the window you are looking at has
 changed since; a refusal (a duplicate or invalid session name, a target that
-has gone) shows on the message row. Enter with an empty line renames nothing.
-The copy-mode search prompt is the same box (see [Copy mode](#copy-mode)), which
+has gone) shows as a message. Enter with an empty line renames nothing. The
+copy-mode search prompt is the same box (see [Copy mode](#copy-mode)), which
 starts empty and searches on Enter; these are the only prompts flummux has;
 there is no general `command-prompt`.
 
@@ -1700,10 +1795,11 @@ only). Each tick reads the local time and starts the
 such as a pane of a hidden window setting its title, shows at the next tick at
 the latest.
 
-**Messages.** While the bar is on, a message (`display-message`, an error of a
-key binding, a reload's result) shows on the bar's row, over the bar, as in
-tmux. Floating boxes are centred on the whole terminal, the bar included;
-`choose-tree`'s tree fills the rest of it and leaves the bar in sight.
+**Messages.** While the bar is on, a [message](#messages) shown as a line takes
+the bar's row, over the bar, as in tmux. Boxes, a message's or a prompt's, keep
+clear of the bar at every position but `center`, which is the middle of the
+whole terminal, the bar included. `choose-tree`'s tree fills the rest of the
+terminal and leaves the bar in sight.
 
 **Mouse.** With [`mouse = true`](#mouse) and the bar at the top, pointer
 positions are moved up a row, so clicks, drags and the wheel hit what is drawn
@@ -1937,7 +2033,7 @@ command line: see
 - `confirm-timeout` (default 30000) is how many milliseconds you have to answer
   a confirmation prompt. The time starts when the prompt shows on your client,
   not when the agent asks, so a prompt waiting its turn behind another prompt
-  or a message box is not timed until then. No answer in time refuses the action. It must be from 5000
+  or a `choose-tree` tree is not timed until then; a message holds none back. No answer in time refuses the action. It must be from 5000
   to 600000 (5 seconds to 10 minutes).
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous
@@ -1948,7 +2044,7 @@ command line: see
   example `agents may run dangerous
   actions: pane.focus, client.detach (set warning = false in [agents] to hide
   this)`. `warning = false` turns it off. It is shown to you, and on screen it
-  stays until you type a key: a reload shows `Reloaded PATH; warning: …` on the client that
+  stays until you type a key (see [Messages](#messages)): a reload shows `Reloaded PATH; warning: …` on the client that
   ran it (or on the client that confirmed an agent's reload),
   `flummux source-file` prints each warning to stderr as `flummux: warning: …`
   and still exits 0, and when a server starts, the first client to attach to it
@@ -2191,8 +2287,7 @@ race get one session. Without `-s` it is the most recently used session.
 `COMMAND` is ignored for an existing session. With `-d` an existing session is
 left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
 stdout with `-d`, for a session found by `-A` too; without `-d` on the client,
-as `display-message` shows it (on the message row, or in a box when too wide),
-for a created session only, unless a warning is there. The line of a created
+as a [message](#messages), for a created session only, unless a warning is there. The line of a created
 session is made once its first process has started, so `#{pane_pid}` has a
 value, as in tmux; without `-d` the client attaches at once and the line shows
 when it is made, if the client is still attached to that session. `-A -d` waits

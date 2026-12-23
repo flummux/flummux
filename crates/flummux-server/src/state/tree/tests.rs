@@ -6,14 +6,14 @@ use flummux_protocol::Size;
 
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
 use crate::floating::Renaming;
-use crate::floating::tests::float;
+use crate::floating::tests::{Y, float};
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
-use crate::state::harness::{Harness, INPUT_BACKLOG, agent, denied_kind, human, row_message};
+use crate::state::harness::{Harness, INPUT_BACKLOG, agent, denied_kind, human};
 use crate::testing::{config_from, test_config};
 
 /// The options of a tree with nothing folded, a plain line format and no
@@ -79,11 +79,11 @@ fn a_second_tree_replaces_the_first() {
 #[test]
 fn a_tree_waits_behind_a_box_and_is_never_displaced() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.state.open_float(ClientId(1), float("first", &[], None));
+    h.state.open_float(ClientId(1), float("first", &[Y], None));
     choose(&mut h, human(1)).unwrap();
     for n in 0..8 {
         h.state
-            .open_float(ClientId(1), float(&n.to_string(), &[], None));
+            .open_float(ClientId(1), float(&n.to_string(), &[Y], None));
     }
     assert_eq!(trees(&h), 1);
     assert!(!h.state.clients[&ClientId(1)].floats.shows_tree());
@@ -92,12 +92,12 @@ fn a_tree_waits_behind_a_box_and_is_never_displaced() {
 }
 
 #[test]
-fn a_tree_refused_by_a_queue_full_of_asking_boxes_says_so() {
+fn a_tree_refused_by_a_full_queue_says_so() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     h.fill_with_asking_boxes(1);
     choose(&mut h, human(1)).unwrap();
     assert_eq!(trees(&h), 0);
-    assert_eq!(row_message(&h).as_deref(), Some(QUEUE_FULL));
+    assert_eq!(h.shown(1).as_deref(), Some(QUEUE_FULL));
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn too_small_a_screen_closes_the_tree_with_a_message() {
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, size);
         assert!(matches!(choose(&mut h, human(1)), Ok(Outcome::TreeShown)));
         assert_eq!(trees(&h), 0, "{size:?}");
-        assert_eq!(row_message(&h).as_deref(), Some(TOO_SMALL), "{size:?}");
+        assert_eq!(h.shown(1).as_deref(), Some(TOO_SMALL), "{size:?}");
     }
     let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(12, 3));
     choose(&mut h, human(1)).unwrap();
@@ -119,7 +119,7 @@ fn the_bar_s_row_counts_against_the_tree_s_smallest_screen() {
     let (mut h, _rx) = Harness::viewing_configured(bar_on(), INPUT_BACKLOG, Size::new(12, 3));
     choose(&mut h, human(1)).unwrap();
     assert_eq!(trees(&h), 0, "the bar leaves 12x2");
-    assert_eq!(row_message(&h).as_deref(), Some(TOO_SMALL));
+    assert_eq!(h.shown(1).as_deref(), Some(TOO_SMALL));
     let (mut h, _rx) = Harness::viewing_configured(bar_on(), INPUT_BACKLOG, Size::new(12, 4));
     choose(&mut h, human(1)).unwrap();
     assert_eq!(trees(&h), 1, "the bar leaves 12x3");
@@ -161,7 +161,7 @@ fn shrinking_under_the_tree_closes_it() {
     let (mut h, _rx) = tree_on_one_pane();
     h.resize(1, Size::new(80, 2)).unwrap();
     assert_eq!(trees(&h), 0);
-    assert_eq!(row_message(&h).as_deref(), Some(TOO_SMALL));
+    assert_eq!(h.shown(1).as_deref(), Some(TOO_SMALL));
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn detaching_closes_the_tree() {
     let (mut h, _rx) = tree_on_one_pane();
     h.detach(1);
     assert_eq!(h.state.floats_on(ClientId(1)).len(), 0);
-    assert_eq!(row_message(&h), None);
+    assert_eq!(h.shown(1), None);
 }
 
 #[test]

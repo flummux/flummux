@@ -7,14 +7,15 @@ mod copy_mode;
 mod layout;
 mod wait;
 
-use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
+use flummux_protocol::{AgentReply, AgentRequest, KeyInput, MessageKind, MessagePosition};
 
 use super::agent::{hello, split};
 use super::keys::cell_at;
 use super::wire::Wire;
 use super::*;
-use crate::floating::tests::{Y, float};
+use crate::floating::tests::line_box;
 use crate::floating::{ANSWER_GUARD, Opener};
+use crate::layout::Rect;
 use crate::settings::{LoadError, ServerConfig};
 use crate::state::Effect;
 use crate::testing::{config_from, load_error, loaded_config};
@@ -82,6 +83,18 @@ impl Scene {
             wire.queued(n);
         }
         Scene { wire, pane }
+    }
+
+    /// Asserts that the prompt for the agent's request `id`, to kill `%0`,
+    /// is still asked `before` from now and is denied unanswered `rest`
+    /// after that.
+    fn assert_times_out(&mut self, id: u64, before: Duration, rest: Duration) {
+        self.after(before);
+        assert_eq!(self.replies(AGENT), []);
+        assert_eq!(self.prompts(PERSON), [killing(0)]);
+        self.after(rest);
+        assert_eq!(self.replies(AGENT), [denied(id, TIMED_OUT)]);
+        self.assert_no_prompt();
     }
 
     /// The scene under [`REQUEST_KILL`].
@@ -305,33 +318,55 @@ fn the_timeout_denies_and_takes_the_prompt_down() {
     s.assert_settled(denied(1, TIMED_OUT), true);
 }
 
+/// A request to show `hi` to the clients of session `$0`, as configured.
+fn say_hi() -> AgentRequest {
+    AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: "hi".into(),
+        kind: None,
+        position: None,
+        display_time_ms: None,
+    }
+}
+
 #[test]
-fn a_prompt_behind_a_message_box_gets_its_full_time_once_shown() {
+fn a_prompt_is_asked_and_timed_at_once_over_a_message_box() {
     let toml = format!(
-        "[options]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
+        "[options.message]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
     );
     let mut s = Scene::configured(&toml);
-    let text = "a message too wide for one row ".repeat(4);
-    let message = AgentRequest::DisplayMessage {
-        session: Some(0),
-        text,
-    };
-    s.send(AGENT, 1, message);
+    s.send(AGENT, 1, say_hi());
     assert_eq!(s.replies(AGENT), [done(1)]);
     s.send(AGENT, 2, kill(0));
-    assert_eq!(s.prompts(PERSON), [killing(0)], "queued behind the message");
-    s.after(TIMEOUT);
-    assert_eq!(s.replies(AGENT), [], "not timed while unseen");
-    assert_eq!(s.wire.state.floats_on(ClientId(PERSON)).len(), 2);
-    s.input(PERSON, b"x");
-    assert_eq!(s.wire.state.floats_on(ClientId(PERSON)).len(), 1, "shown");
-    s.after(JUST_BEFORE);
-    assert_eq!(s.replies(AGENT), []);
     assert_eq!(s.prompts(PERSON), [killing(0)]);
-    s.after(Duration::from_millis(1));
-    assert_eq!(s.replies(AGENT), [denied(2, TIMED_OUT)]);
-    assert_eq!(s.typed(), b"", "the key only closed the message");
+    let boxes = s.wire.state.floats_on(ClientId(PERSON));
+    assert_eq!(boxes.len(), 1, "not queued behind the message");
+    assert_eq!(s.wire.state.notices_on(ClientId(PERSON)), ["hi"]);
+    s.assert_times_out(2, JUST_BEFORE, Duration::from_millis(1));
+}
+
+#[test]
+fn a_prompt_is_answered_over_a_warning_which_stays() {
+    let toml = format!("[options.message]\nposition = \"center\"\n[agents]\n{REQUEST_KILL}\n");
+    let mut s = Scene::configured(&toml);
+    s.other_in_its_own_session();
+    s.input(PERSON, b"\x02d");
+    s.wire.state.hold_start_warnings(vec!["w".to_owned()]);
+    s.wire.request(PERSON, attach_session("w", BIG));
+    let warnings = |s: &Scene| s.wire.state.notices_on(ClientId(PERSON));
+    assert_eq!(warnings(&s), ["warning: w"]);
+    s.send(AGENT, 1, kill(1));
+    let asked = killing(1);
+    let rows: Vec<&str> = asked.lines().collect();
+    assert_eq!(layout::drawn_prompt(&mut s, BIG), rows, "over the warning");
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    assert!(!s.alive(1));
     s.assert_no_prompt();
+    assert_eq!(warnings(&s), ["warning: w"]);
+    s.input(PERSON, b"y");
+    assert_eq!(warnings(&s), [""; 0], "the next key is the warning's");
+    assert_eq!(s.typed(), b"");
 }
 
 #[test]
@@ -343,12 +378,7 @@ fn a_queued_prompt_gets_its_full_time() {
     s.answer(PERSON, b"n");
     assert_eq!(s.replies(AGENT), [denied(1, REFUSED)]);
     assert_eq!(s.prompts(PERSON), [killing(0)], "the second is asked");
-    s.after(Duration::from_secs(20));
-    assert_eq!(s.replies(AGENT), []);
-    assert_eq!(s.prompts(PERSON), [killing(0)]);
-    s.after(Duration::from_secs(10));
-    assert_eq!(s.replies(AGENT), [denied(2, TIMED_OUT)]);
-    s.assert_no_prompt();
+    s.assert_times_out(2, Duration::from_secs(20), Duration::from_secs(10));
 }
 
 #[test]
@@ -434,8 +464,8 @@ fn a_prompt_that_cannot_show_or_is_displaced_is_denied() {
         },
         |s| {
             for _ in 0..8 {
-                let asking = float("q", &[Y], None);
-                s.wire.state.open_float(ClientId(PERSON), asking);
+                let renaming = line_box("sh");
+                s.wire.state.open_float(ClientId(PERSON), renaming);
             }
         },
     ];
@@ -873,9 +903,12 @@ fn the_agent_label_is_marked_and_comes_last() {
 }
 
 /// The scene under `request`, with [`OTHER`] attached to `w` beside
-/// [`PERSON`], who touched it last and so is asked.
+/// [`PERSON`], who touched it last and so is asked, and messages shown as a
+/// line.
 fn with_two_clients(request: &str) -> Scene {
-    let mut s = Scene::new(request);
+    let mut s = Scene::configured(&format!(
+        "[options.message]\ntype = \"line\"\n[agents]\n{request}\n"
+    ));
     s.wire.request(OTHER, attach_session("w", BIG));
     s.wire.state.render_dirty();
     s.wire.queued(OTHER);
@@ -902,13 +935,9 @@ fn shows(s: &mut Scene, n: u64, text: &str) -> bool {
 #[test]
 fn display_message_under_request_asks_once_for_every_client() {
     let request = "request = [\"client.message\"]";
-    let message = AgentRequest::DisplayMessage {
-        session: Some(0),
-        text: "hi".into(),
-    };
     for yes in [true, false] {
         let mut s = with_two_clients(request);
-        s.send(AGENT, 1, message.clone());
+        s.send(AGENT, 1, say_hi());
         assert_eq!(
             s.prompts(PERSON),
             [body("display-message: \"hi\"", 0)],
@@ -924,6 +953,42 @@ fn display_message_under_request_asks_once_for_every_client() {
         assert_eq!(s.replies(AGENT), [reply]);
         assert_eq!(shows(&mut s, PERSON, "hi"), yes, "client 1");
         assert_eq!(shows(&mut s, OTHER, "hi"), yes, "client 3");
+    }
+}
+
+#[test]
+fn a_confirmed_message_is_asked_about_and_shown_with_its_overrides() {
+    let mut s = with_two_clients("request = [\"client.message\"]");
+    let message = AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: "hi".into(),
+        kind: Some(MessageKind::Box),
+        position: Some(MessagePosition::Top),
+        display_time_ms: Some(5000),
+    };
+    s.send(AGENT, 1, message);
+    let line = "display-message -T box -P top -d 5000: \"hi\"";
+    assert_eq!(s.prompts(PERSON), [body(line, 0)]);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    let top = Rect {
+        col: 25,
+        row: 0,
+        cols: 29,
+        rows: 3,
+    };
+    let clients = [PERSON, OTHER].map(ClientId);
+    for client in clients {
+        assert_eq!(s.wire.state.notices_on(client), ["hi"]);
+        assert_eq!(s.wire.state.notice_places(client), [top]);
+    }
+    s.after(Duration::from_millis(4999));
+    for client in clients {
+        assert_eq!(s.wire.state.notices_on(client), ["hi"], "just before");
+    }
+    s.after(Duration::from_millis(1));
+    for client in clients {
+        assert_eq!(s.wire.state.notices_on(client), [""; 0], "its time is up");
     }
 }
 

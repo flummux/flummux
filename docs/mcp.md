@@ -209,18 +209,44 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `highlight-pane` | `pane.highlight` | `target`, `duration` (seconds, 0.1 to 10, default 3; the command line's `-d` takes milliseconds) | Allowed on panes the agent created; at most 5 a minute |
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
-| `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |
+| `display-message` | `client.message` | `target` (a session), `text`, `type`, `position`, `display_time` | Denied: text on your screen could pass for flummux's own |
 | `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
 
-`display-message` shows on the status bar's row (the bottom row with the bar
-off) of every client attached to the session, or in a box over the panes when
-the text is too long for the row.
-It shows its text exactly as written: no format is expanded and no style
+`display-message` shows a [message](configuration.md#messages) on every client
+attached to the session, as your `[options.message]` says: by default in a box
+at the top right for 750 ms. An agent can choose otherwise for one message:
+
+```json
+{"text": "Build done", "type": "box", "position": "bottom-left", "display_time": 5000}
+```
+
+`type` is `box` or `line`, `position` is one of the values of
+`[options.message]` `position` (a line ignores it), and `display_time` is in
+milliseconds, at most 60000 (a longer time is an error), where `0` keeps the
+message until you type a key. Each one left out comes from your config. An
+agent's message never takes your keys: what you type under it still reaches your
+pane. While a warning's box is up it shows as a line, and prompts are drawn over
+it, so it cannot cover either. A warning shown as a line is drawn over its box
+too, though a new line replaces that warning, as it does any line.
+
+The message says which agent sent it, with the id flummux gave the agent and the
+name the agent gave itself: its box is titled `From agent 0 claude` instead of
+`Message`, and a line starts with `From agent 0 claude: `. The name may be cut
+where there is little room, but a box that has none for the id shows as a line.
+
+Before you allow `client.message`, know that an agent that has it can choose a
+position that covers a pane, so its box can hide what is there for up to a
+minute at a time, or for the time your config sets if that is longer. What you
+type still reaches the pane beneath. See [Messages](configuration.md#messages)
+for how to remove one.
+
+It shows the agent's text exactly as written: no format is expanded and no style
 applied, so `#{session_name}` shows as `#{session_name}`. Control characters
-show as spaces, and bidirectional formatting and zero-width characters as
-U+FFFD, so the text cannot hide what it says. It and
+show as spaces on a line and as U+FFFD in a box, where a linefeed starts a new
+row; bidirectional formatting and zero-width characters show as U+FFFD in both,
+so the text cannot hide what it says. It and
 `detach-client` are errors when no client is attached.
 
 ## The [agents] policy
@@ -276,7 +302,8 @@ confirm-timeout = 60000
 ```
 
 A kind in `request` asks on every pane, the agent's own included. The prompt
-is a rounded box over the panes of one client:
+is a rounded box over the panes of one client, in the middle of the terminal
+unless `position` under `[options.prompt]` says otherwise. No agent can move it:
 
 ```text
 ╭─ Confirm ──────────────────────╮
@@ -320,7 +347,8 @@ the user's screen` or `the prompt closed before the user answered`. An agent
 should not ask again after a refusal unless you ask it to. `confirm-timeout`
 is in milliseconds, from 5000 to 600000, and runs from when the prompt is
 shown on your screen, not from when the agent asked: a prompt waiting behind
-another prompt or a message box is not timed until it shows.
+another prompt or a `choose-tree` tree is not timed until it shows. A message
+holds no prompt back: the prompt is drawn over it and gets your keys first.
 
 ### A locked-down agent
 
@@ -389,8 +417,8 @@ Calls overlap. A capture or a listing holds the connection until its reply is
 written, even while a prompt asks to confirm it (under
 `request = ["pane.read"]`), so a cancel sent behind it is not read until the
 prompt ends: answer it, or wait for `confirm-timeout`. That timeout runs only
-once the prompt shows: a prompt queued behind another prompt or a message box
-has no timeout until then. Other replies that wait (a pane's start, a wait, a
+once the prompt shows: a prompt queued behind another prompt or a `choose-tree`
+tree has no timeout until then. Other replies that wait (a pane's start, a wait, a
 confirmation of another kind) do not hold it.
 
 When a host cancels a call (MCP `notifications/cancelled`), the waiting request
@@ -531,15 +559,12 @@ the socket. See
   escape sequence the pane was inside then is read as text. (A respawn starts
   it afresh too, as the new program's screen does.)
 - A prompt is asked on one client and is not moved when that client leaves.
-- A prompt waiting behind a message box that stays until a key
-  (`display-time = 0`) is not timed until the message closes, so a capture
-  or a listing it asks about holds the agent's connection until then.
 - A reload to `request = ["pane.read"]` ends running waits, an agent's own
   panes included.
 - A paste that begins while the client has no focus can, once the client
   attaches, be judged by where an earlier paste began. A start bracket split by `escape-time`
-  across reads can close a box that only shows and leave part of the bracket
-  in the pane; a box that asks is safe. A host that splits a paste so that `y`
+  across reads can close a warning's box and leave part of the bracket
+  in the pane; a prompt that asks for a key is safe. A host that splits a paste so that `y`
   is a read of its own between an injected end bracket and the next start
-  bracket answers the box.
+  bracket answers the prompt.
 - The policy is not a sandbox.

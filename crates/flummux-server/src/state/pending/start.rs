@@ -7,7 +7,7 @@
 use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::{Awaiting, End, Ticket};
-use crate::command::{Actor, Command, CommandError, DisplayText, Requester};
+use crate::command::{Actor, Command, CommandError, DisplayText, MessageOverrides, Requester};
 use crate::format::Format;
 use crate::model::{ClientId, PaneId, SessionId};
 use crate::state::State;
@@ -229,7 +229,11 @@ impl State {
         let text = DisplayText::format(print, pane);
         let shown = self.dispatch(
             &Actor::Human { client },
-            Command::DisplayMessage { client, text },
+            Command::DisplayMessage {
+                client,
+                text,
+                overrides: MessageOverrides::default(),
+            },
         );
         if let Err(err) = shown {
             self.show_failed_key(client, &err);

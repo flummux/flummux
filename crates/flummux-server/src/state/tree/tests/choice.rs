@@ -3,7 +3,7 @@
 
 use flummux_protocol::Size;
 
-use super::{options, row_message, trees};
+use super::{options, trees};
 use crate::bindings::Template;
 use crate::command::{Actor, Axis, Command, TreeOptions};
 use crate::floating::tree::Collapsed;
@@ -90,7 +90,7 @@ fn choosing_where_the_client_is_changes_nothing() {
     h.input(1, b"\r");
     assert_eq!(trees(&h), 0);
     assert_eq!(observed(&h), before);
-    assert_eq!(row_message(&h), None);
+    assert_eq!(h.shown(1), None);
 }
 
 #[test]
@@ -110,12 +110,12 @@ fn a_template_runs_with_the_chosen_id() {
 }
 
 #[test]
-fn a_failing_choice_shows_on_the_message_row() {
+fn a_failing_choice_shows_in_a_message() {
     let (mut h, _rx) = two_sessions(test_config());
     open(&mut h, human(1), Some("rename-session -t '%%' a"));
     h.input(1, b"6");
     assert_eq!(trees(&h), 0);
-    assert_eq!(row_message(&h).as_deref(), Some("duplicate session: a"));
+    assert_eq!(h.shown(1).as_deref(), Some("duplicate session: a"));
     assert_eq!(h.session(1).name, "b");
 }
 
@@ -138,9 +138,7 @@ fn an_agents_tree_chooses_as_the_agent() {
         h.state.locate(PaneId(1)).is_some(),
         "the agent may not kill it"
     );
-    let floats = h.state.floats_on(ClientId(1));
-    let message = row_message(&h).or_else(|| Some(floats.first()?.content.body.clone()));
-    assert!(message.unwrap().contains("pane.kill"));
+    assert!(h.shown(1).unwrap().contains("pane.kill"));
 }
 
 #[test]
@@ -149,7 +147,7 @@ fn a_switch_client_template_goes_to_a_chosen_session_only() {
     open(&mut h, human(1), Some("switch-client -t '%%'"));
     h.input(1, b"4");
     assert_eq!(looking_at(&h).0, SessionId(0));
-    assert_eq!(row_message(&h).as_deref(), Some("can't find session: @1"));
+    assert_eq!(h.shown(1).as_deref(), Some("can't find session: @1"));
     open(&mut h, human(1), Some("switch-client -t '%%'"));
     h.input(1, b"6");
     assert_eq!(looking_at(&h).0, SessionId(1));

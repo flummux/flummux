@@ -85,13 +85,13 @@ impl State {
 
     /// What the tree on `client`'s screen, if it shows one, does with
     /// `action`, one of the actions of a read that held a paste when
-    /// `pasted`. Keys after the prefix, and in a key table, pass, and so do
-    /// focus reports; every other key goes to the tree, unless the read held
-    /// a paste, when it is swallowed. Bytes for the pane and the mouse are
-    /// swallowed. A paste is not the tree's to take:
-    /// [`State::paste_swallowed`] judges it before a tree sees it.
-    /// A key that closes the tree does nothing else; the keys after it act
-    /// on what is there then.
+    /// `pasted`, which no message box over it took. Keys after the prefix,
+    /// and in a key table, pass, and so do focus reports; every other key
+    /// goes to the tree, unless the read held a paste, when it is swallowed.
+    /// Bytes for the pane and the mouse are swallowed. A paste is not the
+    /// tree's to take: [`State::paste_swallowed`] judges it before a tree
+    /// sees it. A key that closes the tree does nothing else; the keys after
+    /// it act on what is there then.
     pub(crate) fn tree_takes(
         &mut self,
         client: ClientId,
@@ -207,8 +207,8 @@ impl State {
         }
     }
 
-    /// Tells `client` on its message row that its tree did not fit its
-    /// screen, or could not join a queue full of boxes that ask; any other
+    /// Tells `client` in a message that its tree did not fit its
+    /// screen, or could not join a full queue; any other
     /// ending needs nothing.
     pub(in crate::state) fn tree_ended(&mut self, client: ClientId, ending: Ending) {
         if !self.tell_why_it_closed(client, ending, "choose-tree") {

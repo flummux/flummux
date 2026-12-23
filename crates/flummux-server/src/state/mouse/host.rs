@@ -26,12 +26,13 @@ impl State {
         }
     }
 
-    /// Whether a floating box or the pane numbers are on `client`'s screen,
-    /// over the panes of the window `focus` names.
+    /// Whether a box that takes input or the pane numbers are on `client`'s
+    /// screen, over the panes of the window `focus` names. A message box
+    /// that lets keys through lets the mouse through too.
     fn is_covered(&self, client: ClientId, focus: Focus) -> bool {
         self.clients.get(&client).is_some_and(|entry| {
             let numbers = entry.picker.map(|picker| picker.window);
-            entry.floats.shown().is_some() || numbers == Some(focus.window)
+            entry.box_taker().is_some() || numbers == Some(focus.window)
         })
     }
 

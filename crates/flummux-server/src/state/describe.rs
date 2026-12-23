@@ -7,7 +7,7 @@ use super::State;
 use super::highlight::DEFAULT_HIGHLIGHT_MS;
 use crate::command::{
     Axis, BufferPin, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice,
-    LineBound, PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
+    LineBound, MessageOverrides, Named, PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
 };
 use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId};
@@ -208,7 +208,9 @@ impl State {
                 new_name,
                 pin,
             } => self.buffer_rename(name.as_deref(), new_name, *pin),
-            Command::DisplayMessage { text, .. } => format!(": {}", quoted(text.source())),
+            Command::DisplayMessage {
+                text, overrides, ..
+            } => format!("{}: {}", message_flags(overrides), quoted(text.source())),
             Command::ChooseTree { options, .. } => options
                 .template()
                 .map(|template| format!(": runs {}", quoted(template.source())))
@@ -294,6 +296,19 @@ impl State {
         };
         format!(" {}", read.join(" or "))
     }
+}
+
+/// The `display-message` flags that give a message `overrides`, each after a
+/// space.
+fn message_flags(overrides: &MessageOverrides) -> String {
+    let kind = overrides.kind.map(|kind| format!(" -T {}", kind.name()));
+    let position = overrides
+        .position
+        .map(|position| format!(" -P {}", position.name()));
+    let lasts = overrides
+        .lasts
+        .map(|time| format!(" -d {}", time.unwrap_or_default().as_millis()));
+    [kind, position, lasts].into_iter().flatten().collect()
 }
 
 /// The numbers and bounds `cmd` carries, in words, for a command whose

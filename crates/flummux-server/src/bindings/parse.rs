@@ -20,6 +20,7 @@ use crate::session_options::OptionError;
 
 mod arrange;
 mod highlight;
+mod message;
 mod option;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
@@ -85,6 +86,18 @@ pub(crate) enum CommandLineError {
         command: &'static str,
         /// The argument as written.
         argument: String,
+    },
+    /// A flag is given a value it does not take.
+    #[error("invalid argument {argument:?} for {command} {flag}: expected {expected}")]
+    BadValue {
+        /// The command that was given the flag.
+        command: &'static str,
+        /// The flag.
+        flag: &'static str,
+        /// The value as written.
+        argument: String,
+        /// The values the flag takes, in words.
+        expected: String,
     },
     /// The pattern of an `if-pane-command` is not a regular expression.
     #[error("invalid pattern {pattern:?} for if-pane-command: {reason}")]
@@ -385,9 +398,9 @@ const SPECS: [Spec; 38] = [
         "display",
         Spec {
             switches: &["-p"],
-            valued: &["-t"],
+            valued: &["-t", "-T", "-P", "-d"],
             positionals: usize::MAX,
-            ..plain("display-message", Build::Fallible(build_display))
+            ..plain("display-message", Build::Fallible(message::build_display))
         },
     ),
     Spec {
@@ -634,20 +647,6 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
         })
         .collect();
     Ok(Binding::SendKeys(keys))
-}
-
-/// `display-message [-p] [-t PANE] TEXT...`: the words are joined by single
-/// spaces and parsed as a format of the pane.
-fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    if scanned.positional.is_empty() {
-        return Err(spec.needs("TEXT"));
-    }
-    let text = scanned.positional.join(" ");
-    Ok(Binding::DisplayMessage {
-        target: target(scanned)?,
-        message: Format::parse(&text, Scope::Pane, spec.name)?,
-        print: scanned.has("-p"),
-    })
 }
 
 /// `if-pane-command PATTERN THEN [ELSE]`: the branches are command lines.
@@ -1220,6 +1219,7 @@ mod tests {
             target,
             message,
             print: false,
+            ..
         }) = parse_command("display-message -t %1 'a #S'")
         else {
             panic!("display-message parses");

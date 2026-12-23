@@ -269,8 +269,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, LayoutChoice, PaneFields, PaneScope, PaneTarget, WaitFor,
-        WindowScope, WindowTarget,
+        Axis, CaptureRange, Direction, LayoutChoice, MessageOverrides, PaneFields, PaneScope,
+        PaneTarget, WaitFor, WindowScope, WindowTarget,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
     use crate::start_dir::StartDir;
@@ -519,6 +519,7 @@ mod tests {
         let message = Command::DisplayMessage {
             client: ClientId(1),
             text: String::new().into(),
+            overrides: MessageOverrides::default(),
         };
         assert_eq!(message.kind(), CommandKind::DisplayMessage);
         let numbers = Command::DisplayPanes {

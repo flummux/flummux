@@ -190,6 +190,8 @@ fn refocus(window: &mut Window, dead: PaneId, order: &[PaneId]) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use crate::outbox::OutboxReceiver;
     use flummux_config::InputMode;
     use flummux_protocol::{ServerMessage, Size};
@@ -765,13 +767,6 @@ mod tests {
         h.state.run_read(ClientId(1), bytes)
     }
 
-    fn shown(h: &Harness) -> Option<String> {
-        h.state.clients[&ClientId(1)]
-            .message
-            .as_ref()
-            .map(crate::model::Message::text)
-    }
-
     #[test]
     fn refused_typing_is_reported_on_screen() {
         let mut h = at_bound(Policy::safe());
@@ -779,7 +774,7 @@ mod tests {
             type_keys(&mut h, b"y"),
             Err(CommandError::PaneBusy(P0))
         ));
-        assert_eq!(shown(&h).as_deref(), Some("pane %0 is busy"));
+        assert_eq!(h.shown(1).as_deref(), Some("pane %0 is busy"));
     }
 
     #[test]
@@ -791,10 +786,12 @@ mod tests {
                 Err(CommandError::PaneBusy(_))
             ));
         }
-        assert_eq!(shown(&h).as_deref(), Some("pane %0 is busy"));
+        assert_eq!(h.shown(1).as_deref(), Some("pane %0 is busy"));
         h.requests(0);
         assert!(type_keys(&mut h, b"z").is_ok());
-        assert_eq!(shown(&h), None);
+        h.clock.advance(Duration::from_millis(750));
+        h.state.expire_messages();
+        assert_eq!(h.shown(1), None, "none was behind it");
     }
 
     #[test]
@@ -805,10 +802,10 @@ mod tests {
             Err(CommandError::PaneBusy(_))
         ));
         assert!(h.state.focus(ClientId(1)).is_none());
-        assert_eq!(shown(&h), None);
+        assert_eq!(h.shown(1), None);
         let h = after_failing(b"\x02;\x02d");
         assert!(h.state.focus(ClientId(1)).is_none());
-        assert_eq!(shown(&h), None);
+        assert_eq!(h.shown(1), None);
     }
 
     /// A harness at the bound whose client typed `keys`, which fail with
@@ -825,13 +822,16 @@ mod tests {
     #[test]
     fn a_failed_binding_is_reported_on_screen() {
         let h = after_failing(b"\x02;");
-        assert_eq!(shown(&h).as_deref(), Some("no last pane"));
+        assert_eq!(h.shown(1).as_deref(), Some("no last pane"));
     }
 
     #[test]
     fn a_failed_binding_outranks_the_busy_notice_in_its_batch() {
         for keys in [&b"y\x02;"[..], &b"\x02;y"[..]] {
-            assert_eq!(shown(&after_failing(keys)).as_deref(), Some("no last pane"));
+            assert_eq!(
+                after_failing(keys).shown(1).as_deref(),
+                Some("no last pane")
+            );
         }
     }
 
@@ -846,14 +846,14 @@ mod tests {
     fn typing_into_a_pane_that_is_gone_still_reports_the_failure() {
         let (h, result) = typed_into_a_gone_pane(b"y");
         assert!(matches!(result, Err(CommandError::PaneNotFound(P0))));
-        assert_eq!(shown(&h), None);
+        assert_eq!(h.shown(1), None);
     }
 
     #[test]
     fn a_failed_binding_outranks_typing_into_a_gone_pane() {
         let (h, result) = typed_into_a_gone_pane(b"y\x02;");
         assert!(matches!(result, Err(CommandError::NoLastPane)));
-        assert_eq!(shown(&h).as_deref(), Some("no last pane"));
+        assert_eq!(h.shown(1).as_deref(), Some("no last pane"));
     }
 
     #[test]
@@ -864,7 +864,7 @@ mod tests {
             h.run(agent(1), split),
             Err(CommandError::PaneNotFound(PaneId(9)))
         ));
-        assert_eq!(shown(&h), None);
+        assert_eq!(h.shown(1), None);
     }
 
     #[test]
@@ -882,6 +882,6 @@ mod tests {
             h.run(human(1), type_into(0)),
             Err(CommandError::PaneBusy(P0))
         ));
-        assert_eq!(shown(&h), None);
+        assert_eq!(h.shown(1), None);
     }
 }

@@ -26,8 +26,8 @@ use flummux_config::BindingSpec;
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
-    Requester, TreeOptions, WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, Direction, DisplayText, MessageOverrides, PaneFields, PaneScope,
+    PaneTarget, Requester, TreeOptions, WindowScope, WindowTarget,
 };
 use crate::floating::{Renaming, Searching};
 use crate::format::Format;
@@ -135,8 +135,8 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
-    /// Show a message on the client's message row, or in a box over its
-    /// panes when too wide; or, with `print`, print it to the command line.
+    /// Show the client a message, in a box over its panes or on a line; or,
+    /// with `print`, print it to the command line.
     DisplayMessage {
         /// The pane the message describes; the focused pane when `None`.
         target: Option<PaneRef>,
@@ -145,6 +145,9 @@ pub(crate) enum Binding {
         /// Whether it is printed to the command line (`-p`), as a one-pane
         /// `list-panes` with the message as its format.
         print: bool,
+        /// How it is shown, where that is not as configured; printing
+        /// ignores it.
+        overrides: MessageOverrides,
     },
     /// Show each pane's number over it on the client's screen.
     DisplayPanes,
@@ -596,10 +599,12 @@ fn client_command(binding: &Binding, client: ClientId, focus: Focus) -> Option<C
         Binding::DisplayMessage {
             message,
             print: false,
+            overrides,
             ..
         } => Command::DisplayMessage {
             client,
             text: DisplayText::format(message.clone(), focus.pane),
+            overrides: *overrides,
         },
         Binding::DisplayPanes => Command::DisplayPanes { client },
         Binding::SwitchClient(table) => Command::SwitchClient {
@@ -785,6 +790,7 @@ pub(crate) fn display(text: &str) -> Binding {
         message: Format::parse(text, crate::format::Scope::Pane, "display-message")
             .expect("a message that parses"),
         print: false,
+        overrides: MessageOverrides::default(),
     }
 }
 

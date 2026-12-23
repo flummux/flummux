@@ -157,11 +157,8 @@ fn command(
                 path,
                 requester: None,
             }),
-            AgentRequest::DisplayMessage { session, text } => {
-                return Err(clients::display_message(state, actor, origin, session, &text));
-            }
-            AgentRequest::DetachClient { session } => {
-                return Err(clients::detach_clients(state, actor, origin, session));
+            request @ (AgentRequest::DisplayMessage { .. } | AgentRequest::DetachClient { .. }) => {
+                return Err(clients::answer(state, actor, origin, request));
             }
             request @ (AgentRequest::SendKeys { .. }
             | AgentRequest::CapturePane { .. }

@@ -3,9 +3,10 @@ use flummux_protocol::Attrs;
 use super::keys::{assert_no_write, cell_at};
 use super::message::{BOTTOM, drained, latest, redrawn_at_display_time, shows_a_message};
 use super::*;
+use crate::settings::MessageSettings;
 
 /// A message too wide for a row of [`SIZE`]: its box is 18 columns wide and
-/// 4 rows tall, at column 1 of row 0.
+/// 4 rows tall, at column 2 of row 0, the top-right corner.
 const LONG: &str = "no config file to reload";
 
 /// The prefix key `m` shows [`LONG`].
@@ -22,11 +23,11 @@ fn drawn(update: &FrameUpdate, row: u16, col: u16, len: u16) -> String {
         .collect()
 }
 
-/// Whether `update` draws a box holding [`LONG`] in the middle of [`SIZE`].
+/// Whether `update` draws a box holding [`LONG`] at the top right of [`SIZE`].
 fn draws_the_box(update: &FrameUpdate) -> bool {
-    drawn(update, 0, 1, 10) == "╭─ Message"
-        && drawn(update, 1, 3, 14) == "no config file"
-        && drawn(update, 2, 3, 9) == "to reload"
+    drawn(update, 0, 2, 10) == "╭─ Message"
+        && drawn(update, 1, 4, 14) == "no config file"
+        && drawn(update, 2, 4, 9) == "to reload"
 }
 
 /// Presses the key that shows [`LONG`] as client 1 and returns the newest
@@ -73,21 +74,23 @@ fn assert_redrawn_blank(shown: &FrameUpdate, gone: &FrameUpdate) {
 }
 
 #[tokio::test]
-async fn the_key_that_closes_a_box_never_reaches_the_pane() {
+async fn the_key_that_closes_an_untimed_box_reaches_the_pane() {
     let rig = Rig::start_configured(ServerConfig {
         keys: long_message_keys(),
-        display_time: None,
+        message: MessageSettings {
+            lasts: None,
+            ..test_config().message
+        },
         ..test_config()
     });
     let (mut rx, mut pane) = rig.create_with_pane().await;
     let shown = show(&rig, &mut rx).await;
+    assert_no_write(&mut pane);
     rig.input(1, b"x").await;
     rig.settle().await;
     let gone = latest(&mut rx).expect("the box's cells were redrawn");
     assert_redrawn_blank(&shown, &gone);
-    assert_no_write(&mut pane);
-    rig.input(1, b"y").await;
-    assert_eq!(next_write(&mut pane).await, b"y", "x was never written");
+    assert_eq!(next_write(&mut pane).await, b"x");
 }
 
 #[tokio::test]

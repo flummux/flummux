@@ -1,6 +1,7 @@
 //! A box over a pane in copy mode: the box takes the person's keys before
 //! the copy-mode table does, so its answer and its dismissal are read as
-//! they are everywhere else, and copy mode is left as it was.
+//! they are everywhere else, and copy mode is left as it was. A message box
+//! that takes no input leaves the keys to copy mode.
 
 use super::*;
 use crate::bindings::TableId;
@@ -47,22 +48,23 @@ fn n_and_escape_over_copy_mode_deny_and_leave_copy_mode_as_it_was() {
 }
 
 #[test]
-fn a_key_closes_a_message_box_over_copy_mode() {
+fn a_message_box_over_copy_mode_leaves_its_keys_alone() {
     for (keys, table) in MODE_KEYS {
         let toml = format!(
-            "[options]\nmode-keys = \"{keys}\"\ndisplay-time = 0\n[agents]\nallow = \
+            "[options]\nmode-keys = \"{keys}\"\n[options.message]\ndisplay-time = 0\n[agents]\nallow = \
              [\"client.message\"]\n"
         );
         let mut s = Scene::configured(&toml);
         s.input(PERSON, b"\x02[");
-        let message = AgentRequest::DisplayMessage {
-            session: Some(0),
-            text: "a message too wide for one row ".repeat(4),
-        };
-        s.send(AGENT, 1, message);
-        assert_eq!(s.wire.state.floats_on(ClientId(PERSON)).len(), 1, "{keys}");
-        s.input(PERSON, b"x");
-        assert_eq!(s.wire.state.floats_on(ClientId(PERSON)).len(), 0, "{keys}");
-        assert_eq!(s.base_table(), table, "{keys}: still in copy mode");
+        s.send(AGENT, 1, say_hi());
+        assert_eq!(s.wire.state.notices_on(ClientId(PERSON)), ["hi"], "{keys}");
+        assert_eq!(s.base_table(), table, "{keys}: under the box");
+        s.input(PERSON, b"q");
+        assert_eq!(
+            s.wire.state.notices_on(ClientId(PERSON)),
+            [""; 0],
+            "{keys}: the key closed it"
+        );
+        assert_eq!(s.base_table(), TableId::ROOT, "{keys}: and left copy mode");
     }
 }

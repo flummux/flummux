@@ -132,14 +132,21 @@ fn what_covers_the_active_pane_turns_its_reports_off_until_it_goes() {
         };
         h.run(human(1), enter).unwrap();
     };
-    let a_box = |h: &mut Harness| h.state.open_float(CLIENT, float("q", &[], None));
     assert_off_while(&mut viewed, "copy mode", copy_mode, b"q");
-    assert_off_while(&mut viewed, "a box", a_box, b"x");
+    let warning = |h: &mut Harness| {
+        h.state
+            .display_lasting(CLIENT, "warning: x".into())
+            .unwrap();
+    };
+    assert_off_while(&mut viewed, "a prompt", |h| h.input(1, b"\x02,"), b"\r");
+    assert_off_while(&mut viewed, "a warning's box", warning, b"x");
     assert_off_while(&mut viewed, "display-panes", |h| h.input(1, b"\x02q"), b"x");
     assert_off_while(&mut viewed, "choose-tree", |h| h.input(1, b"\x02w"), b"q");
     let (mut h, mut rx) = viewed;
     h.show_message(1, "hi");
-    assert_eq!(told(&mut h, &mut rx), [], "a message on the row");
+    let shown = h.state.clients[&CLIENT].notices.panels().count();
+    assert_eq!(shown, 1, "the message is in a box");
+    assert_eq!(told(&mut h, &mut rx), [], "a message's box");
 }
 
 #[test]

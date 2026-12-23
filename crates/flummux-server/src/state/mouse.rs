@@ -168,8 +168,9 @@ impl State {
     /// While the mouse option is off, an event that is placed is only told
     /// to programs that asked for the mouse: see [`Self::pass_mouse`].
     /// With it on, a press or the wheel on the bar's row acts on the window
-    /// entries of that same frame. A failure is logged, as a pointer that misses has no one to tell, except a failed
-    /// copy, which is shown on the client's message row as a failed key's is.
+    /// entries of that same frame. A failure is logged, as a pointer that
+    /// misses has no one to tell, except a failed copy, which the client is
+    /// shown in a message, as a failed key is.
     /// The program that heard a press hears its release, even when its pane
     /// went into copy mode meanwhile, as long as its pane is still on show to
     /// the client. A release is not sent when the pane was hidden, closed or

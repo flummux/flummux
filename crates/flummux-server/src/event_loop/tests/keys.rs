@@ -261,7 +261,7 @@ fn escape_bound(command: &str) -> (State, Spawned, ManualClock) {
     let keys = keyed("C-b", "none", &[("Escape", command)]);
     let config = ServerConfig {
         keys,
-        ..test_config()
+        ..line_config()
     };
     let (state, spawned, _receivers, clock) = fake_state(config, INPUT_BACKLOG);
     (state, spawned, clock)
@@ -464,7 +464,7 @@ fn a_held_escape_whose_binding_fails_shows_the_error() {
 
 /// A rig whose prefix key `K` runs `command`.
 fn k_bound(command: &str) -> Rig {
-    Rig::start_keyed(key_table(
+    Rig::start_with_lines(key_table(
         "C-b",
         "none",
         0,

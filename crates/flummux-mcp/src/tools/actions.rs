@@ -1,10 +1,19 @@
 //! The tools that change the multiplexer.
 
 /// Implements `From<$from> for $to`, for a choice the agent names that
-/// mirrors a choice of the protocol: each variant in brackets is the `$wrap`
-/// of the `$inner` variant of the same name, and each variant after them is
-/// the `$to` variant of the same name.
+/// mirrors a choice of the protocol: each variant in brackets, if there are
+/// any, is the `$wrap` of the `$inner` variant of the same name, and each
+/// other variant is the `$to` variant of the same name.
 macro_rules! steps_from {
+    ($from:ident => $to:ident, $($plain:ident),+ $(,)?) => {
+        impl From<$from> for $to {
+            fn from(value: $from) -> $to {
+                match value {
+                    $($from::$plain => $to::$plain,)+
+                }
+            }
+        }
+    };
     (
         $from:ident => $to:ident,
         $wrap:ident($inner:ident) [$($wrapped:ident),+ $(,)?],
@@ -467,6 +476,9 @@ mod tests {
                 AgentRequest::DisplayMessage {
                     session: None,
                     text: "hi".to_owned(),
+                    kind: None,
+                    position: None,
+                    display_time_ms: None,
                 },
             ),
             (
@@ -475,6 +487,9 @@ mod tests {
                 AgentRequest::DisplayMessage {
                     session: Some(1),
                     text: "hi".to_owned(),
+                    kind: None,
+                    position: None,
+                    display_time_ms: None,
                 },
             ),
             (
@@ -647,6 +662,16 @@ mod tests {
             ("resize-pane", json!({"direction": "sideways"})),
             ("scroll-pane", json!({})),
             ("display-message", json!({})),
+            ("display-message", json!({"text": "t", "type": "bar"})),
+            ("display-message", json!({"text": "t", "type": "Box"})),
+            ("display-message", json!({"text": "t", "position": "left"})),
+            ("display-message", json!({"text": "t", "display_time": -1})),
+            (
+                "display-message",
+                json!({"text": "t", "display_time": 4_294_967_296_i64}),
+            ),
+            ("display-message", json!({"text": "t", "takes_input": true})),
+            ("display-message", json!({"text": "t", "title": "x"})),
             ("rename-session", json!({})),
             (
                 "set-option",

@@ -137,7 +137,8 @@ mod tests {
 
     use crate::clock::Clock;
     use crate::command::{Axis, CommandKind, Outcome};
-    use crate::floating::tests::float;
+    use crate::floating::ANSWER_GUARD;
+    use crate::floating::tests::{Y, float};
     use crate::keys::InputAction;
     use crate::model::ClientId;
     use crate::outbox::OutboxReceiver;
@@ -324,12 +325,15 @@ mod tests {
     #[test]
     fn a_floating_box_takes_keys_first() {
         let (mut h, _rx) = numbered("");
-        h.state.open_float(ClientId(1), float("q", &[], None));
+        h.state.open_float(ClientId(1), float("q", &[Y], None));
         let box_up = |h: &Harness| h.state.clients[&ClientId(1)].floats.shown().is_some();
         h.input(1, b"\x02");
         assert!(box_up(&h) && numbers_up(&h), "the box swallowed the prefix");
+        h.clock.advance(ANSWER_GUARD);
         h.input(1, b"c");
-        assert!(!box_up(&h) && numbers_up(&h), "the key closed the box");
+        assert!(box_up(&h) && numbers_up(&h), "and the key after it");
+        h.input(1, b"y");
+        assert!(!box_up(&h) && numbers_up(&h), "the key answered the box");
         assert_eq!(windows(&h), 1);
         h.input(1, b"x");
         assert_closed_without_picking(&mut h);
