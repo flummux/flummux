@@ -1,4 +1,5 @@
-//! What a copy with no selection takes: the search match at the cursor.
+//! What a copy of the selection takes when nothing is selected: the search
+//! match at the cursor.
 
 use flummux_config::ModeKeys;
 
@@ -89,6 +90,13 @@ fn the_match_at_or_just_before_the_cursor_is_copied() {
         })
         .collect();
     assert_eq!(texts, ["", "", "two", "two", "two", "two", ""]);
+}
+
+#[test]
+fn the_match_holding_the_cursor_wins_over_one_ending_just_before_it() {
+    let (mut c, vi) = landed(20, "TWOtwo", "two", Down, ModeKeys::Vi);
+    c.move_to(at(0, 3), &vi);
+    assert_eq!(copied(&mut c, &vi), "two");
 }
 
 #[test]
