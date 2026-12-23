@@ -367,10 +367,16 @@ const X36: &[&str] = &[
 /// have no golden file.
 const X38: &[&str] = &["ed 2 on a blank screen", "ed 2 counts styled blanks"];
 
-/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36 or
-/// X38 changes its answer.
+/// Cases whose answer X42 changes: with a wrap pending, erasing to the end
+/// of the screen leaves the character in the last column, where the oracle
+/// erased it. They still run, with the invariants checked, but have no
+/// golden file.
+const X42: &[&str] = &["ed below with a pending wrap"];
+
+/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36,
+/// X38 or X42 changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    [X20, X23, X27, X32, X33, X36, X38]
+    [X20, X23, X27, X32, X33, X36, X38, X42]
         .iter()
         .any(|cases| cases.contains(&case.name))
 }

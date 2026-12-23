@@ -178,13 +178,14 @@ fn shift_lines(emu: &mut Emulator, count: u16, insert: bool) {
 }
 
 /// ICH: inserts `count` blank cells at the cursor, pushing the rest of the
-/// row right and off its end.
+/// row right and off its end. Past the last column it does nothing.
 pub(crate) fn insert_blank(emu: &mut Emulator, count: u16) {
     shift_cells(emu, count, true);
 }
 
 /// DCH: deletes `count` cells from the cursor on, pulling the rest of the
-/// row left and filling its end with blanks.
+/// row left and filling its end with blanks. Past the last column it does
+/// nothing.
 pub(crate) fn delete_chars(emu: &mut Emulator, count: u16) {
     shift_cells(emu, count, false);
 }
@@ -194,8 +195,11 @@ pub(crate) fn delete_chars(emu: &mut Emulator, count: u16) {
 /// blanks the cells left behind. The row's last cell is replaced, so the row
 /// no longer wraps. Deleting every cell of the row also ends the line that
 /// wrapped onto it (X36); as in tmux, inserting does so only where the row
-/// is one cell.
+/// is one cell. Past the last column it does nothing.
 fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
+    if cursor::past_last_column(emu) {
+        return;
+    }
     let blank = blank(emu);
     let col = usize::from(emu.cursor.col);
     let Some(line) = emu.grid.row_mut(emu.cursor.row) else {
@@ -224,20 +228,23 @@ fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
 }
 
 /// ECH: blanks `count` cells from the cursor on, stopping at the end of
-/// the row.
+/// the row. Past the last column it does nothing.
 pub(crate) fn erase_chars(emu: &mut Emulator, count: u16) {
+    if cursor::past_last_column(emu) {
+        return;
+    }
     let col = usize::from(emu.cursor.col);
     erase_cells(emu, emu.cursor.row, col, col + usize::from(count));
 }
 
 /// EL: blanks the cursor's row from the cursor to the end (0), from the
 /// start to the cursor (1) or all of it (2). Erasing to the end does nothing
-/// while a wrap is pending. Other modes do nothing.
+/// [past the last column](cursor::past_last_column). Other modes do nothing.
 pub(crate) fn clear_line(emu: &mut Emulator, mode: u16) {
     let (row, col) = (emu.cursor.row, usize::from(emu.cursor.col));
     let cols = usize::from(emu.grid.cols());
     match mode {
-        0 if emu.cursor.pending_wrap => {}
+        0 if cursor::past_last_column(emu) => {}
         0 => erase_cells(emu, row, col, cols),
         1 => erase_cells(emu, row, 0, col + 1),
         2 => erase_cells(emu, row, 0, cols),
@@ -247,15 +254,16 @@ pub(crate) fn clear_line(emu: &mut Emulator, mode: u16) {
 
 /// ED: blanks the screen from the cursor to the end (0), from the start to
 /// the cursor (1) or all of it (2), or drops the primary screen's history
-/// (3). Other modes do nothing. On the primary screen, 2 and a 0 that
-/// [`clears_from_home`] move the rows in use into history first.
+/// (3). Other modes do nothing. Past the last column, 0 clears only the rows
+/// below. On the primary screen, 2 and a 0 that [`clears_from_home`] move the
+/// rows in use into history first.
 pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     let (row, col) = (emu.cursor.row, usize::from(emu.cursor.col));
-    let (rows, cols) = (emu.grid.rows(), usize::from(emu.grid.cols()));
+    let rows = emu.grid.rows();
     match mode {
         0 if clears_from_home(emu) => retire_screen(emu),
         0 => {
-            erase_cells(emu, row, col, cols);
+            clear_line(emu, 0);
             reset_rows(emu, row + 1, rows);
         }
         1 => {
@@ -529,5 +537,71 @@ mod tests {
         assert_eq!(rows(&t), ["EEEE", "EEEE", "EEEE", ""]);
         let t = term(4, 4, b"\x1b[2;3r\x1b[?6h\x1b#8\x1b[2;2Hx");
         assert_eq!(text(&t, 1), "ExEE");
+    }
+
+    /// The sequences that act from the cursor on along its row.
+    const TO_THE_RIGHT: [&str; 8] = [
+        "\x1b[J", "\x1b[K", "\x1b[X", "\x1b[9X", "\x1b[@", "\x1b[9@", "\x1b[P", "\x1b[9P",
+    ];
+
+    /// X42: alacritty erases or moves the character in the last column.
+    #[test]
+    fn x42_with_a_wrap_pending_nothing_on_the_row_is_erased_or_moved() {
+        for seq in TO_THE_RIGHT {
+            for (cols, row) in [(5, "abcde"), (5, "abc中"), (1, "a")] {
+                let t = term(cols, 3, format!("{row}{seq}x").as_bytes());
+                assert_eq!(rows(&t), [row, "x", ""], "{row} {seq:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn x42_ed_0_with_a_wrap_pending_still_clears_the_rows_below() {
+        let t = term(5, 3, b"old\r\nold\r\nold\x1b[H+---+\x1b[J");
+        assert_eq!(rows(&t), ["+---+", "", ""]);
+        let t = term(5, 3, b"a\r\nb\r\n+---+\x1b[J");
+        assert_eq!(rows(&t), ["a", "b", "+---+"]);
+        assert_eq!(t.scroll_position(), (0, 0));
+    }
+
+    #[test]
+    fn x42_with_wrap_mode_off_the_last_character_is_erased() {
+        for seq in TO_THE_RIGHT {
+            for (row, left) in [("abcde", "abcd"), ("abc中", "abc")] {
+                let t = term(5, 3, format!("\x1b[?7l{row}{seq}").as_bytes());
+                assert_eq!(rows(&t), [left, "", ""], "{row} {seq:?}");
+            }
+        }
+    }
+
+    /// tmux goes by the mode in force when the row was printed.
+    #[test]
+    fn x42_the_wrap_mode_at_the_erase_decides() {
+        for seq in TO_THE_RIGHT {
+            for (feed, row) in [
+                ("abcde\x1b[?7l", "abcd"),
+                ("\x1b[?7labcde\x1b[?7h", "abcde"),
+            ] {
+                let t = term(5, 3, format!("{feed}{seq}").as_bytes());
+                assert_eq!(rows(&t), [row, "", ""], "{feed:?} {seq:?}");
+            }
+        }
+    }
+
+    /// tmux puts the restored cursor on the last column.
+    #[test]
+    fn x42_a_restored_pending_wrap_keeps_the_row_too() {
+        for restored in [
+            "\x1b7\x1b[H\x1b8",
+            "\x1b[s\x1b[H\x1b[u",
+            "\x1b[?1049h\x1b[?1049l",
+            "\x1b[?47h\x1b[?47l",
+            "\x1b[?1047h\x1b[?1047l",
+        ] {
+            for seq in TO_THE_RIGHT {
+                let t = term(5, 3, format!("abcde{restored}{seq}x").as_bytes());
+                assert_eq!(rows(&t), ["abcde", "x", ""], "{restored:?} {seq:?}");
+            }
+        }
     }
 }

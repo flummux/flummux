@@ -49,6 +49,18 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
     emu.dec.origin = emu.saved.origin;
 }
 
+/// Whether the cursor is past the last column: a wrap is pending and wrap
+/// mode is on. The next character then goes to the next row, and nothing on
+/// this row is at the cursor or right of it, so, as in tmux and not in
+/// alacritty, erasing, inserting and deleting from there leave the row alone
+/// (X42). With wrap mode off the cursor is on the last cell, which the next
+/// character overwrites. Unlike in tmux, the wrap mode in force now decides,
+/// not the one when the row was printed, and a wrap that a restored cursor
+/// brings back counts.
+pub(crate) fn past_last_column(emu: &Emulator) -> bool {
+    emu.cursor.pending_wrap && emu.dec.wrap
+}
+
 /// BS: one column left, unless at the first.
 pub(crate) fn backspace(emu: &mut Emulator) {
     if emu.cursor.col > 0 {
