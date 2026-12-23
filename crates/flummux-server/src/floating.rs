@@ -29,8 +29,10 @@ use tree::Tree;
 /// message or a warning is not one of them.
 pub(crate) const MAX_FLOATS: usize = 8;
 /// How long an asking box ignores keys once it is shown, so a person already
-/// typing into the pane beneath cannot answer it by accident. Keys inside it
-/// are swallowed, not queued.
+/// typing into the pane beneath cannot answer it by accident. Also how long a
+/// tree does nothing with the keys it takes once a prompt over it goes, so a
+/// key meant for the prompt cannot choose a line. Keys inside it are
+/// swallowed, not queued.
 pub(crate) const ANSWER_GUARD: Duration = Duration::from_millis(500);
 
 /// The most characters a title keeps.
@@ -502,6 +504,9 @@ pub(crate) struct Shown {
     pub(crate) since: Instant,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
+    /// For a tree, until when it does nothing with keys, once a prompt over
+    /// it has gone: they may have been meant for the prompt.
+    paused_until: Option<Instant>,
     /// Which of the boxes and messages shown to its client it is, counting
     /// from 1.
     nth: u64,
@@ -701,6 +706,7 @@ pub(crate) mod tests {
             panel,
             since,
             due: None,
+            paused_until: None,
             nth: 1,
         }
     }

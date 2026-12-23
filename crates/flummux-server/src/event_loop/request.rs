@@ -434,7 +434,7 @@ impl State {
             };
         }
         if self.tree_has_keys(client) {
-            return match self.tree_takes(client, action, read.pasted) {
+            return match self.tree_takes(client, action, read) {
                 TreeTake::Taken => Boxed::Taken,
                 TreeTake::Chose(choice) => Boxed::Chose(choice),
                 TreeTake::Pass => Boxed::Pass,

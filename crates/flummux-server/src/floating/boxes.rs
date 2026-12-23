@@ -8,8 +8,8 @@ use flummux_config::BoxPosition;
 use flummux_protocol::TermModes;
 
 use super::{
-    Body, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice, Screen, Shown, Take,
-    Typed, panel_for,
+    ANSWER_GUARD, Body, Ending, Float, KeyRule, Layer, MAX_FLOATS, MessageLayer, Notice, Screen,
+    Shown, Take, Typed, panel_for,
 };
 use crate::bindings::TableId;
 use crate::floating::tree::Tree;
@@ -246,6 +246,7 @@ impl Boxes {
             return Ended::new();
         };
         let mut ended = vec![(self.shown.remove(top).float, ending)];
+        self.pause_tree(&ended, now);
         ended.extend(self.bring_forward(screen.into(), position, now));
         ended
     }
@@ -261,6 +262,7 @@ impl Boxes {
         let is_due = |up: &mut Shown| up.due.is_some_and(|due| due <= now);
         let due = self.shown.extract_if(.., is_due);
         let mut ended: Ended = due.map(|up| (up.float, Ending::TimedOut)).collect();
+        self.pause_tree(&ended, now);
         ended.extend(self.bring_forward(screen.into(), position, now));
         ended
     }
@@ -292,6 +294,7 @@ impl Boxes {
                 squeezed.ended.push((up.float, Ending::CannotShow));
             }
         }
+        self.pause_tree(&squeezed.ended, now);
         let refused = self.bring_forward(screen, position, now);
         squeezed.ended.extend(refused);
         squeezed
@@ -307,14 +310,14 @@ impl Boxes {
         position: BoxPosition,
         now: Instant,
     ) -> Ended {
-        let float = if let Some(at) = self.shown.iter().rposition(|up| wanted(&up.float)) {
-            Some(self.shown.remove(at).float)
-        } else {
-            let at = self.waiting.iter().position(wanted);
-            at.and_then(|at| self.waiting.remove(at))
-        };
-        let withdrawn = float.map(|float| (float, Ending::Withdrawn));
-        let mut ended: Ended = withdrawn.into_iter().collect();
+        let mut ended = Ended::new();
+        if let Some(at) = self.shown.iter().rposition(|up| wanted(&up.float)) {
+            ended.push((self.shown.remove(at).float, Ending::Withdrawn));
+            self.pause_tree(&ended, now);
+        } else if let Some(at) = self.waiting.iter().position(wanted) {
+            let float = self.waiting.remove(at);
+            ended.extend(float.map(|float| (float, Ending::Withdrawn)));
+        }
         ended.extend(self.bring_forward(screen.into(), position, now));
         ended
     }
@@ -362,6 +365,25 @@ impl Boxes {
                 Body::Tree { tree, .. } => Some(&mut **tree),
                 Body::Text(_) | Body::Line { .. } | Body::Message(_) => None,
             })
+    }
+
+    /// Whether the tree on screen does nothing with a key typed `at`: one
+    /// typed less than [`ANSWER_GUARD`] after a prompt over the tree went.
+    pub(crate) fn tree_is_paused(&self, at: Instant) -> bool {
+        self.shown_tree()
+            .and_then(|up| up.paused_until)
+            .is_some_and(|until| at < until)
+    }
+
+    /// Has the tree on screen, if there is one, do nothing with keys for
+    /// [`ANSWER_GUARD`] from `now` if a prompt is among `gone`, the boxes that
+    /// just left the screen.
+    fn pause_tree(&mut self, gone: &[(Float, Ending)], now: Instant) {
+        if gone.iter().any(|(float, _)| float.layer == Layer::Prompt)
+            && let Some(up) = self.shown.iter_mut().find(|up| up.float.tree().is_some())
+        {
+            up.paused_until = Some(now + ANSWER_GUARD);
+        }
     }
 
     /// When the first box on screen to go by itself does, if one does.
@@ -413,6 +435,7 @@ impl Boxes {
             float,
             panel,
             since: now,
+            paused_until: None,
         };
         self.shown.insert(at, up);
     }

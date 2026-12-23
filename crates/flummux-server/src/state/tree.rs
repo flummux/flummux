@@ -6,7 +6,9 @@ use crate::command::{
     Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
 };
 use crate::floating::tree::{Item, Node, Press, Tree, TreeView};
-use crate::floating::{Body, BoxMouse, BoxSize, Content, Ending, Float, KeyRule, Layer, Opener};
+use crate::floating::{
+    Body, BoxMouse, BoxSize, Content, Ending, Float, KeyRule, Layer, Opener, ReadSoFar,
+};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
@@ -85,25 +87,31 @@ impl State {
     }
 
     /// What the tree on `client`'s screen does with `action`, one of the
-    /// actions of a read that held a paste when `pasted`, when it is the one
-    /// to take the client's keys ([`State::tree_has_keys`]). Keys after the
-    /// prefix, and in a key table, pass; every other key goes to the tree,
-    /// unless the read held a paste, when it is swallowed. Bytes for the pane
-    /// are swallowed. Pastes and focus reports are not a tree's, and its mouse
-    /// is for [`State::mouse_in_box`]. A key that closes the tree does nothing
+    /// actions of `read`, when it is the one to take the client's keys
+    /// ([`State::tree_has_keys`]). Keys after the prefix, and in a key table,
+    /// pass; every other key goes to the tree, unless `read` held a paste or
+    /// the key was typed just after a prompt over the tree went
+    /// ([`Boxes::tree_is_paused`](crate::floating::Boxes::tree_is_paused)),
+    /// when it is swallowed. Bytes for the pane are swallowed. Pastes and
+    /// focus reports are not a tree's, and its mouse, which never pauses, is
+    /// for [`State::mouse_in_box`]. A key that closes the tree does nothing
     /// else; the keys after it act on what is there then.
     pub(crate) fn tree_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
-        pasted: bool,
+        read: ReadSoFar,
     ) -> TreeTake {
+        let paused = self
+            .clients
+            .get(&client)
+            .is_some_and(|entry| entry.boxes.tree_is_paused(read.at));
         match *action {
             InputAction::Paste { .. } | InputAction::Focus(_) | InputAction::Mouse(_) => {
                 TreeTake::Pass
             }
             InputAction::Key { table, .. } if table != TableId::ROOT => TreeTake::Pass,
-            InputAction::Key { key, .. } if !pasted => self.press_tree(client, key),
+            InputAction::Key { key, .. } if !read.pasted && !paused => self.press_tree(client, key),
             InputAction::Key { .. } | InputAction::Forward(_) => TreeTake::Taken,
         }
     }
