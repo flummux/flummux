@@ -169,9 +169,9 @@ impl State {
     }
 
     /// Handles how `pane`'s start went. A started process gets its probe
-    /// installed, unless its pane closed meanwhile: dropping the probe then
-    /// lets the process end, since the pane's handle is already gone. Nor
-    /// does a pane kept dead because the process exited first: its pid may
+    /// installed, unless its pane closed meanwhile: the process then ends
+    /// without it, since the pane's handle is already gone. Nor does a pane
+    /// kept dead because the process exited first get one: its pid may
     /// already name another process. A start that ran nothing because its
     /// pane had closed needs nothing. A failed start closes the pane as if
     /// its process had exited and tells the clients attached to its session
