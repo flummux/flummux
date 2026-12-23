@@ -2322,9 +2322,10 @@ that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and
 the wheel are uses, and so is attaching, being moved to the session or being
 told by `switch-client -t` to show the session it shows already; a focus
-report and pointer motion are not. tmux differs in three of these: it counts a
-focus report and the pointer motion its terminal reports, and does not count a
-move by `switch-client`. `display-message`, `display-panes` and `choose-tree`
+report and pointer motion are not. tmux differs in four of these: it counts a
+focus report and the pointer motion its terminal reports, and does not count
+`switch-client -t`, whether it moves the client or names the session it shows
+already. `display-message`, `display-panes` and `choose-tree`
 look in the target session (the session of `display-message`'s `-t` pane, if it
 has one). `switch-client -t` looks in the session the command runs in (the
 session of `$FLUMMUX_PANE`, else the most recently used one), whichever session
