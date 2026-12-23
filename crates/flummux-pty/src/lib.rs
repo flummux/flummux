@@ -5,12 +5,15 @@
 //! as its controlling terminal, and returns the master as an async reader and
 //! writer.
 //!
-//! This is the one workspace crate that does not forbid `unsafe_code`. Three
+//! This is the one workspace crate that does not forbid `unsafe_code`. Six
 //! blocks in the `spawn` module need it: the `pre_exec` hook that makes the
-//! child a session leader, resetting the child's signals in that hook, and
-//! registering the master with tokio's reactor. A fourth, in the `foreground`
-//! module on macOS alone, asks the kernel for a process's name. Everything
-//! else here uses safe `rustix` calls.
+//! child a session leader, resetting the child's signals in that hook,
+//! registering the master with tokio's reactor, and three more in the hook
+//! that keep descriptors this process inherited out of the child: marking one
+//! close-on-exec, marking a range of them on Linux, and asking macOS how far
+//! their numbers go. A seventh, in the `foreground` module on macOS alone,
+//! asks the kernel for a process's name. Everything else here uses safe
+//! `rustix` calls.
 
 mod attrs;
 mod foreground;
@@ -116,14 +119,14 @@ impl Pty {
 /// `cmd.arg0` when set, else `argv[0]`.
 ///
 /// The child is a session leader whose controlling terminal is the PTY, with
-/// the slave as its stdin, stdout and stderr and no other descriptor, as long
-/// as every descriptor open in this process, inherited ones included, is
-/// close-on-exec. This crate opens its own that way (`open.rs`, `O_CLOEXEC`
-/// from creation, so a concurrent spawn cannot inherit them), but nothing
-/// closes the rest: a descriptor without the flag, such as one the server
-/// inherited from the shell that started its client, reaches every pane. The
-/// test `no_fds_leak_into_child` pins this on a clean process. The child
-/// starts in cooked mode with the attributes `attrs` sets: UTF-8-aware
+/// the slave as its stdin, stdout and stderr. No other descriptor of this
+/// process reaches it, whether or not it is close-on-exec, such as one the
+/// server inherited from the shell that started its client; the start fails
+/// if they cannot be marked, which on Linux before 5.11 needs `/proc`. This
+/// crate still opens its own descriptors close-on-exec from creation
+/// (`open.rs`), because other children of this process do not go through the
+/// hook that marks the rest. The child starts in cooked mode with the
+/// attributes `attrs` sets: UTF-8-aware
 /// erase, [`ERASE`] as the erase character, 38400 baud and no tab expansion.
 /// It starts with every standard signal at its default disposition and none
 /// blocked, whatever this process ignores or blocks.
