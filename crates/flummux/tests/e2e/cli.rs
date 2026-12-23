@@ -216,13 +216,39 @@ async fn bad_config_is_reported_before_start() {
 }
 
 #[tokio::test]
+async fn a_setting_that_cannot_be_used_is_reported_once() {
+    let h = Harness::new("c8");
+    h.write_default_config("[actions.split-window]\nhorizontal = \"Ctl-a\"\n");
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    let line = format!(
+        "flummux: {}: [actions.split-window] horizontal: unknown key \"Ctl-a\"\n",
+        h.default_config_path().display()
+    );
+    assert_eq!(out, line);
+    assert!(!h.socket_path().exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn a_toml_syntax_error_is_reported_once() {
+    let h = Harness::new("c9");
+    h.write_default_config("[options\n");
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert_eq!(out.matches("1 | [options").count(), 1, "{out}");
+}
+
+#[tokio::test]
 async fn explicit_missing_file_is_an_error() {
     let h = Harness::new("c2");
     let (status, out) = h
         .run_to_end(&["-f", "/nonexistent.toml", "new", "-d"])
         .await;
     assert_eq!(status.code(), Some(1), "{out}");
-    assert!(out.contains("/nonexistent.toml"), "{out}");
+    assert_eq!(
+        out,
+        "flummux: /nonexistent.toml: cannot read: No such file or directory (os error 2)\n"
+    );
     assert!(!h.socket_path().exists(), "no server was started");
 }
 

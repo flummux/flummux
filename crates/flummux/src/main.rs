@@ -371,6 +371,9 @@ async fn create_detached(
 mod tests {
     use std::time::Duration;
 
+    use flummux_client::ClientError;
+    use flummux_protocol::{CodecError, HandshakeError};
+
     use super::*;
 
     /// Only a guard against hangs.
@@ -396,6 +399,26 @@ mod tests {
         let finished = done.recv_timeout(GUARD);
         drop(release);
         assert!(finished.is_ok(), "the exit waited for stuck blocking work");
+    }
+
+    #[test]
+    fn a_connection_error_names_its_cause_once() {
+        let io = || io::Error::other("gone");
+        let errors: [(anyhow::Error, &str); 4] = [
+            (CodecError::from(io()).into(), "i/o error: gone"),
+            (
+                HandshakeError::from(CodecError::from(io())).into(),
+                "i/o error: gone",
+            ),
+            (ClientError::from(io()).into(), "i/o error: gone"),
+            (
+                ClientError::from(CodecError::from(io())).into(),
+                "protocol error: i/o error: gone",
+            ),
+        ];
+        for (error, line) in errors {
+            assert_eq!(format!("{error:#}"), line);
+        }
     }
 
     fn parse_new(args: &[&str]) -> NewSession {

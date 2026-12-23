@@ -5,12 +5,13 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-/// Errors from reading or writing a framed message.
+/// Errors from reading or writing a framed message. The text holds the whole
+/// cause, so there is no `source()`.
 #[derive(Debug, thiserror::Error)]
 pub enum CodecError {
     /// The underlying stream failed.
     #[error("i/o error: {0}")]
-    Io(#[from] io::Error),
+    Io(io::Error),
     /// The declared length exceeds [`MAX_MESSAGE_LEN`].
     #[error("message length {len} exceeds the maximum")]
     TooLarge {
@@ -26,6 +27,12 @@ pub enum CodecError {
     /// The stream ended in the middle of a message.
     #[error("stream ended inside a message")]
     Truncated,
+}
+
+impl From<io::Error> for CodecError {
+    fn from(error: io::Error) -> CodecError {
+        CodecError::Io(error)
+    }
 }
 
 /// Size of the big-endian length prefix before each body.

@@ -305,7 +305,7 @@ pub(crate) fn loaded_config(config: ServerConfig) -> LoadedConfig {
 pub(crate) fn load_error(path: &str) -> LoadError {
     LoadError::Settings {
         path: path.into(),
-        source: SettingsError::option("prefix", "bad"),
+        error: SettingsError::option("prefix", "bad"),
     }
 }
 
