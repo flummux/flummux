@@ -1,10 +1,18 @@
-//! Questions an agent asks a person, held until each ends. One shows at a time
-//! on a client, in a floating box on the attached client used most recently,
-//! and the others wait in arrival order, also for the gap after one that was
-//! not answered ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)). However a
-//! question ends, its request is answered once, with how; only a cancel, a
-//! policy that no longer allows it and a stopping server make an error of it.
-//! What the person answered is never logged.
+//! Questions an agent asks a person. A question outlives the call that asked
+//! it: it is held in [`Questions`] until it ends, and a call that waits for it
+//! is one late reply, a [`QuestionCall`]. One question shows at a time on a
+//! client, in a floating box on the attached client used most recently, and
+//! the others wait, in the order they came or were allowed, also for the gap
+//! after one that was not answered
+//! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)).
+//!
+//! However a question ends, one call is answered with how: the one that waits
+//! for it, or else the next, for which the result is kept. Only a cancel, a
+//! refusal, a policy that no longer allows it and a stopping server make an
+//! error of it. A question or a result that no call waits for lasts
+//! [`ORPHAN_LIMIT`]. What the person answered is never logged.
+
+mod store;
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -12,47 +20,89 @@ use std::time::{Duration, Instant};
 use flummux_protocol::{AgentReply, PromptEnd};
 
 use super::{Awaiting, End, Ticket};
-use crate::command::{Actor, Command, QuestionText};
+use crate::command::{
+    Actor, Ask, Command, QuestionError, QuestionText, check_question_id, question_wait,
+};
 use crate::floating::{Asker, Ending, Float, Opener, Question};
 use crate::model::{AgentId, ClientId, PaneId};
 use crate::state::State;
+use crate::state::authorize::Confirmed;
 use crate::state::reload::SERVER_EXITED;
+
+pub(crate) use store::{Asking, Questions};
+use store::{OpenQuestion, QuestionResult, Stage};
 
 /// The most unfinished questions an agent may have, shown and waiting.
 const MAX_QUESTIONS: usize = 4;
 /// The most ids an agent withdrew before their question came that are
 /// remembered for its connection.
 const MAX_WITHDRAWN: usize = 32;
+/// How long a question, or its result, lasts while no call waits for it. An
+/// agent that wants the answer calls again at once, so one that has not by
+/// then has stopped, and its box would only hold the person's keys. It is long
+/// enough for an agent that has to think between two calls.
+pub(crate) const ORPHAN_LIMIT: Duration = Duration::from_secs(30);
 
-/// A reply owed once the person answers a question or it ends otherwise.
-#[derive(Debug)]
-struct PendingQuestion {
-    /// The agent that asks.
-    actor: Actor,
-    /// What the agent calls it.
-    id: String,
-    /// What it asks.
-    asks: QuestionText,
-    /// How long it stays once it shows, if it has a time limit.
-    lasts: Option<Duration>,
-    /// Its number, which its box carries.
-    number: u64,
-    /// The client whose screen holds its box; `None` while it waits its turn.
-    asked: Option<ClientId>,
+/// What a call that is to wait for a question gets: the reply it is owed
+/// later, or, as the error, the one it is owed now.
+pub(crate) type Waited = Result<Box<dyn Awaiting>, Result<AgentReply, String>>;
+
+/// The reply to a call whose question ended with `result`.
+fn reply_of(result: QuestionResult) -> Result<AgentReply, String> {
+    result.map(|end| AgentReply::Prompted { end })
 }
 
-impl PendingQuestion {
-    /// Whether it is `agent`'s question `id`.
-    fn is(&self, agent: Option<AgentId>, id: &str) -> bool {
-        self.actor.agent() == agent && self.id == id
+/// A reply owed once a question ends or the call has waited long enough.
+#[derive(Debug)]
+struct QuestionCall {
+    /// The number of the question it waits for.
+    number: u64,
+    /// When it is answered [`PromptEnd::Pending`], if it does not wait until
+    /// the question ends.
+    until: Option<Instant>,
+    /// Whether it is the call that asked, whose cancel ends the question. The
+    /// cancel of a later one ends only that call: hosts cancel calls for
+    /// reasons of their own, and the person may be typing.
+    asked: bool,
+}
+
+impl Awaiting for QuestionCall {
+    fn deadline(&self) -> Option<Instant> {
+        self.until
     }
 
-    /// Takes its box down, if it has one, and logs that it ended as `how`.
+    fn end(self: Box<Self>, state: &mut State, ticket: Ticket, why: End) {
+        let result = match why {
+            End::Gone => return,
+            End::Due => {
+                state.leave_question(self.number);
+                Ok(PromptEnd::Pending)
+            }
+            End::Cancelled if !self.asked => {
+                state.leave_question(self.number);
+                Err(why.to_string())
+            }
+            End::Cancelled | End::Stopping | End::PaneClosed(_) => {
+                if let Some(question) = state.questions.take(|q| q.number == self.number) {
+                    question.take_down(state, &why);
+                }
+                Err(why.to_string())
+            }
+        };
+        state.reply_to_agent(ticket, reply_of(result));
+    }
+}
+
+impl OpenQuestion {
+    /// Takes down its box, or the prompt that asks the person to allow it, if
+    /// one is up, and logs that it ended as `how`.
     fn take_down(&self, state: &mut State, how: &dyn fmt::Display) {
-        if let Some(client) = self.asked {
-            state.withdraw_float(client, |float| {
+        match self.stage {
+            Stage::Confirming => state.withdraw_confirmation(self.number),
+            Stage::Waiting => {}
+            Stage::Shown(client) => state.withdraw_float(client, |float| {
                 float.opener == Opener::Question(self.number)
-            });
+            }),
         }
         self.log_ended(how);
     }
@@ -60,38 +110,28 @@ impl PendingQuestion {
     /// Logs that it ended as `how`, which must not hold the answer.
     fn log_ended(&self, how: &dyn fmt::Display) {
         tracing::info!(
-            agent = self.actor.agent().map(tracing::field::display),
-            id = %self.id,
-            client = self.asked.map(tracing::field::display),
+            agent = self.asking.actor.agent().map(tracing::field::display),
+            id = %self.asking.id,
+            client = self.shown_on().map(tracing::field::display),
             how = %how,
             "question ended"
         );
     }
 }
 
-impl Awaiting for PendingQuestion {
-    fn end(self: Box<Self>, state: &mut State, ticket: Ticket, why: End) {
-        self.take_down(state, &why);
-        if why != End::Gone {
-            state.reply_to_agent(ticket, Err(why.to_string()));
-        }
-    }
-}
-
 impl State {
     /// Whether `actor` has a question `id` that has not ended, one the person
-    /// is still asked to allow included.
-    pub(crate) fn has_question(&mut self, actor: &Actor, id: &str) -> bool {
+    /// is still asked to allow included, or whose result is kept.
+    pub(crate) fn has_question(&self, actor: &Actor, id: &str) -> bool {
         let agent = actor.agent();
-        let held = self.pending.find_mut(|q: &PendingQuestion| q.is(agent, id));
-        held.is_some() || self.confirms_question(agent, id)
+        self.questions.each().any(|q| q.is(agent, id)) || self.questions.kept(agent, id).is_some()
     }
 
     /// How `actor`'s question `id`, which asks `asks`, is over before it can
     /// wait, if it is: it was withdrawn beforehand, which is then forgotten, a
     /// part of it is over its limit, or the agent has [`MAX_QUESTIONS`]
     /// already, those the person is still to allow not counted.
-    pub(crate) fn question_over_already(
+    fn question_over_already(
         &mut self,
         actor: &Actor,
         id: &str,
@@ -103,42 +143,160 @@ impl State {
         if Question::new(asks).is_err() {
             return Some(PromptEnd::CannotShow);
         }
-        let held = self.pending.each_mut::<PendingQuestion>();
-        let too_many = held.filter(|held| held.actor == *actor).count() >= MAX_QUESTIONS;
+        let allowed = |q: &&OpenQuestion| q.asking.actor == *actor && q.stage != Stage::Confirming;
+        let too_many = self.questions.each().filter(allowed).count() >= MAX_QUESTIONS;
         too_many.then_some(PromptEnd::TooMany)
     }
 
-    /// The entry of `actor`'s question `id`, which the policy allowed: it
-    /// asks `asks` and stays for `lasts`. [`State::ask_next_question`] shows
-    /// it once it is held.
+    /// How the question `asking`, which is allowed, is over before it can
+    /// wait, if it is: as [`State::question_over_already`] says, or because no
+    /// client is attached.
+    fn cannot_wait(&mut self, asking: &Asking) -> Option<PromptEnd> {
+        self.question_over_already(&asking.actor, &asking.id, &asking.asks)
+            .or_else(|| {
+                self.most_recent_client()
+                    .is_none()
+                    .then_some(PromptEnd::NoClient)
+            })
+    }
+
+    /// Asks `asking`, which the policy allowed, for a call that waits until
+    /// `until`. [`State::ask_next_question`] shows it.
+    pub(crate) fn ask_question(&mut self, asking: Asking, until: Option<Instant>) -> Waited {
+        if let Some(end) = self.cannot_wait(&asking) {
+            return Err(reply_of(Ok(end)));
+        }
+        let number = self.questions.open(asking, Stage::Waiting);
+        self.call_waits(number, until, true)
+    }
+
+    /// Has the person asked whether `asking` may be asked, as the policy says
+    /// in `ask`, for a call that waits until `until`. They are not if the
+    /// question is [over already](State::question_over_already).
+    pub(crate) fn confirm_question(
+        &mut self,
+        asking: Asking,
+        ask: Ask,
+        until: Option<Instant>,
+    ) -> Waited {
+        let actor = asking.actor;
+        if let Some(end) = self.question_over_already(&actor, &asking.id, &asking.asks) {
+            return Err(reply_of(Ok(end)));
+        }
+        let Some(client) = self.client_of(&actor) else {
+            return Err(Err(End::Gone.to_string()));
+        };
+        let number = self.questions.open(asking, Stage::Confirming);
+        let ticket = self.pending.server_ticket(client);
+        let Ask { command, kinds } = ask;
+        let then = Box::new(move |state: &mut State, answer| state.question_judged(number, answer));
+        self.confirm_later(ticket, actor, vec![command], kinds, Some(number), then);
+        self.call_waits(number, until, true)
+    }
+
+    /// Lets question `number` wait its turn, after those already waiting, if
+    /// the person allowed it, and ends it if they did not or it cannot wait.
+    fn question_judged(&mut self, number: u64, answer: Result<Confirmed, String>) {
+        let allowed = answer.and_then(|confirmed| {
+            let ran = self.dispatch_confirmed(confirmed);
+            ran.map_err(|err| err.to_string())
+        });
+        let Some(mut question) = self.questions.take(|q| q.number == number) else {
+            return;
+        };
+        let over = match allowed {
+            Ok(_) => self.cannot_wait(&question.asking).map(Ok),
+            Err(why) => Some(Err(why)),
+        };
+        if let Some(result) = over {
+            self.settle_question(question, result);
+        } else {
+            question.stage = Stage::Waiting;
+            self.questions.hold(question);
+        }
+    }
+
+    /// Has a call of `actor`'s wait `wait_ms` milliseconds for its question
+    /// `id`.
     ///
     /// # Errors
     ///
-    /// How it ended when it is over before it can wait, as
-    /// [`State::question_over_already`] says or because no client is attached.
-    pub(crate) fn question_entry(
+    /// [`QuestionError`] when the request breaks a rule, the agent has no such
+    /// question or another call waits for it.
+    pub(crate) fn await_question(
         &mut self,
-        actor: Actor,
+        actor: &Actor,
         id: String,
-        asks: QuestionText,
-        lasts: Option<Duration>,
-    ) -> Result<Box<dyn Awaiting>, PromptEnd> {
-        if let Some(end) = self.question_over_already(&actor, &id, &asks) {
-            return Err(end);
+        wait_ms: u64,
+    ) -> Result<Waited, QuestionError> {
+        check_question_id(&id)?;
+        let until = self.now() + question_wait(wait_ms)?;
+        let agent = actor.agent();
+        let number = match self.questions.each().find(|q| q.is(agent, &id)) {
+            Some(open) if open.unawaited.is_none() => return Err(QuestionError::Awaited(id)),
+            Some(open) => open.number,
+            None => match self.questions.kept(agent, &id) {
+                Some(number) => number,
+                None => return Err(QuestionError::Unknown(id)),
+            },
+        };
+        Ok(self.call_waits(number, Some(until), false))
+    }
+
+    /// What a call gets that is to wait until `until` for question `number`,
+    /// which it `asked` or not: the kept result, if it has ended.
+    fn call_waits(&mut self, number: u64, until: Option<Instant>, asked: bool) -> Waited {
+        if let Some(result) = self.questions.take_kept(number) {
+            return Err(reply_of(result));
         }
-        if self.most_recent_client().is_none() {
-            return Err(PromptEnd::NoClient);
+        if let Some(question) = self.questions.find_mut(|q| q.number == number) {
+            question.unawaited = None;
         }
-        let number = self.next_question;
-        self.next_question += 1;
-        Ok(Box::new(PendingQuestion {
-            actor,
-            id,
-            asks,
-            lasts,
+        Ok(Box::new(QuestionCall {
             number,
-            asked: None,
+            until,
+            asked,
         }))
+    }
+
+    /// Starts the time question `number` lasts with no call waiting for it.
+    fn leave_question(&mut self, number: u64) {
+        let until = self.now() + ORPHAN_LIMIT;
+        if let Some(question) = self.questions.find_mut(|q| q.number == number) {
+            question.unawaited = Some(until);
+        }
+    }
+
+    /// Takes down every question, and drops every kept result, for which no
+    /// call has waited for [`ORPHAN_LIMIT`].
+    pub(super) fn expire_unawaited(&mut self) {
+        let now = self.now();
+        self.questions.drop_expired(now);
+        let is_due = |q: &OpenQuestion| q.unawaited.is_some_and(|until| until <= now);
+        while let Some(question) = self.questions.take(is_due) {
+            question.take_down(self, &"no call waited for it");
+        }
+    }
+
+    /// Takes down every question of `agent`, whose connection has gone, and
+    /// drops its results.
+    pub(in crate::state) fn drop_questions(&mut self, agent: AgentId) {
+        let is_its = |q: &OpenQuestion| q.asking.actor.agent() == Some(agent);
+        while let Some(question) = self.questions.take(is_its) {
+            question.take_down(self, &End::Gone);
+        }
+        self.questions.drop_kept_of(agent);
+    }
+
+    /// Answers the call that waits for `question`, which has ended and been
+    /// taken from [`Questions`], with `result`, or keeps that for the next.
+    fn settle_question(&mut self, question: OpenQuestion, result: QuestionResult) {
+        let number = question.number;
+        let call = |call: &QuestionCall| call.number == number;
+        match self.pending.take_first(call) {
+            Some((ticket, _)) => self.reply_to_agent(ticket, reply_of(result)),
+            None => self.questions.keep(question, result),
+        }
     }
 
     /// Shows the oldest question waiting its turn on the attached client used
@@ -177,13 +335,14 @@ impl State {
     /// Whether a question waits its turn that may still show: none does once
     /// the server is stopping.
     fn has_waiting_question(&self) -> bool {
-        !self.stopping && self.pending.has(|q: &PendingQuestion| q.asked.is_none())
+        !self.stopping && self.questions.each().any(|q| q.stage == Stage::Waiting)
     }
 
     /// Whether `client`'s screen holds a question.
     fn shows_question(&self, client: ClientId) -> bool {
-        self.pending
-            .has(|q: &PendingQuestion| q.asked == Some(client))
+        self.questions
+            .each()
+            .any(|q| q.stage == Stage::Shown(client))
     }
 
     /// When `client` may be shown a question again, if one on its screen ever
@@ -195,53 +354,42 @@ impl State {
     /// Settles question `number`, whose box on a client ended as `ending`.
     /// Nothing for one that has already ended.
     pub(in crate::state) fn question_ended(&mut self, number: u64, ending: Ending) {
-        let Some((ticket, question)) = self
-            .pending
-            .take_first(|q: &PendingQuestion| q.number == number)
-        else {
+        let Some(question) = self.questions.take(|q| q.number == number) else {
             return;
         };
         question.log_ended(&ending);
-        let end = match ending {
-            Ending::Chosen(answer) => PromptEnd::Answered {
+        let result = match ending {
+            Ending::Chosen(answer) => Ok(PromptEnd::Answered {
                 chosen: answer.chosen,
                 text: answer.text,
-            },
-            _ if self.stopping => {
-                self.reply_to_agent(ticket, Err(SERVER_EXITED.to_owned()));
-                return;
-            }
-            Ending::Dismissed => PromptEnd::Dismissed,
-            Ending::TimedOut => PromptEnd::Timeout,
-            Ending::CannotShow => PromptEnd::CannotShow,
-            Ending::Withdrawn => PromptEnd::Withdrawn,
+            }),
+            _ if self.stopping => Err(SERVER_EXITED.to_owned()),
+            Ending::Dismissed => Ok(PromptEnd::Dismissed),
+            Ending::TimedOut => Ok(PromptEnd::Timeout),
+            Ending::CannotShow => Ok(PromptEnd::CannotShow),
+            Ending::Withdrawn => Ok(PromptEnd::Withdrawn),
             Ending::Gone | Ending::Displaced | Ending::Answered(_) | Ending::Entered => {
-                PromptEnd::ClientGone
+                Ok(PromptEnd::ClientGone)
             }
         };
-        self.reply_to_agent(ticket, Ok(AgentReply::Prompted { end }));
+        self.settle_question(question, result);
     }
 
     /// Ends question `id` of `actor`, the agent on `client`, as
     /// [`PromptEnd::Withdrawn`], whether it shows, waits or is still to be
-    /// allowed by the person. With no such question the id is remembered, so
-    /// that one that arrives later never shows: the last [`MAX_WITHDRAWN`]
-    /// are. The id must be one a question can have.
+    /// allowed by the person, and tells the call that waits for it, if one
+    /// does. A result kept of it is dropped. With neither, the id is
+    /// remembered, so that a question that arrives later never shows: the last
+    /// [`MAX_WITHDRAWN`] are. The id must be one a question can have.
     pub(crate) fn withdraw_question(&mut self, client: ClientId, actor: &Actor, id: String) {
         let agent = actor.agent();
-        let held = self
-            .pending
-            .take_first(|q: &PendingQuestion| q.is(agent, &id));
-        let withdrawn = match held {
-            Some((ticket, question)) => {
-                question.take_down(self, &Ending::Withdrawn);
-                Some(ticket)
+        if let Some(question) = self.questions.take(|q| q.is(agent, &id)) {
+            question.take_down(self, &Ending::Withdrawn);
+            if question.unawaited.is_none() {
+                self.settle_question(question, Ok(PromptEnd::Withdrawn));
             }
-            None => self.withdraw_confirmation(agent, &id),
-        };
-        if let Some(ticket) = withdrawn {
-            let end = PromptEnd::Withdrawn;
-            self.reply_to_agent(ticket, Ok(AgentReply::Prompted { end }));
+        } else if let Some(number) = self.questions.kept(agent, &id) {
+            self.questions.take_kept(number);
         } else if let Some(seat) = self
             .clients
             .get_mut(&client)
@@ -255,15 +403,26 @@ impl State {
         }
     }
 
-    /// Judges every question again under the policy now in force, as
-    /// [`State::take_denied`] does, and ends each it no longer plainly allows
-    /// with the denial.
+    /// Judges every question that was allowed again under the policy now in
+    /// force, as [`State::denials`] does, and ends each it no longer plainly
+    /// allows with the denial.
     pub(in crate::state) fn rejudge_questions(&mut self) {
-        let denied =
-            self.take_denied(|q: &PendingQuestion| (q.actor, Command::PromptUser(q.asks.clone())));
-        for (ticket, question, denial) in denied {
-            question.take_down(self, &denial);
-            self.reply_to_agent(ticket, Err(denial));
+        let allowed = |q: &&OpenQuestion| q.stage != Stage::Confirming;
+        let (numbers, asked): (Vec<_>, Vec<_>) = self
+            .questions
+            .each()
+            .filter(allowed)
+            .map(|q| {
+                let runs = Command::PromptUser(q.asking.asks.clone());
+                (q.number, (q.asking.actor, runs))
+            })
+            .unzip();
+        for (number, denial) in numbers.into_iter().zip(self.denials(asked)) {
+            let Some(denial) = denial else { continue };
+            if let Some(question) = self.questions.take(|q| q.number == number) {
+                question.take_down(self, &denial);
+                self.settle_question(question, Err(denial));
+            }
         }
     }
 
@@ -285,29 +444,24 @@ impl State {
 
     /// Ends the oldest question waiting its turn as `end`, logged as `how`.
     fn end_waiting_question(&mut self, end: PromptEnd, how: &str) {
-        let waiting = self
-            .pending
-            .take_first(|q: &PendingQuestion| q.asked.is_none());
-        if let Some((ticket, question)) = waiting {
+        if let Some(question) = self.questions.take(|q| q.stage == Stage::Waiting) {
             question.log_ended(&how);
-            self.reply_to_agent(ticket, Ok(AgentReply::Prompted { end }));
+            self.settle_question(question, Ok(end));
         }
     }
 
     /// Shows the oldest question waiting its turn on `client`.
     fn put_question_up(&mut self, client: ClientId) {
-        let waiting = self
-            .pending
-            .find_mut(|q: &PendingQuestion| q.asked.is_none());
+        let waiting = self.questions.find_mut(|q| q.stage == Stage::Waiting);
         let Some(waiting) = waiting else {
             return;
         };
-        let Ok(question) = Question::new(&waiting.asks) else {
+        let Ok(question) = Question::new(&waiting.asking.asks) else {
             self.end_waiting_question(PromptEnd::CannotShow, "too long");
             return;
         };
-        waiting.asked = Some(client);
-        let (number, lasts, actor) = (waiting.number, waiting.lasts, waiting.actor);
+        waiting.stage = Stage::Shown(client);
+        let (number, lasts, actor) = (waiting.number, waiting.asking.lasts, waiting.asking.actor);
         let asker = self.asker(&actor);
         tracing::info!(
             agent = actor.agent().map(tracing::field::display),

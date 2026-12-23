@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use super::{
-    BufferRow, Command, CommandKind, ExitWatch, PaneRow, PaneScope, QuestionText, SessionRow,
-    WaitFor, WindowRow, WindowScope,
+    BufferRow, Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
+    WindowScope,
 };
 use crate::bindings::TargetError;
 use crate::buffers::BufferError;
@@ -209,8 +209,8 @@ pub enum Outcome {
         /// not read the pane outright.
         output_at: Option<u64>,
     },
-    /// The policy let an agent ask a person this question.
-    QuestionAllowed(QuestionText),
+    /// The policy let an agent ask a person a question.
+    QuestionAllowed,
     /// A pane went into copy mode, or paged up in it.
     CopyModeEntered,
     /// A copy-mode command ran.

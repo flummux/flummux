@@ -2,27 +2,15 @@
 //! and the typed requests it sends after. Each request is first admitted
 //! against the registry of pending replies (`state/pending.rs`): one reusing
 //! the id of a request still waiting, or sent while its agent has the most
-//! replies waiting, is refused, and `Cancel` and `WithdrawPrompt` are answered
-//! here. Any other is routed to the child module for its group (`input`
-//! types, `read` captures and lists, `buffers` keeps paste buffers, `actions`
-//! changes everything else), which runs it as a [`Command`] through
-//! [`State::dispatch`], as the agent, and gives one [`Reply`]. That reply is
-//! delivered here, carrying the request's id, now or later, through the
-//! registry: a split's, for example, once the pane it created has started or
-//! failed to start, and a command the policy asks the user about once the user
-//! has answered, and, if they allowed it, it has run.
-
-/// The paste buffer requests, as a pattern: [`State::route`] sends them to
-/// [`buffers::answer`], and [`actions::answer`] names them as not its own.
-macro_rules! buffer_request {
-    () => {
-        (AgentRequest::SetBuffer { .. }
-            | AgentRequest::RenameBuffer { .. }
-            | AgentRequest::PasteBuffer { .. }
-            | AgentRequest::DeleteBuffer { .. }
-            | AgentRequest::ListBuffers)
-    };
-}
+//! replies waiting, is refused, and `Cancel`, `WithdrawPrompt` and
+//! `AwaitPrompt` are answered here. Any other is routed to the child module
+//! for its group (`input` types, `read` captures and lists, `buffers` keeps
+//! paste buffers, `actions` changes everything else), which runs it as a
+//! [`Command`] through [`State::dispatch`], as the agent, and gives one
+//! [`Reply`]. That reply is delivered here, carrying the request's id, now or
+//! later, through the registry: a split's, for example, once the pane it
+//! created has started or failed to start, and a command the policy asks the
+//! user about once the user has answered, and, if they allowed it, it has run.
 
 mod actions;
 mod buffers;
@@ -31,10 +19,12 @@ mod read;
 
 use flummux_protocol::{AgentReply, AgentRequest, ServerMessage};
 
-use crate::command::{Actor, Ask, Command, CommandError, CommandKind, Outcome, check_question_id};
+use crate::command::{
+    Actor, Ask, Command, CommandError, CommandKind, Outcome, QuestionError, check_question_id,
+};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
-use crate::state::{Awaiting, State, Then, Ticket};
+use crate::state::{Awaiting, MAX_PENDING, State, Then, Ticket, Waited};
 
 /// The reply to a request from a connection that has not said hello.
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
@@ -69,6 +59,16 @@ enum Reply {
     Internal,
 }
 
+impl Reply {
+    /// The reply to a request that waits for a question, or that broke a rule.
+    fn waited(waited: Result<Waited, QuestionError>) -> Reply {
+        match waited {
+            Ok(waited) => waited.map_or_else(Reply::Now, Reply::Later),
+            Err(refused) => Reply::Now(Err(refused.to_string())),
+        }
+    }
+}
+
 /// Commands an agent asked for that wait for the user's answer, and how
 /// their outcomes become the reply.
 struct Confirming {
@@ -78,8 +78,6 @@ struct Confirming {
     commands: Vec<Command>,
     /// The kinds the policy asked about.
     kinds: Vec<CommandKind>,
-    /// The id of the agent's question the command asks, if it asks one.
-    question: Option<String>,
     /// The reply to the commands' outcomes, once they have run.
     map: Map,
 }
@@ -131,11 +129,16 @@ impl State {
     /// A request whose id is still waiting for its reply is refused, and so
     /// is every request but `Cancel` and `WithdrawPrompt` while the agent has
     /// the most replies waiting it may have (`MAX_PENDING`), before it runs.
+    /// A question that no request waits for counts as one that does, but not
+    /// against an `AwaitPrompt`, which takes its place. An `AwaitPrompt` for a
+    /// question whose result is kept does not wait, so it is never refused for
+    /// the replies waiting.
     /// `Cancel` ends the waiting reply it names, if there is one, and
     /// `WithdrawPrompt` the agent's own question it names; each is answered
     /// `Done`, whether or not there was one, and needs no permission, since
-    /// it only gives up what the agent asked for. Every other request is
-    /// [`route`](Self::route)d.
+    /// it only gives up what the agent asked for. Nor does `AwaitPrompt`,
+    /// which waits for what the agent was allowed to ask. Every other request
+    /// is [`route`](Self::route)d.
     fn admit(
         &mut self,
         client: ClientId,
@@ -144,11 +147,16 @@ impl State {
         origin: Option<PaneId>,
         request: AgentRequest,
     ) -> Reply {
-        let bounded = !matches!(
-            request,
-            AgentRequest::Cancel { .. } | AgentRequest::WithdrawPrompt { .. }
-        );
-        if let Err(err) = self.pending.check(Ticket::agent(client, id), bounded) {
+        let agent = actor.agent();
+        let most = match &request {
+            AgentRequest::Cancel { .. } | AgentRequest::WithdrawPrompt { .. } => None,
+            AgentRequest::AwaitPrompt { id, .. } if self.questions.kept(agent, id).is_some() => {
+                None
+            }
+            AgentRequest::AwaitPrompt { .. } => Some(MAX_PENDING),
+            _ => Some(MAX_PENDING.saturating_sub(self.questions.unawaited(agent))),
+        };
+        if let Err(err) = self.pending.check(Ticket::agent(client, id), most) {
             return Reply::Now(Err(err.to_string()));
         }
         match request {
@@ -163,6 +171,9 @@ impl State {
                 self.withdraw_question(client, actor, id);
                 Reply::Now(Ok(AgentReply::Done))
             }
+            AgentRequest::AwaitPrompt { id, wait_ms } => {
+                Reply::waited(self.await_question(actor, id, wait_ms))
+            }
             request => self.route(actor, origin, request),
         }
     }
@@ -175,9 +186,9 @@ impl State {
     /// (`WaitPane`) to [`read::answer`], the paste buffer requests to
     /// [`buffers::answer`], and every other request, the actions, to
     /// [`actions::answer`], whose `match` names every request.
-    /// `Cancel` and `WithdrawPrompt` never come here: [`State::admit`] answers
-    /// them. Each group maps every request it is handed, so none reaches
-    /// [`unmapped`] through here.
+    /// `Cancel`, `WithdrawPrompt` and `AwaitPrompt` never come here:
+    /// [`State::admit`] answers them. Each group maps every request it is
+    /// handed, so none reaches [`unmapped`] through here.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
@@ -186,7 +197,11 @@ impl State {
             | AgentRequest::ListWindows { .. }
             | AgentRequest::ListPanes { .. }
             | AgentRequest::WaitPane { .. }) => read::answer(self, actor, origin, request),
-            request @ buffer_request!() => buffers::answer(self, actor, origin, request),
+            request @ (AgentRequest::SetBuffer { .. }
+            | AgentRequest::RenameBuffer { .. }
+            | AgentRequest::PasteBuffer { .. }
+            | AgentRequest::DeleteBuffer { .. }
+            | AgentRequest::ListBuffers) => buffers::answer(self, actor, origin, request),
             request => actions::answer(self, actor, origin, request),
         }
     }
@@ -243,7 +258,6 @@ impl State {
             actor,
             commands,
             kinds,
-            question,
             map,
         } = confirming;
         let then: Then = Box::new(move |state, answer| {
@@ -257,7 +271,7 @@ impl State {
             state.deliver_agent_reply(client, id, reply, answered);
         });
         let ticket = Ticket::agent(client, id);
-        self.confirm_later(ticket, actor, commands, kinds, question, then);
+        self.confirm_later(ticket, actor, commands, kinds, None, then);
     }
 
     /// Logs that request `id` from `client` failed with `err`, naming the
@@ -318,7 +332,6 @@ impl State {
                     actor: *actor,
                     commands: vec![command],
                     kinds,
-                    question: None,
                     map: Box::new(move |state, outcomes| {
                         match <[Outcome; 1]>::try_from(outcomes) {
                             Ok([outcome]) => one(state, outcome),

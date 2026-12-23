@@ -2137,7 +2137,8 @@ command line: see
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
 the name of the command, plus `zoom-pane`, `scroll-pane`, `wait-for-output`,
-`prompt-user` and `withdraw-prompt`, which has no kind and is always allowed;
+`prompt-user`, and `await-prompt` and `withdraw-prompt`, which have no kind and
+are always allowed;
 `client.attach`, `client.resize` and `client.switch` have no tool. The
 `display-message` and `detach-client` tools reach every client attached to a
 session, and the policy judges each one. The `source-file` tool always needs your confirmation. The
@@ -2191,7 +2192,8 @@ agent has already withdrawn, one with a part over its limit, nor a fifth while
 the agent has four unfinished ones. A reload that takes the kind out of `allow`
 ends the questions already asked, on screen or waiting, with an error that
 starts with `client.prompt denied:`. If the kind is then in `request`, the error
-tells the agent to call again.
+tells the agent to call again. A question that no call of the agent's has waited
+for in 30 seconds [is taken down](mcp.md#a-question-that-outlives-its-call).
 
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
 writer is the agent that wrote it, or nobody when you or a pane's program

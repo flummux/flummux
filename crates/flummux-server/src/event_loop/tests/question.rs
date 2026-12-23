@@ -2,6 +2,7 @@
 //! answered once however it ends, and taken down with whatever it was for.
 
 mod gap;
+mod outlive;
 mod summary;
 mod withdraw;
 
@@ -37,6 +38,7 @@ struct Ask {
     multiple: bool,
     allow_text: bool,
     timeout_ms: Option<u64>,
+    wait_ms: Option<u64>,
 }
 
 impl Ask {
@@ -52,6 +54,7 @@ impl Ask {
             multiple: false,
             allow_text: false,
             timeout_ms: None,
+            wait_ms: None,
         }
     }
 
@@ -68,6 +71,7 @@ impl Ask {
             multiple: self.multiple,
             allow_text: self.allow_text,
             timeout_ms: self.timeout_ms,
+            wait_ms: self.wait_ms,
         }
     }
 }
@@ -132,6 +136,16 @@ impl Scene {
         s
     }
 
+    /// Asks agent 0's questions `b` to `e`, after an `a` that is open, with
+    /// requests 2 to 5, and asserts that the last alone is one too many.
+    #[track_caller]
+    fn ask_to_the_limit(&mut self) {
+        for (request, id) in (2..).zip(["b", "c", "d", "e"]) {
+            self.send(AGENT, request, prompt(id));
+        }
+        assert_eq!(self.replies(AGENT), [ended(5, PromptEnd::TooMany)]);
+    }
+
     /// Has the person dismiss the question on their screen and asserts that
     /// it answers agent 0's request `id`, and that nothing else does.
     #[track_caller]
@@ -180,6 +194,7 @@ impl Scene {
             assert!(self.wire.state.floats_on(ClientId(n)).is_empty(), "{n}");
         }
         assert!(self.wire.state.pending.is_empty(), "nothing waits");
+        assert_eq!(self.wire.state.questions.open_count(), 0, "none is open");
     }
 
     /// Lets the pause of the question on client `n`'s screen pass, then
@@ -455,11 +470,7 @@ fn text_over_a_limit_cannot_show_nor_is_the_person_asked_about_it() {
 fn a_fifth_unfinished_question_is_too_many() {
     let mut s = Scene::questioned();
     s.second_agent();
-    for (id, name) in [(2, "b"), (3, "c"), (4, "d")] {
-        s.send(AGENT, id, prompt(name));
-    }
-    s.send(AGENT, 5, prompt("e"));
-    assert_eq!(s.replies(AGENT), [ended(5, PromptEnd::TooMany)]);
+    s.ask_to_the_limit();
     s.send(SECOND_AGENT, 1, prompt("a"));
     assert_eq!(s.replies(SECOND_AGENT), [], "it has its own four");
     s.dismiss(1);

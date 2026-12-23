@@ -4,7 +4,7 @@
 //! ended exactly once: by its own event, which finds it by its kind, or by
 //! the registry, when its pane closes, when it is due, when the agent
 //! cancels it, when its connection goes or when the server stops. An agent
-//! may have at most [`MAX_PENDING`] entries at once.
+//! may have at most [`MAX_PENDING`] requests waiting at once.
 //!
 //! Each kind of late reply is one type in its own file under `pending/`
 //! that implements [`Awaiting`]. The registry asks each entry for its pane
@@ -30,11 +30,14 @@ use crate::model::{ClientId, PaneId};
 use crate::policy::Denied;
 
 pub(crate) use confirm::Then;
+#[cfg(test)]
+pub(crate) use question::ORPHAN_LIMIT;
+pub(crate) use question::{Asking, Questions, Waited};
 pub(crate) use reload::Reload;
 pub(crate) use start::{Start, StartReply};
 pub(crate) use wait::{Matcher, WaitReport};
 
-/// The most entries one agent connection may hold.
+/// The most requests of one agent connection that may wait for their reply.
 pub(crate) const MAX_PENDING: usize = 32;
 
 /// Why an entry the policy allowed is ended by a reload whose policy would ask
@@ -48,7 +51,7 @@ pub(crate) enum PendingError {
     /// A request with this id is still waiting for its reply.
     #[error("request id {0} is already waiting for a reply")]
     IdInUse(u64),
-    /// The connection holds [`MAX_PENDING`] entries.
+    /// As many of the connection's requests wait as may.
     #[error(
         "too many requests waiting for a reply, at most {MAX_PENDING} at once: \
          cancel one or wait for one to be answered"
@@ -163,17 +166,17 @@ impl PendingReplies {
         }
     }
 
-    /// Whether a request with `ticket` may run: its id is not waiting, and,
-    /// when it is `bounded` (every request but `Cancel` and
-    /// `WithdrawPrompt`), its connection
-    /// holds fewer than [`MAX_PENDING`] entries.
+    /// Whether a request with `ticket` may run: its id is not waiting, and
+    /// fewer than `most` of its connection's requests are, if there is such a
+    /// bound (there is none for `Cancel` and `WithdrawPrompt`). An entry held
+    /// for no request of the agent's, such as the prompt that asks the person
+    /// to allow a question, is not counted.
     ///
     /// # Errors
     ///
     /// [`PendingError::IdInUse`] when an entry is held for `ticket`, and
-    /// [`PendingError::Full`] when `bounded` and its connection is at the
-    /// bound.
-    pub(crate) fn check(&self, ticket: Ticket, bounded: bool) -> Result<(), PendingError> {
+    /// [`PendingError::Full`] when the connection is at the bound.
+    pub(crate) fn check(&self, ticket: Ticket, most: Option<usize>) -> Result<(), PendingError> {
         if self.entries.iter().any(|(held, _)| *held == ticket) {
             let (RequestId::Agent(id) | RequestId::Server(id)) = ticket.request;
             return Err(PendingError::IdInUse(id));
@@ -182,8 +185,9 @@ impl PendingReplies {
             .entries
             .iter()
             .filter(|(held, _)| held.client == ticket.client)
+            .filter(|(held, _)| matches!(held.request, RequestId::Agent(_)))
             .count();
-        if bounded && held >= MAX_PENDING {
+        if most.is_some_and(|most| held >= most) {
             return Err(PendingError::Full);
         }
         Ok(())
@@ -243,14 +247,6 @@ impl PendingReplies {
         })
     }
 
-    /// Whether an entry of kind `T` that `wanted` picks is held.
-    pub(crate) fn has<T: Awaiting>(&self, wanted: impl Fn(&T) -> bool) -> bool {
-        self.entries.iter().any(|(_, entry)| {
-            let any: &dyn Any = entry.as_ref();
-            any.downcast_ref::<T>().is_some_and(&wanted)
-        })
-    }
-
     /// The first entry, in arrival order, of kind `T` that `wanted` picks,
     /// left in place.
     pub(crate) fn find_mut<T: Awaiting>(&mut self, wanted: impl Fn(&T) -> bool) -> Option<&mut T> {
@@ -278,11 +274,29 @@ impl State {
         }
     }
 
-    /// Judges every entry of kind `T` again under the policy now in force, as
-    /// the actor and the command `runs` gives for it, and takes, in arrival
-    /// order, each that it does not plainly allow, with the text of the
-    /// denial: the one a new request would get, or, when it would ask the
-    /// user, one that says so ([`NOW_ASKS`]), without asking.
+    /// The text of the denial of each command of `asked`, judged for its actor
+    /// by the policy now in force, and `None` for one that it plainly allows:
+    /// the one a new request would get, or, when it would ask the user, one
+    /// that says so ([`NOW_ASKS`]), without asking.
+    fn denials(&self, asked: Vec<(Actor, Command)>) -> Vec<Option<String>> {
+        let denial = |(actor, cmd)| {
+            let denial = match self.authorize(&actor, &cmd) {
+                Ok(asks) => asks.first().map(|&kind| {
+                    CommandError::Denied(Denied {
+                        kind,
+                        reason: NOW_ASKS,
+                    })
+                }),
+                Err(denial) => Some(denial),
+            };
+            denial.map(|denial| denial.to_string())
+        };
+        asked.into_iter().map(denial).collect()
+    }
+
+    /// Judges every entry of kind `T` again, as [`State::denials`] does the
+    /// actor and the command `runs` gives for it, and takes, in arrival order,
+    /// each that is denied, with the text of the denial.
     fn take_denied<T: Awaiting>(
         &mut self,
         runs: impl Fn(&T) -> (Actor, Command),
@@ -292,25 +306,10 @@ impl State {
             .each_mut::<T>()
             .map(|held| runs(held))
             .collect();
-        let mut denials: Vec<Option<String>> = asked
-            .into_iter()
-            .map(|(actor, cmd)| {
-                let denial = match self.authorize(&actor, &cmd) {
-                    Ok(asks) => asks.first().map(|&kind| {
-                        CommandError::Denied(Denied {
-                            kind,
-                            reason: NOW_ASKS,
-                        })
-                    }),
-                    Err(denial) => Some(denial),
-                };
-                denial.map(|denial| denial.to_string())
-            })
-            .rev()
-            .collect();
+        let mut denials = self.denials(asked).into_iter();
         let mut refused = Vec::new();
         let taken = self.pending.take_each::<T>(|_| {
-            let denial = denials.pop().flatten();
+            let denial = denials.next().flatten();
             refused.extend(denial.clone());
             denial.is_some()
         });
@@ -333,13 +332,15 @@ impl State {
     }
 
     /// Ends, with [`End::Due`], every entry whose deadline has come by the
-    /// state's clock.
+    /// state's clock, then takes down the questions no call has waited for
+    /// long enough.
     pub(crate) fn settle_due(&mut self) {
         let now = self.clock.now();
         self.settle(|_, _, entry| {
             let at = entry.deadline()?;
             (at <= now).then_some(End::Due)
         });
+        self.expire_unawaited();
     }
 
     /// Ends the entry of `ticket`, if one waits, with [`End::Cancelled`].
@@ -446,13 +447,13 @@ mod tests {
             hold(&mut h, 2, id, None, None);
         }
         let pending = &h.state.pending;
-        let full = pending.check(Ticket::agent(ClientId(2), 32), true);
+        let full = pending.check(Ticket::agent(ClientId(2), 32), Some(MAX_PENDING));
         assert_eq!(full, Err(PendingError::Full));
-        let cancel = pending.check(Ticket::agent(ClientId(2), 32), false);
+        let cancel = pending.check(Ticket::agent(ClientId(2), 32), None);
         assert_eq!(cancel, Ok(()), "a cancel is not bounded");
-        let in_use = pending.check(Ticket::agent(ClientId(2), 5), false);
+        let in_use = pending.check(Ticket::agent(ClientId(2), 5), None);
         assert_eq!(in_use, Err(PendingError::IdInUse(5)));
-        let other = pending.check(Ticket::agent(ClientId(3), 5), true);
+        let other = pending.check(Ticket::agent(ClientId(3), 5), Some(MAX_PENDING));
         assert_eq!(other, Ok(()), "client 3 holds none");
     }
 

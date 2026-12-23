@@ -10,7 +10,7 @@ use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::State;
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget, Outcome};
-use crate::model::{AgentId, AgentSeat, ClientId, PaneId, visible_label};
+use crate::model::{AgentId, AgentSeat, ClientEntry, ClientId, PaneId, visible_label};
 
 /// Why a connection cannot become an agent.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -79,6 +79,19 @@ impl State {
             id: seat.id,
             origin_pane: seat.origin_pane,
         })
+    }
+
+    /// The connection of `actor`, while it is there.
+    pub(crate) fn client_of(&self, actor: &Actor) -> Option<ClientId> {
+        match *actor {
+            Actor::Human { client } => Some(client),
+            Actor::Agent { id, .. } => {
+                let is_its = |entry: &ClientEntry| entry.agent.as_ref().map(|seat| seat.id);
+                let mut clients = self.clients.iter();
+                let (&client, _) = clients.find(|(_, entry)| is_its(entry) == Some(id))?;
+                Some(client)
+            }
+        }
     }
 
     /// The label of `agent`, while it is connected.
