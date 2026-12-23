@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
+use std::os::fd::OwnedFd;
 #[cfg(not(target_os = "linux"))]
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::time::Duration;
 
 use nix::sys::signal::{SigSet, SigmaskHow};
-use rustix::process::{Signal, getpid, kill_process};
+use rustix::process::{Resource, Rlimit, Signal, getpid, getrlimit, kill_process, setrlimit};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
@@ -231,33 +232,42 @@ async fn assert_takes_default_action(probe: (PtyReader, PtyWriter, Child), signa
     assert_eq!(status.signal(), Some(signal.as_raw()), "{status}: {out}");
 }
 
-/// Set in the re-run of [`inherited_ignored_signals_are_reset`] that starts
-/// with signals ignored.
-const SIGNALS_IGNORED: &str = "FLUMMUX_PTY_TEST_SIGNALS_IGNORED";
+/// Set in the process that [`rerun_alone`] starts.
+const RERUN: &str = "FLUMMUX_PTY_TEST_RERUN";
 
-/// The case runs in a child of its own because changing this process's
-/// dispositions would leak into other tests, and `trap ''` is the only way to
-/// ignore a signal without code this file may not contain.
-#[tokio::test]
-async fn inherited_ignored_signals_are_reset() {
-    if std::env::var_os(SIGNALS_IGNORED).is_some() {
-        kill_process(getpid(), Signal::USR1).expect("a process can signal itself");
-        assert_takes_default_action(start_probe("USR1"), Signal::USR1).await;
-        return;
-    }
+/// Whether this process was started by [`rerun_alone`].
+fn in_rerun() -> bool {
+    std::env::var_os(RERUN).is_some()
+}
+
+/// Runs the test `test` of this file again and expects it to pass, alone in a
+/// process that `/bin/sh` turns into after running `setup`. It is for a test
+/// that needs process-wide state other tests must not see.
+fn rerun_alone(test: &str, setup: &str) {
+    let script = format!("{setup} && exec \"$0\" --exact tests::{test} --nocapture");
     let output = std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            "trap '' QUIT USR1 && exec \"$0\" --exact tests::inherited_ignored_signals_are_reset --nocapture",
-        ])
+        .args(["-c", &script])
         .arg(std::env::current_exe().expect("the test binary has a path"))
-        .env(SIGNALS_IGNORED, "1")
+        .env(RERUN, "1")
         .output()
         .expect("the test binary runs again");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stdout}\n{stderr}");
     assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
+}
+
+/// The case runs in a child of its own because changing this process's
+/// dispositions would leak into other tests, and `trap ''` is the only way to
+/// ignore a signal without code this file may not contain.
+#[tokio::test]
+async fn inherited_ignored_signals_are_reset() {
+    if !in_rerun() {
+        rerun_alone("inherited_ignored_signals_are_reset", "trap '' QUIT USR1");
+        return;
+    }
+    kill_process(getpid(), Signal::USR1).expect("a process can signal itself");
+    assert_takes_default_action(start_probe("USR1"), Signal::USR1).await;
 }
 
 #[tokio::test]
@@ -284,21 +294,77 @@ fn fd_set(listing: &str) -> BTreeSet<u32> {
         .collect()
 }
 
-#[tokio::test]
-async fn no_fds_leak_into_child() {
-    // A plain child shows what any child inherits from the test harness
-    // (normally only 0, 1 and 2), so the PTY child must match it exactly.
-    let baseline = std::process::Command::new("/bin/ls")
+/// The descriptors of a child that is not started through this crate.
+fn plain_child_fds() -> BTreeSet<u32> {
+    let output = std::process::Command::new("/bin/ls")
         .arg(FD_DIR)
         .env_clear()
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
         .expect("ls runs");
-    let baseline = fd_set(&String::from_utf8_lossy(&baseline.stdout));
+    fd_set(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[tokio::test]
+async fn no_fds_leak_into_child() {
+    // The harness may leak descriptors into a plain child, but never into a
+    // pane, and the pane may hold nothing that the plain child lacks.
+    let plain = plain_child_fds();
     let in_pty = fd_set(&run(&["/bin/ls", FD_DIR]).await);
     assert!(in_pty.is_superset(&BTreeSet::from([0, 1, 2])), "{in_pty:?}");
-    assert_eq!(in_pty, baseline);
+    assert!(
+        in_pty.is_subset(&plain),
+        "{in_pty:?}, a plain child has {plain:?}"
+    );
+}
+
+/// Leaves `file` open under a number of at least `min` that children inherit.
+fn inheritable(file: &std::fs::File, min: i32) -> OwnedFd {
+    let fd = rustix::io::fcntl_dupfd_cloexec(file, min).expect("a number is free");
+    rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::empty()).expect("the flag is cleared");
+    fd
+}
+
+/// The soft limit is lowered below the high descriptor, which stays open, so
+/// the limit does not bound the numbers a pane could inherit.
+#[tokio::test]
+async fn inherited_descriptors_do_not_reach_the_child() {
+    const LOW: u32 = 9;
+    const HIGH: u32 = 200;
+    if !in_rerun() {
+        rerun_alone(
+            "inherited_descriptors_do_not_reach_the_child",
+            &format!("exec {LOW}>/dev/null"),
+        );
+        return;
+    }
+    let file = std::fs::File::open("/dev/null").expect("/dev/null opens");
+    let _high = inheritable(&file, HIGH.cast_signed());
+    let lowered = Rlimit {
+        current: Some(64),
+        maximum: getrlimit(Resource::Nofile).maximum,
+    };
+    setrlimit(Resource::Nofile, lowered).expect("a soft limit can be lowered");
+    let leaked = BTreeSet::from([LOW, HIGH]);
+    let plain = plain_child_fds();
+    assert!(
+        plain.is_superset(&leaked),
+        "a plain child inherits them: {plain:?}"
+    );
+    let in_pty = fd_set(&run(&["/bin/ls", FD_DIR]).await);
+    assert!(in_pty.is_disjoint(&leaked), "{in_pty:?}");
+}
+
+/// Other children of the process do not go through this crate's hook, so the
+/// flag alone keeps a pane's terminal out of them.
+#[test]
+fn own_descriptors_are_close_on_exec() {
+    let pair = open::open(SIZE).expect("a PTY opens");
+    for fd in [&pair.master, &pair.slave] {
+        let flags = rustix::io::fcntl_getfd(fd).expect("it is open");
+        assert_eq!(flags, rustix::io::FdFlags::CLOEXEC, "{fd:?}");
+    }
 }
 
 #[tokio::test]
@@ -314,6 +380,15 @@ async fn dropping_master_hangs_up_child() {
 fn empty_argv_is_rejected() {
     let result = spawn(&PtyCommand::default(), SIZE);
     assert!(matches!(result, Err(PtyError::EmptyCommand)));
+}
+
+#[tokio::test]
+async fn a_missing_program_is_reported() {
+    let result = spawn(&command(&["/nonexistent/program"]), SIZE);
+    assert!(
+        matches!(&result, Err(PtyError::Spawn(err)) if err.kind() == std::io::ErrorKind::NotFound),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
