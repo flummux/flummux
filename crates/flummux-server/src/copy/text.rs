@@ -209,7 +209,7 @@ mod tests {
 
     use super::Text;
     use crate::buffers::MAX_BUFFER_BYTES as MAX;
-    use crate::copy::tests::{copy_of, ctx, vi_at_top};
+    use crate::copy::tests::{copy_of, ctx, rect_of, vi_at_top};
     use crate::copy::{CopyMode, Motion, Pos};
 
     #[test]
@@ -317,25 +317,6 @@ mod tests {
         c.set_rect(true);
         c.move_to(Pos { line: 2, col: 3 }, &vi);
         assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "ab\nx\nab");
-    }
-
-    /// A copy of `output` on a pane `cols` wide with a rectangle from `anchor`
-    /// to `cursor`, each a line and a column, made under `keys`.
-    fn rect_of(
-        cols: u16,
-        output: &[u8],
-        keys: ModeKeys,
-        anchor: (usize, u16),
-        cursor: (usize, u16),
-    ) -> CopyMode {
-        let mut c = copy_of(cols, 3, 0, output);
-        let k = ctx(3, keys);
-        let pos = |(line, col)| Pos { line, col };
-        c.move_to(pos(anchor), &k);
-        c.begin_selection();
-        c.set_rect(true);
-        c.move_to(pos(cursor), &k);
-        c
     }
 
     #[test]

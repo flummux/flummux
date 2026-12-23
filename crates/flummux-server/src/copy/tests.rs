@@ -38,6 +38,25 @@ pub(super) fn vi_at_top(cols: u16, output: &[u8]) -> (CopyMode, Ctx<'static>) {
     (c, vi)
 }
 
+/// A copy of `output` on a pane `cols` wide with a rectangle from `anchor`
+/// to `cursor`, each a line and a column, made under `keys`.
+pub(super) fn rect_of(
+    cols: u16,
+    output: &[u8],
+    keys: ModeKeys,
+    anchor: (usize, u16),
+    cursor: (usize, u16),
+) -> CopyMode {
+    let mut c = copy_of(cols, 3, 0, output);
+    let k = ctx(3, keys);
+    let pos = |(line, col)| Pos { line, col };
+    c.move_to(pos(anchor), &k);
+    c.begin_selection();
+    c.set_rect(true);
+    c.move_to(pos(cursor), &k);
+    c
+}
+
 /// The lines `0` to `n - 1`, one per row.
 pub(super) fn numbered(n: usize) -> Vec<u8> {
     (0..n)

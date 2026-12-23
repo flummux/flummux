@@ -189,7 +189,7 @@ mod tests {
     use flummux_config::ModeKeys;
     use flummux_protocol::{Cell, Size, TermModes};
 
-    use crate::copy::tests::{copy_of, ctx, vi_at_top};
+    use crate::copy::tests::{copy_of, ctx, rect_of, vi_at_top};
     use crate::copy::{AtCell, Motion, Pos};
     use crate::render::Look;
 
@@ -267,32 +267,28 @@ mod tests {
 
     #[test]
     fn snapshot_paints_the_columns_a_rectangle_copies() {
-        let emacs = ctx(3, ModeKeys::Emacs);
-        let look = Look::default();
-        let cases: [((usize, u16), (usize, u16), &[usize], &[usize]); 4] = [
-            ((0, 5), (1, 3), &[3, 4, 5], &[3, 4, 5]),
-            ((0, 3), (1, 3), &[3], &[3]),
-            ((0, 3), (1, 5), &[3, 4], &[3, 4]),
-            ((1, 1), (1, 0), &[], &[0, 1, 2]),
-        ];
-        for (anchor, cursor, first, second) in cases {
-            let mut c = copy_of(20, 3, 0, "abcdefgh\r\na漢defgh".as_bytes());
-            let pos = |(line, col)| Pos { line, col };
-            c.move_to(pos(anchor), &emacs);
-            c.begin_selection();
-            c.set_rect(true);
-            c.move_to(pos(cursor), &emacs);
+        let painted = |anchor, cursor| -> [Vec<usize>; 2] {
+            let output = "abcdefgh\r\na漢defgh".as_bytes();
+            let c = rect_of(20, output, ModeKeys::Emacs, anchor, cursor);
+            let look = Look::default();
             let size = Size::new(20, 3);
             let snapshot = c.snapshot(size, TermModes::default(), &look, ModeKeys::Emacs);
-            let painted = |row: usize| -> Vec<usize> {
-                let cells = &snapshot.cells[row * 20..(row + 1) * 20];
+            [0, 20].map(|row| {
                 (0..20)
-                    .filter(|&col| cells[col].bg == look.mode.bg)
+                    .filter(|col| snapshot.cells[row + col].bg == look.mode.bg)
                     .collect()
-            };
-            assert_eq!(painted(0), first, "row 0, {anchor:?} {cursor:?}");
-            assert_eq!(painted(1), second, "row 1, {anchor:?} {cursor:?}");
+            })
+        };
+        for (anchor, cursor, columns) in [
+            ((0, 5), (1, 3), vec![3, 4, 5]),
+            ((0, 3), (1, 3), vec![3]),
+            ((0, 3), (1, 5), vec![3, 4]),
+        ] {
+            let want = [columns.clone(), columns];
+            assert_eq!(painted(anchor, cursor), want, "{anchor:?} {cursor:?}");
         }
+        let wide = painted((1, 1), (1, 0));
+        assert_eq!(wide, [vec![], vec![0, 1, 2]], "both halves of 漢");
     }
 
     #[test]
