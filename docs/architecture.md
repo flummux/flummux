@@ -1524,6 +1524,13 @@ feature](#the-mcp-feature)).
   taken effect`. The agent should look before it repeats the call. A call
   made after the connection ended was never sent and gets `the flummux
   server went away`.
+- A request is encoded before it is queued, so one over 16 MiB
+  (`MAX_MESSAGE_LEN`) fails its own call, `the request is too large and was
+  not sent`, and the link goes on: it ends only when the stream ends or fails,
+  or the server refuses the agent. The bridge reads lines of up to 64 MiB from
+  the host, four times that, because JSON is longer than the message made from
+  it and rmcp's own limit of 16 MiB would answer first, with a bare `Invalid
+  request`.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).

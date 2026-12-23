@@ -486,6 +486,11 @@ on screen: its prompt names the cursor (`from byte N of its output`).
 If the server goes away while a call waits, the agent is told `the flummux
 server went away before answering: the call may or may not have taken effect`.
 
+A call too large to send to the server, over 16 MiB, fails alone with `the
+request is too large and was not sent: N bytes, at most 16777216`. Other calls
+go on, and the agent keeps its panes. Most tools take far less: a paste buffer
+holds at most 1 MiB.
+
 ## Without the mcp feature
 
 The bridge is a default feature. A build without it does not include the MCP
@@ -567,4 +572,7 @@ the socket. See
   in the pane; a prompt that asks for a key is safe. A host that splits a paste so that `y`
   is a read of its own between an injected end bracket and the next start
   bracket answers the prompt.
+- A call whose JSON is over 64 MiB gets only `Invalid request`, or no answer if
+  the host writes the request's `id` or `method` after its arguments. The bridge
+  goes on.
 - The policy is not a sandbox.
