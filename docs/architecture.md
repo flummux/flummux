@@ -465,9 +465,9 @@ reads there are about 1 KiB. This is a simulation, not a measurement of a
 live pane. If the trade is revisited, allowing one more read in flight is
 the option.
 
-**Scrollback memory.** A cell is 24 bytes: its marks (combining marks and the
-further characters of an emoji) sit behind a thin pointer that is null when
-there are none; a cell that has marks also allocates 16 bytes plus 4 per mark.
+**Scrollback memory.** A cell is 24 bytes: its marks (the characters in it
+after its first) sit behind a thin pointer that is null when there are none; a
+cell that has marks also allocates 16 bytes plus 4 per mark.
 History lines keep their cells only up to the last non-blank one (a blank cell equals `Cell::default()` and
 carries no end: no wrap and no wide-character padding), and empty lines share
 one row. Reflow pads lines back to the width

@@ -7,7 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// before it, two columns wide.
 pub(crate) const EMOJI_SELECTOR: char = '\u{fe0f}';
 
-/// Joins the characters on both sides of it into one emoji.
+/// Joins the character after it to the cell it ends, as [`joined_width`] says.
 const ZERO_WIDTH_JOINER: char = '\u{200d}';
 
 /// The columns `c` takes on screen: 0 for a combining mark or other
