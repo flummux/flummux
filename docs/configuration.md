@@ -1346,7 +1346,8 @@ show asks for it (mode 1003)) and the server acts on it:
   hears its release, even if its pane entered copy mode meanwhile, unless the
   pane was hidden (even if it is shown again before the release), closed or
   respawned meanwhile, a `choose-tree` tree opened, `mouse` was turned off or
-  the client left. A program never hears a drag or release whose press copy mode took.
+  the client left. A program never hears a drag or release whose press copy mode
+  took.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll
@@ -1582,20 +1583,20 @@ are ignored, and so is a character the box would have no room for on the screen.
 Nothing typed reaches a pane and no binding runs while the prompt is up, a paste
 is swallowed whole, and the mouse and focus reports pass as for every prompt,
 though a `choose-tree` tree under it still takes the mouse, which then does
-nothing. The box goes where `position` under `[options.prompt]` says. The prompt has no time limit and ends,
-renaming nothing, when its client detaches or the screen has no room for it when
-it opens or after a resize. When there is no room, a
-[message](#messages) says `the screen is too small for the rename prompt`, and
-for a prompt opened while there are already eight prompts and trees, shown and
-waiting, it says `too many boxes are waiting for the rename prompt`; the search
-prompt says the same with `the search prompt`. Enter with text renames the
-window or session the prompt was opened for (what `-t` named, or what the client
-was looking at), as you, even if the window you are looking at has changed
-since; a refusal (a duplicate or invalid session name, a target that has gone)
-shows as a message. Enter with an empty line renames nothing. The copy-mode
-search prompt is the same box (see [Copy mode](#copy-mode)), which starts empty
-and searches on Enter; these are the only prompts flummux has; there is no
-general `command-prompt`.
+nothing. The box goes where `position` under `[options.prompt]` says. The prompt
+has no time limit and ends, renaming nothing, when its client detaches or the
+screen has no room for it when it opens or after a resize. When there is no
+room, a [message](#messages) says `the screen is too small for the rename
+prompt`, and for a prompt opened while there are already eight prompts and
+trees, shown and waiting, it says `too many boxes are waiting for the rename
+prompt`; the search prompt says the same with `the search prompt`. Enter with
+text renames the window or session the prompt was opened for (what `-t` named,
+or what the client was looking at), as you, even if the window you are looking
+at has changed since; a refusal (a duplicate or invalid session name, a target
+that has gone) shows as a message. Enter with an empty line renames nothing. The
+copy-mode search prompt is the same box (see [Copy mode](#copy-mode)), which
+starts empty and searches on Enter; these are the only prompts flummux has;
+there is no general `command-prompt`.
 
 `allow-rename = true` lets a program name its window: `ESC k NAME ESC \` (or
 ended by BEL) renames the window of the pane that wrote it, made visible as

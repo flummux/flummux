@@ -36,8 +36,10 @@ fn report(h: &mut Harness, button: u16, col: u16, row: u16) {
 }
 
 /// Asserts that a click on line 4 and a turn of the wheel leave client 1's
-/// tree on `line`, and that no pane was typed into.
+/// tree on `line`, and that no pane is told of them, `%0` under the pointer
+/// having asked for the mouse.
 fn assert_mouse_moves_nothing(h: &mut Harness, line: usize, why: &str) {
+    h.state.pane_output(PaneId(0), b"\x1b[?1002h\x1b[?1006h");
     for (button, row) in [
         (LEFT, FIRST_LINE + 4),
         (WHEEL_DOWN, FIRST_LINE),
@@ -115,7 +117,6 @@ fn with_the_mouse_off_a_tree_swallows_it_and_does_nothing() {
     let (mut h, _rx) = under_a_tree(config_from("[options]\nmouse = false\n"));
     let client = h.state.clients.get_mut(&ClientId(1)).unwrap();
     client.keys.expect_mouse();
-    h.state.pane_output(PaneId(0), b"\x1b[?1002h\x1b[?1006h");
     assert_mouse_moves_nothing(&mut h, 2, "off");
 }
 

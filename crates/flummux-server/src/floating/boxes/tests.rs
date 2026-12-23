@@ -536,10 +536,7 @@ fn only_a_box_a_key_closes_says_so() {
 fn a_confirmation_too_tall_is_still_refused() {
     let asking = |lines: usize| {
         let text = vec!["kill it?"; lines].join("\n");
-        Float {
-            size: BoxSize::Fit,
-            ..float(&text, &[Y], None)
-        }
+        float(&text, &[Y], None)
     };
     let t0 = Instant::now();
     let mut boxes = Boxes::default();
