@@ -6,7 +6,7 @@ use crate::command::{
     Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
 };
 use crate::floating::tree::{Item, Press, Tree, TreeView};
-use crate::floating::{Body, Content, Ending, Float, KeyRule, Layer, Opener};
+use crate::floating::{Body, BoxSize, Content, Ending, Float, KeyRule, Layer, Opener};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
@@ -74,6 +74,7 @@ impl State {
                 tree: Box::new(tree),
             },
             keys: KeyRule::Unprefixed,
+            size: BoxSize::Fill,
             layer: Layer::Tree,
             lasts: None,
             opener: Opener::Tree,

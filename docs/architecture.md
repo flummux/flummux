@@ -691,8 +691,9 @@ panes, to show that client a message or to ask it something. The box is drawn
 into that client's frame alone. It is not in the layout, has no PTY and needs
 no change to the wire protocol. Its text has control, bidi and zero-width
 characters replaced, and its length is bounded. Every box is a `Float`: what it
-shows (`Body`), which keys it takes (`KeyRule`), its layer (`Layer`) and who
-hears how it ended (`Opener`). One store per client, `Boxes`, holds them all.
+shows (`Body`), which keys it takes (`KeyRule`), how big it is (`BoxSize`), its
+layer (`Layer`) and who hears how it ended (`Opener`). One store per client,
+`Boxes`, holds them all.
 
 - **Layers.** Bottom to top: a `choose-tree` tree, a message, a warning, a
   prompt (a confirmation, a rename or a search). The tree layer and the prompt

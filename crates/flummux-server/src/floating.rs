@@ -216,6 +216,15 @@ impl KeyRule {
     }
 }
 
+/// How big a box is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxSize {
+    /// As big as what it says needs.
+    Fit,
+    /// The whole of its client's window area.
+    Fill,
+}
+
 /// Which boxes a box belongs over, bottom to top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Layer {
@@ -272,6 +281,8 @@ pub(crate) struct Float {
     pub(crate) body: Body,
     /// Which keys it takes.
     pub(crate) keys: KeyRule,
+    /// How big it is.
+    pub(crate) size: BoxSize,
     /// Which boxes it belongs over.
     pub(crate) layer: Layer,
     /// How long it stays once shown; `None`: until it is answered.
@@ -296,6 +307,7 @@ impl Float {
         Float {
             body: Body::Line { content, entry },
             keys: KeyRule::Every,
+            size: BoxSize::Fit,
             layer: Layer::Prompt,
             lasts: None,
             opener,
@@ -312,6 +324,7 @@ impl Float {
                 MessageLayer::Warning => KeyRule::AnyCloses,
                 MessageLayer::Message => KeyRule::Nothing,
             },
+            size: BoxSize::Fit,
             layer: layer.into(),
             opener: Opener::Nobody,
         }
@@ -380,19 +393,23 @@ impl From<Size> for Screen {
     }
 }
 
-/// `float` laid out on `screen`: a tree over the whole of its window area, a
-/// message at its own position, and any other box at `position`, or centred
-/// on the terminal when it does not fit there. `None` when it does not fit.
+/// `float` laid out on `screen`: a message at its own position; any other box
+/// over the whole of the window area if it fills that ([`BoxSize::Fill`]),
+/// else at `position`, or centred on the terminal when it does not fit there.
+/// `None` when it does not fit.
 fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Panel> {
-    match &float.body {
-        Body::Tree { content, .. } => {
+    let content = match &float.body {
+        Body::Message(notice) => return notice.panel(&float.keys, screen),
+        Body::Text(content) | Body::Line { content, .. } | Body::Tree { content, .. } => content,
+    };
+    match float.size {
+        BoxSize::Fill => {
             let mut panel = full_panel(content, screen.window.size())?;
             panel.rect.col = screen.window.col;
             panel.rect.row = screen.window.row;
             Some(panel)
         }
-        Body::Message(notice) => notice.panel(&float.keys, screen),
-        Body::Text(content) | Body::Line { content, .. } => lay_out(content, screen, position)
+        BoxSize::Fit => lay_out(content, screen, position)
             .or_else(|| lay_out(content, screen, BoxPosition::Center)),
     }
 }
@@ -597,6 +614,7 @@ pub(crate) mod tests {
         Float {
             body: Body::Text(Content::new("Box", text, None)),
             keys: KeyRule::Named(keys.to_vec()),
+            size: BoxSize::Fit,
             layer: Layer::Prompt,
             lasts,
             opener: Opener::Confirm(u64::MAX),
