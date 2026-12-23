@@ -13,9 +13,10 @@ use crate::width::{EMOJI_SELECTOR, char_width, joined_width};
 /// Adds `c` to the cell before the cursor if it joins what that cell holds.
 /// Returns whether `c` is dealt with, so that it is not to be printed.
 ///
-/// A character that would widen a cell in the last column does not join it,
-/// since a row never holds half a wide character: [`EMOJI_SELECTOR`] is then
-/// left out, and anything else is left to be printed.
+/// While a wrap is pending the cell is taken as the last of its row and gets no
+/// wider, since a row never holds half a wide character: [`EMOJI_SELECTOR`]
+/// is then left out, and anything else that would widen it is left to be
+/// printed.
 pub(crate) fn join(emu: &mut Emulator, c: char) -> bool {
     let row = emu.cursor.row;
     let Some(col) = column_before_cursor(emu, c) else {

@@ -1,8 +1,8 @@
 //! Cursor motion, tab stops, and saving and restoring the cursor.
 //!
 //! Moves are clamped to the screen, or to the scroll region in origin mode,
-//! and every move but a tab cancels a pending wrap. Tab counts are clamped
-//! to the columns before looping.
+//! and every move but CHT cancels a pending wrap. Tab counts are clamped to
+//! the columns before looping.
 
 use crate::cell::Pen;
 use crate::charset::Charset;
@@ -47,6 +47,21 @@ pub(crate) fn restore(emu: &mut Emulator) {
 pub(crate) fn restore_modes(emu: &mut Emulator) {
     emu.shifted_to = emu.saved.shifted_to;
     emu.dec.origin = emu.saved.origin;
+}
+
+/// The column that erasing, inserting and deleting to the right, HT and CBT
+/// start from: the cursor's, or the one after it while a wrap is pending and
+/// wrap mode is on. In the last column that is past the end of the row, so,
+/// as in tmux and not in alacritty, they leave the row alone (X42). A cursor
+/// restored after the pane was widened can have a wrap pending left of the
+/// last column: they then start right of the character printed there.
+///
+/// With wrap mode off the cursor is on the cell it last printed, which the
+/// next character overwrites. Unlike in tmux, the wrap mode in force now
+/// decides, not the one when the row was printed, and a wrap that a restored
+/// cursor brings back counts.
+pub(crate) fn effective_col(emu: &Emulator) -> u16 {
+    emu.cursor.col + u16::from(emu.cursor.pending_wrap && emu.dec.wrap)
 }
 
 /// BS: one column left, unless at the first.
@@ -166,26 +181,31 @@ pub(crate) fn to_row(emu: &mut Emulator, row: u16) {
     goto_origin(emu, usize::from(row), col);
 }
 
-/// HT: to the next tab stop, or the last column if there is none. With a
-/// wrap pending it wraps instead. A blank cell the tab starts from takes a
-/// tab character.
+/// HT: from the [effective column](effective_col) to the next tab stop, or
+/// the last column if there is none, cancelling a pending wrap. A blank cell
+/// the tab starts from takes a tab character, unless it is the last. With the
+/// cursor in the last column it does nothing, whether or not a wrap is
+/// pending, as in tmux (X42).
 pub(crate) fn tab(emu: &mut Emulator) {
-    if emu.cursor.pending_wrap {
-        crate::print::wrap_line(emu);
+    let last = emu.grid.cols() - 1;
+    if emu.cursor.col == last {
         return;
     }
-    let (row, col) = (emu.cursor.row, emu.cursor.col);
-    if let Some(cell) = emu.grid.cell_mut(row, col)
+    let start = effective_col(emu);
+    if start < last
+        && let Some(cell) = emu.grid.cell_mut(emu.cursor.row, start)
         && cell.ch == ' '
     {
         cell.ch = '\t';
         emu.wrote(1);
     }
-    emu.cursor.col = next_stop(emu, col);
+    emu.cursor.col = next_stop(emu, start);
+    emu.cursor.pending_wrap = false;
 }
 
 /// CHT: `count` tab stops right, stopping at the last column. Unlike HT it
-/// marks no cell and keeps a pending wrap.
+/// marks no cell, counts from the cursor's own column and keeps a pending
+/// wrap.
 pub(crate) fn forward_tabs(emu: &mut Emulator, count: u16) {
     let last = emu.grid.cols() - 1;
     for _ in 0..count.min(emu.grid.cols()) {
@@ -197,8 +217,12 @@ pub(crate) fn forward_tabs(emu: &mut Emulator, count: u16) {
 }
 
 /// CBT: `count` tab stops left. With no stop to the left the cursor goes
-/// to the first column (X21). A pending wrap is kept.
+/// to the first column (X21). It counts from the
+/// [effective column](effective_col), at most the last, and cancels a pending
+/// wrap, as in tmux (X42).
 pub(crate) fn backward_tabs(emu: &mut Emulator, count: u16) {
+    emu.cursor.col = effective_col(emu).min(emu.grid.cols() - 1);
+    emu.cursor.pending_wrap = false;
     for _ in 0..count.min(emu.grid.cols()) {
         let col = emu.cursor.col;
         if col == 0 {
@@ -237,4 +261,89 @@ fn next_stop(emu: &Emulator, col: u16) -> u16 {
 
 fn is_stop(emu: &Emulator, col: u16) -> bool {
     emu.tabs.get(usize::from(col)).copied().unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testing::{at, cell, restored_after_widening, rows, term};
+
+    /// X42: alacritty wraps to the next row.
+    #[test]
+    fn x42_a_tab_with_a_wrap_pending_does_nothing() {
+        for (cols, row) in [(5, "abcde"), (1, "a")] {
+            for after in ["\tx", "\t\r\nx", "\t\t\tx"] {
+                let t = term(cols, 3, format!("{row}{after}").as_bytes());
+                assert_eq!(rows(&t), [row, "x", ""], "{row} {after:?}");
+            }
+        }
+    }
+
+    /// X42: alacritty puts a tab character in the blank cell.
+    #[test]
+    fn x42_a_tab_on_the_last_column_leaves_its_blank() {
+        let t = term(5, 2, b"\x1b[1;5H\t");
+        assert_eq!(at(&t), (0, 4));
+        assert_eq!(cell(&t, 0, 4).ch, ' ');
+    }
+
+    /// X42: alacritty keeps the wrap pending, so the next character goes to
+    /// the next row.
+    #[test]
+    fn x42_cbt_cancels_a_pending_wrap() {
+        for (cols, bytes, row) in [
+            (5, "abcde\x1b[Zx", "xbcde"),
+            (9, "abcdefghi\x1b[Zx", "xbcdefghi"),
+            (17, "abcdefghijklmnopq\x1b[Zx", "abcdefghxjklmnopq"),
+            (1, "a\x1b[Zx", "x"),
+        ] {
+            let t = term(cols, 2, bytes.as_bytes());
+            assert_eq!(rows(&t), [row, ""], "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn x42_tab_counts_and_cleared_stops() {
+        let t = term(
+            20,
+            3,
+            b"\x1b[20Ga\x1b[Zb\x1b[2Zc\x1b[0Zd\x1b[99Ze\r\nabcdefghijklmnopqrst\x1b[Zf",
+        );
+        assert_eq!(
+            rows(&t),
+            ["e       d       b  a", "abcdefghijklmnopfrst", ""]
+        );
+        let t = term(
+            20,
+            3,
+            b"\x1b[9G\x1b[0g\r\ta\x1b[17G\x1b[g\r\n\tb\x1b[3g\x1b[5g\x1b[1g\r\n\tc\x1b[Zd",
+        );
+        assert_eq!(
+            rows(&t),
+            [
+                "\t               a",
+                "\t                  b",
+                "d                  c"
+            ]
+        );
+        let t = term(12, 2, b"\t\t\tx\r\n\x1b[5I\x1b[5Iy\x1b[Z\x1b[Zz");
+        assert_eq!(rows(&t), ["\t       \t  x", "z          y"]);
+    }
+
+    /// Widening leaves the wrap of a saved cursor pending, in what is then
+    /// the middle of the row. As in tmux, HT and CBT count from the column
+    /// after it, and the next character stays on the row.
+    #[test]
+    fn x42_a_tab_from_a_wrap_restored_after_widening_cancels_it() {
+        for (cols, before, after, row) in [
+            ((5, 20), "abcde\x1b7fgh", "\tx", "abcdefghx"),
+            ((5, 20), "abcde\x1b7", "\tx", "abcde\t  x"),
+            ((5, 6), "abcde\x1b7", "\t", "abcde"),
+            ((5, 6), "abcde\x1b7", "\tx", "abcdex"),
+            ((8, 20), "abcdefgh\x1b7ij", "\tx", "abcdefghij      x"),
+            ((9, 20), "abcdefghi\x1b7jk", "\x1b[Zx", "abcdefghxjk"),
+        ] {
+            let t = restored_after_widening(cols, before, after);
+            assert_eq!(rows(&t), [row, "", ""], "{cols:?} {before:?} {after:?}");
+        }
+    }
 }
