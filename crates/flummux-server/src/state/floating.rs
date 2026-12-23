@@ -4,7 +4,7 @@
 use flummux_config::{BoxPosition, StatusPosition};
 use flummux_protocol::Size;
 
-use crate::floating::{Ended, Ending, Float, Floats, Opener, Screen};
+use crate::floating::{Body, Ended, Ending, Float, Floats, Opener, Screen};
 use crate::layout::Rect;
 use crate::model::ClientId;
 use crate::render::{bar_row, window_area};
@@ -138,7 +138,8 @@ impl State {
     /// every box goes.
     fn float_ended(&mut self, client: ClientId, ended: Ended) {
         for (float, ending) in ended {
-            let entered = if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
+            let entered = if let (Ending::Entered, Body::Line { entry, .. }) = (ending, &float.body)
+            {
                 Some(entry.text())
             } else {
                 if let Some(what) = prompt_name(&float.opener) {
@@ -218,7 +219,7 @@ mod tests {
     use flummux_protocol::{Cell, Size};
 
     use crate::floating::tests::{N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Renaming, Shown};
+    use crate::floating::{ANSWER_GUARD, Body, Content, Ending, Float, Renaming, Shown};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::compose;
@@ -352,7 +353,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         open_a_then_b(&mut h);
         h.state.end_shown_float(ClientId(1), Ending::Dismissed);
-        assert_eq!(shown(&h).float.content.body, "b");
+        assert_eq!(shown(&h).float.content().body, "b");
         h.state.end_shown_float(ClientId(9), Ending::Dismissed);
     }
 
@@ -360,7 +361,11 @@ mod tests {
     fn an_asking_box_draws_its_footer_at_once() {
         let (mut h, mut rx, mut screen) = viewing_painted();
         let asking = Float {
-            content: Content::new("Confirm", "Kill the pane?", Some("y yes, n no")),
+            body: Body::Text(Content::new(
+                "Confirm",
+                "Kill the pane?",
+                Some("y yes, n no"),
+            )),
             ..float("", &[Y, N], None)
         };
         h.state.open_float(ClientId(1), asking);
@@ -429,10 +434,10 @@ mod tests {
         open_a_then_b(&mut h);
         screen.take(&mut rx, &mut h);
         h.state
-            .withdraw_float(ClientId(1), |f| f.content.body == "a");
-        assert_eq!(shown(&h).float.content.body, "b");
+            .withdraw_float(ClientId(1), |f| f.content().body == "a");
+        assert_eq!(shown(&h).float.content().body, "b");
         h.state
-            .withdraw_float(ClientId(1), |f| f.content.body == "b");
+            .withdraw_float(ClientId(1), |f| f.content().body == "b");
         h.state.withdraw_float(ClientId(9), |_| true);
         screen.take(&mut rx, &mut h);
         assert_eq!(screen, plain);
@@ -476,7 +481,7 @@ mod tests {
     fn renaming_under(toml: &str, size: Size) -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, size);
         h.input(1, b"\x02,");
-        assert_eq!(shown(&h).float.content.title, "Rename window");
+        assert_eq!(shown(&h).float.content().title, "Rename window");
         (h, rx)
     }
 
@@ -493,7 +498,7 @@ mod tests {
         let (mut h, _rx) = renaming_under(top, size);
         assert_eq!(place(&h), (0, 1));
         h.input(1, b"x");
-        assert_eq!(shown(&h).float.content.body, "shx");
+        assert_eq!(shown(&h).float.content().body, "shx");
         assert_eq!(place(&h), (0, 1), "typing leaves it there");
         h.resize(1, Size::new(60, 20)).unwrap();
         assert_eq!(place(&h), (0, 1), "so does a resize");
@@ -529,7 +534,7 @@ mod tests {
         let size = Size::new(80, 24);
         let (mut h, _rx) = Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, size);
         h.input(1, b"\x02w");
-        assert!(shown(&h).float.tree.is_some());
+        assert!(shown(&h).float.tree().is_some());
         let rect = shown(&h).panel.rect;
         assert_eq!((rect.col, rect.row, rect.cols, rect.rows), (0, 0, 80, 23));
     }

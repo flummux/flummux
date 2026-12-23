@@ -158,24 +158,72 @@ pub(crate) struct Searching {
     pub(crate) count: u32,
 }
 
+/// What a box shows, with the state of what is typed into it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Body {
+    /// Text alone.
+    Text(Content),
+    /// A line of text being typed.
+    Line {
+        /// What it says: its body is the text typed so far.
+        content: Content,
+        /// The line it takes.
+        entry: LineEntry,
+    },
+    /// The tree of `choose-tree`, which fills the window area.
+    Tree {
+        /// What its frame says; its body is empty.
+        content: Content,
+        /// The tree.
+        tree: Box<Tree>,
+    },
+}
+
+/// Which keys a box takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum KeyRule {
+    /// Only these, each of which answers it; every other key is swallowed.
+    Named(Vec<Key>),
+    /// Every key, chords included.
+    Every,
+    /// Every key typed without the prefix.
+    Unprefixed,
+}
+
+impl KeyRule {
+    /// How a box with this rule takes keys, for decoding them.
+    fn kind(&self) -> BoxKind {
+        match self {
+            KeyRule::Named(_) => BoxKind::Named,
+            KeyRule::Every => BoxKind::Every,
+            KeyRule::Unprefixed => BoxKind::Unprefixed,
+        }
+    }
+}
+
+/// Which boxes a box belongs over, bottom to top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Layer {
+    /// `choose-tree`.
+    Tree,
+    /// A confirmation, or a prompt for a name or a search.
+    Prompt,
+}
+
 /// A box to show one client that asks something of it: for one of the keys
 /// that answer it, a line of text or a choice from a tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Float {
-    /// What it says.
-    pub(crate) content: Content,
-    /// The keys that answer it; empty for a box that takes a line of text and
-    /// for a tree, which take keys in their own ways.
-    pub(crate) keys: Vec<Key>,
+    /// What it shows.
+    pub(crate) body: Body,
+    /// Which keys it takes.
+    pub(crate) keys: KeyRule,
+    /// Which boxes it belongs over.
+    pub(crate) layer: Layer,
     /// How long it stays once shown; `None`: until it is answered.
     pub(crate) lasts: Option<Duration>,
     /// Who is told how it ended.
     pub(crate) opener: Opener,
-    /// The line of text it takes, if it takes one: its body shows the text.
-    pub(crate) entry: Option<LineEntry>,
-    /// The tree it shows, for `choose-tree`: it fills the screen and takes
-    /// the keys typed without the prefix.
-    pub(crate) tree: Option<Box<Tree>>,
 }
 
 impl Float {
@@ -188,15 +236,32 @@ impl Float {
         entry: LineEntry,
         opener: Opener,
     ) -> Float {
+        let content = Content::new(title, entry.text(), footer)
+            .wrapped_by_width()
+            .with_caret();
         Float {
-            content: Content::new(title, entry.text(), footer)
-                .wrapped_by_width()
-                .with_caret(),
-            keys: Vec::new(),
+            body: Body::Line { content, entry },
+            keys: KeyRule::Every,
+            layer: Layer::Prompt,
             lasts: None,
             opener,
-            entry: Some(entry),
-            tree: None,
+        }
+    }
+
+    /// What it says.
+    pub(crate) fn content(&self) -> &Content {
+        match &self.body {
+            Body::Text(content) | Body::Line { content, .. } | Body::Tree { content, .. } => {
+                content
+            }
+        }
+    }
+
+    /// The tree it shows, if it shows one.
+    pub(crate) fn tree(&self) -> Option<&Tree> {
+        match &self.body {
+            Body::Tree { tree, .. } => Some(tree),
+            Body::Text(_) | Body::Line { .. } => None,
         }
     }
 }
@@ -248,14 +313,14 @@ impl From<Size> for Screen {
 /// any other box at `position`, or centred on the terminal when it does not
 /// fit there. `None` when it does not fit at all.
 fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Panel> {
-    if float.tree.is_some() {
-        let mut panel = full_panel(&float.content, screen.window.size())?;
+    if float.tree().is_some() {
+        let mut panel = full_panel(float.content(), screen.window.size())?;
         panel.rect.col = screen.window.col;
         panel.rect.row = screen.window.row;
         Some(panel)
     } else {
-        lay_out(&float.content, screen, position)
-            .or_else(|| lay_out(&float.content, screen, BoxPosition::Center))
+        lay_out(float.content(), screen, position)
+            .or_else(|| lay_out(float.content(), screen, BoxPosition::Center))
     }
 }
 
@@ -380,7 +445,9 @@ impl Shown {
 
     /// The one of this box's keys that `action` is exactly, if any.
     fn answer(&self, action: &InputAction, modes: TermModes) -> Option<Key> {
-        let keys = &self.float.keys;
+        let KeyRule::Named(keys) = &self.float.keys else {
+            return None;
+        };
         match action {
             InputAction::Key {
                 key,
@@ -435,16 +502,9 @@ impl Floats {
     /// How the box on screen takes the client's keys, if there is one.
     pub(crate) fn taker(&self) -> Option<Taker> {
         let shown = self.shown.as_ref()?;
-        let kind = if shown.float.tree.is_some() {
-            BoxKind::Tree
-        } else if shown.float.keys.is_empty() {
-            BoxKind::Line
-        } else {
-            BoxKind::Asks
-        };
         Some(Taker::Box {
             nth: shown.nth,
-            kind,
+            kind: shown.float.keys.kind(),
         })
     }
 
@@ -466,7 +526,9 @@ impl Floats {
         position: BoxPosition,
     ) -> Option<Take> {
         let shown = self.shown.as_mut()?;
-        let entry = shown.float.entry.as_mut()?;
+        let Body::Line { content, entry } = &mut shown.float.body else {
+            return None;
+        };
         let encoded;
         let bytes = match action {
             InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. } => {
@@ -487,7 +549,7 @@ impl Floats {
             Typed::Cancelled => Take::End(Ending::Dismissed),
             Typed::Unchanged => Take::Swallow,
             Typed::Changed => {
-                shown.float.content = shown.float.content.with_body(entry.text());
+                *content = content.with_body(entry.text());
                 match panel_for(&shown.float, screen.into(), position) {
                     Some(panel) => {
                         shown.panel = panel;
@@ -596,12 +658,15 @@ impl Floats {
     pub(crate) fn shows_tree(&self) -> bool {
         self.shown
             .as_ref()
-            .is_some_and(|shown| shown.float.tree.is_some())
+            .is_some_and(|shown| shown.float.tree().is_some())
     }
 
     /// The tree on screen, if the box on screen is one.
     pub(crate) fn shown_tree_mut(&mut self) -> Option<&mut Tree> {
-        self.shown.as_mut()?.float.tree.as_deref_mut()
+        match &mut self.shown.as_mut()?.float.body {
+            Body::Tree { tree, .. } => Some(tree),
+            Body::Text(_) | Body::Line { .. } => None,
+        }
     }
 
     /// Every box, the one on screen first, then those waiting, oldest first.
@@ -710,17 +775,16 @@ pub(crate) mod tests {
     /// answered by `keys`, lasting `lasts` once shown.
     pub(crate) fn float(text: &str, keys: &[Key], lasts: Option<Duration>) -> Float {
         Float {
-            content: Content::new("Box", text, None),
-            keys: keys.to_vec(),
+            body: Body::Text(Content::new("Box", text, None)),
+            keys: KeyRule::Named(keys.to_vec()),
+            layer: Layer::Prompt,
             lasts,
             opener: Opener::Confirm(u64::MAX),
-            entry: None,
-            tree: None,
         }
     }
 
     fn body(f: &Floats) -> Option<&str> {
-        f.shown().map(|s| s.float.content.body.as_str())
+        f.shown().map(|s| s.float.content().body.as_str())
     }
 
     /// A queue holding `shown` on screen and `waiting` behind it, in order.
@@ -823,7 +887,7 @@ pub(crate) mod tests {
     }
 
     fn titled(title: &str) -> impl Fn(&Float) -> bool + use<'_> {
-        move |f| f.content.body == title
+        move |f| f.content().body == title
     }
 
     /// A queue holding `shown` with `waiting` behind it, after withdrawing
@@ -939,7 +1003,7 @@ pub(crate) mod tests {
     /// A box answered by `keys`, on an 80x24 screen since `since`.
     fn shown(keys: &[Key], since: Instant) -> Shown {
         let float = float("q", keys, None);
-        let panel = lay_out(&float.content, SIZE.into(), CENTER).expect("a short box fits");
+        let panel = lay_out(float.content(), SIZE.into(), CENTER).expect("a short box fits");
         Shown {
             float,
             panel,
@@ -995,7 +1059,7 @@ pub(crate) mod tests {
             f.type_into(&forward(b"ell"), MODES, SIZE, CENTER),
             Some(Take::Swallow)
         );
-        assert_eq!(f.shown().unwrap().float.content.body, "shell");
+        assert_eq!(f.shown().unwrap().float.content().body, "shell");
         assert_eq!(
             f.type_into(&prefix_key('d'), MODES, SIZE, CENTER),
             Some(Take::Swallow)
@@ -1008,7 +1072,7 @@ pub(crate) mod tests {
             f.type_into(&root_key(Y), MODES, SIZE, CENTER),
             Some(Take::Swallow)
         );
-        assert_eq!(f.shown().unwrap().float.content.body, "shelly");
+        assert_eq!(f.shown().unwrap().float.content().body, "shelly");
         assert_eq!(
             f.type_into(&forward(b"\r"), MODES, SIZE, CENTER),
             Some(Take::End(Ending::Entered))

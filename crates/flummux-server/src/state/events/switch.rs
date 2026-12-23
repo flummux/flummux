@@ -297,7 +297,7 @@ mod tests {
         h.state.open_rename_prompt(ClientId(1), renaming).unwrap();
         h.input(1, b"y");
         let floats = h.state.floats_on(ClientId(1));
-        assert_eq!(floats[0].content.body, "sh", "the prompt is up as it was");
+        assert_eq!(floats[0].content().body, "sh", "the prompt is up as it was");
         assert_state(&h, 1, 0, &[]);
     }
 

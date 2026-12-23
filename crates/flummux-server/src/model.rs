@@ -897,7 +897,7 @@ impl ClientEntry {
         let is_tree = matches!(
             float,
             Some(Taker::Box {
-                kind: BoxKind::Tree,
+                kind: BoxKind::Unprefixed,
                 ..
             })
         );

@@ -336,7 +336,7 @@ impl<'a> Run<'a> {
         });
         self.record(actions);
         if typed && self.taker_goes {
-            if matches!(self.taker, Taker::Box { .. } | Taker::Notice { .. }) {
+            if matches!(self.taker, Taker::Box { .. }) {
                 self.decoder.hand_on(Taker::Pane);
             }
             self.taker = Taker::Pane;
@@ -423,12 +423,12 @@ fn taker(flags: u8) -> (Taker, bool) {
     let shown = |kind| Taker::Box { nth: 1, kind };
     match flags >> TAKER_SHIFT {
         0 => (Taker::Pane, false),
-        1 => (shown(BoxKind::Tree), false),
+        1 => (shown(BoxKind::Unprefixed), false),
         2 => (Taker::ClosingPane, false),
         3 => (Taker::Numbers { nth: 1 }, false),
-        4 => (shown(BoxKind::Line), false),
-        5 => (shown(BoxKind::Asks), false),
-        6 => (Taker::Notice { nth: 1 }, true),
+        4 => (shown(BoxKind::Every), false),
+        5 => (shown(BoxKind::Named), false),
+        6 => (shown(BoxKind::AnyCloses), true),
         _ => (Taker::Numbers { nth: 1 }, true),
     }
 }

@@ -86,7 +86,7 @@ impl Seen {
         let focus = h.state.focus(ClientId(1)).expect("client 1 is attached");
         let active = focus.pane.0;
         let floats = h.state.floats_on(ClientId(1));
-        let titles = floats.iter().map(|f| f.content.title.clone());
+        let titles = floats.iter().map(|f| f.content().title.clone());
         Seen {
             typed: typed_since_last_look(h),
             windows: h.session(0).windows.len(),

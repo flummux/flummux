@@ -6,7 +6,7 @@ use crate::command::{
     Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
 };
 use crate::floating::tree::{Item, Press, Tree, TreeView};
-use crate::floating::{Content, Ending, Float, Opener};
+use crate::floating::{Body, Content, Ending, Float, KeyRule, Layer, Opener};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
@@ -65,19 +65,21 @@ impl State {
         let focus = self
             .focus(client)
             .ok_or(CommandError::ClientNotFound(client))?;
-        self.withdraw_float(client, |float| float.tree.is_some());
+        self.withdraw_float(client, |float| float.tree().is_some());
         let tree = Tree {
             view: TreeView::new(options.collapsed(), Item::Pane(focus.pane)),
             options,
             actor: *actor,
         };
         let float = Float {
-            content: Content::new(TREE_TITLE, "", Some(TREE_FOOTER)),
-            keys: Vec::new(),
+            body: Body::Tree {
+                content: Content::new(TREE_TITLE, "", Some(TREE_FOOTER)),
+                tree: Box::new(tree),
+            },
+            keys: KeyRule::Unprefixed,
+            layer: Layer::Tree,
             lasts: None,
             opener: Opener::Tree,
-            entry: None,
-            tree: Some(Box::new(tree)),
         };
         self.open_float(client, float);
         Ok(Outcome::TreeShown)

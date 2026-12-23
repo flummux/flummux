@@ -109,7 +109,7 @@ impl State {
         let formats: Vec<&Format> = self
             .clients
             .values()
-            .filter_map(|entry| entry.floats.shown()?.float.tree.as_deref())
+            .filter_map(|entry| entry.floats.shown()?.float.tree())
             .map(|tree| tree.options.format())
             .collect();
         if formats.is_empty() {
@@ -165,14 +165,7 @@ impl State {
         let view = &mut floats.shown_tree_mut()?.view;
         let lines = view.settle(&nodes, usize::from(size.rows));
         let (top, at) = (view.top(), view.selected_at());
-        let tree = self
-            .clients
-            .get(&client)?
-            .floats
-            .shown()?
-            .float
-            .tree
-            .as_deref()?;
+        let tree = self.clients.get(&client)?.floats.shown()?.float.tree()?;
         let format = tree.options.format();
         let draw = Drawing {
             glyphs: Glyphs::for_lines(self.config.look.lines),

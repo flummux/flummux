@@ -183,7 +183,7 @@ impl Scene {
             .floats_on(ClientId(n))
             .into_iter()
             .filter(|float| matches!(float.opener, Opener::Confirm(_)))
-            .map(|float| float.content.body.clone())
+            .map(|float| float.content().body.clone())
             .collect()
     }
 

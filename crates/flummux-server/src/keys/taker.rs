@@ -15,41 +15,35 @@ pub(crate) enum Taker {
         /// Which numbers: the `nth` put on the client's screen.
         nth: u64,
     },
-    /// A floating box.
+    /// A floating box, a message box that takes input included.
     Box {
-        /// Which box: the `nth` shown to the client.
+        /// Which box: the `nth` shown to the client, message boxes and other
+        /// boxes each counted apart.
         nth: u64,
         /// How it takes keys.
         kind: BoxKind,
-    },
-    /// A message box that takes input. It takes every key, chords included,
-    /// and any of them closes it.
-    Notice {
-        /// Which message box: the `nth` shown to the client.
-        nth: u64,
     },
 }
 
 /// How a floating box takes keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxKind {
-    /// Every key, chords included: it takes a line of text.
-    Line,
+    /// Every key, chords included, and any of them closes it: a message box
+    /// that takes input.
+    AnyCloses,
     /// Only its own keys, and only typed alone: it asks.
-    Asks,
+    Named,
+    /// Every key, chords included: it takes a line of text.
+    Every,
     /// Every key typed without the prefix: a tree.
-    Tree,
+    Unprefixed,
 }
 
 impl Taker {
     /// Whether a key typed without the prefix is given as a key, bound or
     /// not, rather than as the bytes typed when it is not bound.
     pub(super) fn gives_keys(self) -> bool {
-        match self {
-            Self::Pane | Self::ClosingPane => false,
-            Self::Numbers { .. } | Self::Notice { .. } => true,
-            Self::Box { kind, .. } => kind != BoxKind::Asks,
-        }
+        self.covers_pane_unless(BoxKind::Named)
     }
 
     /// Whether every byte is decoded into keys, whatever is bound: a key
@@ -75,24 +69,22 @@ impl Taker {
     /// is its own: if it goes before the key ends, the rest of the key is
     /// swallowed.
     pub(crate) fn covers_pane(self) -> bool {
-        matches!(
-            self,
-            Self::Numbers { .. } | Self::Box { .. } | Self::Notice { .. }
-        )
+        matches!(self, Self::Numbers { .. } | Self::Box { .. })
     }
 
     /// Whether it takes a chord typed after the prefix, so that a prefix
     /// typed while it took the keys is forgotten with it. A tree lets
     /// chords pass.
     pub(super) fn takes_chords(self) -> bool {
-        matches!(
-            self,
-            Self::Numbers { .. }
-                | Self::Notice { .. }
-                | Self::Box {
-                    kind: BoxKind::Line | BoxKind::Asks,
-                    ..
-                }
-        )
+        self.covers_pane_unless(BoxKind::Unprefixed)
+    }
+
+    /// Whether it covers the pane and is not a box of the kind `except`.
+    fn covers_pane_unless(self, except: BoxKind) -> bool {
+        match self {
+            Self::Pane | Self::ClosingPane => false,
+            Self::Numbers { .. } => true,
+            Self::Box { kind, .. } => kind != except,
+        }
     }
 }

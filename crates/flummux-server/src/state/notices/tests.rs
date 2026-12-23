@@ -94,7 +94,7 @@ fn open_prompt(h: &mut Harness) {
 /// What the prompt on client 1's screen says.
 fn prompt(h: &Harness) -> Option<&str> {
     let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-    Some(&shown.float.content.body)
+    Some(&shown.float.content().body)
 }
 
 /// Asserts that client 1 shows `hi` on its line alone, and just started to.
@@ -752,7 +752,7 @@ fn warned_over_a_tree() -> (Harness, OutboxReceiver) {
 /// The line selected in the tree on client 1's screen, if it shows one.
 fn selected(h: &Harness) -> Option<usize> {
     let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-    Some(shown.float.tree.as_ref()?.view.selected_at())
+    Some(shown.float.tree()?.view.selected_at())
 }
 
 fn panes(h: &Harness) -> usize {

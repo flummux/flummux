@@ -93,7 +93,7 @@ pub(in crate::state) mod tests {
     /// The titles of client 1's boxes, the one on screen first.
     pub(in crate::state) fn titles(h: &Harness) -> Vec<&str> {
         let floats = h.state.floats_on(ClientId(1));
-        floats.iter().map(|f| f.content.title.as_str()).collect()
+        floats.iter().map(|f| f.content().title.as_str()).collect()
     }
 
     #[test]
@@ -101,10 +101,10 @@ pub(in crate::state) mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.input(1, b"\x02,");
         let shown = h.state.floats_on(ClientId(1));
-        assert_eq!(shown[0].content.title, "Rename window");
-        assert_eq!(shown[0].content.body, "sh");
+        assert_eq!(shown[0].content().title, "Rename window");
+        assert_eq!(shown[0].content().body, "sh");
         assert_eq!(
-            shown[0].content.footer.as_deref(),
+            shown[0].content().footer.as_deref(),
             Some("Enter renames, Escape cancels")
         );
         h.input(1, b"\x15");
@@ -119,7 +119,7 @@ pub(in crate::state) mod tests {
     fn prefix_dollar_renames_the_session_and_shows_a_refusal() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.input(1, b"\x02$");
-        assert_eq!(h.state.floats_on(ClientId(1))[0].content.body, "a");
+        assert_eq!(h.state.floats_on(ClientId(1))[0].content().body, "a");
         h.input(1, b"\x15work\r");
         assert_eq!(h.session(0).name, "work");
         h.input(1, b"\x02$\x15a:b\r");
@@ -134,7 +134,7 @@ pub(in crate::state) mod tests {
     fn escape_or_an_empty_answer_renames_nothing() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.input(1, b"\x02,x");
-        assert_eq!(h.state.floats_on(ClientId(1))[0].content.body, "shx");
+        assert_eq!(h.state.floats_on(ClientId(1))[0].content().body, "shx");
         h.input(1, b"\x1b");
         h.clock.advance(ESCAPE_HELD);
         h.state.act_on_due_keys();
@@ -241,7 +241,7 @@ pub(in crate::state) mod tests {
             .pane_output(P0, format!("\x1bk{long}\x1b\\").as_bytes());
         assert_eq!(h.window_of(0).name, long);
         h.input(1, b"\x02,");
-        assert_eq!(h.state.floats_on(ClientId(1))[0].content.body, long);
+        assert_eq!(h.state.floats_on(ClientId(1))[0].content().body, long);
         h.input(1, b"\r");
         assert_eq!(h.window_of(0).name, long, "not renamed to a cut name");
         assert!(

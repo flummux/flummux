@@ -12,9 +12,20 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::floating::{Ending, ReadSoFar, Take};
-use crate::keys::{Decoded, InputAction, Key, Taker};
+use crate::keys::{BoxKind, Decoded, InputAction, Key, Taker};
 use crate::model::{ClientId, Focus, Life, PaneId};
 use crate::state::State;
+
+/// Whether `taker` is a message box that takes input.
+fn is_notice(taker: Taker) -> bool {
+    matches!(
+        taker,
+        Taker::Box {
+            kind: BoxKind::AnyCloses,
+            ..
+        }
+    )
+}
 
 impl State {
     /// Decodes all of `bytes` as `client`'s input, one
@@ -164,7 +175,7 @@ impl State {
             InputAction::Paste { starts: false, .. } => !self
                 .clients
                 .get(&client)
-                .is_some_and(|entry| matches!(entry.paste_taker, Taker::Notice { .. })),
+                .is_some_and(|entry| is_notice(entry.paste_taker)),
         });
         typed || (prefix_pressed && !self.notice_is_next(client))
     }
@@ -172,7 +183,7 @@ impl State {
     /// Whether a message box takes the next key `client` types, a chord's
     /// included.
     fn notice_is_next(&self, client: ClientId) -> bool {
-        matches!(self.box_taker(client), Some(Taker::Notice { .. }))
+        self.box_taker(client).is_some_and(is_notice)
     }
 
     /// Whether a box on `client`'s screen took `action`, ending the box if it
@@ -438,7 +449,7 @@ mod tests {
 
     fn line_box_body(h: &Harness) -> Option<String> {
         let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-        Some(shown.float.content.body.clone())
+        Some(shown.float.content().body.clone())
     }
 
     #[test]
@@ -825,7 +836,7 @@ mod tests {
     /// Asserts that the box `ok?` is on client 1's screen, unanswered, and
     /// that nothing reached `%0`.
     fn assert_still_asked(h: &Harness) {
-        let body = shown(h).map(|shown| shown.float.content.body.clone());
+        let body = shown(h).map(|shown| shown.float.content().body.clone());
         assert_eq!(body.as_deref(), Some("ok?"));
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }

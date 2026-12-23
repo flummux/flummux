@@ -15,8 +15,23 @@ fn under(taker: Taker) -> PrefixDecoder {
 fn under_a_tree() -> PrefixDecoder {
     under(Taker::Box {
         nth: 1,
-        kind: BoxKind::Tree,
+        kind: BoxKind::Unprefixed,
     })
+}
+
+#[test]
+fn each_box_kind_decodes_as_its_rule_says() {
+    for (kind, gives_keys, takes_chords, covers_pane) in [
+        (BoxKind::AnyCloses, true, true, true),
+        (BoxKind::Named, false, true, true),
+        (BoxKind::Every, true, true, true),
+        (BoxKind::Unprefixed, true, false, true),
+    ] {
+        let taker = Taker::Box { nth: 1, kind };
+        assert_eq!(taker.gives_keys(), gives_keys, "{kind:?}");
+        assert_eq!(taker.takes_chords(), takes_chords, "{kind:?}");
+        assert_eq!(taker.covers_pane(), covers_pane, "{kind:?}");
+    }
 }
 
 #[test]
@@ -81,7 +96,7 @@ fn the_numbers_are_given_the_prefix_as_a_key() {
 fn under_a_question() -> PrefixDecoder {
     under(Taker::Box {
         nth: 1,
-        kind: BoxKind::Asks,
+        kind: BoxKind::Named,
     })
 }
 
@@ -170,11 +185,11 @@ fn a_repeatable_key_that_never_ran_opens_no_window() {
 
 const PROMPT: Taker = Taker::Box {
     nth: 1,
-    kind: BoxKind::Line,
+    kind: BoxKind::Every,
 };
 const NEXT: Taker = Taker::Box {
     nth: 2,
-    kind: BoxKind::Line,
+    kind: BoxKind::Every,
 };
 
 /// What a decoder makes of `then` under `after`, having read `first` while
@@ -207,15 +222,15 @@ fn a_key_whose_taker_is_gone_is_swallowed_to_its_end() {
 fn a_prefix_or_a_chord_is_forgotten_with_the_box_it_was_typed_into_but_outlives_a_tree() {
     let line = Taker::Box {
         nth: 1,
-        kind: BoxKind::Line,
+        kind: BoxKind::Every,
     };
     let asks = Taker::Box {
         nth: 1,
-        kind: BoxKind::Asks,
+        kind: BoxKind::Named,
     };
     let tree = Taker::Box {
         nth: 1,
-        kind: BoxKind::Tree,
+        kind: BoxKind::Unprefixed,
     };
     for taker in [line, asks] {
         assert_eq!(across(taker, b"\x02", Taker::Pane, b"d"), [forward(b"d")]);
@@ -289,7 +304,14 @@ fn held_bytes_of_a_bracket_go_with_the_taker_they_were_typed_into() {
         (b"0x", vec![forward(b"0x")]),
         (b"", vec![]),
     ] {
-        for before in [Taker::Numbers { nth: 1 }, Taker::Notice { nth: 1 }, PROMPT] {
+        for before in [
+            Taker::Numbers { nth: 1 },
+            Taker::Box {
+                nth: 1,
+                kind: BoxKind::AnyCloses,
+            },
+            PROMPT,
+        ] {
             let mut d = PrefixDecoder::default();
             assert_eq!(d.feed(b"\x02\x1b[", ms(0), &table()), []);
             assert_eq!(d.expire(ms(10), &table()), [key("M-[")]);

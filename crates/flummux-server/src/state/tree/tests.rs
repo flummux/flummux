@@ -5,9 +5,9 @@ use std::time::Duration;
 use flummux_protocol::Size;
 
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
-use crate::floating::Renaming;
 use crate::floating::tests::{Y, float};
 use crate::floating::tree::Collapsed;
+use crate::floating::{Body, Renaming};
 use crate::format::{Format, Scope};
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId, WindowId};
@@ -44,7 +44,7 @@ fn tree_on_one_pane() -> (Harness, OutboxReceiver) {
 /// How many of client 1's boxes are trees.
 fn trees(h: &Harness) -> usize {
     let floats = h.state.floats_on(ClientId(1));
-    floats.iter().filter(|float| float.tree.is_some()).count()
+    floats.iter().filter(|float| float.tree().is_some()).count()
 }
 
 const TOO_SMALL: &str = "the screen is too small for choose-tree";
@@ -55,8 +55,8 @@ fn choose_tree_opens_a_full_screen_tree() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     assert!(matches!(choose(&mut h, human(1)), Ok(Outcome::TreeShown)));
     let floats = h.state.floats_on(ClientId(1));
-    assert!(floats[0].tree.is_some());
-    assert_eq!(floats[0].content.title, "choose-tree");
+    assert!(floats[0].tree().is_some());
+    assert_eq!(floats[0].content().title, "choose-tree");
     let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
     let whole = Rect {
         col: 0,
@@ -252,7 +252,7 @@ fn under_a_tree(config: ServerConfig) -> (Harness, OutboxReceiver) {
 fn selected(h: &mut Harness) -> usize {
     h.state.render_dirty();
     let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
-    shown.float.tree.as_ref().unwrap().view.selected_at()
+    shown.float.tree().unwrap().view.selected_at()
 }
 
 /// The window client 1 is looking at.
@@ -386,11 +386,10 @@ fn a_chord_after_the_enter_that_ends_a_prompt_passes_the_tree_it_uncovers() {
 /// The text of the prompt on client 1's screen, if the box it shows is one.
 fn prompt_text(h: &Harness) -> Option<String> {
     let shown = h.state.clients[&ClientId(1)].floats.shown()?;
-    shown
-        .float
-        .entry
-        .as_ref()
-        .map(|entry| entry.text().to_owned())
+    match &shown.float.body {
+        Body::Line { entry, .. } => Some(entry.text().to_owned()),
+        _ => None,
+    }
 }
 
 /// Client 1 under the box `first` opens, with a prompt to rename `@0`

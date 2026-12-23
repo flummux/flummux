@@ -8,7 +8,7 @@ use flummux_config::{BoxPosition, MessageType};
 
 use crate::floating::Screen;
 use crate::format::Span;
-use crate::keys::Taker;
+use crate::keys::{BoxKind, Taker};
 use crate::render::{MESSAGE_STYLE, NoticeLabels, Panel, lay_out_notice, text_width};
 
 /// What comes before who sent a message, if an agent did.
@@ -237,7 +237,10 @@ impl Notices {
     /// is one.
     pub(crate) fn taker(&self) -> Option<Taker> {
         let newest = self.up.iter().rfind(|up| up.notice.takes_input)?;
-        Some(Taker::Notice { nth: newest.nth })
+        Some(Taker::Box {
+            nth: newest.nth,
+            kind: BoxKind::AnyCloses,
+        })
     }
 
     /// The boxes to draw, oldest first.
