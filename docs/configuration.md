@@ -2279,6 +2279,10 @@ any, to stdout, then exits 0 or 1 with any error on stderr. A warning, such as o
 change the exit status. A reader that stops
 early (`| head`) is not an error. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
+If the server accepts the connection but does not greet the client within 5
+seconds, the command is not run and fails with `the server on PATH did not
+answer within 5 seconds` (see [The basics](config-guide.md#the-basics) for what
+to do). Once greeted, the client waits for the command, however long it takes.
 `detach-client`, `send-prefix` and `switch-client -T` are refused. A command
 that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and

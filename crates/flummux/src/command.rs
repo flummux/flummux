@@ -144,7 +144,7 @@ async fn send(
     args: Vec<String>,
     pane: Option<u32>,
 ) -> anyhow::Result<(String, Option<String>)> {
-    let mut stream = crate::greeting::connect_and_greet(|| connect(socket)).await?;
+    let mut stream = crate::greeting::connect_and_greet(socket, || connect(socket)).await?;
     write_message(&mut stream, &ClientMessage::Command { args, pane }).await?;
     loop {
         match read_message::<_, ServerMessage>(&mut stream).await? {
@@ -166,6 +166,7 @@ pub(crate) fn print_warning(warning: &str) {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::time::Duration;
 
     use super::*;
 
@@ -248,5 +249,25 @@ mod tests {
     fn other_write_errors_are_reported() {
         let err = print_output(&mut Failing(io::ErrorKind::PermissionDenied), "x").unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_never_answers_a_command_is_named() {
+        let dir = tempfile::Builder::new()
+            .prefix("fxc")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s");
+        let _silent = tokio::net::UnixListener::bind(&socket).unwrap();
+        let command = send(&socket, vec!["list-sessions".to_owned()], None);
+        let result = tokio::time::timeout(Duration::from_secs(60), command).await;
+        let err = result.expect("the command gives up by itself").unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            format!(
+                "the server on {} did not answer within 5 seconds",
+                socket.display()
+            )
+        );
     }
 }
