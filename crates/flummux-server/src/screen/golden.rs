@@ -39,6 +39,7 @@
 //! that keeps history (X44).
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
+//! Nor does any move the cursor up or down past a scroll margin (X45).
 //! The corpus follows a reset with ED 3 wherever the history shows, since
 //! the oracle's reset dropped it (X37), so those files stay the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed

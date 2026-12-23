@@ -179,6 +179,12 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///
 /// X44, lines deleted from the top row making no history, is not reached: no
 /// feed sends DL (X5).
+///
+/// X45, CUU, CUD, CNL, CPL and VPR stopping at a scroll margin, could be
+/// reached: some feeds leave a bottom margin above the last row and others
+/// move down. No stream does so today, so none loses its golden file. One
+/// that comes to do so after the corpus changes runs without a file, as X21's
+/// do.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()
