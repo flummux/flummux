@@ -11,7 +11,7 @@ use crate::floating::tests::{
     CENTER, MODES, N, SIZE, Y, float, forward, line_box, mouse_press, prefix_key, root_key,
 };
 use crate::floating::tree::{Collapsed, Item, Tree, TreeView};
-use crate::floating::{ANSWER_GUARD, Body, Content, NOTICE_TITLE};
+use crate::floating::{ANSWER_GUARD, Body, BoxSize, Content, NOTICE_TITLE};
 use crate::format::{Format, Scope, Span};
 use crate::keys::BoxKind;
 use crate::layout::Rect;
@@ -530,6 +530,22 @@ fn only_a_box_a_key_closes_says_so() {
     }
 }
 
+// How big a box is.
+
+#[test]
+fn a_confirmation_too_tall_is_still_refused() {
+    let asking = |lines: usize| {
+        let text = vec!["kill it?"; lines].join("\n");
+        float(&text, &[Y], None)
+    };
+    let t0 = Instant::now();
+    let mut boxes = Boxes::default();
+    let screen = Size::new(80, 12);
+    let refused = boxes.open(asking(11), screen, CENTER, t0);
+    assert_eq!(refused, [(asking(11), Ending::CannotShow)]);
+    assert_eq!(boxes.open(asking(10), screen, CENTER, t0), NOTHING);
+}
+
 // Several layers at once.
 
 /// A tree that opens on `%0`.
@@ -548,6 +564,8 @@ fn tree_box() -> Float {
             tree: Box::new(tree),
         },
         keys: KeyRule::Unprefixed,
+        mouse: true,
+        size: BoxSize::Fill,
         layer: Layer::Tree,
         ..float("", &[], None)
     }

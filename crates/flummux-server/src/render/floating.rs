@@ -235,6 +235,15 @@ impl Panel {
         (self.fits(grid.size) && rows.contains(&row)).then(|| changed_columns(grid, self.rect, row))
     }
 
+    /// The row of the body, counted from its first on screen, at the
+    /// client's `col` and `row`; `None` on the frame and outside it.
+    pub(crate) fn body_row_at(&self, col: u16, row: u16) -> Option<usize> {
+        let rect = self.rect;
+        let inside = rect.col + 1..rect.right().saturating_sub(1);
+        let rows = rect.row + 1..rect.bottom().saturating_sub(1);
+        (inside.contains(&col) && rows.contains(&row)).then(|| usize::from(row - rows.start))
+    }
+
     /// The columns and rows inside the frame and its blanks that the body
     /// fills.
     pub(crate) fn body_size(&self) -> Size {

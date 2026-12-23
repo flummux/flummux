@@ -1,12 +1,12 @@
-//! `choose-tree` on a client: opening its tree, the keys it takes, and
-//! closing it.
+//! `choose-tree` on a client: opening its tree, the keys and the mouse it
+//! takes, and closing it.
 
 use crate::bindings::TableId;
 use crate::command::{
     Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
 };
-use crate::floating::tree::{Item, Press, Tree, TreeView};
-use crate::floating::{Body, Content, Ending, Float, KeyRule, Layer, Opener};
+use crate::floating::tree::{Item, Node, Press, Tree, TreeView};
+use crate::floating::{Body, BoxMouse, BoxSize, Content, Ending, Float, KeyRule, Layer, Opener};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
@@ -74,6 +74,8 @@ impl State {
                 tree: Box::new(tree),
             },
             keys: KeyRule::Unprefixed,
+            mouse: true,
+            size: BoxSize::Fill,
             layer: Layer::Tree,
             lasts: None,
             opener: Opener::Tree,
@@ -83,13 +85,13 @@ impl State {
     }
 
     /// What the tree on `client`'s screen does with `action`, one of the
-    /// actions of a read that held a paste when `pasted`: a key it is the one
-    /// to take ([`State::taker`]), or a mouse event, which is a tree's
-    /// whatever is over it. Keys after the prefix, and in a key table, pass;
-    /// every other key goes to the tree, unless the read held a paste, when it
-    /// is swallowed. Bytes for the pane and the mouse are swallowed. Pastes
-    /// and focus reports are not a tree's. A key that closes the tree does
-    /// nothing else; the keys after it act on what is there then.
+    /// actions of a read that held a paste when `pasted`, when it is the one
+    /// to take the client's keys ([`State::tree_has_keys`]). Keys after the
+    /// prefix, and in a key table, pass; every other key goes to the tree,
+    /// unless the read held a paste, when it is swallowed. Bytes for the pane
+    /// are swallowed. Pastes and focus reports are not a tree's, and its mouse
+    /// is for [`State::mouse_in_box`]. A key that closes the tree does nothing
+    /// else; the keys after it act on what is there then.
     pub(crate) fn tree_takes(
         &mut self,
         client: ClientId,
@@ -97,12 +99,12 @@ impl State {
         pasted: bool,
     ) -> TreeTake {
         match *action {
-            InputAction::Paste { .. } | InputAction::Focus(_) => TreeTake::Pass,
+            InputAction::Paste { .. } | InputAction::Focus(_) | InputAction::Mouse(_) => {
+                TreeTake::Pass
+            }
             InputAction::Key { table, .. } if table != TableId::ROOT => TreeTake::Pass,
             InputAction::Key { key, .. } if !pasted => self.press_tree(client, key),
-            InputAction::Key { .. } | InputAction::Mouse(_) | InputAction::Forward(_) => {
-                TreeTake::Taken
-            }
+            InputAction::Key { .. } | InputAction::Forward(_) => TreeTake::Taken,
         }
     }
 
@@ -110,27 +112,20 @@ impl State {
     /// selection, folds a line, or ends the tree, quitting it or choosing a
     /// line.
     fn press_tree(&mut self, client: ClientId, key: Key) -> TreeTake {
-        let nodes = tree_nodes(&self.tree_rows(false));
-        let Some(boxes) = self.clients.get_mut(&client).map(|entry| &mut entry.boxes) else {
-            return TreeTake::Pass;
-        };
-        let Some(rows) = boxes.shown_tree().map(|up| up.panel.body_size().rows) else {
-            return TreeTake::Pass;
-        };
-        let Some(tree) = boxes.shown_tree_mut() else {
-            return TreeTake::Pass;
-        };
-        match tree.view.press(key, &nodes, usize::from(rows)) {
-            Press::Ignored => TreeTake::Taken,
-            Press::Redraw => {
-                self.redraw_client(client);
-                TreeTake::Taken
-            }
-            Press::Quit => {
+        let pressed = self.act_on_tree(client, |view, nodes, rows| view.press(key, nodes, rows));
+        match pressed {
+            None => TreeTake::Pass,
+            Some(Press::Ignored | Press::Redraw) => TreeTake::Taken,
+            Some(Press::Quit) => {
                 self.end_shown_float(client, Ending::Dismissed);
                 TreeTake::Taken
             }
-            Press::Choose(item) => {
+            Some(Press::Choose(item)) => {
+                let shown = self.clients.get(&client);
+                let Some(tree) = shown.and_then(|entry| entry.boxes.shown_tree()?.float.tree())
+                else {
+                    return TreeTake::Pass;
+                };
                 let choice = Choice {
                     item,
                     options: tree.options.clone(),
@@ -140,6 +135,30 @@ impl State {
                 TreeTake::Chose(choice)
             }
         }
+    }
+
+    /// Moves the selection of the tree on `client`'s screen as `input`, the
+    /// mouse in it, asks.
+    pub(in crate::state) fn point_in_tree(&mut self, client: ClientId, input: BoxMouse) {
+        self.act_on_tree(client, |view, nodes, rows| view.point(input, nodes, rows));
+    }
+
+    /// Runs `act` on the view of the tree on `client`'s screen, given the
+    /// tree's nodes as they are now and the lines it shows, and has the
+    /// client redrawn if that changed the view. `None` if it shows no tree.
+    fn act_on_tree(
+        &mut self,
+        client: ClientId,
+        act: impl FnOnce(&mut TreeView, &[Node], usize) -> Press,
+    ) -> Option<Press> {
+        let nodes = tree_nodes(&self.tree_rows(false));
+        let boxes = &mut self.clients.get_mut(&client)?.boxes;
+        let rows = usize::from(boxes.shown_tree()?.panel.body_size().rows);
+        let done = act(&mut boxes.shown_tree_mut()?.view, &nodes, rows);
+        if done == Press::Redraw {
+            self.redraw_client(client);
+        }
+        Some(done)
     }
 
     /// The commands that take `client` to `item`, in order: to its

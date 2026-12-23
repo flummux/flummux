@@ -522,7 +522,7 @@ a command line:
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor, its selection and whether it ends at the bottom; `-u` then moves a page up. With `-e`, a copy mode it starts ends when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing. A dead pane (see `remain-on-exit`), or one whose `respawn-pane -k` is still waiting for its old program to end, refuses the paste as it refuses typing, and `-d` then keeps the buffer |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -1296,6 +1296,9 @@ show asks for it (mode 1003)) and the server acts on it:
   (`status-left`, `status-right`, a separator, the `<` and `>` markers) does
   nothing and reaches no pane, and so does a click while a message on a line
   covers the bar, or a box covers the entry.
+- While a `choose-tree` tree is up, the wheel moves its selection and a left
+  click selects a line. The tree takes every mouse event but those on the
+  status bar, which works as usual.
 - A pane whose program asked for mouse reporting also receives the events
   inside it, with coordinates relative to the pane, in SGR form if the program
   asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
@@ -1342,8 +1345,9 @@ show asks for it (mode 1003)) and the server acts on it:
 - A gesture belongs to whoever took its press: the program that heard a press
   hears its release, even if its pane entered copy mode meanwhile, unless the
   pane was hidden (even if it is shown again before the release), closed or
-  respawned meanwhile, `mouse` was turned off or the client left. A program
-  never hears a drag or release whose press copy mode took.
+  respawned meanwhile, a `choose-tree` tree opened, `mouse` was turned off or
+  the client left. A program never hears a drag or release whose press copy mode
+  took.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll
@@ -1544,8 +1548,9 @@ there. Prompts and messages are drawn over a `choose-tree` tree too. A prompt
 over it takes the keys until it ends, and the tree is then as you left it. A
 warning's box over it takes the next key, which does nothing in the tree; the
 key after that is the tree's. The mouse passes a prompt and a warning's box, but
-a tree under either still takes it. Under any other message the tree gets its
-keys as if the message were not there.
+a tree under either still takes it, and does nothing with it until the box is
+gone. Under any other message the tree gets its keys and the mouse as if the
+message were not there.
 
 ### Window names and titles
 
@@ -1577,21 +1582,21 @@ the cancel act as if typed on their own. Arrow keys and other escape sequences
 are ignored, and so is a character the box would have no room for on the screen.
 Nothing typed reaches a pane and no binding runs while the prompt is up, a paste
 is swallowed whole, and the mouse and focus reports pass as for every prompt,
-though a `choose-tree` tree under it still takes the mouse. The box goes where
-`position` under `[options.prompt]` says. The prompt has no time limit and ends,
-renaming nothing, when its client detaches or the screen has no room for it when
-it opens or after a resize. When there is no room, a
-[message](#messages) says `the screen is too small for the rename prompt`, and
-for a prompt opened while there are already eight prompts and trees, shown and
-waiting, it says `too many boxes are waiting for the rename prompt`; the search
-prompt says the same with `the search prompt`. Enter with text renames the
-window or session the prompt was opened for (what `-t` named, or what the client
-was looking at), as you, even if the window you are looking at has changed
-since; a refusal (a duplicate or invalid session name, a target that has gone)
-shows as a message. Enter with an empty line renames nothing. The copy-mode
-search prompt is the same box (see [Copy mode](#copy-mode)), which starts empty
-and searches on Enter; these are the only prompts flummux has; there is no
-general `command-prompt`.
+though a `choose-tree` tree under it still takes the mouse, which then does
+nothing. The box goes where `position` under `[options.prompt]` says. The prompt
+has no time limit and ends, renaming nothing, when its client detaches or the
+screen has no room for it when it opens or after a resize. When there is no
+room, a [message](#messages) says `the screen is too small for the rename
+prompt`, and for a prompt opened while there are already eight prompts and
+trees, shown and waiting, it says `too many boxes are waiting for the rename
+prompt`; the search prompt says the same with `the search prompt`. Enter with
+text renames the window or session the prompt was opened for (what `-t` named,
+or what the client was looking at), as you, even if the window you are looking
+at has changed since; a refusal (a duplicate or invalid session name, a target
+that has gone) shows as a message. Enter with an empty line renames nothing. The
+copy-mode search prompt is the same box (see [Copy mode](#copy-mode)), which
+starts empty and searches on Enter; these are the only prompts flummux has;
+there is no general `command-prompt`.
 
 `allow-rename = true` lets a program name its window: `ESC k NAME ESC \` (or
 ended by BEL) renames the window of the pane that wrote it, made visible as
