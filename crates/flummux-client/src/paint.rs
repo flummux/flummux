@@ -48,15 +48,9 @@ fn width_is_certain(cell: &Cell) -> bool {
     drawn(cell.ch).is_ascii() && cell.zerowidth.is_empty()
 }
 
-/// Whether `cell` holds a regional indicator, two of which make a flag.
-fn is_regional_indicator(cell: &Cell) -> bool {
-    ('\u{1f1e6}'..='\u{1f1ff}').contains(&cell.ch)
-}
-
 /// Draws the cells of `run`. Terminals disagree on the width of anything but
 /// plain ASCII, so after such a cell the cursor is put in place again before
-/// the next one is printed. The two halves of a flag are printed in one piece,
-/// because some terminals may join only what is printed without a break.
+/// the next one is printed.
 fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     queue!(
         out,
@@ -65,19 +59,16 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     )?;
     let mut current = Style::DEFAULT;
     let mut astray = false;
-    let mut half_flag = false;
     for (col, cell) in (run.col..u16::MAX).zip(&run.cells) {
         // Neither the server nor `fold` splits a wide character across runs,
         // so skipping the spacer cannot leave the cursor misplaced.
         if cell.width == CellWidth::WideSpacer {
             continue;
         }
-        let ends_flag = half_flag && is_regional_indicator(cell);
-        if astray && !ends_flag {
+        if astray {
             queue!(out, MoveTo(col, run.row))?;
         }
         astray = !width_is_certain(cell);
-        half_flag = !ends_flag && is_regional_indicator(cell) && cell.zerowidth.is_empty();
         let style = Style::of(cell);
         if style != current {
             queue!(out, SetAttribute(Attribute::Reset))?;
@@ -550,18 +541,20 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_is_printed_in_one_piece() {
+    fn a_flag_is_printed_in_one_piece_and_lone_indicators_apart() {
+        let flag = Cell {
+            zerowidth: vec!['🇪'].into(),
+            width: CellWidth::Wide,
+            ..cell('🇩')
+        };
+        let spacer = Cell {
+            width: CellWidth::WideSpacer,
+            ..cell(' ')
+        };
         assert_eq!(
-            row_bytes(1, 4, text("🇩🇪🇫🇷🇩x")),
-            "\x1b[2;5H🇩🇪\x1b[2;7H🇫🇷\x1b[2;9H🇩\x1b[2;10Hx"
+            row_bytes(1, 4, [vec![flag, spacer], text("🇫🇷x")].concat()),
+            "\x1b[2;5H🇩🇪\x1b[2;7H🇫\x1b[2;8H🇷\x1b[2;9Hx"
         );
-    }
-
-    #[test]
-    fn a_regional_indicator_with_a_mark_does_not_start_a_flag() {
-        let mut cells = text("🇩🇪");
-        cells[0].zerowidth = vec!['\u{301}'].into();
-        assert_eq!(row_bytes(0, 0, cells), "\x1b[1;1H🇩\u{301}\x1b[1;2H🇪");
     }
 
     #[test]
