@@ -2100,7 +2100,7 @@ command line: see
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools, a search in copy mode | safe: allowed | dangerous: denied (a pane can show secrets) |
 | `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
-| `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d`, a copy in copy mode | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
+| `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d`, a copy in copy mode | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
 | `buffer.read` | `list-buffers` (`lsb`), `paste-buffer` (`pasteb`), the `paste-buffer` action | safe: allowed on a paste buffer the agent wrote (`list-buffers`: when it wrote every buffer, or there is none) | dangerous: denied (a buffer can hold what you copied, a password included) |
 | `pane.join` | `join-pane` (`joinp`), `move-pane` (`movep`) | safe: allowed, beside any pane (focusing the moved pane also needs `pane.focus` and `window.focus`) | dangerous: denied |
 | `window.layout` | `select-layout` (`selectl`), `next-layout` (`nextl`), `previous-layout` (`prevl`), `rotate-window` (`rotatew`), the `select-layout` and `rotate-window` actions, the `select-layout` and `rotate-window` agent tools | safe: allowed when the agent created every pane in the window (`rotate-window` also needs `pane.focus`, and unzooming a pane the agent did not create also needs `pane.zoom`) | dangerous: denied |
@@ -2165,7 +2165,7 @@ writer, and your rename, like your write, makes the buffer yours: the agent
 that wrote it can no longer read or change it as its own. Empty text is no
 write: setting or appending it changes nothing, the writer included. A
 new automatic buffer counts as not the agent's, because it is what your
-`prefix ]` pastes next, while a new buffer the agent names with `-b` only adds
+`prefix ]` pastes next, while a new buffer the agent gives a name only adds
 one. So by default an agent can write a buffer it names and paste it into its
 own pane, but can neither read nor change yours, nor choose what you paste
 next. `set-buffer -n` is judged by both the buffer it renames and the one it
