@@ -1,25 +1,34 @@
 //! Naming the process in a PTY's foreground.
 
+use std::os::fd::OwnedFd;
+use std::sync::{Arc, Weak};
+
 use rustix::io::Errno;
 use rustix::process::Pid;
+use tokio::io::unix::AsyncFd;
 
 use crate::io::Master;
 
 /// Reads which process group is in the foreground of a PTY, and its name,
 /// as tmux's `#{pane_current_command}` does.
+///
+/// It does not keep the PTY's master open: once the master is closed it finds
+/// no foreground group.
 #[derive(Debug)]
 pub struct ForegroundProbe {
-    master: Master,
+    master: Weak<AsyncFd<OwnedFd>>,
 }
 
 impl ForegroundProbe {
-    pub(crate) fn new(master: Master) -> Self {
-        Self { master }
+    pub(crate) fn new(master: &Master) -> Self {
+        Self {
+            master: Arc::downgrade(master),
+        }
     }
 
     /// The name of the foreground process group's leader, or `None` when the
-    /// terminal has no foreground group, the process is gone or its name
-    /// cannot be read.
+    /// terminal has no foreground group or is closed, the process is gone or
+    /// its name cannot be read.
     ///
     /// The name is the kernel's copy, cut to 15 bytes on Linux
     /// (`/proc/<pid>/comm`) and 31 on macOS (`proc_name(3)`), then converted
@@ -30,8 +39,8 @@ impl ForegroundProbe {
     }
 
     /// The id of the foreground process group, or `None` when the terminal
-    /// has none or it cannot be read. It is the id of the group's leader:
-    /// the PTY's child leads its own group, so while it holds the
+    /// has none, is closed or it cannot be read. It is the id of the group's
+    /// leader: the PTY's child leads its own group, so while it holds the
     /// foreground this is its pid.
     pub fn group(&self) -> Option<u32> {
         u32::try_from(self.leader()?.as_raw_nonzero().get()).ok()
@@ -39,7 +48,7 @@ impl ForegroundProbe {
 
     /// The foreground process group's id, which is its leader's pid.
     fn leader(&self) -> Option<Pid> {
-        rustix::termios::tcgetpgrp(self.master.get_ref()).ok()
+        rustix::termios::tcgetpgrp(self.master.upgrade()?.get_ref()).ok()
     }
 }
 

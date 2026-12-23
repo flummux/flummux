@@ -1457,16 +1457,20 @@ an agent gets holds search text it did not supply.
   rather than blocking on one that nobody reads. That can be later than the
   exit: a program left behind that keeps printing keeps the pane live while
   its output is read.
-- A terminal that fails does not close by itself. When a read from a pane's
-  PTY or a write to it fails while its process runs, the server stops reading,
-  but the pane's foreground probe still holds the master, so the kernel sends
-  no hang-up. The server sends `SIGHUP` to the process group itself. After a
-  failed read it then waits for the process without a limit, as tmux does, so
-  a process that ignores the hang-up keeps its pane, on a screen that no
-  longer changes, until it ends, its pane is closed or a write fails too.
-  After a failed write such a process is killed `TEARDOWN_GRACE` later, as
-  when its pane closes. The end of the output is not a failure: a process
-  that closes its terminal and runs on is sent nothing.
+- When a read from a pane's PTY or a write to it fails while its process runs,
+  the server closes the master, as tmux does. The read task and the write task
+  hold it, and each tells the other of its failure; the pane's foreground probe
+  refers to it without keeping it open. The close has to be real, because macOS
+  holds back a session leader that exits, even a killed one, until its
+  terminal's output is read or the master closes. The kernel then hangs up only
+  the session leader, so the server sends `SIGHUP` to the whole process group
+  as well. After a failed read it waits for the process without a limit, as
+  tmux does, so a process that ignores the hang-up and does not need its
+  terminal keeps its pane, which takes no more input and whose screen no longer
+  changes, until it ends or its pane is closed. After a failed write such a
+  process is killed `TEARDOWN_GRACE` later, as when its pane closes. The end of
+  the output is not a failure: a process that closes its terminal and runs on
+  is sent nothing.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`), like an agent's request that
   creates one, is answered once the pane's process has started or failed to,

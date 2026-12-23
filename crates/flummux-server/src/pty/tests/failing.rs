@@ -1,6 +1,7 @@
-//! What happens to a pane's process when its terminal fails. These tests hold
-//! the PTY master open to the end, as a pane's foreground probe does, so no
-//! hang-up ever comes from the kernel.
+//! What happens to a pane's process when its terminal fails. The tests of what
+//! gets a hang-up hold the PTY master open to the end, so that none comes from
+//! the kernel. Those of a [`failing_pane`] leave the master to the pane, so
+//! that it closes.
 
 use super::*;
 
@@ -11,10 +12,27 @@ const HUNG_UP_AS_A_GROUP: &str = "trap : HUP; { printf R; exec sleep 1000; } & w
 /// A process that ignores a hang-up, and prints once it does.
 const IGNORES_HANG_UP: &str = "trap '' HUP; printf R; exec sleep 1000";
 
+/// A shell that prints when it is hung up, and then ends with status 7. Its
+/// job prints once the trap is set and its own is reset.
+const PRINTS_WHEN_HUNG_UP: &str =
+    "trap 'printf bye; exit 7' HUP; { printf R; exec sleep 1000; } & wait";
+/// A shell that ignores a hang-up and prints until it cannot, and then ends
+/// with status 7.
+const PRINTS_UNTIL_IT_CANNOT: &str = "trap '' HUP; while printf R; do :; done; exit 7";
+
 /// A reader whose first read goes to a PTY and whose later reads fail.
 struct FailsAfterOutput {
     reader: PtyReader,
     has_read: bool,
+}
+
+impl FailsAfterOutput {
+    fn new(reader: PtyReader) -> Self {
+        Self {
+            reader,
+            has_read: false,
+        }
+    }
 }
 
 impl PaneReader for FailsAfterOutput {
@@ -28,8 +46,21 @@ impl PaneReader for FailsAfterOutput {
     }
 }
 
-/// Runs `script` on a PTY. Returns its process, its output, and what holds
-/// the master open besides.
+/// A writer that holds a PTY's, and whose writes fail.
+struct FailsToWrite(PtyWriter);
+
+impl PaneWriter for FailsToWrite {
+    fn write(&mut self, _: &[u8]) -> impl Future<Output = Result<usize, String>> + Send {
+        std::future::ready(Err("the terminal failed".to_owned()))
+    }
+
+    fn resize(&self, size: PtySize) -> Result<(), String> {
+        PaneWriter::resize(&self.0, size)
+    }
+}
+
+/// Runs `script` on a PTY. Returns its process, its output, and its input,
+/// which also holds the master open, with a probe.
 fn on_a_pty(script: &str) -> (Child, PtyReader, (PtyWriter, ForegroundProbe)) {
     let command = PtyCommand {
         argv: ["/bin/sh", "-c", script].map(OsString::from).to_vec(),
@@ -49,26 +80,8 @@ fn events_of<R: PaneReader + 'static>(
     hangup: oneshot::Receiver<InputFailed>,
 ) -> mpsc::Receiver<PaneEvent> {
     let (events, rx) = mpsc::channel(64);
-    tokio::spawn(read_task(PANE, reader, child, events, hangup));
+    tokio::spawn(reading(reader, child, events, hangup));
     rx
-}
-
-/// Runs `script` in a pane whose reads fail once one has succeeded. Returns
-/// the pane's events, what hangs up its reader, and what holds the master.
-fn failing_reads(
-    script: &str,
-) -> (
-    mpsc::Receiver<PaneEvent>,
-    oneshot::Sender<InputFailed>,
-    impl Sized + use<>,
-) {
-    let (child, reader, held) = on_a_pty(script);
-    let (hangup, hangup_rx) = oneshot::channel();
-    let reader = FailsAfterOutput {
-        reader,
-        has_read: false,
-    };
-    (events_of(reader, child, hangup_rx), hangup, held)
 }
 
 /// Starts a read task for `child` whose output has ended, and lets it run
@@ -104,15 +117,64 @@ async fn exit_after_a_write_error(script: &str, unfed: bool) -> PaneExit {
     exit_of(&mut rx).await
 }
 
+/// Runs `script` in a pane on the PTY's halves as `failing` changes them,
+/// with the pane's own handle, tasks and probe. Returns the handle and the
+/// pane's events.
+fn failing_pane<R: PaneReader + 'static, W: PaneWriter + 'static>(
+    script: &str,
+    failing: impl FnOnce(PtyReader, PtyWriter) -> (R, W),
+) -> (PaneHandle, mpsc::Receiver<PaneEvent>) {
+    let (child, reader, (writer, foreground)) = on_a_pty(script);
+    let (mut handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+    handle.probe = Some(Box::new(PaneProcess {
+        foreground,
+        pid: child.id(),
+    }));
+    let (events, rx) = mpsc::channel(64);
+    let halves = failing(reader, writer);
+    tokio::spawn(start_tasks(PANE, halves, child, io, events));
+    (handle, rx)
+}
+
+/// Runs `script` in a [`failing_pane`] whose reads fail once one has
+/// succeeded.
+fn pane_with_failing_reads(script: &str) -> (PaneHandle, mpsc::Receiver<PaneEvent>) {
+    failing_pane(script, |reader, writer| {
+        (FailsAfterOutput::new(reader), writer)
+    })
+}
+
+#[tokio::test]
+async fn a_read_error_closes_the_terminal() {
+    for script in [PRINTS_WHEN_HUNG_UP, PRINTS_UNTIL_IT_CANNOT] {
+        let (_handle, mut rx) = pane_with_failing_reads(script);
+        assert_eq!(exit_of(&mut rx).await, PaneExit::Status(7), "{script}");
+    }
+}
+
+#[tokio::test]
+async fn a_write_error_closes_the_terminal() {
+    for script in [PRINTS_WHEN_HUNG_UP, PRINTS_UNTIL_IT_CANNOT] {
+        let (handle, mut rx) =
+            failing_pane(script, |reader, writer| (reader, FailsToWrite(writer)));
+        collect(&mut rx, Some("R")).await;
+        let typed = handle.input.write(b"x".to_vec());
+        typed.expect("task is listening");
+        assert_eq!(exit_of(&mut rx).await, PaneExit::Status(7), "{script}");
+    }
+}
+
 #[tokio::test]
 async fn a_read_error_hangs_up_the_process_group() {
-    let (mut rx, _hangup, _held) = failing_reads(HUNG_UP_AS_A_GROUP);
+    let (child, reader, _held) = on_a_pty(HUNG_UP_AS_A_GROUP);
+    let (_hangup, hangup_rx) = oneshot::channel();
+    let mut rx = events_of(FailsAfterOutput::new(reader), child, hangup_rx);
     assert_eq!(exit_of(&mut rx).await, PaneExit::Status(7));
 }
 
 #[tokio::test]
 async fn after_a_read_error_a_process_that_ignores_the_hang_up_runs_until_its_pane_closes() {
-    let (mut rx, hangup, _held) = failing_reads(IGNORES_HANG_UP);
+    let (handle, mut rx) = pane_with_failing_reads(IGNORES_HANG_UP);
     collect(&mut rx, Some("R")).await;
 
     // From here only the clock and the process can wake the test, and the
@@ -120,8 +182,10 @@ async fn after_a_read_error_a_process_that_ignores_the_hang_up_runs_until_its_pa
     tokio::time::pause();
     let waited = timeout(TEARDOWN_GRACE * 2, rx.recv()).await;
     assert!(waited.is_err(), "the pane is still open: {waited:?}");
+    let typed = handle.input.write(b"x".to_vec());
+    assert_eq!(typed, Err(input::Refused::Gone), "nothing takes input");
     let closed = Instant::now();
-    drop(hangup);
+    drop(handle);
     let last = rx.recv().await;
     assert!(closed.elapsed() >= TEARDOWN_GRACE);
     assert!(matches!(

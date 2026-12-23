@@ -394,13 +394,8 @@ fn start_error(error: flummux_pty::PtyError, dir: &Path) -> SpawnError {
 
 impl PaneSpawner for PtySpawner {
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
-        let (pane, spec, size, io) = start.open()?;
-        let PaneIo {
-            input,
-            sizes,
-            mut alive,
-        } = io;
-        let dir = resolve_while_open(&mut alive, || spec.cwd.resolve(spec.home.as_deref()))?;
+        let (pane, spec, size, mut io) = start.open()?;
+        let dir = resolve_while_open(&mut io.alive, || spec.cwd.resolve(spec.home.as_deref()))?;
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             arg0: spec.arg0.map(OsString::from),
@@ -418,17 +413,29 @@ impl PaneSpawner for PtySpawner {
             foreground: pty.foreground(),
             pid: child.id(),
         });
-        let (reader, writer) = pty.split();
-        let (hangup_tx, hangup_rx) = oneshot::channel();
-        tokio::spawn(write_task(writer, input, sizes, alive, hangup_tx));
-        let events = self.events.clone();
+        let reading = start_tasks(pane, pty.split(), child, io, self.events.clone());
         let teardown = self.teardowns.clone();
         tokio::spawn(async move {
-            read_task(pane, reader, child, events, hangup_rx).await;
+            reading.await;
             drop(teardown);
         });
         Ok(probe)
     }
+}
+
+/// Starts the write task of `pane`, whose process `child` runs on the PTY
+/// with these two halves, and returns its read task for the caller to run.
+fn start_tasks<R: PaneReader, W: PaneWriter + 'static>(
+    pane: PaneId,
+    (reader, writer): (R, W),
+    child: Child,
+    io: PaneIo,
+    events: mpsc::Sender<PaneEvent>,
+) -> impl Future<Output = ()> + Send {
+    let (hangup_tx, hangup_rx) = oneshot::channel();
+    let (read_failed_tx, read_failed_rx) = oneshot::channel();
+    tokio::spawn(write_task(writer, io, read_failed_rx, hangup_tx));
+    read_task(pane, reader, child, events, hangup_rx, read_failed_tx)
 }
 
 /// What the write task needs from a pane's input side. A trait only so tests
@@ -455,48 +462,73 @@ impl PaneWriter for PtyWriter {
     }
 }
 
-/// Types `input` into the pane and applies the newest of `sizes`, until the
-/// handle is dropped or a write fails. A size is applied before the next
-/// write starts and while a write waits on the child, so input the child is
-/// not reading never holds it back. A size the PTY refuses is logged and the
-/// pane keeps its old size.
+/// Types into the pane and applies its sizes (see [`type_queued`]), until the
+/// handle is dropped, a write fails or the read task reports a failed read.
 ///
-/// This task, the read task and the handle's probe each hold the master, and
-/// the kernel hangs up the child only once all three let go. When the handle
-/// is dropped its probe goes with it, and dropping `hangup` on the way out
-/// tells the reader to let go too, so the master closes. When a write fails
-/// the probe still holds the master, so this task sends [`InputFailed`] and
-/// the read task hangs up the child itself.
+/// This task and the read task each hold the master, and the kernel hangs up
+/// the child once both let go. Whatever ends the typing, this task lets go of
+/// the writer at once. A failed write is reported with [`InputFailed`], and a
+/// dropped handle by dropping `hangup`, and either makes the reader let go
+/// too. After a failed read the reader already has, and this task stays only
+/// to drop `hangup` once the handle is dropped.
 async fn write_task<W: PaneWriter>(
+    writer: W,
+    io: PaneIo,
+    read_failed: oneshot::Receiver<OutputFailed>,
+    hangup: oneshot::Sender<InputFailed>,
+) {
+    let PaneIo {
+        input,
+        sizes,
+        alive: mut handle_dropped,
+    } = io;
+    tokio::select! {
+        biased;
+        Ok(OutputFailed) = read_failed => {}
+        typed = type_queued(writer, input, sizes, &mut handle_dropped) => {
+            if let Err(err) = typed {
+                tracing::warn!(%err, "writing to the pane failed; hanging up its process");
+                let _ = hangup.send(InputFailed);
+            }
+            return;
+        }
+    }
+    let _ = handle_dropped.await;
+}
+
+/// Types `input` into the pane and applies the newest of `sizes`, until the
+/// handle is dropped. A size is applied before the next write starts and
+/// while a write waits on the child, so input the child is not reading never
+/// holds it back. A size the PTY refuses is logged and the pane keeps its old
+/// size.
+///
+/// # Errors
+///
+/// Why a write failed, which ends the typing.
+async fn type_queued<W: PaneWriter>(
     mut writer: W,
     mut input: Drain,
     mut sizes: watch::Receiver<Size>,
-    mut handle_dropped: oneshot::Receiver<()>,
-    hangup: oneshot::Sender<InputFailed>,
-) {
+    handle_dropped: &mut oneshot::Receiver<()>,
+) -> Result<(), String> {
     loop {
         // Dropping the handle abandons queued input and an in-flight write
         // alike: the pane is going away, so nobody wants them delivered.
         let delivery = tokio::select! {
             biased;
-            _ = &mut handle_dropped => break,
+            _ = &mut *handle_dropped => return Ok(()),
             Ok(()) = sizes.changed() => {
                 apply_size(&writer, &mut sizes);
                 continue;
             }
             bytes = input.recv() => {
-                let Some(bytes) = bytes else { break };
-                write_through(&mut writer, &bytes, &mut sizes, &mut handle_dropped).await
+                let Some(bytes) = bytes else { return Ok(()) };
+                write_through(&mut writer, &bytes, &mut sizes, handle_dropped).await?
             }
         };
         match delivery {
-            Ok(Delivery::Written) => {}
-            Ok(Delivery::Abandoned) => break,
-            Err(err) => {
-                tracing::warn!(%err, "writing to the pane failed; hanging up its process");
-                let _ = hangup.send(InputFailed);
-                break;
-            }
+            Delivery::Written => {}
+            Delivery::Abandoned => return Ok(()),
         }
     }
 }
@@ -505,6 +537,10 @@ async fn write_task<W: PaneWriter>(
 /// failed.
 #[derive(Debug)]
 struct InputFailed;
+
+/// Sent by the read task to the write task when a read failed.
+#[derive(Debug)]
+struct OutputFailed;
 
 /// How a write handed to [`write_through`] ended.
 enum Delivery {
@@ -562,8 +598,9 @@ impl PaneReader for PtyReader {
 }
 
 /// Forwards output until EOF, a failed read or the hang-up, then reports the
-/// exit. After a failed read, or once the write task reports a failed write,
-/// it hangs up the process group itself; EOF alone sends no signal.
+/// exit. After a failed read, which it reports with [`OutputFailed`], or once
+/// the write task reports a failed write, it hangs up the process group itself
+/// and the master closes; EOF alone does neither.
 ///
 /// One read is in flight at a time: after sending an
 /// [`Output`](PaneEvent::Output), the task reads again only once its
@@ -594,6 +631,7 @@ async fn read_task<R: PaneReader>(
     mut child: Child,
     events: mpsc::Sender<PaneEvent>,
     mut hangup: oneshot::Receiver<InputFailed>,
+    read_failed: oneshot::Sender<OutputFailed>,
 ) {
     let mut buf = vec![0; MAX_CHUNK];
     let mut drain_until = None;
@@ -653,15 +691,17 @@ async fn read_task<R: PaneReader>(
             Err(err) => {
                 tracing::warn!(%pane, %err, "reading from the pane failed; hanging up its process");
                 hang_up(&child);
+                let _ = read_failed.send(OutputFailed);
                 break;
             }
         }
     }
-    // Once the pane's handle is gone, the reader is the last to hold the
-    // master, so it goes before the wait: that closes the master, which hangs
-    // up the process. Until then the handle's probe, and the writer unless a
-    // write failed, hold the master open, and dropping the reader hangs up
-    // nobody.
+    // The reader goes before the wait. Unless the output has merely ended, the
+    // writer goes too, so the master closes, which hangs up the process. The
+    // wait needs that: when a session leader exits, macOS holds it back until
+    // its terminal's output is read or the master is closed, even if it was
+    // killed. After EOF the writer still holds the master, and dropping the
+    // reader hangs up nobody.
     drop(reader);
     let pending_hangup = (!cancelled).then_some(&mut hangup);
     let reaped = reap(&mut child, pending_hangup).await;
@@ -712,9 +752,9 @@ fn hang_up_if_failed(child: &Child, told: &Result<InputFailed, oneshot::error::R
 }
 
 /// Hangs up the process group of the pane's process because its terminal
-/// failed. The kernel sends no hang-up then: the pane still holds the master
-/// open. A hang-up that cannot be sent is logged and goes no further, so the
-/// caller still waits for the process.
+/// failed. The master closes too, but the kernel then hangs up only the
+/// session leader, which can see both. A hang-up that cannot be sent is logged
+/// and goes no further, so the caller still waits for the process.
 fn hang_up(child: &Child) {
     if let Err(err) = signal_group(child, Signal::HUP) {
         tracing::warn!(%err, "cannot hang up the pane's process");
@@ -961,7 +1001,8 @@ mod tests {
     ) -> (PaneHandle, JoinHandle<()>, oneshot::Receiver<InputFailed>) {
         let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let task = tokio::spawn(write_task(w, io.input, io.sizes, io.alive, hangup_tx));
+        let (_, read_failed) = oneshot::channel();
+        let task = tokio::spawn(write_task(w, io, read_failed, hangup_tx));
         (handle, task, hangup_rx)
     }
 
@@ -1286,7 +1327,7 @@ mod tests {
             .expect("spawn succeeds");
         let (events, mut rx) = mpsc::channel(64);
         let (_hangup_tx, hangup_rx) = oneshot::channel();
-        tokio::spawn(read_task(PANE, Flooding, child, events, hangup_rx));
+        tokio::spawn(reading(Flooding, child, events, hangup_rx));
         // Output is discarded: the flood never ends, so keeping it would
         // exhaust memory before the guard could report the hang.
         let after_output = async {
@@ -1312,6 +1353,17 @@ mod tests {
         }
     }
 
+    /// The read task of [`PANE`], with no write task to tell of a failed read.
+    fn reading<R: PaneReader>(
+        reader: R,
+        child: Child,
+        events: mpsc::Sender<PaneEvent>,
+        hangup: oneshot::Receiver<InputFailed>,
+    ) -> impl Future<Output = ()> {
+        let (read_failed, _) = oneshot::channel();
+        read_task(PANE, reader, child, events, hangup, read_failed)
+    }
+
     /// Polls `task` once, without a waker: the tests poll again by hand.
     fn poll_once<F: Future + ?Sized>(task: Pin<&mut F>) -> Poll<F::Output> {
         task.poll(&mut Context::from_waker(Waker::noop()))
@@ -1328,7 +1380,7 @@ mod tests {
         let (events, mut rx) = mpsc::channel(64);
         let (_hangup_tx, hangup_rx) = oneshot::channel();
         let reader = Counting(Arc::clone(&reads));
-        let mut task = pin!(read_task(PANE, reader, child, events, hangup_rx));
+        let mut task = pin!(reading(reader, child, events, hangup_rx));
 
         assert!(poll_once(task.as_mut()).is_pending());
         assert_eq!(reads.load(Ordering::SeqCst), 1);
@@ -1379,7 +1431,7 @@ mod tests {
             let child = an_exited_child().await;
             let mut pane = Self {
                 chunks,
-                task: Box::pin(read_task(PANE, Chunks(reader), child, events, hangup_rx)),
+                task: Box::pin(reading(Chunks(reader), child, events, hangup_rx)),
                 _hangup: hangup,
             };
             assert!(pane.poll().is_pending(), "the drain starts");
@@ -1468,13 +1520,7 @@ mod tests {
         let (_, no_chunks) = mpsc::unbounded_channel();
         let (events, mut rx) = mpsc::channel(64);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let mut task = pin!(read_task(
-            PANE,
-            Chunks(no_chunks),
-            sleeper(true),
-            events,
-            hangup_rx
-        ));
+        let mut task = pin!(reading(Chunks(no_chunks), sleeper(true), events, hangup_rx));
         assert!(
             poll_once(task.as_mut()).is_pending(),
             "output has ended but the process runs on"

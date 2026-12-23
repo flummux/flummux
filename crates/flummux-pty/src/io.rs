@@ -31,8 +31,7 @@ pub struct PtyWriter {
 }
 
 /// Splits a master into its two halves. The descriptor closes, hanging up the
-/// child, once both halves and every
-/// [`ForegroundProbe`](crate::ForegroundProbe) are dropped.
+/// child, once both halves are dropped.
 pub(crate) fn split(master: Master) -> (PtyReader, PtyWriter) {
     let reader = PtyReader {
         master: Arc::clone(&master),
@@ -131,8 +130,7 @@ impl AsyncWrite for PtyWriter {
 
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         // A PTY cannot be half-closed: closing the master hangs up the child,
-        // which happens once both halves and every `ForegroundProbe` are
-        // dropped.
+        // which happens when both halves are dropped.
         Poll::Ready(Ok(()))
     }
 }
