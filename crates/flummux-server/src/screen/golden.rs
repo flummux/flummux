@@ -36,6 +36,8 @@
 //! blanks (X38).
 //! So did the four cases that erase, or tab, with a wrap pending (X42), and
 //! the line of emoji that holds some made of several characters (X43).
+//! So did the case that deletes lines from the top row of a primary screen
+//! that keeps history (X44).
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
 //! The corpus follows a reset with ED 3 wherever the history shows, since
@@ -388,10 +390,15 @@ const X42: &[&str] = &[
 /// golden file.
 const X43: &[&str] = &["an emoji line"];
 
+/// Cases whose answer X44 changes: lines deleted from the top row are gone,
+/// where the oracle moved them into history. They still run, with the
+/// invariants checked, but have no golden file.
+const X44: &[&str] = &["deleting lines from the top row while scrolled back"];
+
 /// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36,
-/// X38, X42 or X43 changes its answer.
+/// X38, X42, X43 or X44 changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    [X20, X23, X27, X32, X33, X36, X38, X42, X43]
+    [X20, X23, X27, X32, X33, X36, X38, X42, X43, X44]
         .iter()
         .any(|cases| cases.contains(&case.name))
 }

@@ -737,14 +737,45 @@ mod tests {
         assert_eq!(rows(&t), ["a", "b", ""]);
     }
 
+    /// X44: alacritty moves the deleted lines into history.
     #[test]
-    fn deleting_lines_from_the_top_row_makes_history() {
-        let mut t = with_history(100, b"a\r\nb\r\nc\x1b[H\x1b[2M");
-        assert_eq!(t.scroll_position(), (0, 2));
-        t.feed(b"\x1b[2;1H\x1b[M");
-        assert_eq!(t.scroll_position(), (0, 2));
+    fn x44_deleting_lines_from_the_top_row_makes_no_history() {
+        for (delete, left) in [
+            ("\x1b[H\x1b[M", ["b", "c", ""]),
+            ("\x1b[H\x1b[2M", ["c", "", ""]),
+            ("\x1b[H\x1b[99M", ["", "", ""]),
+            ("\x1b[1;2r\x1b[H\x1b[M", ["b", "", "c"]),
+        ] {
+            let t = with_history(100, format!("a\r\nb\r\nc{delete}").as_bytes());
+            assert_eq!(t.scroll_position(), (0, 0), "{delete:?}");
+            assert_eq!(rows(&t), left, "{delete:?}");
+        }
+    }
+
+    #[test]
+    fn x44_deleting_lines_pushes_nothing_out_of_a_full_history() {
+        let mut t = with_history(2, TEN);
+        t.feed(b"\x1b[H\x1b[2M");
+        assert_live(&t, 2, ["j", "", ""]);
+        t.scroll(9);
+        assert_eq!(rows(&t), ["f", "g", "j"]);
+    }
+
+    #[test]
+    fn x44_deleting_lines_leaves_a_scrolled_view_where_it_is() {
+        let mut t = with_history(100, TEN);
         t.scroll(2);
-        assert_eq!(rows(&t), ["a", "b", "c"]);
+        t.feed(b"\x1b[H\x1b[M");
+        assert_eq!(t.scroll_position(), (2, 7));
+        assert_eq!(rows(&t), ["f", "g", "i"]);
+    }
+
+    #[test]
+    fn x44_lines_that_scroll_off_after_a_delete_still_make_history() {
+        let mut t = with_history(100, b"a\r\nb\r\nc\x1b[H\x1b[M\x1b[3;1H\n");
+        assert_live(&t, 1, ["c", "", ""]);
+        t.scroll(1);
+        assert_eq!(rows(&t), ["b", "c", ""]);
     }
 
     #[test]

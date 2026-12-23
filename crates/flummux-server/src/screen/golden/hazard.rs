@@ -183,7 +183,9 @@ impl Csi {
                 Some("bytes after ED 3 in the same feed")
             }
             b'P' => Some("DCH (X8)"),
-            b'M' => Some("DL, which scrolls a region with a top margin (X5)"),
+            b'M' => Some(
+                "DL, which scrolls a region with a top margin (X5) or deletes the top row (X44)",
+            ),
             b'r' if self.first() > 1 => {
                 Some("a top margin below row 1 (X5), or on or past the last row (X23)")
             }
@@ -266,7 +268,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 33] = [
+        let cases: [(&[u8], &str); 34] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[2J", "X38"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
@@ -293,6 +295,7 @@ mod tests {
             (b"\x1b[3Jx", "ED 3"),
             (b"\x1b[2P", "X8"),
             (b"\x1b[M", "X5"),
+            (b"\x1b[M", "X44"),
             (b"\x1b[2:5;4:1r", "X5"),
             (b"\x1b[9;10r", "X23"),
             ("\u{2764}\u{fe0f}".as_bytes(), "X43"),

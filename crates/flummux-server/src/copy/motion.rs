@@ -35,11 +35,11 @@ pub enum Motion {
     /// The start of this or the previous run of characters that are not
     /// blank.
     PreviousSpace,
-    /// The view's top row.
+    /// The first column of the view's top row.
     TopLine,
-    /// The view's middle row.
+    /// The first column of the view's middle row.
     MiddleLine,
-    /// The view's bottom row.
+    /// The first column of the view's bottom row.
     BottomLine,
     /// The view one line back.
     ScrollUp,
@@ -193,16 +193,10 @@ impl CopyMode {
         self.move_to(first.unwrap_or(start), ctx);
     }
 
-    /// Row `row` of the view, keeping the column.
+    /// The first column of row `row` of the view.
     fn view_row(&mut self, row: u16, ctx: &Ctx<'_>) {
         let line = self.top + usize::from(row);
-        self.move_to(
-            Pos {
-                line,
-                col: self.cursor.col,
-            },
-            ctx,
-        );
+        self.move_to(Pos { line, col: 0 }, ctx);
     }
 
     fn history_top(&mut self, ctx: &Ctx<'_>) {

@@ -655,9 +655,10 @@ repeats a movement; a selection or copy ignores it. The names are tmux's:
   `next-word-end`, `previous-word`, `next-space`, `next-space-end`,
   `previous-space`, `top-line`, `middle-line`, `bottom-line`, `scroll-up`,
   `scroll-down`, `page-up`, `page-down`, `halfpage-up`, `halfpage-down`,
-  `history-top`, `history-bottom`. `start-of-line` and `end-of-line` cross
-  wrapped rows, and words are runs of characters that are not blank, split
-  where `word-separators` say;
+  `history-top`, `history-bottom`. `top-line`, `middle-line` and
+  `bottom-line` go to the first column of the view's top, middle and bottom
+  row. `start-of-line` and `end-of-line` cross wrapped rows, and words are
+  runs of characters that are not blank, split where `word-separators` say;
 - selecting: `begin-selection`, `clear-selection`, `select-line`,
   `select-word`, `rectangle-toggle`, `rectangle-on`, `rectangle-off`,
   `other-end`, `cancel`;

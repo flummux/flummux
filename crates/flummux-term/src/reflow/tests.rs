@@ -413,18 +413,31 @@ fn x31_a_row_lowered_to_the_bottom_takes_the_padding_with_the_wrap() {
     }
 }
 
-/// X31: SD at the top cuts the newest line of history (X17), which keeps
-/// no padding either, so it stays in history through a narrow and a widen.
+/// X31: SD and DL at the top cut the newest line of history (X17), which
+/// keeps no padding either, so it stays in history through a narrow and a
+/// widen.
 #[test]
-fn x31_sd_at_the_top_takes_the_padding_from_history() {
-    let mut t = term(4, 2, "abc界\r\nij\x1b[T".as_bytes());
-    assert_eq!(rows(&t), ["", "界"]);
-    t.resize(Size::new(3, 2));
-    t.resize(Size::new(8, 2));
-    assert_eq!(rows(&t), ["", "界"]);
-    assert_eq!(t.scroll_position(), (0, 1));
-    t.scroll(1);
-    assert_eq!(rows(&t), ["abc", ""]);
+fn x31_sd_and_dl_at_the_top_take_the_padding_from_history() {
+    for (cut, left) in [("\x1b[T", ["", "界"]), ("\x1b[H\x1b[M", ["ij", ""])] {
+        let mut t = term(4, 2, format!("abc界\r\nij{cut}").as_bytes());
+        assert_eq!(rows(&t), left, "{cut:?}");
+        t.resize(Size::new(3, 2));
+        t.resize(Size::new(8, 2));
+        assert_eq!(rows(&t), left, "{cut:?}");
+        assert_eq!(t.scroll_position(), (0, 1), "{cut:?}");
+        t.scroll(1);
+        assert_eq!(rows(&t), ["abc", left[0]], "{cut:?}");
+    }
+}
+
+/// X44: a pane that grows brings back only lines that scrolled off.
+#[test]
+fn x44_deleted_lines_do_not_come_back_when_the_pane_grows() {
+    let mut t = term(10, 3, b"a\r\nb\r\nc\r\nd\x1b[H\x1b[M");
+    t.resize(Size::new(10, 5));
+    assert_eq!(rows(&t), ["a", "c", "d", "", ""]);
+    assert_eq!(at(&t), (1, 0));
+    assert_eq!(t.scroll_position(), (0, 0));
 }
 
 /// X31 on the alternate screen: a cut takes the padding there too. The
@@ -776,7 +789,8 @@ fn x36_deleting_every_cell_of_a_row_ends_the_line_that_wrapped_onto_it() {
     x31_cut_under("\x1b[2;1H\x1b[4P");
 }
 
-/// X36 on the top row: the line above is the newest line of history.
+/// X36 on the top row, and X44 for DL there: the line above is the newest
+/// line of history.
 #[test]
 fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
     for edit in [
@@ -784,6 +798,7 @@ fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
         "\x1b[1;2H\r\x1b[J",
         "\x1b[2;1H\x1b[1J",
         "\x1b[?3h",
+        "\x1b[1;1H\x1b[M",
     ] {
         let bytes = format!("abcdefghijKLM\r\nx\r\ny{edit}\x1b[1;1Hnew\x1b[3;1Hend");
         let mut t = term(10, 3, bytes.as_bytes());
@@ -875,8 +890,8 @@ fn x36_a_row_not_cleared_whole_still_continues_the_line_above() {
 }
 
 #[test]
-fn x36_clears_on_the_alternate_screen_leave_the_history_joined() {
-    let bytes = b"abcdefghijKLM\r\nx\r\ny\x1b[?1049h\x1b[2J\x1b[1;1H\x1b[2K\x1b[J\x1b[?1049l";
+fn x36_clears_and_deletes_on_the_alternate_screen_leave_the_history_joined() {
+    let bytes = b"abcdefghijKLM\r\nx\r\ny\x1b[?1049h\x1b[2J\x1b[1;1H\x1b[2K\x1b[J\x1b[M\x1b[?1049l";
     let mut t = term(10, 3, bytes);
     t.resize(Size::new(20, 3));
     assert_eq!(rows(&t), ["abcdefghijKLM", "x", "y"]);
