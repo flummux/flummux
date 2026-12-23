@@ -3,8 +3,9 @@
 //! painted bytes are fed to a second emulator standing for the host terminal.
 //! After every paint the two screens must hold the same cells and cursor,
 //! whether the frames are painted one by one or folded from any point.
-//! One test has the host draw a character at another width; there only that
-//! character's columns may differ.
+//! Two tests have the host draw a character at another width; there only that
+//! character's columns, or at the right edge the end of its own row, may
+//! differ.
 #![cfg(test)]
 
 use std::fmt::Write as _;
@@ -267,6 +268,26 @@ fn a_cluster_the_host_draws_at_another_width_costs_only_its_own_columns() {
                 "{cluster:?} drawn as {drawn:?} in {start:?}: {off:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_cluster_the_host_draws_wider_at_the_right_edge_stays_on_its_row() {
+    // The column the cluster starts in, counted from 1 on a row of 24, the
+    // cluster, and what the host draws for it.
+    let cases = [
+        (23, "👨\u{200d}👩\u{200d}👧", "界界界"),
+        (23, "👍🏽", "界界"),
+        (23, "🇩🇪", "界界"),
+        (24, "│", "界"),
+    ];
+    for (start, cluster, drawn) in cases {
+        let output = format!("first\x1b[2;1Hlast\x1b[2;{start}H{cluster}");
+        let off = cells_off(cluster, drawn, &[&output]);
+        assert!(
+            off.iter().all(|&(row, col)| row == 1 && col + 1 >= start),
+            "{cluster:?} drawn as {drawn:?}: {off:?}"
+        );
     }
 }
 

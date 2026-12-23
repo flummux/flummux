@@ -107,6 +107,19 @@ const BEGIN_SYNC: &str = "\x1b[?2026h";
 /// Ends a synchronized update. Hosts without the mode ignore both sequences.
 const END_SYNC: &str = "\x1b[?2026l";
 
+/// Has the host terminal remember whether it wraps lines.
+const SAVE_WRAP: &str = "\x1b[?7s";
+/// Keeps the host terminal from wrapping lines. A host that draws a character
+/// wider than the server counts it would otherwise wrap at the right edge,
+/// and scroll the screen on the last row.
+const WRAP_OFF: &str = "\x1b[?7l";
+/// Undoes [`WRAP_OFF`].
+const WRAP_ON: &str = "\x1b[?7h";
+/// Gives the host terminal back the setting [`SAVE_WRAP`] saved. Written once
+/// for each save: VTE forgets a saved mode when it restores it, and a second
+/// restore turns the mode off.
+const RESTORE_WRAP: &str = "\x1b[?7r";
+
 /// The sequences that have a terminal whose mouse modes are all off report
 /// `mouse`, with SGR coordinates.
 fn mouse_on(mouse: MouseReport) -> &'static str {
@@ -163,6 +176,9 @@ pub(crate) struct Painter {
     mouse: MouseReport,
     /// Whether the host terminal is reporting its focus.
     focus_events: bool,
+    /// Whether the host terminal's own line wrapping was saved, and is to be
+    /// restored.
+    wrap_saved: bool,
     /// What became of the host terminal's own title.
     title: HostTitle,
     /// The cursor style last written; `None` while none was and the host
@@ -194,15 +210,33 @@ impl Painter {
         if frame.full {
             queue!(out, Clear(ClearType::All))?;
         }
-        for run in &frame.runs {
-            queue_run(out, run)?;
-        }
+        self.queue_runs(out, &frame.runs)?;
         self.queue_modes(out, frame.modes)?;
         queue!(out, MoveTo(frame.cursor.col, frame.cursor.row))?;
         self.set_cursor_style(out, frame.cursor.style)?;
         if frame.cursor.visible {
             queue!(out, Show)?;
         }
+        Ok(())
+    }
+
+    /// Draws `runs` with the host terminal's line wrapping off, saving its own
+    /// setting first if these are the first cells drawn.
+    fn queue_runs<W: Write>(&mut self, out: &mut W, runs: &[CellRun]) -> io::Result<()> {
+        if runs.is_empty() {
+            return Ok(());
+        }
+        if !self.wrap_saved {
+            queue!(out, Print(SAVE_WRAP))?;
+        }
+        queue!(out, Print(WRAP_OFF))?;
+        for run in runs {
+            queue_run(out, run)?;
+        }
+        queue!(out, Print(WRAP_ON))?;
+        // Set last: when drawing the first cells panics, none of it is
+        // written, and there is nothing to restore.
+        self.wrap_saved = true;
         Ok(())
     }
 
@@ -218,13 +252,17 @@ impl Painter {
     }
 
     /// Turns every mirrored mode off, ends any synchronized update a paint
-    /// cut short left open, and restores the host terminal's cursor style
-    /// and title, each if one was set; used when the client exits.
+    /// cut short left open, and restores the host terminal's line wrapping if
+    /// it was saved, and its cursor style and title, each if one was set; used
+    /// when the client exits.
     pub(crate) fn reset_modes<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         // Unconditional: on exit the terminal must be clean even if our
         // mirror of its state has drifted.
         self.modes = TermModes::default();
         queue!(out, Print(END_SYNC))?;
+        if self.wrap_saved {
+            queue!(out, Print(WRAP_ON), Print(RESTORE_WRAP))?;
+        }
         queue_mode(out, false, "\x1b[?1h", "\x1b[?1l")?;
         queue_mode(out, false, "\x1b=", "\x1b>")?;
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
@@ -242,10 +280,12 @@ impl Painter {
     }
 
     /// Records that what [`Painter::reset_modes`] queued reached the
-    /// terminal, so the host's title is no longer saved and its cursor has
-    /// its own style. Until then every reset restores both, so a teardown
-    /// whose write failed and the one tried after it both do.
+    /// terminal, so the host's line wrapping and title are no longer saved
+    /// and its cursor has its own style. Until then every reset restores all
+    /// three, so a teardown whose write failed and the one tried after it both
+    /// do.
     pub(crate) fn reset_written(&mut self) {
+        self.wrap_saved = false;
         self.title = HostTitle::Untouched;
         self.cursor_style = None;
     }
@@ -366,7 +406,7 @@ mod tests {
     /// What painting one run of unstyled cells writes, less the resets around it.
     fn row_bytes(row: u16, col: u16, cells: Vec<Cell>) -> String {
         let out = render(&frame(false, vec![(row, col, cells)]));
-        let (_, rest) = out.split_once("\x1b[?25l\x1b[0m").expect("the run starts");
+        let (_, rest) = out.split_once("\x1b[?7l\x1b[0m").expect("the run starts");
         let (run, _) = rest.split_once("\x1b[0m").expect("the run ends");
         run.to_owned()
     }
@@ -742,6 +782,86 @@ mod tests {
 
         paint_all(&mut painter, &styled_frame(BLINKING_DEFAULT));
         assert!(written(|out| painter.reset_modes(out)).ends_with("\x1b[?12l\x1b[0 q"));
+    }
+
+    #[test]
+    fn the_host_wraps_nothing_while_the_cells_are_painted() {
+        let full = frame(true, vec![(0, 0, text("ab")), (1, 0, text("cd"))]);
+        let mut painter = Painter::new();
+        for off in ["\x1b[?7s\x1b[?7l", "\x1b[?7l", "\x1b[?7l"] {
+            let out = paint_all(&mut painter, &full);
+            let (before, rest) = out.split_once(off).expect("wrapping goes off");
+            let (cells, after) = rest.split_once("\x1b[?7h").expect("and on again");
+            assert!(cells.contains("ab") && cells.contains("cd"), "{out:?}");
+            for around in [before, after] {
+                assert!(!around.contains("\x1b[?7"), "{out:?}");
+            }
+        }
+        let still = paint_all(&mut painter, &frame(false, vec![]));
+        assert!(!still.contains("\x1b[?7"), "no cells: {still:?}");
+    }
+
+    /// What a host does with a mode it is asked to save and restore.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Saved {
+        /// Keeps it for every restore, as xterm.
+        Kept,
+        /// Gives it back once, and "off" from then on, as VTE.
+        Spent,
+        /// Ignores both sequences, as Alacritty and tmux.
+        Ignored,
+    }
+
+    /// Whether `host`, which wrapped if `on` before, wraps after `output`.
+    fn wraps_after(host: Saved, mut on: bool, output: &str) -> bool {
+        let mut slot = false;
+        for rest in output.split("\x1b[?7").skip(1) {
+            match rest.chars().next() {
+                Some('h') => on = true,
+                Some('l') => on = false,
+                Some('s' | 'r') if host == Saved::Ignored => {}
+                Some('s') => slot = on,
+                Some('r') => {
+                    on = slot;
+                    slot = slot && host == Saved::Kept;
+                }
+                other => panic!("mode 7 with {other:?} in {output:?}"),
+            }
+        }
+        on
+    }
+
+    #[test]
+    fn the_host_wraps_on_exit_as_it_did_before() {
+        let cells = frame(true, vec![(0, 0, text("ab"))]);
+        for host in [Saved::Kept, Saved::Spent, Saved::Ignored] {
+            for on in [true, false] {
+                let mut painter = Painter::new();
+                let mut out = String::new();
+                for _ in 0..3 {
+                    out += &paint_all(&mut painter, &cells);
+                }
+                assert!(wraps_after(host, on, &out), "{host:?}: between paints");
+                out += &written(|out| painter.reset_modes(out));
+                let expected = on || host == Saved::Ignored;
+                assert_eq!(wraps_after(host, on, &out), expected, "{host:?}, {on}");
+            }
+        }
+    }
+
+    #[test]
+    fn teardown_restores_the_hosts_wrapping_until_it_is_known_written() {
+        let mut painter = Painter::new();
+        paint_all(&mut painter, &frame(true, vec![(0, 0, text("ab"))]));
+        for _ in 0..2 {
+            let reset = written(|out| painter.reset_modes(out));
+            assert!(
+                reset.starts_with("\x1b[?2026l\x1b[?7h\x1b[?7r"),
+                "{reset:?}"
+            );
+        }
+        painter.reset_written();
+        assert!(!written(|out| painter.reset_modes(out)).contains("\x1b[?7"));
     }
 
     #[test]
