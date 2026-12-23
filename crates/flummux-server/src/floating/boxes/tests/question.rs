@@ -2,7 +2,7 @@
 //! it, and how it ends.
 
 use super::*;
-use crate::floating::question::tests::{DOWN, answer, asks, colours, question_box};
+use crate::floating::question::tests::{DOWN, UP, answer, asks, colours, question_box};
 use crate::floating::{Asker, Body, Opener, Question, QuestionText, ReadSoFar};
 use crate::keys::{Key, KeyCode, Mods};
 use crate::layout::Rect;
@@ -128,18 +128,58 @@ fn enter_answers_only_with_the_whole_option_in_view() {
 }
 
 #[test]
-fn enter_answers_an_option_taller_than_the_view_from_its_last_line() {
+fn a_tall_option_shows_from_its_start_and_enter_goes_on_to_its_end() {
     let size = Size::new(80, 12);
     let enter = plain(KeyCode::Char('\r'));
+    let page_up = plain(KeyCode::PageUp);
     let (mut boxes, at) = asked(&described(20), size);
-    type_alone(&mut boxes, &plain(KeyCode::Char('1')), at, size);
-    assert_eq!(in_view(&boxes), 42..52, "its last line is 51");
-    type_alone(&mut boxes, &plain(KeyCode::PageUp), at, size);
-    assert_eq!(in_view(&boxes), 32..42);
-    let first = type_alone(&mut boxes, &enter, at, size);
-    assert_eq!((first, in_view(&boxes)), (Some(Take::Swallow), 42..52));
-    let chosen = Take::End(Ending::Chosen(answer(&[0], None)));
-    assert_eq!(type_alone(&mut boxes, &enter, at, size), Some(chosen));
+    let mut steps = |steps: &[(&InputAction, usize)]| {
+        for (action, top) in steps {
+            let take = type_alone(&mut boxes, action, at, size);
+            assert_eq!(take, Some(Take::Swallow), "{action:?} to {top}");
+            assert_eq!(in_view(&boxes), *top..top + 10, "{action:?}");
+        }
+        type_alone(&mut boxes, &enter, at, size)
+    };
+    // The option is on lines 31 to 51, and 10 lines are in view.
+    let one = plain(KeyCode::Char('1'));
+    let chosen = Some(Take::End(Ending::Chosen(answer(&[0], None))));
+    assert_eq!(steps(&[(&one, 31), (&enter, 41), (&enter, 42)]), chosen);
+    assert_eq!(steps(&[(&page_up, 32), (&enter, 42)]), chosen);
+    let above = [(&page_up, 32), (&page_up, 22), (&enter, 31), (&enter, 41)];
+    assert_eq!(steps(&above), Some(Take::Swallow));
+    assert_eq!(steps(&[]), chosen);
+    let (down, up) = (root_key(DOWN), root_key(UP));
+    assert_eq!(
+        steps(&[(&down, 52), (&up, 31), (&enter, 41), (&enter, 42)]),
+        chosen
+    );
+}
+
+#[test]
+fn a_tall_option_stays_where_it_was_scrolled_to_until_the_highlight_moves() {
+    let size = Size::new(80, 12);
+    let (mut boxes, at) = asked(
+        &QuestionText {
+            multiple: true,
+            ..described(20)
+        },
+        size,
+    );
+    let one = plain(KeyCode::Char('1'));
+    let page_down = plain(KeyCode::PageDown);
+    for (action, top) in [(&one, 31), (&page_down, 41), (&one, 41)] {
+        type_alone(&mut boxes, action, at, size);
+        assert_eq!(in_view(&boxes).start, top, "{action:?}");
+    }
+    type_alone(&mut boxes, &plain(KeyCode::Char(' ')), at, size);
+    assert_eq!(in_view(&boxes).start, 41, "Space");
+    assert_eq!(boxes.resize(Size::new(80, 14), CENTER, at).ended, NOTHING);
+    assert_eq!(in_view(&boxes), 41..53, "a resize");
+    let up = boxes.top_taking_keys_mut().expect("up");
+    up.scroll_by(-100);
+    assert_eq!(boxes.resize(size, CENTER, at).ended, NOTHING);
+    assert_eq!(in_view(&boxes).start, 31, "none of it was in view");
 }
 
 #[test]

@@ -34,8 +34,8 @@ use tree::Tree;
 pub(crate) const MAX_FLOATS: usize = 8;
 /// How long an asking box ignores keys once it is shown, so a person already
 /// typing into the pane beneath cannot answer it by accident. Also how long a
-/// tree does nothing with the keys it takes once a prompt over it goes, so a
-/// key meant for the prompt cannot choose a line. Keys inside it are
+/// tree does nothing with the keys it takes once a prompt or a question over it
+/// goes, so a key meant for that cannot choose a line. Keys inside it are
 /// swallowed, not queued.
 pub(crate) const ANSWER_GUARD: Duration = Duration::from_millis(500);
 
@@ -588,8 +588,8 @@ pub(crate) struct Shown {
     has_keys: bool,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
-    /// For a tree, until when it does nothing with keys, once a prompt over
-    /// it has gone: they may have been meant for the prompt.
+    /// For a tree, until when it does nothing with keys, once a prompt or a
+    /// question over it has gone: they may have been meant for that.
     paused_until: Option<Instant>,
     /// Which of the boxes and messages shown to its client it is, counting
     /// from 1.

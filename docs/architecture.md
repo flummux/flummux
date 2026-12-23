@@ -798,13 +798,13 @@ big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
   prompt waits only behind another prompt. A box that a higher one covers keeps
   its state, such as a tree's selection, and has the keys again once the other
   goes.
-- **Pause.** For 0.5 s after a prompt goes, however it ended, a tree under it
-  still takes the keys it would otherwise act on but does nothing with them, so
-  a key meant for the prompt never chooses a line. A key counts as typed when
-  its read arrived, so one in the read of the key that ended the prompt is in
-  the pause. Keys do not extend it. Keys after the prefix, and in a table
-  entered with `switch-client -T`, run their bindings. The mouse is not paused,
-  as it never chooses.
+- **Pause.** For 0.5 s after a prompt or a question goes, however it ended, a
+  tree under it still takes the keys it would otherwise act on but does nothing
+  with them, so a key meant for the box above never chooses a line. A key counts
+  as typed when its read arrived, so one in the read of the key that ended that
+  box is in the pause. Keys do not extend it. Keys after the prefix, and in a
+  table entered with `switch-client -T`, run their bindings. The mouse is not
+  paused, as it never chooses.
 - **Input order.** Keys go to the topmost box that takes any, else the pane
   numbers, else the bindings and the pane. `State::taker` alone decides this:
   decoding, the base table, the routing of actions, the pane numbers, the paste
@@ -893,14 +893,15 @@ either. Opening a prompt is not a `Command`: it is how a command's effect, or a
 question from the policy, reaches a person. Closing one is a client's key,
 decided where its input is acted on. Keys that come in the same read after the
 key that closes a box act on what is there then, as if typed on their own; a
-tree uncovered by a prompt pauses first, as above. A key belongs to what was
-taking keys when it began: if that box is gone before the key ends (a resize,
-its time running out), the rest of the key is swallowed, and so is a prefix
-typed into it, except under a tree, which lets chords pass. A prefix the decoder
-holds after the action that ends a box passes to what takes the keys next
-(`PrefixDecoder::hand_on`). The paste rule and the rule on a run of typed bytes
-are about a whole read on purpose, since they only ever refuse: a run answers a
-box that asks for a key only with no part of another key after it in the read.
+tree uncovered by a prompt or a question pauses first, as above. A key belongs
+to what was taking keys when it began: if that box is gone before the key ends
+(a resize, its time running out), the rest of the key is swallowed, and so is a
+prefix typed into it, except under a tree, which lets chords pass. A prefix the
+decoder holds after the action that ends a box passes to what takes the keys
+next (`PrefixDecoder::hand_on`). The paste rule and the rule on a run of typed
+bytes are about a whole read on purpose, since they only ever refuse: a run
+answers a box that asks for a key only with no part of another key after it in
+the read.
 
 The second kind of box that asks takes a line of text: the rename prompt, opened
 by `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no
@@ -987,15 +988,17 @@ everything typed in the pause starting it again, be it a prefix, part of a key
 or a paste, as does a box over it going away. Enter answers only when nothing
 else came in its read, only when there is something to answer, and only with the
 whole highlighted option in view, or the last line of one taller than the box;
-otherwise it scrolls there. The mouse highlights and scrolls but never answers.
-A paste goes into its text row, if that was highlighted and the pause over when
-the paste began, and never answers either. It is the one box that scrolls
-(`BoxSize::Scroll`), down to a screen of 24x5. Its text is never cut: over a
-limit, the question is not shown (`TooLong`). Its frame says who asks, by the id
-the server gave the agent, then its own name, then the place of its pane. The
-name is shortened first, since the agent chose it and could imitate a place, and
-a box too narrow for the id does not fit. What flummux writes before a row is
-bold, which no text of the agent's is, so that no text passes for a row.
+otherwise it scrolls there, a view at a time: an option taller than the box is
+shown from its start when the highlight moves to it. The mouse highlights and
+scrolls but never answers. A paste goes into its text row, if that was
+highlighted and the pause over when the paste began, and never answers either.
+It is the one box that scrolls (`BoxSize::Scroll`), down to a screen of 24x5.
+Its text is never cut: over a limit, the question is not shown (`TooLong`). Its
+frame says who asks, by the id the server gave the agent, then its own name,
+then the place of its pane. The name is shortened first, since the agent chose
+it and could imitate a place, and a box too narrow for the id does not fit. What
+flummux writes before a row is bold, which no text of the agent's is, so that no
+text passes for a row.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the

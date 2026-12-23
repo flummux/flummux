@@ -1,5 +1,5 @@
-//! Tests of the pause a tree makes after a prompt over it goes, in which the
-//! keys typed at the prompt do nothing to the tree.
+//! Tests of the pause a tree makes after a prompt or a question over it goes,
+//! in which the keys typed there do nothing to the tree.
 
 use std::time::Duration;
 
@@ -7,8 +7,9 @@ use flummux_protocol::Size;
 
 use super::choice::{open, two_sessions};
 use super::trees;
-use crate::floating::ANSWER_GUARD;
+use crate::floating::question::tests::{asks, question_box};
 use crate::floating::tests::{Y, float};
+use crate::floating::{ANSWER_GUARD, Float};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
@@ -199,4 +200,67 @@ fn a_tree_takes_keys_at_once_after_the_key_that_closes_a_warning() {
     h.input(1, b"\r");
     assert_waits(&h, "at the key that closes the warning");
     assert_enter_chooses(&mut h, "after the warning");
+}
+
+/// A way for the question on client 1's screen to go.
+type End = dyn Fn(&mut Harness);
+
+/// [`under_a_tree`] with a question over it that `1` and then Enter answer
+/// now, and that goes after [`LASTS`].
+fn questioned_over_a_tree() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = under_a_tree();
+    let question = Float {
+        lasts: Some(LASTS),
+        ..question_box(&asks(&["a"]))
+    };
+    h.state.open_float(ClientId(1), question);
+    h.clock.advance(ANSWER_GUARD);
+    (h, rx)
+}
+
+#[test]
+fn a_tree_pauses_after_a_question_over_it_goes_however_it_ended() {
+    let answered = |h: &mut Harness| {
+        h.input(1, b"1");
+        h.input(1, b"\r");
+    };
+    let dismissed = |h: &mut Harness| h.input(1, b"\x07");
+    let times_out = |h: &mut Harness| {
+        h.clock.advance(LASTS);
+        h.state.on_deadline();
+    };
+    let withdrawn = |h: &mut Harness| {
+        h.state
+            .withdraw_float(ClientId(1), |float| float.tree().is_none());
+    };
+    let resized = |h: &mut Harness| {
+        h.resize(1, Size::new(20, 10)).unwrap();
+    };
+    let ways: [(&str, &End); 5] = [
+        ("an answer", &answered),
+        ("C-g", &dismissed),
+        ("the time ran out", &times_out),
+        ("a withdrawal", &withdrawn),
+        ("a resize", &resized),
+    ];
+    for (after, end) in ways {
+        let (mut h, _rx) = questioned_over_a_tree();
+        end(&mut h);
+        assert_waits(&h, after);
+        assert_pauses(&mut h, after);
+    }
+}
+
+#[test]
+fn a_prompt_over_a_question_over_a_tree_leaves_each_its_own_pause() {
+    let (mut h, _rx) = questioned_over_a_tree();
+    ask(&mut h);
+    h.input(1, b"y");
+    h.clock.advance(ANSWER_GUARD.saturating_sub(MS_1));
+    h.input(1, b"\x07");
+    assert_eq!(h.state.floats_on(ClientId(1)).len(), 2, "it pauses");
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"\x07");
+    assert_waits(&h, "after the question");
+    assert_pauses(&mut h, "after the question");
 }

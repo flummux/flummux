@@ -401,7 +401,8 @@ impl Boxes {
     }
 
     /// Whether the tree on screen does nothing with a key typed `at`: one
-    /// typed less than [`ANSWER_GUARD`] after a prompt over the tree went.
+    /// typed less than [`ANSWER_GUARD`] after a prompt or a question over the
+    /// tree went.
     pub(crate) fn tree_is_paused(&self, at: Instant) -> bool {
         self.shown_tree()
             .and_then(|up| up.paused_until)
@@ -409,10 +410,12 @@ impl Boxes {
     }
 
     /// Has the tree on screen, if there is one, do nothing with keys for
-    /// [`ANSWER_GUARD`] from `now` if a prompt is among `gone`, the boxes that
-    /// just left the screen.
+    /// [`ANSWER_GUARD`] from `now` if a prompt or a question is among `gone`,
+    /// the boxes that just left the screen.
     fn pause_tree(&mut self, gone: &[(Float, Ending)], now: Instant) {
-        if gone.iter().any(|(float, _)| float.layer == Layer::Prompt)
+        let asked =
+            |(float, _): &(Float, Ending)| matches!(float.layer, Layer::Prompt | Layer::Question);
+        if gone.iter().any(asked)
             && let Some(up) = self.shown.iter_mut().find(|up| up.float.tree().is_some())
         {
             up.paused_until = Some(now + ANSWER_GUARD);
