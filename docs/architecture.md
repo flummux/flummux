@@ -339,9 +339,10 @@ Moving the cursor up or down by a count (CUU, CUD, CNL, CPL and VPR) stops at a
 scroll margin, as in tmux: up at the top margin when it starts there or below,
 down at the bottom margin when it starts there or above, and otherwise at the
 screen's edge. So a program run above a row that another one reserved, as apt
-does for its progress bar, does not move onto that row. Origin mode does not
-change this; it decides where CUP and VPA count from and stop. tmux ignores VPR,
-which here moves as CUD does.
+does for its progress bar, does not reach that row with these moves. CUP and VPA
+still can, unless origin mode is on: they then count from the top margin and
+stop at the bottom one. Origin mode does not change where the moves by a count
+stop. tmux ignores VPR, which here moves as CUD does.
 
 A pane can be one column wide, where a wide character does not fit. As in tmux
 the character is kept, in the history too, and is whole again when the pane
