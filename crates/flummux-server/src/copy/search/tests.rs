@@ -13,7 +13,7 @@ use crate::render::Look;
 
 /// A 3-row vi copy of `output` at `cols` columns, every line kept, cursor
 /// at the top.
-fn vi_at_top(cols: u16, output: &[u8]) -> (CopyMode, Ctx<'static>) {
+pub(super) fn vi_at_top(cols: u16, output: &[u8]) -> (CopyMode, Ctx<'static>) {
     let mut c = copy_of(cols, 3, 100, output);
     let vi = ctx(3, ModeKeys::Vi);
     c.motion(Motion::HistoryTop, &vi);
@@ -142,7 +142,7 @@ fn last(text: &str, direction: SearchDirection) -> LastSearch {
     }
 }
 
-fn run(text: &str, direction: SearchDirection) -> SearchRun {
+pub(super) fn run(text: &str, direction: SearchDirection) -> SearchRun {
     SearchRun {
         last: last(text, direction),
         reverse: false,
@@ -151,7 +151,7 @@ fn run(text: &str, direction: SearchDirection) -> SearchRun {
     }
 }
 
-const WRAP: SearchLimits = SearchLimits {
+pub(super) const WRAP: SearchLimits = SearchLimits {
     wrap: true,
     budget: SEARCH_BUDGET,
 };
@@ -471,7 +471,7 @@ fn styles(cells: &[Cell], look: &Look) -> String {
 }
 
 /// The styles of a `cols` x `rows` view of `c`, row by row.
-fn drawn(c: &CopyMode, cols: u16, rows: u16) -> Vec<String> {
+pub(super) fn drawn(c: &CopyMode, cols: u16, rows: u16) -> Vec<String> {
     let look = Look::default();
     let snapshot = c.snapshot(
         Size::new(cols, rows),
@@ -790,7 +790,7 @@ fn text_built_past_a_piece_spends_the_budget() {
 /// A 50-row vi copy, 500 columns wide, of 60 lines of 500 `a`s, the
 /// `landed`th of them starting with `needle`, after a search for `needle`
 /// from the top.
-fn wide_dense_copy(landed: usize) -> CopyMode {
+pub(super) fn wide_dense_copy(landed: usize) -> CopyMode {
     let line = |i| {
         if i == landed {
             format!("needle{}", "a".repeat(494))

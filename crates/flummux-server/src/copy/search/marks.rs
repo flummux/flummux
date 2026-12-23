@@ -1,5 +1,5 @@
-//! The matches of this copy mode's search that show on the view, and how
-//! they are drawn.
+//! The matches of this copy mode's search that show on the view, how they
+//! are drawn, and which of them a copy takes.
 
 use flummux_protocol::{Cell, MAX_ZEROWIDTH, Size};
 
@@ -81,6 +81,31 @@ impl CopyMode {
             }
         }
         marks
+    }
+
+    /// The match a copy with no selection takes on a view of `rows` rows:
+    /// its first cell and the cell just past its last. It is the current
+    /// match, or else the one that ends just before the cursor. The view is
+    /// read at the copy's own width, where [`highlight_budget`] never runs
+    /// out, so a match is found also on a row that a narrowed pane draws
+    /// unmarked.
+    pub(in crate::copy) fn match_to_copy(&self, rows: u16) -> Option<(Pos, Pos)> {
+        let marks = self.marks_on_show(Size::new(self.lines.cols(), rows));
+        let current = marks.iter().find(|mark| mark.current);
+        current
+            .or_else(|| marks.iter().find(|mark| self.is_just_past(mark.end)))
+            .map(|mark| (mark.start, mark.end))
+    }
+
+    /// Whether the cursor is on the first cell after a match that ends at
+    /// `end`: `end` itself, or the next row's first cell where the match
+    /// ends its row's last column.
+    fn is_just_past(&self, end: Pos) -> bool {
+        let next_row = Pos {
+            line: end.line + 1,
+            col: 0,
+        };
+        self.cursor == end || (end.col >= self.lines.cols() && self.cursor == next_row)
     }
 
     /// The text the highlight pass of a view of `size` finds `needle` in:

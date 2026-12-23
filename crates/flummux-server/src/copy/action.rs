@@ -1,8 +1,6 @@
 //! Copy mode's commands, the names `send-keys -X` knows them by, and
 //! running them on a copy.
 
-use flummux_config::ModeKeys;
-
 use super::{CopyMode, Ctx, Motion, Pos};
 
 /// One copy-mode command, as `send-keys -X NAME` names it.
@@ -96,7 +94,7 @@ impl CopyWhat {
 /// The text a copy copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopySource {
-    /// The selection.
+    /// The selection, or with none the search match at the cursor.
     Selection,
     /// From the cursor to the end of its logical line.
     EndOfLine,
@@ -295,7 +293,7 @@ impl CopyMode {
             }),
             CopyAction::OtherEnd => self.other_end(ctx),
             CopyAction::Cancel => return Acted::Left,
-            CopyAction::Copy(what) => return self.copied(what, ctx.keys, limit),
+            CopyAction::Copy(what) => return self.copied(what, ctx, limit),
         }
         Acted::Stayed
     }
@@ -319,11 +317,14 @@ impl CopyMode {
         }
     }
 
-    fn copied(&self, what: CopyWhat, keys: ModeKeys, limit: usize) -> Acted {
+    fn copied(&self, what: CopyWhat, ctx: &Ctx<'_>, limit: usize) -> Acted {
         let text = match what.source {
-            CopySource::Selection => self.selection_text(keys, limit),
+            CopySource::Selection if self.selection.is_some() => {
+                self.selection_text(ctx.keys, limit)
+            }
+            CopySource::Selection => self.match_text(ctx.rows, limit),
             CopySource::EndOfLine => self.end_of_line_text(limit),
-            CopySource::Line => self.line_text(self.cursor.line, keys, limit),
+            CopySource::Line => self.line_text(self.cursor.line, ctx.keys, limit),
         };
         Acted::Copied {
             text,

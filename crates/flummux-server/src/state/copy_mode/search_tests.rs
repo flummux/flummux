@@ -5,8 +5,8 @@ use flummux_protocol::Size;
 
 use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human};
 use super::super::prompt::tests::{NO_TITLES, titles};
-use super::tests::{act, acts, drawn, enter};
-use crate::command::CommandError;
+use super::tests::{act, acting, acts, drawn, enter, newest};
+use crate::command::{CommandError, Outcome};
 use crate::copy::{AtCell, CopySearch, SearchDirection, SearchText};
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::ClientId;
@@ -313,27 +313,79 @@ fn a_mouse_selection_is_drawn_over_the_matches() {
     }
 }
 
-#[test]
-fn a_drag_while_the_search_prompt_is_open_selects_and_enter_searches_after_it() {
-    let (mut h, _rx) = at_top_under(&format!("{VI}mouse = true\n"), b"one two one");
-    h.input(1, b"/");
-    let press = |kind, col| MouseEvent {
+/// The mouse event `kind` at column `col` of the top row.
+fn at_row_0(kind: MouseKind, col: u16) -> MouseEvent {
+    MouseEvent {
         kind,
         col,
         row: 0,
         mods: Mods::default(),
-    };
+    }
+}
+
+#[test]
+fn a_drag_while_the_search_prompt_is_open_selects_and_enter_searches_after_it() {
+    let (mut h, _rx) = at_top_under(&format!("{VI}mouse = true\n"), b"one two one");
+    h.input(1, b"/");
     h.state
-        .mouse(ClientId(1), press(MouseKind::Press(Button::Left), 4));
+        .mouse(ClientId(1), at_row_0(MouseKind::Press(Button::Left), 4));
     h.state
-        .mouse(ClientId(1), press(MouseKind::Drag(Button::Left), 6));
+        .mouse(ClientId(1), at_row_0(MouseKind::Drag(Button::Left), 6));
     assert_eq!(cursor(&h), (0, 6));
     assert_eq!(titles(&h), ["Search down"], "the prompt stays open");
     h.input(1, b"one\r");
     assert_eq!(cursor(&h), (0, 8), "searched from where the drag left it");
     h.state
-        .mouse(ClientId(1), press(MouseKind::Release(Button::Left), 8));
+        .mouse(ClientId(1), at_row_0(MouseKind::Release(Button::Left), 8));
     let copied = h.state.buffers.newest_automatic().map(|b| b.text.clone());
     assert_eq!(copied.as_deref(), Some("two o"));
     assert!(h.pane(0).copy.is_none(), "the release copies and leaves");
+}
+
+#[test]
+fn a_click_after_a_search_copies_nothing() {
+    let (mut h, _rx) = at_top_under(&format!("{VI}mouse = true\n"), b"one two one");
+    h.input(1, b"/two\r");
+    for kind in [MouseKind::Press, MouseKind::Release] {
+        h.state.mouse(ClientId(1), at_row_0(kind(Button::Left), 5));
+    }
+    assert_eq!(h.state.buffers.iter().count(), 0);
+    assert!(h.pane(0).copy.is_some());
+}
+
+#[test]
+fn copying_after_a_search_copies_the_match_and_leaves() {
+    let cases: [(&str, [&[u8]; 2]); 2] = [(VI, [b"/two\r", b"\r"]), ("", [b"\x13two\r", b"\x1bw"])];
+    for (toml, inputs) in cases {
+        let (mut h, _rx) = at_top_under(toml, b"one two one");
+        for input in inputs {
+            h.input(1, input);
+        }
+        assert_eq!(newest(&h).as_deref(), Some("two"), "{toml:?}");
+        assert!(h.pane(0).copy.is_none(), "{toml:?}");
+    }
+}
+
+#[test]
+fn every_selection_copy_takes_the_match_and_line_copies_do_not() {
+    let (mut h, _rx) = at_top(b"one two");
+    h.run(human(1), search(P0, "two", SearchDirection::Down))
+        .unwrap();
+    let copied = h.run(human(1), acting(P0, "copy-selection", Some(ClientId(1))));
+    let want = Outcome::CopyModeActed {
+        buffer: Some("buffer0".into()),
+        clipboard: true,
+        left: false,
+    };
+    assert_eq!(copied.ok(), Some(want));
+    acts(
+        &mut h,
+        P0,
+        &["append-selection", "copy-line", "copy-end-of-line"],
+    );
+    let texts: Vec<&str> = h.state.buffers.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, ["two", "one two", "twotwo"]);
+    acts(&mut h, P0, &["copy-pipe-and-cancel"]);
+    assert_eq!(newest(&h).as_deref(), Some("two"));
+    assert!(h.pane(0).copy.is_none());
 }

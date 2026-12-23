@@ -1,6 +1,8 @@
 //! Searching the copy for plain text: what a search asks for and the
 //! search a pane remembers.
 
+#[cfg(test)]
+mod copy_tests;
 mod marks;
 mod piece;
 mod scan;
