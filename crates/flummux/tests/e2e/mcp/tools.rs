@@ -191,6 +191,22 @@ async fn the_listings_show_what_was_made_and_which_agent_made_it() {
     assert_row(agents, &[r#""agent":0"#, r#""agent_label":"e2e-agent""#]);
 }
 
+#[tokio::test]
+async fn an_agent_that_sends_no_initialize_is_named_in_the_listing() {
+    let h = Harness::new("mcp-modern");
+    start_session(&h).await;
+    let mut bridge = h.bridge();
+    let meta = r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"modern-agent","version":"1"}}"#;
+    let split = format!(r#"{{"name":"split-window","arguments":{SPLIT_FIRST},"_meta":{meta}}}"#);
+    assert_made(&bridge.request("tools/call", &split).await, "%1");
+
+    let list = format!(r#"{{"name":"list-panes","arguments":{{"target":"@0"}},"_meta":{meta}}}"#);
+    let panes = bridge.request("tools/call", &list).await;
+    assert_ok(&panes);
+    let agents = row(&panes, r#""pane":"%1""#);
+    assert_row(agents, &[r#""agent":0"#, r#""agent_label":"modern-agent""#]);
+}
+
 /// What `tools/list` answers a fresh bridge on a server of its own, `socket`.
 async fn tools_listing(socket: &str) -> String {
     let h = Harness::new(socket);
