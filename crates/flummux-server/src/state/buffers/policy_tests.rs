@@ -108,7 +108,7 @@ fn agent_may_not_add_an_automatic_buffer() {
     let refused = h.run(agent(1), set(None, "rm -rf ~\n"));
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "buffer.write denied: agents may only change paste buffers they wrote, and must name a new one with -b, unless allowed in [agents] allow"
+        "buffer.write denied: agents may only change paste buffers they wrote, and must give a new one a name, unless allowed in [agents] allow"
     );
     assert_denied(
         &mut h,

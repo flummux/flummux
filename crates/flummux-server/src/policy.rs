@@ -399,7 +399,7 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
             "agents may not stop the server unless allowed in [agents] allow"
         }
         CommandKind::BufferWrite => {
-            "agents may only change paste buffers they wrote, and must name a new one with -b, unless allowed in [agents] allow"
+            "agents may only change paste buffers they wrote, and must give a new one a name, unless allowed in [agents] allow"
         }
         CommandKind::BufferRead => {
             "agents may not read a paste buffer they did not write unless allowed in [agents] allow"
@@ -754,7 +754,7 @@ mod tests {
     fn buffer_and_clipboard_kinds_are_denied_with_their_own_reasons() {
         assert_denied_on_a_persons(
             &[CommandKind::BufferWrite],
-            "agents may only change paste buffers they wrote, and must name a new one with -b, unless allowed in [agents] allow",
+            "agents may only change paste buffers they wrote, and must give a new one a name, unless allowed in [agents] allow",
         );
         assert_denied_on_a_persons(
             &[CommandKind::BufferRead],
