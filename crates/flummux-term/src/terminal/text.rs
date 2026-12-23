@@ -107,8 +107,9 @@ impl Terminal {
     /// It is lazy: each line is made when the iterator is advanced, so a
     /// caller can stop at a bound.
     ///
-    /// A wide character is written once, combining marks follow their
-    /// character and a control character in a cell, the tab's, is a space.
+    /// A wide character is written once, as itself in a screen of one column
+    /// too (X2), combining marks follow their character and a control
+    /// character in a cell, the tab's, is a space.
     /// Wrapped rows are separate lines. Without `escapes` a line's trailing
     /// spaces are dropped. With `escapes`, cells after the last that is not a
     /// default blank are dropped, and each change of style is written as one

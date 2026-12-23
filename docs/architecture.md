@@ -313,6 +313,14 @@ clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then draws
 there, such as a shell's prompt, never joins the output above. Overwriting the
 row, or erasing part of it, keeps the join.
 
+A pane can be one column wide, where a wide character does not fit. As in tmux
+the character is kept, in the history too, and is whole again when the pane
+widens: the emulator stores it as a cell with no second half after it, which
+exists at no other width. The server's `screen` module draws that cell as `?`
+wherever rows are copied out for display, so no frame holds half a character.
+Copy mode entered at one column shows `?` until it ends, even if the pane widens.
+Captures, copies and searches read the stored character.
+
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
 screen it returns to the primary one, as in xterm, where tmux stays: `reset`

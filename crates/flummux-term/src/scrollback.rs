@@ -65,7 +65,8 @@ impl Scrollback {
     /// The cells of line `line`, none past the end. A last cell that is
     /// padding before a wide character on the next line is left out, and a
     /// line of history may stop before the width: the cells it leaves out
-    /// are default blanks.
+    /// are default blanks. In a copy of a one-column screen a wide character
+    /// is a `Wide` cell with no spacer after it (X2).
     #[must_use]
     pub fn cells(&self, line: usize) -> &[Cell] {
         let Some(row) = self.rows.get(line) else {

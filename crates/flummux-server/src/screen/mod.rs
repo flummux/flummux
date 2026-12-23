@@ -153,7 +153,9 @@ pub(crate) trait Screen: Send {
     /// line of history: lines `0..h` are history, `h` being the second
     /// number of [`Screen::scroll_position`], and the screen's rows follow.
     /// It reads the live screen whatever the view shows. With `escapes`,
-    /// colours and attributes are written as SGR sequences.
+    /// colours and attributes are written as SGR sequences. A wide character
+    /// in a one-column screen, which [`Screen::snapshot`] shows as `?`, is
+    /// written as itself (X2).
     ///
     /// Each line counts its bytes and one for the newline it is printed
     /// with. Making lines stops at the first that takes the count past
