@@ -421,7 +421,8 @@ async fn connection(
 /// of answers settled (written to the socket, or refused by a full outbox),
 /// has caught up: a client that sends them without reading the answers has
 /// at most one waiting in its outbox. Ends if the writer goes first, as it
-/// does when the state drops the client.
+/// does when the state drops the client. Once the state has stopped, it reads
+/// no more and ends with the writer.
 async fn read_requests(
     client: ClientId,
     mut read: OwnedReadHalf,
@@ -438,6 +439,10 @@ async fn read_requests(
                     .await
                     .is_err()
                 {
+                    // Ending before the writer would end the connection, and
+                    // with it the writing of what the state queued before it
+                    // stopped.
+                    let _ = replies.wait_for(|_| false).await;
                     return;
                 }
                 if answered {
@@ -518,7 +523,9 @@ fn is_hang_up(err: &CodecError) -> bool {
 #[cfg(test)]
 mod tests {
     use flummux_config::ConfigSource;
-    use flummux_protocol::{AgentRequest, PanesOf, ServerMessage, SplitAxis, client_handshake};
+    use flummux_protocol::{
+        AgentRequest, DetachReason, PanesOf, ServerMessage, SplitAxis, client_handshake,
+    };
 
     use tempfile::TempDir;
     use tokio::task::JoinHandle;
@@ -760,6 +767,41 @@ mod tests {
         }
         assert!(matches!(next().await, Some(StateMsg::ClientGone { .. })));
         assert!(ended.recv().await.is_none(), "the connection ends");
+    }
+
+    /// Regression for #272. The first message is larger than the socket takes
+    /// at once, so the key arrives while the farewell behind it is unwritten.
+    #[tokio::test]
+    async fn a_key_typed_as_the_state_stops_does_not_cost_the_client_its_farewell() {
+        let (server, mut peer) = UnixStream::pair().expect("socket pair");
+        let (inbox, mut state_rx) = mpsc::channel(1);
+        let (wake, _wake_rx) = mpsc::channel(1);
+        let (live, _ended) = mpsc::channel(1);
+        let pending = Pending::default().enter(&wake);
+        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
+        client_handshake(&mut peer).await.expect("handshake");
+        let Some(StateMsg::ClientConnected { tx, .. }) = state_rx.recv().await else {
+            panic!("expected the client's registration");
+        };
+        drop(state_rx);
+        let queued = [
+            ServerMessage::SetClipboard {
+                text: "x".repeat(4 << 20),
+            },
+            ServerMessage::Detached {
+                reason: DetachReason::ServerExiting,
+            },
+        ];
+        for msg in &queued {
+            assert_eq!(tx.send(msg.clone()), Delivery::Sent);
+        }
+        drop(tx);
+        let key = ClientMessage::Input(b"x".to_vec());
+        write_message(&mut peer, &key).await.expect("type a key");
+        for msg in queued {
+            let read = timeout(Duration::from_secs(10), read_message(&mut peer)).await;
+            assert_eq!(read.expect("in time").expect("readable"), Some(msg));
+        }
     }
 
     #[tokio::test]
