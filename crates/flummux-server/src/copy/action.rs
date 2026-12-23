@@ -2,6 +2,7 @@
 //! running them on a copy.
 
 use super::{CopyMode, Ctx, Motion, Pos};
+use crate::model::AgentId;
 
 /// One copy-mode command, as `send-keys -X NAME` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +90,16 @@ impl CopyWhat {
     pub(crate) fn then(self) -> AfterCopy {
         self.then
     }
+}
+
+/// What bounds a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CopyLimits {
+    /// The agent that asks for it, or `None` for a person. An agent copies
+    /// no match of a search it did not type.
+    pub(crate) agent: Option<AgentId>,
+    /// The bytes past which its text is built no further.
+    pub(crate) bytes: usize,
 }
 
 /// The text a copy copies.
@@ -271,14 +282,14 @@ impl CopyAction {
 impl CopyMode {
     /// Runs `action`. A motion runs `count` times, stopping once nothing
     /// moves; any other action runs once. Copies copy nothing themselves:
-    /// they give the text, built only until it is longer than `limit`
-    /// bytes. With `-e`, scrolling down to the bottom ends copy mode.
+    /// they give the text, built only until it is longer than `limits`
+    /// allow. With `-e`, scrolling down to the bottom ends copy mode.
     pub(crate) fn act(
         &mut self,
         action: CopyAction,
         count: u32,
         ctx: &Ctx<'_>,
-        limit: usize,
+        limits: CopyLimits,
     ) -> Acted {
         match action {
             CopyAction::Move(motion) => return self.repeat(motion, count, ctx),
@@ -293,7 +304,7 @@ impl CopyMode {
             }),
             CopyAction::OtherEnd => self.other_end(ctx),
             CopyAction::Cancel => return Acted::Left,
-            CopyAction::Copy(what) => return self.copied(what, ctx, limit),
+            CopyAction::Copy(what) => return self.copied(what, ctx, limits),
         }
         Acted::Stayed
     }
@@ -317,14 +328,14 @@ impl CopyMode {
         }
     }
 
-    fn copied(&self, what: CopyWhat, ctx: &Ctx<'_>, limit: usize) -> Acted {
+    fn copied(&self, what: CopyWhat, ctx: &Ctx<'_>, limits: CopyLimits) -> Acted {
         let text = match what.source {
             CopySource::Selection if self.selection.is_some() => {
-                self.selection_text(ctx.keys, limit)
+                self.selection_text(ctx.keys, limits.bytes)
             }
-            CopySource::Selection => self.match_text(ctx.rows, limit),
-            CopySource::EndOfLine => self.end_of_line_text(limit),
-            CopySource::Line => self.line_text(self.cursor.line, ctx.keys, limit),
+            CopySource::Selection => self.match_text(ctx.rows, limits),
+            CopySource::EndOfLine => self.end_of_line_text(limits.bytes),
+            CopySource::Line => self.line_text(self.cursor.line, ctx.keys, limits.bytes),
         };
         Acted::Copied {
             text,
@@ -338,7 +349,11 @@ impl CopyMode {
     pub(crate) fn act_at(&mut self, pos: Pos, then: AtCell, ctx: &Ctx<'_>) {
         self.move_to(pos, ctx);
         if let Some(action) = then.action() {
-            self.act(action, 1, ctx, 0);
+            let no_copy = CopyLimits {
+                agent: None,
+                bytes: 0,
+            };
+            self.act(action, 1, ctx, no_copy);
         }
     }
 }

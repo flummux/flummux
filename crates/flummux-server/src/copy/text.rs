@@ -6,7 +6,7 @@ use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth};
 
 use super::select::{Shape, Span};
-use super::{CopyMode, Pos};
+use super::{CopyLimits, CopyMode, Pos};
 
 /// Text being built, which stops growing once it is longer than its limit.
 struct Text {
@@ -106,10 +106,10 @@ impl CopyMode {
 
     /// The text of the search match a copy takes on a view of `rows` rows,
     /// also the part of it off the view, built only until it is longer than
-    /// `limit` bytes; empty with no such match.
-    pub(super) fn match_text(&self, rows: u16, limit: usize) -> String {
-        let mut text = Text::new(limit);
-        if let Some((start, end)) = self.match_to_copy(rows) {
+    /// `limits` allow; empty with no match that the asker may copy.
+    pub(super) fn match_text(&self, rows: u16, limits: CopyLimits) -> String {
+        let mut text = Text::new(limits.bytes);
+        if let Some((start, end)) = self.match_to_copy(rows, limits.agent) {
             self.push_range(&mut text, start, end);
         }
         text.out

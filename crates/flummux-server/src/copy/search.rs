@@ -109,9 +109,10 @@ pub(crate) struct LastSearch {
 }
 
 impl LastSearch {
-    /// Whether `agent`, or a person when `None`, may repeat this search. A
-    /// person may repeat any search; an agent only one whose text it typed,
-    /// so that no agent is told another's text, nor whether it occurs.
+    /// Whether `agent`, or a person when `None`, may repeat this search and
+    /// copy the match it found. A person may do so with any search; an agent
+    /// only with one whose text it typed, so that no agent is told another's
+    /// text, nor whether it occurs.
     pub(crate) fn repeatable_by(&self, agent: Option<AgentId>) -> bool {
         agent.is_none_or(|agent| self.by == Some(agent))
     }

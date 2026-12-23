@@ -6,6 +6,7 @@ use flummux_protocol::{Cell, MAX_ZEROWIDTH, Size};
 use super::MAX_SEARCH_BYTES;
 use super::piece::{Needle, Piece};
 use crate::copy::{CopyMode, Pos, restyle};
+use crate::model::AgentId;
 use crate::render::Look;
 
 /// The most bytes one character takes.
@@ -83,13 +84,19 @@ impl CopyMode {
         marks
     }
 
-    /// The match a copy with no selection takes on a view of `rows` rows:
-    /// its first cell and the cell just past its last. It is the current
-    /// match, or else the one that ends just before the cursor. The view is
-    /// read at the copy's own width, where [`highlight_budget`] never runs
-    /// out, so a match is found also on a row that a narrowed pane draws
-    /// unmarked.
-    pub(in crate::copy) fn match_to_copy(&self, rows: u16) -> Option<(Pos, Pos)> {
+    /// The match a copy with no selection takes on a view of `rows` rows,
+    /// as its first cell and the cell just past its last: the current match,
+    /// or else the one that ends just before the cursor. `agent` is who
+    /// copies, `None` for a person; an agent that may not repeat the search
+    /// gets none. The view is read at the copy's own width, where
+    /// [`highlight_budget`] never runs out, so a match is found also on a
+    /// row that a narrowed pane draws unmarked.
+    pub(in crate::copy) fn match_to_copy(
+        &self,
+        rows: u16,
+        agent: Option<AgentId>,
+    ) -> Option<(Pos, Pos)> {
+        self.last_search().filter(|s| s.repeatable_by(agent))?;
         let marks = self.marks_on_show(Size::new(self.lines.cols(), rows));
         let current = marks.iter().find(|mark| mark.current);
         current

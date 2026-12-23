@@ -6,8 +6,7 @@ use super::piece::{Needle, Piece};
 use super::{
     LastSearch, SEARCH_BUDGET, SearchDirection, SearchEnd, SearchLimits, SearchRun, SearchText,
 };
-use crate::buffers::MAX_BUFFER_BYTES as MAX;
-use crate::copy::tests::{copy_of, ctx};
+use crate::copy::tests::{PERSON, copy_of, ctx};
 use crate::copy::{CopyAction, CopyMode, Ctx, Motion, Pos};
 use crate::render::Look;
 
@@ -256,7 +255,7 @@ fn without_wrap_a_search_stops_at_the_end() {
 #[test]
 fn nothing_found_changes_nothing() {
     let (mut c, vi) = vi_at_top(40, b"alpha\r\nbeta");
-    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    c.act(CopyAction::BeginSelection, 1, &vi, PERSON);
     let before = (c.cursor(), c.top(), c.selection);
     assert_eq!(
         c.search(&run("zzz", SearchDirection::Down), &vi, WRAP),
@@ -504,7 +503,7 @@ fn the_selection_is_drawn_over_marks_and_wide_characters_whole() {
     let (mut c, vi) = vi_at_top(12, "x漢y 漢".as_bytes());
     c.search(&run("漢", SearchDirection::Down), &vi, WRAP);
     assert_eq!(&drawn(&c, 12, 3)[0][..8], ".CC..MM.");
-    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    c.act(CopyAction::BeginSelection, 1, &vi, PERSON);
     assert_eq!(&drawn(&c, 12, 3)[0][..3], ".SS");
 }
 

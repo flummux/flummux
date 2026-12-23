@@ -5,14 +5,19 @@ use flummux_config::ModeKeys;
 use super::SearchDirection::{self, Down, Up};
 use super::SearchEnd;
 use super::tests::{WRAP, drawn, run, vi_at_top, wide_dense_copy};
-use crate::buffers::MAX_BUFFER_BYTES as MAX;
-use crate::copy::tests::{copy_of, ctx};
-use crate::copy::{Acted, CopyAction, CopyMode, Ctx, Motion, Pos};
+use crate::copy::tests::{PERSON, copy_of, ctx};
+use crate::copy::{Acted, CopyAction, CopyLimits, CopyMode, Ctx, Motion, Pos};
+use crate::model::AgentId;
 
-/// The text `copy-selection` gives.
+/// The text `copy-selection` gives a person.
 fn copied(c: &mut CopyMode, cx: &Ctx<'_>) -> String {
+    copied_within(c, cx, PERSON)
+}
+
+/// The text `copy-selection` gives within `limits`.
+fn copied_within(c: &mut CopyMode, cx: &Ctx<'_>, limits: CopyLimits) -> String {
     let action = CopyAction::from_name("copy-selection").unwrap();
-    match c.act(action, 1, cx, MAX) {
+    match c.act(action, 1, cx, limits) {
         Acted::Copied { text, .. } => text,
         other => panic!("copy-selection gave {other:?}"),
     }
@@ -165,4 +170,29 @@ fn of_overlapping_matches_the_landed_one_is_copied() {
         "abA",
         "not `ABa`, which starts before it"
     );
+}
+
+#[test]
+fn a_match_is_copied_for_whoever_may_repeat_its_search() {
+    for (typed_by, asked_by, want) in [
+        (None, None, "two"),
+        (None, Some(7), ""),
+        (Some(7), Some(7), "two"),
+        (Some(7), Some(8), ""),
+        (Some(7), None, "two"),
+    ] {
+        let (mut c, vi) = vi_at_top(20, b"one two");
+        let mut search = run("two", Down);
+        search.last.by = typed_by.map(AgentId);
+        assert_eq!(c.search(&search, &vi, WRAP), SearchEnd::Found);
+        let limits = CopyLimits {
+            agent: asked_by.map(AgentId),
+            ..PERSON
+        };
+        assert_eq!(
+            copied_within(&mut c, &vi, limits),
+            want,
+            "typed by {typed_by:?}, asked by {asked_by:?}"
+        );
+    }
 }

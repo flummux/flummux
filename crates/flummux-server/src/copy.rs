@@ -18,7 +18,7 @@ use std::ops::Range;
 use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size, TermModes};
 
-pub(crate) use action::Acted;
+pub(crate) use action::{Acted, CopyLimits};
 pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
 pub use motion::Motion;
 pub use search::{CopySearch, SearchDirection, SearchText};
