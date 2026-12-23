@@ -299,17 +299,20 @@ turn at a time. See
 A report of output that holds other panes, keystrokes or clients for much
 longer than that is welcome.
 
-Reading a pane or listing what the server has cannot stall it either. A capture
-reads at most 2,097,152 cells (its lines times the pane's columns) and makes at
-most 4 MiB of text. A listing has at most 4096 rows and makes at most 4 MiB of
-text. A listing of panes asks each pane for its foreground process, a system
-call per pane: the command line's `list-panes` only when its format may show
-`pane_current_command` (a format with an `E:` may), an agent's `list-panes`
-always. Listing sessions or
-windows asks no pane. Past a bound the command fails with an error that names the limit and,
-where there is one, how to narrow the read, and prints nothing. The longest
+Reading a pane or listing what the server has cannot stall it either, with one
+exception on macOS, described below. A capture reads at most 2,097,152 cells
+(its lines times the pane's columns) and makes at most 4 MiB of text. A listing
+has at most 4096 rows and makes at most 4 MiB of text. A listing of panes asks
+each pane for its foreground process, a system call per pane: the command
+line's `list-panes` only when its format may show `pane_current_command` (a
+format with an `E:` may), an agent's `list-panes` always. Only the command
+line's `list-panes` also reads the directory that process is in, and only when
+its format may show `pane_current_path` (a format with an `E:` may); an agent's
+never does. Listing sessions or windows asks no pane. Past a bound the command
+fails with an error that names the limit and, where there is one, how to narrow
+the read, and prints nothing. The longest
 capture the bounds allow holds the server for about 20 ms, and the longest
-listing about 35 ms, up to about 17 ms of it to expand a costly `-F` format
+listing about 50 ms, up to about 17 ms of it to expand a costly `-F` format
 (Apple M2, release build, measured without session options, which add a lookup
 to each step that reads a user option). A connection's next command, or an
 agent's next request after a capture or a listing, is read only once the reply
@@ -319,6 +322,14 @@ text or 4096 listing rows, in the server's memory. See
 [Formats](docs/configuration.md#formats) and [Capturing a
 pane](docs/configuration.md#capturing-a-pane). A report of a capture or a
 listing that holds up other panes, keystrokes or clients for long is welcome.
+
+The exception: on macOS, reading the directory of a pane that is on a network
+mount that does not answer holds the server until the mount does. A listing, a
+message, a tree or the line `new-session -P` prints does so when its format may
+show `pane_current_path` (one with an `E:` may), and a status bar only when its
+formats reach that variable, directly or through user options. A user option set
+on a session, by an agent too, cannot make a bar reach it: under an `E:` its
+value is text. On Linux the read does not wait.
 
 The status bar runs commands, but only those written in the config file. A
 `#(command)` in a status format is run with `/bin/sh -c` as you, on each tick,

@@ -155,9 +155,10 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        MAX_OUTPUT_BYTES, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
+        MAX_OUTPUT_BYTES, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
+        WindowScope,
     };
-    use crate::format::{Format, Scope, UserOptions, Variable};
+    use crate::format::{Format, Scope, UserOptions};
     use crate::model::{PaneId, SessionId, WindowId};
 
     fn session_row(name: &str) -> SessionRow {
@@ -192,6 +193,7 @@ mod tests {
             active: true,
             size: Size::new(80, 24),
             command: Some("sh".into()),
+            path: None,
             pid: Some(7),
             history: 3,
             title: String::new(),
@@ -269,7 +271,11 @@ mod tests {
     fn no_default_line_shows_a_costly_field() {
         for listed in every_listing() {
             let format = listed.default_format();
-            assert!(!format.uses(Variable::PaneCurrentCommand), "{listed:?}");
+            assert_eq!(
+                PaneFields::written_by(Some(&format)),
+                PaneFields::NONE,
+                "{listed:?}"
+            );
         }
     }
 

@@ -981,8 +981,22 @@ fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
             other => panic!("{text}: {other:?}"),
         }
     };
-    assert_eq!(fields("#{pane_id} #{pane_pid}"), PaneFields::NONE);
-    assert_eq!(fields("#{pane_current_command}"), PaneFields::ALL);
+    let path = PaneFields {
+        current_path: true,
+        ..PaneFields::NONE
+    };
+    for (text, expected) in [
+        ("#{pane_id} #{pane_pid}", PaneFields::NONE),
+        ("#{pane_current_command}", PaneFields::CURRENT_COMMAND),
+        ("#{pane_current_path}", path),
+        (
+            "#{pane_current_command}#{?pane_active,#{pane_current_path},}",
+            PaneFields::ALL,
+        ),
+        ("#{E:@any}", PaneFields::ALL),
+    ] {
+        assert_eq!(fields(text), expected, "{text}");
+    }
 }
 
 #[test]
@@ -1019,7 +1033,7 @@ fn a_printing_message_lists_its_pane() {
         command_for(&printing, Requester::Cli(ClientId(9)), focus),
         Some(Command::ListPanes {
             scope: PaneScope::Pane(PaneId(3)),
-            fields: PaneFields::ALL,
+            fields: PaneFields::CURRENT_COMMAND,
         })
     );
 }

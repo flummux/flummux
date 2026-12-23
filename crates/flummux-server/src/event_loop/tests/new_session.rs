@@ -211,6 +211,26 @@ fn a_session_that_is_found_is_printed_at_once() {
 }
 
 #[test]
+fn a_printed_session_reads_only_the_directory_when_its_format_shows_only_that() {
+    let mut wire = beside("work");
+    let foreground = wire.foreground.clone();
+    foreground.set_directory("/srv");
+    let counts = || (foreground.directory_lookups(), foreground.lookups());
+    let (directories, commands) = counts();
+    ask(&mut wire, 2, printing("x", "#{pane_current_path}"));
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(2), [printed("x", "/srv\n")]);
+    assert_eq!(counts(), (directories + 1, commands), "created");
+    let again = NewSession {
+        reuse: true,
+        ..printing("x", "#{pane_current_path}")
+    };
+    ask(&mut wire, 2, again);
+    assert_eq!(wire.queued(2), [printed("x", "/srv\n")]);
+    assert_eq!(counts(), (directories + 2, commands), "found");
+}
+
+#[test]
 fn a_session_that_is_found_is_printed_with_its_own_user_options() {
     let mut wire = beside("work");
     wire.command_line(CLI, &["set-option", "-t", "work", "@x", "own"]);

@@ -1,6 +1,8 @@
-//! Where panes start when the directory they were to start in is gone.
+//! The directories panes start in when the one they were to start in is gone,
+//! and the directory a pane is in now.
 
 use std::fs;
+use std::path::Path;
 
 use crate::harness::{Harness, Terminal};
 
@@ -49,6 +51,24 @@ async fn a_kill_respawn_into_a_missing_directory_leaves_the_program_running() {
     assert!(stderr.contains(why), "{stderr}");
     h.script_ok(&["send-keys", "still-here", "Enter"]).await;
     term.read_until("still-here").await;
+    end(&h, term).await;
+}
+
+#[tokio::test]
+async fn a_format_shows_the_directory_a_pane_is_in_now() {
+    let h = Harness::new("cwd");
+    h.write_default_config("");
+    let script = "read _; cd bin; printf moved; exec cat";
+    let new = ["new", "-d", "-s", "work", "--", "/bin/sh", "-c", script];
+    assert_eq!(h.script_ok_in(Path::new("/usr"), &new).await, "");
+    let list = ["list-panes", "-a", "-F", "#{pane_id} #{pane_current_path}"];
+    assert_eq!(h.script_ok(&list).await, "%0 /usr\n");
+
+    let mut term = h.run_held(&["attach-session", "-t", "work"]);
+    h.script_ok(&["send-keys", "x", "Enter"]).await;
+    term.read_until("moved").await;
+    let display = ["display-message", "-p", "#{pane_current_path}"];
+    assert_eq!(h.script_ok(&display).await, "/usr/bin\n");
     end(&h, term).await;
 }
 

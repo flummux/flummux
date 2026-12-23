@@ -50,7 +50,7 @@
 //! tells whether a format may show a variable, so a costly value is looked
 //! up only then. [`Format::reaches`] tells precisely whether it names one,
 //! following each `E:` into the user option it expands: the title check
-//! uses it.
+//! uses it, and so does the status bar for `pane_current_path`.
 //!
 //! An expansion is bounded, so a hostile format cannot hold the state task:
 //! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits,
@@ -84,7 +84,8 @@
 //! split one row in two. Session names cannot hold control characters and
 //! window names are already cut to visible characters, but a pane's
 //! foreground command is the kernel's copy of a name any program can set,
-//! and renames and pane titles add more outside text. Escaping in the engine
+//! its directory can have any name a program gave one, and renames and pane
+//! titles add more outside text. Escaping in the engine
 //! covers them all. Values with no outside text (numbers, ids) are written
 //! as they are. Styled spans are not escaped: comparisons and conditions see
 //! raw values too.

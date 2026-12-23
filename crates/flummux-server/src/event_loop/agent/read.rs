@@ -9,8 +9,9 @@
 //! reply comes later, from the registry of pending replies, once the wait
 //! ends, or at once when the pane is already dead.
 //!
-//! An agent's pane listing always asks for every field, so it reads each
-//! pane's foreground process, a system call per pane. The longest listing
+//! An agent's pane listing always asks for the name of each pane's foreground
+//! process, a system call per pane, and never for the directory it is in,
+//! which its reply does not hold. The longest listing
 //! (4096 panes) holds the server for about 20 ms (measured on an Apple M2,
 //! release build).
 
@@ -68,7 +69,7 @@ pub(super) fn answer(
         AgentRequest::ListPanes { scope } => {
             let cmd = aim.panes(scope).map(|scope| Command::ListPanes {
                 scope,
-                fields: PaneFields::ALL,
+                fields: PaneFields::CURRENT_COMMAND,
             });
             state.run(actor, cmd, read)
         }

@@ -267,6 +267,7 @@ mod tests {
     fn a_dead_pane_forgets_its_process() {
         let (mut h, _rx) = viewing_remaining("on", "");
         *h.foreground.lock().unwrap() = Some("vim".into());
+        h.foreground.set_directory("/srv");
         assert!(h.pane(0).handle.probe.is_some());
         h.state.process_exited(P0, PaneExit::Status(0));
         assert!(h.pane(0).handle.probe.is_none());
@@ -278,6 +279,7 @@ mod tests {
             panic!("a listing");
         };
         assert_eq!((rows[0].pid, rows[0].command.as_deref()), (None, None));
+        assert_eq!(rows[0].path, None);
         let otherwise = Binding::SelectPane(PaneTarget::Next);
         let binding = Binding::IfPaneCommand {
             pattern: PanePattern::new(".").unwrap(),

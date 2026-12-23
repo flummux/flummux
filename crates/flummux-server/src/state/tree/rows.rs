@@ -9,10 +9,9 @@ use crate::command::{InSession, PaneFields, PaneRow, SessionRow, WindowRow};
 use crate::floating::tree::{Item, Line, Node, nodes, shortcut_label};
 use crate::format::{Budget, Context, Fields, Format, Span, Variable};
 use crate::model::{ClientId, SessionId};
-use crate::pty::ProcessProbe;
 use crate::render::{BorderStyle, Glyphs, MESSAGE_STYLE, Panel, line_cells};
 use crate::state::State;
-use crate::state::reads::{by_index, pane_rows, session_row, window_row};
+use crate::state::reads::{by_index, fill_costly, pane_rows, session_row, window_row};
 
 /// The steps the lines of one tree may take, together, to expand its line
 /// format for one frame.
@@ -93,8 +92,9 @@ struct Drawing<'a> {
     glyphs: Glyphs,
     /// The text after each line's name.
     format: &'a Format,
-    /// Whether the format reads a pane's foreground process.
-    current_command: bool,
+    /// Which of a pane's foreground process and its directory the format
+    /// may show.
+    fields: PaneFields,
     /// The columns a line has.
     cols: u16,
     /// The columns every shortcut label is padded to.
@@ -121,9 +121,9 @@ impl State {
 
     /// Every session, by name, each followed by its windows, by index, each
     /// followed by its panes, in layout order: a tree's rows. No pane's
-    /// foreground process is read, and a pane's history size is 0 unless
-    /// `history`, so that a pane's output scrolling changes the rows only
-    /// for a tree that shows it.
+    /// foreground process or directory is read, and a pane's history size is
+    /// 0 unless `history`, so that a pane's output scrolling changes the rows
+    /// only for a tree that shows it.
     pub(in crate::state) fn tree_rows(&self, history: bool) -> Vec<TreeRow> {
         let attached = self.attached_counts();
         let base = self.config.windows.pane_base_index;
@@ -176,7 +176,7 @@ impl State {
         let draw = Drawing {
             glyphs: Glyphs::for_lines(self.config.look.lines),
             format,
-            current_command: format.uses(Variable::PaneCurrentCommand),
+            fields: PaneFields::written_by(Some(format)),
             cols: size.cols,
             label_cols: label_cols(lines.len()),
         };
@@ -222,8 +222,8 @@ impl State {
         };
         let filled;
         let fields = match row {
-            TreeRow::Pane(pane) if draw.current_command => {
-                filled = self.with_command(pane);
+            TreeRow::Pane(pane) if draw.fields != PaneFields::NONE => {
+                filled = self.with_costly(pane, draw.fields);
                 &filled
             }
             _ => row.fields(),
@@ -244,13 +244,12 @@ impl State {
         line_cells(&prefix, spans, draw.cols, selected)
     }
 
-    /// `pane` with its foreground process read.
-    fn with_command(&self, pane: &PaneRow) -> PaneRow {
-        let probe = self.pane(pane.id).and_then(|p| p.handle.probe.as_deref());
-        PaneRow {
-            command: probe.and_then(ProcessProbe::command),
-            ..pane.clone()
-        }
+    /// `pane` with its costly `fields` read: its foreground process, its
+    /// directory or both.
+    fn with_costly(&self, pane: &PaneRow, fields: PaneFields) -> PaneRow {
+        let mut filled = pane.clone();
+        fill_costly(&mut filled, self.probe(pane.id), fields);
+        filled
     }
 }
 

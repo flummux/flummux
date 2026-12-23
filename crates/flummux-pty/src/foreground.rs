@@ -1,5 +1,7 @@
-//! Naming the process in a PTY's foreground.
+//! The name and working directory of the process in a PTY's foreground.
 
+#[cfg(target_os = "macos")]
+use std::mem::offset_of;
 use std::os::fd::OwnedFd;
 use std::sync::{Arc, Weak};
 
@@ -9,8 +11,9 @@ use tokio::io::unix::AsyncFd;
 
 use crate::io::Master;
 
-/// Reads which process group is in the foreground of a PTY, and its name,
-/// as tmux's `#{pane_current_command}` does.
+/// Reads which process group is in the foreground of a PTY, and its leader's
+/// name and working directory, as tmux's `#{pane_current_command}` and
+/// `#{pane_current_path}` do.
 ///
 /// It does not keep the PTY's master open: once the master is closed it finds
 /// no foreground group.
@@ -36,6 +39,22 @@ impl ForegroundProbe {
     /// the string longer than the cut) and stripped of surrounding whitespace.
     pub fn command(&self) -> Option<String> {
         process_name(self.leader()?.as_raw_nonzero().get())
+    }
+
+    /// The working directory of the foreground process group's leader, or
+    /// `None` when the terminal has no foreground group or is closed, or the
+    /// leader belongs to another user or has exited, which it can do while
+    /// the rest of its pipeline runs (`git log | less`).
+    ///
+    /// The path is the kernel's, so symbolic links are resolved, and invalid
+    /// UTF-8 in it becomes `\u{FFFD}`. A deleted directory gives its old path,
+    /// on Linux with ` (deleted)` after it. macOS cuts a path of 1,024 bytes
+    /// or more at its start.
+    ///
+    /// On macOS the call can wait for the directory's file system, such as a
+    /// network mount that does not answer.
+    pub fn directory(&self) -> Option<String> {
+        process_directory(self.leader()?.as_raw_nonzero().get())
     }
 
     /// The id of the foreground process group, or `None` when the terminal
@@ -96,6 +115,50 @@ fn name_from(bytes: &[u8]) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// The working directory of the process `pid`, or `None` when it cannot be
+/// read.
+fn process_directory(pid: i32) -> Option<String> {
+    path_from(&directory_bytes(pid)?)
+}
+
+#[cfg(target_os = "linux")]
+fn directory_bytes(pid: i32) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
+    Some(path.into_os_string().into_vec())
+}
+
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "proc_pidinfo is the only call that gives another process's directory on macOS, and it is a C function"
+)]
+fn directory_bytes(pid: i32) -> Option<Vec<u8>> {
+    const LEN: usize = size_of::<libc::proc_vnodepathinfo>();
+    const PATH: usize = offset_of!(libc::proc_vnodepathinfo, pvi_cdir.vip_path);
+    const PATH_END: usize = offset_of!(libc::proc_vnodepathinfo, pvi_rdir);
+    let mut buf = [0u8; LEN];
+    let len = i32::try_from(LEN).ok()?;
+    let info = buf.as_mut_ptr().cast();
+    // SAFETY: the pointer and length describe `buf`, which is live and
+    // writable for the whole call. The kernel writes at most `len` bytes and
+    // copies them as bytes, so `buf` needs no alignment, and any bytes are
+    // valid in it.
+    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, info, len) };
+    if written != len {
+        return None;
+    }
+    let path = buf.get(PATH..PATH_END)?;
+    path.split(|&byte| byte == 0).next().map(<[u8]>::to_vec)
+}
+
+/// The path in `bytes`, kept whole but for invalid UTF-8, which is replaced,
+/// or `None` when it is empty.
+fn path_from(bytes: &[u8]) -> Option<String> {
+    (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::process::CommandExt;
@@ -114,5 +177,25 @@ mod tests {
         child.wait().expect("reaped");
         assert!(!process_group_exists(group));
         assert!(!process_group_exists(0));
+    }
+
+    #[test]
+    fn a_process_gives_its_directory_and_a_reaped_one_none() {
+        let own = rustix::process::getpid().as_raw_nonzero().get();
+        let current = std::env::current_dir().expect("a directory");
+        assert_eq!(process_directory(own).as_deref(), current.to_str());
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .expect("spawns true");
+        let pid = i32::try_from(child.id()).expect("a pid");
+        child.wait().expect("reaped");
+        assert_eq!(process_directory(pid), None);
+    }
+
+    #[test]
+    fn a_path_is_kept_whole_with_invalid_utf8_replaced() {
+        assert_eq!(path_from(b"/ a b \n").as_deref(), Some("/ a b \n"));
+        assert_eq!(path_from(b"/a\xffb").as_deref(), Some("/a\u{FFFD}b"));
+        assert_eq!(path_from(b""), None);
     }
 }

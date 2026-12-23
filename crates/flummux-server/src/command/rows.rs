@@ -14,24 +14,37 @@ pub struct PaneFields {
     /// Whether to read each pane's foreground process name into
     /// [`PaneRow::command`].
     pub current_command: bool,
+    /// Whether to read the directory each pane's foreground process is in
+    /// into [`PaneRow::path`].
+    pub current_path: bool,
 }
 
 impl PaneFields {
     /// Every field.
     pub const ALL: PaneFields = PaneFields {
         current_command: true,
+        current_path: true,
+    };
+
+    /// The foreground process name alone.
+    pub const CURRENT_COMMAND: PaneFields = PaneFields {
+        current_command: true,
+        current_path: false,
     };
 
     /// No costly field.
     pub const NONE: PaneFields = PaneFields {
         current_command: false,
+        current_path: false,
     };
 
-    /// The fields `format` writes. `None` stands for a listing's default
-    /// line, which writes none of them.
+    /// The fields `format` may write, an `E:` counting as every one. `None`
+    /// stands for a listing's default line, which writes none of them.
     pub(crate) fn written_by(format: Option<&Format>) -> PaneFields {
+        let uses = |variable| format.is_some_and(|format| format.uses(variable));
         PaneFields {
-            current_command: format.is_some_and(|f| f.uses(Variable::PaneCurrentCommand)),
+            current_command: uses(Variable::PaneCurrentCommand),
+            current_path: uses(Variable::PaneCurrentPath),
         }
     }
 }
@@ -96,6 +109,9 @@ pub struct PaneRow {
     /// The name of the pane's foreground process, when it is known and the
     /// listing asked for it ([`PaneFields::current_command`]).
     pub command: Option<String>,
+    /// The working directory of the pane's foreground process, when it can be
+    /// read and the listing asked for it ([`PaneFields::current_path`]).
+    pub path: Option<String>,
     /// The pane's process id, once it has started.
     pub pid: Option<u32>,
     /// How many lines of history `capture-pane -S` can reach.

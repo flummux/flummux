@@ -1146,3 +1146,17 @@ fn a_bound_message_is_shown_as_its_flags_say() {
     assert_eq!(row_message(&h).as_deref(), Some("a"));
     assert_eq!(due(&h), None);
 }
+
+// What a message asks the pane's program.
+
+#[test]
+fn a_message_reads_only_the_directory_when_its_format_shows_only_that() {
+    let bound = "[root-bindings]\nF6 = \"display-message '#{pane_current_path}'\"\n";
+    let (mut h, _rx) = viewing(bound);
+    h.foreground.set_directory("/srv");
+    let counts = |h: &Harness| (h.foreground.directory_lookups(), h.foreground.lookups());
+    let (directories, commands) = counts(&h);
+    h.input(1, b"\x1b[17~");
+    assert_eq!(boxes(&h), ["/srv"]);
+    assert_eq!(counts(&h), (directories + 1, commands));
+}

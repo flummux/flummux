@@ -11,9 +11,9 @@
 //! registering the master with tokio's reactor, and three more in the hook
 //! that keep descriptors this process inherited out of the child: marking one
 //! close-on-exec, marking a range of them on Linux, and asking macOS how far
-//! their numbers go. A seventh, in the `foreground` module on macOS alone,
-//! asks the kernel for a process's name. Everything else here uses safe
-//! `rustix` calls.
+//! their numbers go. A seventh and an eighth, in the `foreground` module on
+//! macOS alone, ask the kernel for a process's name and its directory.
+//! Everything else here uses safe `rustix` calls.
 
 mod attrs;
 mod foreground;
@@ -101,8 +101,9 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// A probe for the name of the process in the PTY's foreground. Take it
-    /// before [`Pty::split`]; it does not keep the master open.
+    /// A probe for the name and directory of the process in the PTY's
+    /// foreground. Take it before [`Pty::split`]; it does not keep the master
+    /// open.
     pub fn foreground(&self) -> ForegroundProbe {
         ForegroundProbe::new(&self.master)
     }
