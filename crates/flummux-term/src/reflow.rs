@@ -188,7 +188,7 @@ fn slots(row: Row) -> Vec<Slot> {
 }
 
 /// `slots` as a row, each cell keeping its slot's ends. A wide character
-/// left without its spacer is blanked.
+/// left without its spacer is blanked, unless it is the row's only cell (X2).
 fn row(slots: Vec<Slot>) -> Row {
     let mut row = Row::of(Vec::with_capacity(slots.len()));
     for (col, slot) in slots.into_iter().enumerate() {

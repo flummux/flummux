@@ -12,6 +12,9 @@
 //! top, as far as the history allows (X26). Lines in history when the
 //! screen was last cleared stay there: blank rows at the bottom make up for
 //! the rows a join frees (X39).
+//!
+//! In one column a wide character is a cell with no spacer after it. The
+//! spacer comes back when the screen widens (X2).
 
 use std::collections::VecDeque;
 use std::mem;
@@ -19,7 +22,7 @@ use std::mem;
 use flummux_protocol::CellWidth;
 
 use super::{Screen, Slot, row, slots};
-use crate::print::TOO_WIDE;
+use crate::cell::spacer_after;
 use crate::terminal::CursorState;
 
 /// The cursor while lines move: its row can go above the screen, and its
@@ -222,9 +225,10 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
 }
 
 /// Takes `screen`'s history and grid as lines of slots, with what changing
-/// them to `cols` columns works on, the view's top on line `top`. Below two
-/// columns, wide characters become `?` first (X2) and the cursor moves with
-/// them.
+/// them to `cols` columns works on, the view's top on line `top`. On the way
+/// to one column wide characters lose their spacers first, and on the way
+/// from it they get them back (X2). The cursor stays on its character, and
+/// one waiting to wrap after a wide character waits after its spacer.
 fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Vec<Vec<Slot>>) {
     let rows = usize::from(screen.grid.rows());
     let settled = screen.history.settled();
@@ -235,12 +239,19 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
         .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
     let mut cursor_col = usize::from(screen.cursor.col);
+    let cursor_line = lines.len() - rows + usize::from(screen.cursor.row);
     if cols < 2 {
-        let cursor_line = lines.len() - rows + usize::from(screen.cursor.row);
         for (index, line) in lines.iter_mut().enumerate() {
-            let spacers = narrow_wide_chars(line, cursor_col);
+            let spacers = drop_spacers(line, cursor_col);
             if index == cursor_line {
                 cursor_col -= spacers;
+            }
+        }
+    } else if screen.grid.cols() < 2 {
+        for (index, line) in lines.iter_mut().enumerate() {
+            let restored = restore_spacer(line);
+            if restored && index == cursor_line && screen.cursor.pending_wrap {
+                cursor_col += 1;
             }
         }
     }
@@ -271,39 +282,44 @@ fn cursor_state(point: Point) -> CursorState {
     }
 }
 
-/// Turns each wide character of `line` into a one-column `?`, as one
-/// printed into a single column becomes (X2). Its spacer goes, and what the
-/// spacer carried moves onto the `?`. Returns how many spacers went at or
-/// before column `col`, so a cursor on a spacer lands on its `?`.
-fn narrow_wide_chars(line: &mut Vec<Slot>, col: usize) -> usize {
-    let mut narrowed: Vec<Slot> = Vec::with_capacity(line.len());
+/// Drops the spacer of each wide character of `line`, which in one column is
+/// a cell alone (X2). What the spacer carried moves onto the character's
+/// cell. Returns how many spacers went at or before column `col`, so a cursor
+/// on a spacer lands on its character.
+fn drop_spacers(line: &mut Vec<Slot>, col: usize) -> usize {
+    let mut kept: Vec<Slot> = Vec::with_capacity(line.len());
     let mut up_to_col = 0;
-    for (at, mut slot) in line.drain(..).enumerate() {
-        match slot.cell.width {
-            CellWidth::WideSpacer => {
-                if at <= col {
-                    up_to_col += 1;
-                }
-                if let Some(wide) = narrowed.last_mut() {
-                    wide.wrap |= slot.wrap;
-                    wide.padding |= slot.padding;
-                }
-            }
-            CellWidth::Wide => {
-                make_too_wide(&mut slot);
-                narrowed.push(slot);
-            }
-            CellWidth::Normal => narrowed.push(slot),
+    for (at, slot) in line.drain(..).enumerate() {
+        if slot.cell.width != CellWidth::WideSpacer {
+            kept.push(slot);
+            continue;
+        }
+        if at <= col {
+            up_to_col += 1;
+        }
+        if let Some(wide) = kept.last_mut() {
+            wide.wrap |= slot.wrap;
+            wide.padding |= slot.padding;
         }
     }
-    *line = narrowed;
+    *line = kept;
     up_to_col
 }
 
-/// Turns `slot`'s wide character into a one-column `?` (X2).
-fn make_too_wide(slot: &mut Slot) {
-    slot.cell.ch = TOO_WIDE;
-    slot.cell.width = CellWidth::Normal;
+/// Gives the wide character that ends `line`, a line of a one-column screen,
+/// its spacer back, and moves what the character's cell carried onto it (X2).
+/// Returns whether there was one.
+fn restore_spacer(line: &mut Vec<Slot>) -> bool {
+    let Some(wide) = line.last_mut().filter(|slot| slot.is_wide()) else {
+        return false;
+    };
+    let spacer = Slot {
+        cell: spacer_after(&wide.cell),
+        wrap: mem::take(&mut wide.wrap),
+        padding: mem::take(&mut wide.padding),
+    };
+    line.push(spacer);
+    true
 }
 
 /// Whether every slot of `line` is empty.
@@ -325,9 +341,13 @@ fn takes_more(state: &Width, line: &[Slot]) -> bool {
 /// On either screen, and with autowrap on or off, a wrap pending at the old
 /// last column becomes the column after it, which on the alternate screen,
 /// not reflowed, is on the same row (X30). alacritty takes it back only
-/// when it reflows.
+/// when it reflows. Only a wide character that fills a row of two columns,
+/// widened from one, leaves no column after it: the wrap stays pending there
+/// (X2).
 fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
-    state.take_pending_wrap();
+    if state.cursor.col + 1 < state.cols {
+        state.take_pending_wrap();
+    }
     let count = lines.len();
     let mut out: Vec<Vec<Slot>> = Vec::with_capacity(count);
     let mut cursor_rows_up = 0;
@@ -557,13 +577,9 @@ fn split(
         }
         let last = state.cols - 1;
         let mut kept = state.cols;
-        if line.len() >= state.cols && line[last].is_wide() {
-            if state.cols < 2 {
-                make_too_wide(&mut line[last]);
-            } else {
-                rest.push_front(mem::replace(&mut line[last], Slot::padding()));
-                kept = last;
-            }
+        if state.cols > 1 && line.len() >= state.cols && line[last].is_wide() {
+            rest.push_front(mem::replace(&mut line[last], Slot::padding()));
+            kept = last;
         }
         if rest.back().is_some_and(|s| s.padding) {
             if rest.len() == 1 {

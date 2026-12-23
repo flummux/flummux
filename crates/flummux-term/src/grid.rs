@@ -168,11 +168,12 @@ impl Row {
 
 /// Whether cell `col` of `cells` is half of a wide character whose other
 /// half is gone: a wide cell not followed by its spacer, or a spacer not
-/// preceded by a wide cell.
+/// preceded by a wide cell. A wide cell that is all of `cells` is no orphan:
+/// a row of one column holds a wide character without its spacer (X2).
 pub(crate) fn orphan_at(cells: &[Cell], col: usize) -> bool {
     let width = |c: usize| cells.get(c).map(|cell| cell.width);
     match width(col) {
-        Some(CellWidth::Wide) => width(col + 1) != Some(CellWidth::WideSpacer),
+        Some(CellWidth::Wide) => cells.len() > 1 && width(col + 1) != Some(CellWidth::WideSpacer),
         Some(CellWidth::WideSpacer) => col == 0 || width(col - 1) != Some(CellWidth::Wide),
         _ => false,
     }
@@ -584,6 +585,7 @@ mod tests {
         assert_eq!(orphans(&[w.clone(), n.clone()]), [0]);
         assert_eq!(orphans(&[n.clone(), s.clone()]), [1]);
         assert_eq!(orphans(&[s]), [0]);
+        assert_eq!(orphans(std::slice::from_ref(&w)), []);
         assert_eq!(orphans(&[n, w]), [1]);
     }
 

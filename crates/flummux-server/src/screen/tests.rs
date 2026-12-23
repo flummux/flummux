@@ -57,6 +57,25 @@ fn a_row_is_shown_at_the_width_of_the_pane() {
     );
 }
 
+#[test]
+fn x2_a_wide_character_shows_as_a_question_mark_in_one_column() {
+    let output = "\r\n\r\na\x1b[1;41m中\u{301}\x1b[0mb";
+    let (mut s, _) = screen(10, 3, output.as_bytes());
+    let before = s.snapshot();
+    s.resize(Size::new(1, 3));
+    let one = s.snapshot();
+    assert_eq!([0, 1, 2].map(|row| cell(&one, row, 0).ch), ['a', '?', 'b']);
+    let expected = Cell {
+        ch: '?',
+        bg: Color::Indexed(1),
+        attrs: Attrs::BOLD,
+        ..Cell::blank()
+    };
+    assert_eq!(cell(&one, 1, 0), &expected);
+    s.resize(Size::new(10, 3));
+    assert_eq!(s.snapshot(), before);
+}
+
 /// A 10 by 3 screen with room for history.
 fn small_screen() -> Box<dyn Screen> {
     new_screen(Size::new(10, 3), 2000)
