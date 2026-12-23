@@ -2,7 +2,7 @@
 //! reach past the current session, renames, and kills seen by the clients
 //! attached to what was killed and to what was not.
 
-use crate::harness::{DETACH, Harness, READY_THEN_CAT, Terminal};
+use crate::harness::{DETACH, Harness, NEW_DETACHED, READY_THEN_CAT, Terminal};
 
 /// Detaches `term`, held ([`Harness::run_held`]) so its last words survive
 /// it exiting, from `session`, then stops the server.
@@ -136,12 +136,17 @@ async fn the_status_bar_shows_the_session() {
     detach_and_stop(&h, term, "work").await;
 }
 
+/// Makes `status_right` the `status-right` of the server `h` starts.
+fn write_status_right(h: &Harness, status_right: &str) {
+    h.write_default_config(&format!("[options]\nstatus-right = \"{status_right}\"\n"));
+}
+
 /// Starts a session on a server whose `status-right` is `status_right`,
 /// with `env` added to the client's environment, and waits for `needle` on
 /// the terminal.
 async fn bar_shows(socket: &str, status_right: &str, env: &[(&str, &str)], needle: &str) {
     let h = Harness::new(socket);
-    h.write_default_config(&format!("[options]\nstatus-right = \"{status_right}\"\n"));
+    write_status_right(&h, status_right);
     let mut term = h.run_held_with(&["new"], env);
     term.read_until(needle).await;
     detach_and_stop(&h, term, "0").await;
@@ -150,6 +155,38 @@ async fn bar_shows(socket: &str, status_right: &str, env: &[(&str, &str)], needl
 #[tokio::test]
 async fn a_status_command_runs_off_the_server() {
     bar_shows("sj", "#(echo from-a-job)", &[], "from-a-job").await;
+}
+
+/// The variables of a pane of another server.
+const IN_ANOTHER_PANE: &[(&str, &str)] = &[
+    ("FLUMMUX", "/nowhere/flummux/old,1"),
+    ("FLUMMUX_PANE", "%9"),
+];
+/// Shows `$FLUMMUX_PANE` as a status command sees it, between `job=` and `.`.
+const JOB_PANE: &str = "#(echo job=$FLUMMUX_PANE.)";
+
+#[tokio::test]
+async fn a_status_command_has_no_pane_when_a_pane_started_the_server() {
+    let h = Harness::new("sp1");
+    write_status_right(&h, JOB_PANE);
+    let (status, stderr) = h.run_to_end_with(NEW_DETACHED, IN_ANOTHER_PANE).await;
+    assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
+    let mut term = h.run_held(&["attach"]);
+    term.read_until("job=.").await;
+    detach_and_stop(&h, term, "0").await;
+}
+
+#[tokio::test]
+async fn only_panes_have_a_pane_id_on_a_server_run_by_hand_in_a_pane() {
+    let h = Harness::new("sp2");
+    write_status_right(&h, JOB_PANE);
+    let _server = h.run(&["server"], IN_ANOTHER_PANE);
+    h.server_logs("listening").await;
+    let script = r#"printf "pane=%s." "$FLUMMUX_PANE"; exec cat"#;
+    let mut term = h.run_held(&["new", "--", "/bin/sh", "-c", script]);
+    term.read_until("pane=%0.").await;
+    term.read_until("job=.").await;
+    detach_and_stop(&h, term, "0").await;
 }
 
 #[tokio::test]

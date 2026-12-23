@@ -12,12 +12,15 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
+use crate::model::PANE_VAR;
+
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JobStart {
     /// The command, as `/bin/sh -c` takes it.
     pub(crate) command: String,
-    /// Variables added to the server's environment for the command.
+    /// Variables added for the command to the server's environment, less any
+    /// pane id in it ([`PANE_VAR`]).
     pub(crate) env: Vec<(String, String)>,
 }
 
@@ -95,11 +98,15 @@ impl Runs {
 /// process group is killed; the shell is always reaped. A run dropped before
 /// it has reaped its shell, as when the server stops, has its process group
 /// killed too.
+///
+/// The command gets the server's environment without a [`PANE_VAR`] the
+/// server inherited, which would name a pane of another server.
 pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String> {
     let deadline = Instant::now() + limits.timeout;
     let spawned = Command::new("/bin/sh")
         .arg("-c")
         .arg(&start.command)
+        .env_remove(PANE_VAR)
         .envs(start.env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

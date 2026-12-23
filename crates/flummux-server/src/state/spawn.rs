@@ -11,7 +11,7 @@ use super::dead::stays;
 use super::{Effect, State};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{
-    ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId,
+    ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, PANE_VAR, Pane, PaneExit, PaneId,
     RecentOutput, SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
@@ -158,7 +158,7 @@ impl State {
     pub(super) fn spawn_spec(&self, id: PaneId, launch: &Launched) -> SpawnSpec {
         let mut env = self.pane_env.clone();
         env.push(("TERM".to_owned(), self.config.panes.term.clone()));
-        env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
+        env.push((PANE_VAR.to_owned(), id.to_string()));
         SpawnSpec {
             argv: launch.argv.clone(),
             arg0: launch.arg0.clone(),
