@@ -120,8 +120,8 @@ impl State {
 
     /// Shows the session `target` names, or the one used last when it is
     /// `None`, on `client`, which counts as a use of the session and of the
-    /// client. The client's screen is redrawn whole only if it showed another session, none, or
-    /// pane numbers, which this takes down.
+    /// client. The client's screen is redrawn whole only if it showed another
+    /// session, none, or pane numbers, which this takes down.
     pub(super) fn attach_client(
         &mut self,
         client: ClientId,

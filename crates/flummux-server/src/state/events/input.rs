@@ -69,8 +69,9 @@ impl State {
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
     /// does, but its session is not fitted to it here:
     /// [`State::client_input`] does that once the whole read has been acted
-    /// on. The first step of `read` that types something no warning's box
-    /// takes, as [`State::typed_past_warnings`] says, takes down what
+    /// on. The session is marked used as [`State::note_input`] says. The
+    /// first step of `read` that types something no warning's box takes, as
+    /// [`State::typed_past_warnings`] says, takes down what
     /// [`State::clear_message`] does; no later one does, so a message the
     /// read itself shows stays.
     /// Whatever it shows to be typed, an action or not, restarts the pause of
@@ -100,9 +101,8 @@ impl State {
         entry.keys.set_taker(taker);
         let step = entry.keys.decode_next(bytes, now, &self.config.keys);
         entry.boxes.note_typed(&step.typed);
-        if entry.keys.take_use() {
-            self.mark_used(client);
-        }
+        let used = entry.keys.take_use();
+        self.note_input(client, taker, used, &step.actions);
         let typed = self.typed_past_warnings(client, &step.actions, now);
         if typed && !read.message_cleared {
             read.message_cleared = true;
