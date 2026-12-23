@@ -7,6 +7,15 @@ pub(super) fn withdrawal(id: &str) -> AgentRequest {
     AgentRequest::WithdrawPrompt { id: id.to_owned() }
 }
 
+/// The scene under the `[agents]` lines `agents` in which agent 0 withdrew
+/// the question `a` with request 1 before it asked it with request 2.
+fn withdrawn_beforehand(agents: &str) -> Scene {
+    let mut s = Scene::new(agents);
+    s.send(AGENT, 1, withdrawal("a"));
+    s.send(AGENT, 2, prompt("a"));
+    s
+}
+
 #[test]
 fn a_shown_question_is_withdrawn() {
     let mut s = Scene::questioned();
@@ -47,13 +56,20 @@ fn withdrawing_an_ended_question_succeeds() {
 }
 
 #[test]
-fn a_question_withdrawn_beforehand_never_shows() {
-    let mut s = Scene::new(ALLOW);
-    s.send(AGENT, 1, withdrawal("a"));
-    s.send(AGENT, 2, prompt("a"));
-    s.assert_over(&[done(1), ended(2, PromptEnd::Withdrawn)]);
-    s.send(AGENT, 3, prompt("a"));
-    s.assert_shows(&["a?"]);
+fn a_question_withdrawn_beforehand_never_shows_nor_is_asked_about() {
+    for agents in [ALLOW, REQUEST] {
+        let mut s = withdrawn_beforehand(agents);
+        s.assert_over(&[done(1), ended(2, PromptEnd::Withdrawn)]);
+        s.send(AGENT, 3, prompt("a"));
+        assert_eq!(s.replies(AGENT), [], "the id is forgotten");
+        let shown = [s.questions(PERSON), s.prompts(PERSON)].concat();
+        let asked = if agents == ALLOW {
+            "a?".to_owned()
+        } else {
+            may_it_ask_a()
+        };
+        assert_eq!(shown, [asked]);
+    }
 }
 
 #[test]
@@ -93,6 +109,14 @@ fn a_question_still_being_confirmed_is_withdrawn() {
     assert_eq!(s.prompts(PERSON), [confirming(action, 1)], "the other's");
     s.send(AGENT, 3, prompt("a"));
     assert_eq!(s.replies(AGENT), [], "the id is not remembered");
+}
+
+#[test]
+fn a_denied_agent_does_not_learn_that_its_question_was_withdrawn() {
+    let mut s = withdrawn_beforehand("");
+    let denial = "client.prompt denied: agents may not ask a person questions unless allowed in \
+                  [agents] allow";
+    s.assert_over(&[done(1), denied(2, denial)]);
 }
 
 #[test]

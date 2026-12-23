@@ -2186,10 +2186,12 @@ again.
 your keys, with the [`prompt-user`](mcp.md#asking-you-a-question) tool. The
 answer goes to the agent. With `request = ["client.prompt"]` you are asked each
 time whether the agent may ask: a confirmation shows the whole question, and
-after your `y` the question itself shows. A reload that takes the kind out of
-`allow` ends the questions already asked, on screen or waiting, with an error
-that starts with `client.prompt denied:`. If the kind is then in `request`, the
-error tells the agent to call again.
+after your `y` the question itself shows. You are not asked about a question the
+agent has already withdrawn, nor about a fifth while it has four unfinished
+ones. A reload that takes the kind out of `allow` ends the questions already
+asked, on screen or waiting, with an error that starts with
+`client.prompt denied:`. If the kind is then in `request`, the error tells the
+agent to call again.
 
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
 writer is the agent that wrote it, or nobody when you or a pane's program

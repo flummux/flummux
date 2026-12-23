@@ -117,6 +117,20 @@ impl Scene {
         s
     }
 
+    /// The scene under [`REQUEST`] with agent 0's questions `ids`, asked from
+    /// request 1 on, of which the person has allowed the first four.
+    fn four_allowed_of(ids: &[&str]) -> Scene {
+        let mut s = Scene::new(REQUEST);
+        for (request, id) in (1..).zip(ids) {
+            s.send(AGENT, request, prompt(id));
+        }
+        for _ in 1..=4 {
+            s.answer(PERSON, b"y");
+        }
+        s.assert_shows(&["a?"]);
+        s
+    }
+
     /// Has the person dismiss the question on their screen and asserts that
     /// it answers agent 0's request `id`, and that nothing else does.
     #[track_caller]
@@ -593,6 +607,21 @@ fn a_question_in_request_is_asked_about_first() {
     s.assert_shows(&["a?"]);
     s.after(LASTS);
     s.assert_over(&[ended(1, PromptEnd::Timeout)]);
+}
+
+#[test]
+fn the_person_is_not_asked_about_a_fifth_unfinished_question() {
+    let mut s = Scene::four_allowed_of(&["a", "b", "c", "d"]);
+    s.send(AGENT, 5, prompt("e"));
+    assert_eq!(s.replies(AGENT), [ended(5, PromptEnd::TooMany)]);
+    assert_eq!(s.prompts(PERSON), [] as [&str; 0]);
+}
+
+#[test]
+fn questions_still_being_confirmed_count_once_they_are_allowed() {
+    let mut s = Scene::four_allowed_of(&["a", "b", "c", "d", "e"]);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [ended(5, PromptEnd::TooMany)]);
 }
 
 #[test]

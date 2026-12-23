@@ -87,6 +87,17 @@ impl State {
         held.is_some() || self.confirms_question(agent, id)
     }
 
+    /// How `actor`'s question `id`, which the person would be asked to allow,
+    /// has ended already, so that they are not: it was withdrawn beforehand,
+    /// which is then forgotten, or the agent has [`MAX_QUESTIONS`], those
+    /// still to be allowed not counted.
+    pub(crate) fn question_over_unasked(&mut self, actor: &Actor, id: &str) -> Option<PromptEnd> {
+        if self.was_withdrawn(actor, id) {
+            return Some(PromptEnd::Withdrawn);
+        }
+        self.has_most_questions(actor).then_some(PromptEnd::TooMany)
+    }
+
     /// The entry of `actor`'s question `id`, which the policy allowed: it
     /// asks `asks` and stays for `lasts`. [`State::ask_next_question`] shows
     /// it once it is held.
@@ -109,8 +120,7 @@ impl State {
         if Question::new(&asks).is_err() {
             return Err(PromptEnd::CannotShow);
         }
-        let held = self.pending.each_mut::<PendingQuestion>();
-        if held.filter(|held| held.actor == actor).count() >= MAX_QUESTIONS {
+        if self.has_most_questions(&actor) {
             return Err(PromptEnd::TooMany);
         }
         if self.most_recent_client().is_none() {
@@ -252,6 +262,13 @@ impl State {
             question.take_down(self, &denial);
             self.reply_to_agent(ticket, Err(denial));
         }
+    }
+
+    /// Whether `actor` has [`MAX_QUESTIONS`] unfinished questions, shown and
+    /// waiting.
+    fn has_most_questions(&mut self, actor: &Actor) -> bool {
+        let held = self.pending.each_mut::<PendingQuestion>();
+        held.filter(|held| held.actor == *actor).count() >= MAX_QUESTIONS
     }
 
     /// Whether `actor` withdrew question `id` before it came, which is then

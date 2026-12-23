@@ -73,7 +73,8 @@ pub(super) fn answer(
 /// `timeout_ms` milliseconds: later, once the question has ended, or now, if
 /// it is over before it can wait. The policy judges it before anything is said
 /// of the person's side: whether anyone is there to ask, or whether it would
-/// show.
+/// show. One the person would be asked to allow is not put to them if it is
+/// [over already](State::question_over_unasked).
 ///
 /// # Errors
 ///
@@ -104,10 +105,13 @@ fn ask(
     };
     let reply = state.run(actor, Ok(Command::PromptUser(asks)), allowed);
     Ok(match reply {
-        Reply::Confirm(confirming) => Reply::Confirm(Confirming {
-            question: Some(question),
-            ..confirming
-        }),
+        Reply::Confirm(confirming) => match state.question_over_unasked(actor, &question) {
+            Some(end) => Reply::Now(Ok(AgentReply::Prompted { end })),
+            None => Reply::Confirm(Confirming {
+                question: Some(question),
+                ..confirming
+            }),
+        },
         reply => reply,
     })
 }
