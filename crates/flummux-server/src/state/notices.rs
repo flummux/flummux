@@ -8,13 +8,11 @@ use crate::command::{
     Actor, Command, CommandError, DisplayText, InSession, MessageOverrides, Outcome, PaneFields,
     Shown,
 };
+use crate::floating::{Layer, NOTICE_TITLE, Notice, Unshown};
 use crate::format::{Context, Span};
 #[cfg(test)]
 use crate::layout::Rect;
 use crate::model::{ClientEntry, ClientId, Message};
-#[cfg(test)]
-use crate::notices::Notices;
-use crate::notices::{NOTICE_TITLE, Notice, Unshown};
 use crate::render::{BorderStyle, MESSAGE_STYLE};
 use crate::settings::MessageSettings;
 use crate::state::State;
@@ -101,8 +99,8 @@ impl State {
     /// message is a [`MessageType::Line`], there is no room for its box, or
     /// the client is attached to nothing. Neither a box nor a line takes the
     /// other down; a line replaces the line before it, and which boxes a box
-    /// replaces is for [`Notices::push`](crate::notices::Notices::push) to
-    /// say.
+    /// replaces is for
+    /// [`Boxes::show_message`](crate::floating::Boxes::show_message) to say.
     ///
     /// # Errors
     ///
@@ -112,34 +110,35 @@ impl State {
         client: ClientId,
         notice: Notice,
     ) -> Result<Outcome, CommandError> {
+        self.show_in_layer(client, notice, Layer::Message)
+    }
+
+    /// Shows `notice` to `client` as [`State::show_notice`] does, as a message
+    /// or, in [`Layer::Warning`], as a warning: any key closes its box and
+    /// does nothing else.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ClientNotFound`] if `client` is not connected.
+    pub(in crate::state) fn show_in_layer(
+        &mut self,
+        client: ClientId,
+        notice: Notice,
+        layer: Layer,
+    ) -> Result<Outcome, CommandError> {
         let now = self.clock.now();
         let bar = self.config.status.position;
         self.show_on_client(client, |entry| {
             let unshown = if notice.kind == MessageType::Line || entry.attached.is_none() {
-                vec![entry.notices.on_the_line(notice, now)]
+                vec![entry.boxes.on_the_line(notice, layer, now)]
             } else {
                 let screen = screen_of(entry.size, bar);
-                entry.notices.push(notice, screen, now)
+                entry.boxes.show_message(notice, layer, screen, now)
             };
             for message in unshown {
                 put_on_the_line(entry, message);
             }
         })
-    }
-
-    /// Lays `client`'s message boxes out again for its new size or status
-    /// bar, each at the position it was opened with. One that no longer fits
-    /// goes on the message line for the rest of its time, as
-    /// [`move_to_the_line`] says.
-    pub(in crate::state) fn resize_notices(&mut self, client: ClientId) {
-        let bar = self.config.status.position;
-        self.change_messages(client, |entry| {
-            let unshown = entry.notices.resize(screen_of(entry.size, bar));
-            for message in unshown {
-                move_to_the_line(entry, message);
-            }
-            true
-        });
     }
 
     /// Changes what `client` shows over its panes with `show`, and has its
@@ -162,33 +161,26 @@ impl State {
         Ok(Outcome::MessageShown)
     }
 
-    /// Takes down what any key `client` types does, unless a message box
+    /// Takes down what any key `client` types does, unless a warning's box
     /// takes it: its message line, which a warning that waits for it then
-    /// has, and its boxes with no time limit that take no input.
+    /// has, and its messages' boxes with no time limit.
     pub(in crate::state) fn clear_message(&mut self, client: ClientId) {
         self.change_messages(client, |entry| {
             let line = entry.message.take().is_some();
             fill_the_line(entry);
-            entry.notices.close_untimed() || line
+            entry.boxes.close_untimed() || line
         });
     }
 
-    /// Takes down the newest of `client`'s message boxes that takes input,
-    /// and says whether there was one.
-    pub(in crate::state) fn close_notice(&mut self, client: ClientId) -> bool {
-        self.change_messages(client, |entry| entry.notices.close_newest_taking_input())
-    }
-
-    /// Takes down every message whose time is up. A warning that waits for
-    /// the message line has it once it is free.
-    pub(crate) fn expire_messages(&mut self) {
+    /// Takes down every message line whose time is up, which a warning that
+    /// waits for it then has.
+    pub(crate) fn expire_message_lines(&mut self) {
         let now = self.clock.now();
-        for client in self.clients_due(now, ClientEntry::message_due) {
+        for client in self.clients_due(now, ClientEntry::line_due) {
             self.change_messages(client, |entry| {
-                let is_due = |line: &mut Message| line.expiry.is_some_and(|at| at <= now);
-                let line = entry.message.take_if(is_due).is_some();
+                entry.message = None;
                 fill_the_line(entry);
-                entry.notices.expire(now) || line
+                true
             });
         }
     }
@@ -197,7 +189,8 @@ impl State {
     /// unknown client.
     #[cfg(test)]
     pub(crate) fn notices_on(&self, client: ClientId) -> Vec<String> {
-        self.of_notices(client, Notices::texts)
+        let entry = self.clients.get(&client);
+        entry.map_or_else(Vec::new, |entry| entry.boxes.texts())
     }
 
     /// What `client`'s message line says, if it has one.
@@ -211,17 +204,12 @@ impl State {
     /// unknown client.
     #[cfg(test)]
     pub(crate) fn notice_places(&self, client: ClientId) -> Vec<Rect> {
-        self.of_notices(client, |notices| {
-            notices.panels().map(|panel| panel.rect).collect()
-        })
-    }
-
-    /// What `read` gives of `client`'s message boxes; none for an unknown
-    /// client.
-    #[cfg(test)]
-    fn of_notices<T>(&self, client: ClientId, read: impl FnOnce(&Notices) -> Vec<T>) -> Vec<T> {
-        let entry = self.clients.get(&client);
-        entry.map_or_else(Vec::new, |entry| read(&entry.notices))
+        let panels = self.clients.get(&client).into_iter();
+        panels
+            .flat_map(|entry| entry.boxes.panels())
+            .filter(|(layer, _)| layer.holds_messages())
+            .map(|(_, panel)| panel.rect)
+            .collect()
     }
 
     /// Runs `change` on `client`'s messages and has its session redrawn if
@@ -249,7 +237,7 @@ fn plain_notice(text: String, settings: MessageSettings) -> Notice {
 }
 
 /// The message that says `boxed` in a box and `line` on a line, shown as
-/// `settings` say and transparent to input.
+/// `settings` say.
 fn notice(boxed: Vec<Span>, line: Vec<Span>, settings: MessageSettings) -> Notice {
     Notice {
         boxed,
@@ -257,7 +245,6 @@ fn notice(boxed: Vec<Span>, line: Vec<Span>, settings: MessageSettings) -> Notic
         kind: settings.kind,
         position: settings.position,
         lasts: settings.lasts,
-        takes_input: false,
         title: NOTICE_TITLE.to_owned(),
         title_needs: 0,
     }
@@ -271,12 +258,12 @@ fn put_on_the_line(entry: &mut ClientEntry, message: Unshown) {
 /// Puts `message`, which lost its box, on `entry`'s message line if the line
 /// is free or [yields to it](Message::yields_to). Otherwise a warning waits
 /// for the line, and any other message is dropped.
-fn move_to_the_line(entry: &mut ClientEntry, message: Unshown) {
+pub(in crate::state) fn move_to_the_line(entry: &mut ClientEntry, message: Unshown) {
     let is_free = |line: &Message| line.yields_to(&message);
     if entry.message.as_ref().is_none_or(is_free) {
         put_on_the_line(entry, message);
-    } else if message.notice.takes_input {
-        entry.notices.wait_for_the_line(message);
+    } else if message.layer == Layer::Warning {
+        entry.boxes.wait_for_the_line(message);
     }
 }
 
@@ -284,7 +271,7 @@ fn move_to_the_line(entry: &mut ClientEntry, message: Unshown) {
 /// the line is free and one does.
 fn fill_the_line(entry: &mut ClientEntry) {
     if entry.message.is_none()
-        && let Some(warning) = entry.notices.next_waiting()
+        && let Some(warning) = entry.boxes.next_waiting()
     {
         put_on_the_line(entry, warning);
     }

@@ -172,7 +172,7 @@ fn detaching_keeps_copy_mode_for_the_next_attach() {
 /// Whether client 1 shows a `choose-tree` tree.
 fn shows_tree(h: &Harness) -> bool {
     h.state.clients[&crate::model::ClientId(1)]
-        .floats
+        .boxes
         .shows_tree()
 }
 

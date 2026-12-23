@@ -54,14 +54,14 @@ fn open(h: &mut Harness, args: &[&str]) {
 /// frame.
 fn select(h: &mut Harness, item: Item) {
     let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
-    entry.floats.shown_tree_mut().unwrap().view = TreeView::new(Collapsed::Nothing, item);
+    entry.boxes.shown_tree_mut().unwrap().view = TreeView::new(Collapsed::Nothing, item);
     h.state.trees_stale = true;
 }
 
 /// The line on which client 1's tree has its selection.
 fn selected_at(h: &mut Harness) -> usize {
     let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
-    entry.floats.shown_tree_mut().unwrap().view.selected_at()
+    entry.boxes.shown_tree_mut().unwrap().view.selected_at()
 }
 
 /// The text of each body row of a full-screen box on `screen`, without

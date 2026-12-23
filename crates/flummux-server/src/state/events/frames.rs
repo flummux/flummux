@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::floating::Layer;
 use crate::model::{
     Cause, ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
     WindowId,
@@ -177,7 +178,7 @@ impl State {
             .filter_map(|(&id, client)| {
                 let session = client.attached?;
                 let dirty = self.sessions.get(&session)?.dirty;
-                let tree = trees_stale && client.floats.shows_tree();
+                let tree = trees_stale && client.boxes.shows_tree();
                 (dirty || client.needs_full || tree).then_some((id, session))
             })
             .collect();
@@ -279,19 +280,20 @@ fn send_frame(
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
     }
-    let prompt = client.floats.shown().filter(|_| tree.is_none());
     let mut in_sight = |grid: &Grid, panel: &Panel| {
         if let Some(covered) = bar_at.and_then(|row| panel.columns_on(grid, row)) {
             entries = uncovered(std::mem::take(&mut entries), &covered);
         }
     };
-    for panel in client.notices.panels() {
+    for (_, panel) in message_panels(client) {
         in_sight(&grid, panel);
     }
     overlay_messages(&mut grid, client, bar_at, look);
-    if let Some(prompt) = prompt {
-        in_sight(&grid, &prompt.panel);
-        overlay_float(&mut grid, &prompt.panel, look);
+    for (layer, panel) in client.boxes.panels() {
+        if layer == Layer::Prompt {
+            in_sight(&grid, panel);
+            overlay_float(&mut grid, panel, look);
+        }
     }
     let waiting = client.tx.frame_waiting();
     if waiting {
@@ -320,6 +322,13 @@ fn send_frame(
     delivery
 }
 
+/// The boxes of `client`'s messages and warnings, each with its layer, in the
+/// order they are drawn.
+fn message_panels(client: &ClientEntry) -> impl Iterator<Item = (Layer, &Panel)> {
+    let panels = client.boxes.panels();
+    panels.filter(|(layer, _)| layer.holds_messages())
+}
+
 /// Draws `client`'s messages over `grid`: its boxes, and its line, under them
 /// or, when it is a warning, over them, so that no message hides a warning on
 /// the line. The line takes the bar's row, `bar_at`, while there is one, else
@@ -336,11 +345,11 @@ fn overlay_messages(grid: &mut Grid, client: &ClientEntry, bar_at: Option<u16>, 
         }
     };
     draw_line(grid, false);
-    for panel in client.notices.panels() {
+    for (layer, panel) in message_panels(client) {
         draw_panel(grid, panel, look);
-    }
-    if client.notices.taker().is_some() {
-        take_cursor(grid);
+        if layer == Layer::Warning {
+            take_cursor(grid);
+        }
     }
     draw_line(grid, true);
 }

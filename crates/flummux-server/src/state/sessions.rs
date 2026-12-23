@@ -172,7 +172,6 @@ impl State {
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
         entry.message = None;
-        entry.notices.close_all();
         entry.picker = None;
         if let Some(old) = entry.attached.take() {
             let session = self.session_name(old);
@@ -199,7 +198,6 @@ impl State {
         if let Some(session) = entry.attached {
             self.recompute_size(session);
         }
-        self.resize_notices(client);
         self.resize_floats(client);
         Ok(Outcome::Resized)
     }

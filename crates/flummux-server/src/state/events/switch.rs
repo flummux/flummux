@@ -124,7 +124,7 @@ mod tests {
         h.state.open_float(ClientId(1), float("q", &[Y], None));
         h.clock.advance(ANSWER_GUARD);
         h.input(1, read);
-        assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
+        assert!(h.state.clients[&ClientId(1)].boxes.shown().is_some());
         assert_state(h, 1, 0, &[]);
     }
 

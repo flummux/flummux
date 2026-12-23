@@ -9,8 +9,8 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use crate::command::{CommandError, Outcome, Requester};
+use crate::floating::{Layer, Notice};
 use crate::model::ClientId;
-use crate::notices::Notice;
 
 /// `lead` (if any) followed by `warning: W` for each warning, joined by
 /// `"; "`.
@@ -48,7 +48,7 @@ pub(super) fn reload_text(source: &ConfigSource, file: Option<&Path>) -> String 
 
 impl State {
     /// Shows `text` to `client` as [`State::display_message`] does, but it
-    /// stays until the client types a key, whatever `display-time` is. That
+    /// is a warning, which stays until the client types a key, whatever `display-time` is. That
     /// key closes a box and does nothing else; one that clears a line acts as
     /// it would without it.
     ///
@@ -62,10 +62,9 @@ impl State {
     ) -> Result<Outcome, CommandError> {
         let lasting = Notice {
             lasts: None,
-            takes_input: true,
             ..self.text_notice(text)
         };
-        self.show_notice(client, lasting)
+        self.show_in_layer(client, lasting, Layer::Warning)
     }
 
     /// Logs `warnings`, what the configuration the server started with warns
@@ -215,7 +214,7 @@ mod tests {
 
     /// The message client `n` shows, if any, and when it goes by itself.
     fn message(h: &Harness, n: u64) -> Option<(String, Option<Instant>)> {
-        let due = h.state.clients.get(&ClientId(n))?.message_due();
+        let due = h.state.clients.get(&ClientId(n))?.overlay_due();
         Some((h.shown(n)?, due))
     }
 
@@ -233,7 +232,7 @@ mod tests {
         assert_eq!(h.state.notices_on(ClientId(1)), [text]);
         assert_eq!(message(h, 1), shown);
         let entry = &h.state.clients[&ClientId(1)];
-        assert!(entry.notices.taker().is_some(), "it takes input");
+        assert!(entry.boxes.taker().is_some(), "it takes input");
         let places = h.state.notice_places(ClientId(1));
         assert_eq!((places[0].row, places[0].right()), (0, entry.size.cols));
         pass_an_hour(h);

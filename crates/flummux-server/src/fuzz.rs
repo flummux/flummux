@@ -5,7 +5,7 @@
 //! prefix decoder under a key table the input picks: mouse decoding,
 //! focus events, root bindings, a second prefix and a named key table the
 //! input can enter and leave, each on or off; and with the keys taken by
-//! a pane, a dead pane that a key closes, the pane numbers, a message box or
+//! a pane, a dead pane that a key closes, the pane numbers, a warning's box or
 //! one of the kinds of floating box, some of which go after one key. It feeds
 //! the input in chunks, moves the clock, lets deadlines pass, resets the
 //! decoder and has it expect mouse reports, as the input says, and checks
@@ -91,7 +91,7 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// switch twice. The top three bits, read as a number, choose what takes
 /// the keys: the pane (0), a tree (1), a dead pane that a key closes (2), the
 /// pane numbers (3), a box that takes a line of text (4), a box that asks (5),
-/// or a message box that takes input (6) or the pane numbers (7) until the
+/// or a warning's box (6) or the pane numbers (7) until the
 /// first thing typed, then the pane. Every other option is the default (prefix
 /// `C-b`). A key bound to `switch-client` switches the decoder's table as
 /// the server does, and the rest of its read is decoded after that. Every

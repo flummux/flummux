@@ -175,7 +175,7 @@ fn a_message_over_the_bar_hides_its_entries() {
     press(&mut h, LEFT, 10, 23);
     assert_eq!(active(&h), first);
     h.clock.advance(Duration::from_secs(1));
-    h.state.expire_messages();
+    h.state.expire_message_lines();
     h.state.render_dirty();
     press(&mut h, LEFT, 10, 23);
     assert_eq!(active(&h), one);

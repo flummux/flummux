@@ -711,7 +711,7 @@ fn a_paste_is_judged_by_where_it_began_when_the_numbers_come_up() {
             config: "",
             before: |h| {
                 numbered(h);
-                h.state.open_float(ClientId(1), float("q", &[], None));
+                h.state.open_float(ClientId(1), float("q", &[Y], None));
             },
             events: &[Event::Keys(b"\x1b[200~1\x1b[201~")],
             expect: |_| {},

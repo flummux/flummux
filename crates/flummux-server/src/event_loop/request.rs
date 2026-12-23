@@ -9,13 +9,13 @@ use super::{Flow, StateMsg, UNATTACHED_SIZE};
 use crate::bindings::{Binding, command_for, rename_prompt, search_prompt, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
 use crate::floating::{ReadSoFar, Renaming, Searching};
-use crate::keys::InputAction;
+use crate::keys::{BoxKind, InputAction, Taker};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
 use crate::pty::PaneEvent;
 use crate::state::{Choice, Pick, State, TreeTake};
 
-/// What the box on a client's screen did with an input action, or whether a
+/// What the boxes on a client's screen did with an input action, or whether a
 /// paste is swallowed because a box or the pane numbers were up when it
 /// began.
 enum Boxed {
@@ -280,11 +280,11 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Takes down the messages, floating boxes, pane numbers and requested
+    /// Takes down the message lines, boxes, pane numbers and requested
     /// highlights whose time is up, acts on every Escape the clients held that is now due, as if it
     /// had just been typed, and ends every pending reply that is due.
     pub(crate) fn on_deadline(&mut self) {
-        self.expire_messages();
+        self.expire_message_lines();
         self.expire_floats();
         self.rename_due();
         self.expire_pickers();
@@ -413,9 +413,8 @@ impl State {
 
     /// What the boxes on `client`'s screen, if any, do with `action`, one of
     /// the actions of `read`. A paste is judged first, by what took the keys
-    /// when it began, as [`State::paste_swallowed`] says. Of the rest, a
-    /// message box over any tree takes it as [`State::notice_takes`] says, a
-    /// tree as [`State::tree_takes`] says and a prompt as
+    /// when it began, as [`State::paste_swallowed`] says. The rest is for a
+    /// tree, as [`State::tree_takes`] says, or for any other box, as
     /// [`State::float_takes`] says.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
         if let InputAction::Paste { starts, .. } = action {
@@ -425,19 +424,39 @@ impl State {
                 Boxed::Pass
             };
         }
-        if self.notice_takes(client, action, read) {
-            return Boxed::Taken;
+        if self.is_for_tree(client, action) {
+            return match self.tree_takes(client, action, read.pasted) {
+                TreeTake::Taken => Boxed::Taken,
+                TreeTake::Chose(choice) => Boxed::Chose(choice),
+                TreeTake::Pass => Boxed::Pass,
+            };
         }
-        match self.tree_takes(client, action, read.pasted) {
-            TreeTake::Taken => Boxed::Taken,
-            TreeTake::Chose(choice) => Boxed::Chose(choice),
-            TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
-            TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
+        if self.float_takes(client, action, read) {
+            Boxed::Taken
+        } else {
+            Boxed::Pass
         }
     }
 
+    /// Whether `action` is for the tree on `client`'s screen: a mouse event
+    /// is whatever is over the tree, which fills the window, and anything
+    /// else when the tree takes the client's keys, as [`State::taker`] says.
+    fn is_for_tree(&self, client: ClientId, action: &InputAction) -> bool {
+        if let InputAction::Mouse(_) = action {
+            return self.shows_tree(client);
+        }
+        let taker = self.taker(client);
+        matches!(
+            taker,
+            Taker::Box {
+                kind: BoxKind::Unprefixed,
+                ..
+            }
+        )
+    }
+
     /// Runs `action` of `client`, who is looking at `focus`: the pane
-    /// numbers on its screen take it first unless it is a paste, then a mouse
+    /// numbers take it first if they take the client's keys, then a mouse
     /// or focus report is handled, and anything else does what it stands for,
     /// a key that repeats opening its repeat window as it runs. Returns whether
     /// it counts as a key, with the result of what it did; `None` when it

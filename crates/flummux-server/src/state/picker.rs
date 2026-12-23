@@ -5,7 +5,7 @@
 
 use crate::bindings::TableId;
 use crate::command::{Command, CommandError, Outcome, PaneTarget};
-use crate::keys::{InputAction, KeyCode, Mods};
+use crate::keys::{InputAction, KeyCode, Mods, Taker};
 use crate::model::{ClientId, Picker};
 use crate::state::State;
 
@@ -43,9 +43,10 @@ impl State {
 
     /// What `client`'s pane numbers made of `action`, if they took it, which
     /// every action but a mouse or focus report or a paste does while they
-    /// show, taking them down. A paste passes because
-    /// [`State::paste_swallowed`] judges it first. A single digit picks the
-    /// pane of the numbered window with that number, if there is one.
+    /// take the client's keys ([`State::taker`]), taking them down. A paste
+    /// passes because [`State::paste_swallowed`] judges it first. A single
+    /// digit picks the pane of the numbered window with that number, if there
+    /// is one.
     pub(crate) fn picker_takes(&mut self, client: ClientId, action: &InputAction) -> Option<Pick> {
         if matches!(
             action,
@@ -53,6 +54,9 @@ impl State {
         ) {
             return None;
         }
+        let Taker::Numbers { .. } = self.taker(client) else {
+            return None;
+        };
         let picker = self.picker_on_show(client)?;
         self.close_picker(client);
         let selection = self.picked(client, picker, action);
@@ -80,18 +84,22 @@ impl State {
         })
     }
 
-    /// `client`'s pane numbers, if they are up over the window on show.
-    /// Numbers of a window that is no longer on show draw nothing, so they
-    /// are taken down instead.
-    pub(in crate::state) fn picker_on_show(&mut self, client: ClientId) -> Option<Picker> {
-        let on_show = self.focus(client).map(|focus| focus.window);
-        let entry = self.clients.get_mut(&client)?;
-        let picker = entry.picker?;
-        if Some(picker.window) == on_show {
-            return Some(picker);
+    /// `client`'s pane numbers, if they are up over the window on show:
+    /// numbers of another window draw nothing and take no key.
+    pub(in crate::state) fn picker_on_show(&self, client: ClientId) -> Option<Picker> {
+        let window = self.focus(client)?.window;
+        let picker = self.clients.get(&client)?.picker?;
+        (picker.window == window).then_some(picker)
+    }
+
+    /// Takes `client`'s pane numbers down if they are of a window that is no
+    /// longer on show, so that they do not come back with it.
+    pub(in crate::state) fn drop_stale_picker(&mut self, client: ClientId) {
+        if self.picker_on_show(client).is_none()
+            && let Some(entry) = self.clients.get_mut(&client)
+        {
+            entry.picker = None;
         }
-        entry.picker = None;
-        None
     }
 
     /// Takes down every client's pane numbers whose time is up.
@@ -326,7 +334,7 @@ mod tests {
     fn a_floating_box_takes_keys_first() {
         let (mut h, _rx) = numbered("");
         h.state.open_float(ClientId(1), float("q", &[Y], None));
-        let box_up = |h: &Harness| h.state.clients[&ClientId(1)].floats.shown().is_some();
+        let box_up = |h: &Harness| h.state.clients[&ClientId(1)].boxes.shown().is_some();
         h.input(1, b"\x02");
         assert!(box_up(&h) && numbers_up(&h), "the box swallowed the prefix");
         h.clock.advance(ANSWER_GUARD);

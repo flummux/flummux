@@ -790,7 +790,7 @@ mod tests {
         h.requests(0);
         assert!(type_keys(&mut h, b"z").is_ok());
         h.clock.advance(Duration::from_millis(750));
-        h.state.expire_messages();
+        h.state.on_deadline();
         assert_eq!(h.shown(1), None, "none was behind it");
     }
 

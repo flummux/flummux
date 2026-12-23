@@ -12,11 +12,10 @@ use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
-use crate::floating::Floats;
+use crate::floating::{Boxes, Layer, Unshown};
 use crate::format::Span;
-use crate::keys::{BoxKind, Button, PrefixDecoder, Taker};
+use crate::keys::{Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
-use crate::notices::{Notices, Unshown};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
@@ -849,10 +848,8 @@ pub(crate) struct ClientEntry {
     /// The message on its message line: the status bar's row, or the bottom
     /// row without a bar.
     pub(crate) message: Option<Message>,
-    /// The messages in boxes over its panes.
-    pub(crate) notices: Notices,
-    /// The prompts and trees shown over its panes, and those waiting.
-    pub(crate) floats: Floats,
+    /// The boxes shown over its panes, and those waiting.
+    pub(crate) boxes: Boxes,
     /// The pane numbers `display-panes` put on its screen, while they show.
     pub(crate) picker: Option<Picker>,
     /// How many times `display-panes` has put pane numbers on its screen.
@@ -881,28 +878,15 @@ pub(crate) struct ClientEntry {
 }
 
 impl ClientEntry {
-    /// When the first of its messages, on the line or in a box, goes away by
-    /// itself, if one does.
-    pub(crate) fn message_due(&self) -> Option<Instant> {
-        let line = self.message.as_ref().and_then(|line| line.expiry);
-        line.into_iter().chain(self.notices.due()).min()
+    /// When the first of its message line and its boxes goes away by itself,
+    /// if one does.
+    pub(crate) fn overlay_due(&self) -> Option<Instant> {
+        self.line_due().into_iter().chain(self.boxes.due()).min()
     }
 
-    /// How the box on its screen that takes the keys does so, if one does:
-    /// the topmost as they are drawn, so a prompt, else the newest message
-    /// box that takes input, else a tree. Everything that asks who gets a
-    /// key, a chord or a new paste asks this.
-    pub(crate) fn box_taker(&self) -> Option<Taker> {
-        let float = self.floats.taker();
-        let is_tree = matches!(
-            float,
-            Some(Taker::Box {
-                kind: BoxKind::Unprefixed,
-                ..
-            })
-        );
-        let prompt = float.filter(|_| !is_tree);
-        prompt.or_else(|| self.notices.taker()).or(float)
+    /// When its message line goes away by itself, if it does.
+    pub(crate) fn line_due(&self) -> Option<Instant> {
+        self.message.as_ref()?.expiry
     }
 }
 
@@ -945,17 +929,17 @@ pub(crate) struct Message {
     /// Whether it is a warning, which is drawn over message boxes; any other
     /// is drawn under them.
     pub(crate) warning: bool,
-    /// Which of the messages shown to the client it is, as
+    /// Which of the boxes and messages shown to the client it is, as
     /// [`Unshown::nth`] counts them.
     nth: u64,
 }
 
 impl Message {
-    /// `unshown` laid out for a row of `cols` columns. It is a warning if
-    /// its box would have taken input, which only a warning's does.
+    /// `unshown` laid out for a row of `cols` columns.
     pub(crate) fn new(unshown: Unshown, cols: u16) -> Message {
         let Unshown {
             notice,
+            layer,
             expiry,
             nth,
         } = unshown;
@@ -963,7 +947,7 @@ impl Message {
             cells: styled_cells(&notice.line, cols),
             spans: notice.line,
             expiry,
-            warning: notice.takes_input,
+            warning: layer == Layer::Warning,
             nth,
         }
     }

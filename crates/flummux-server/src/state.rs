@@ -10,14 +10,13 @@ use flummux_protocol::Size;
 use crate::buffers::Buffers;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
-use crate::floating::Floats;
+use crate::floating::Boxes;
 use crate::format::UserValues;
 use crate::keys::{PrefixDecoder, Taker};
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
     Window, WindowId,
 };
-use crate::notices::Notices;
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::{FEED_BUDGET, MouseReport};
@@ -475,8 +474,7 @@ impl State {
                 title: None,
                 keys: PrefixDecoder::default(),
                 message: None,
-                notices: Notices::default(),
-                floats: Floats::default(),
+                boxes: Boxes::default(),
                 picker: None,
                 pickers_shown: 0,
                 grab: None,
@@ -535,7 +533,6 @@ impl State {
             if entry.attached == Some(id) {
                 entry.attached = None;
                 entry.picker = None;
-                entry.notices.close_all();
                 unattached.push(client);
             }
         }

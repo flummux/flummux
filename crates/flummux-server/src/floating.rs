@@ -1,7 +1,6 @@
-//! Floating panes: boxes the server draws over one client's panes, queued
-//! per client, timed by the state's clock, and each ended exactly once.
+//! Floating boxes, which the server draws over one client's panes: what each
+//! shows, which keys it takes and how it can end. [`Boxes`] holds a client's.
 
-use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -10,19 +9,24 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::copy::SearchDirection;
-use crate::keys::{BoxKind, InputAction, Key, Taker, encode_key};
+use crate::keys::{BoxKind, InputAction, Key, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
 use crate::render::{Panel, Wrap, full_panel, lay_out};
 
+mod boxes;
 mod entry;
+mod notice;
 pub(crate) mod tree;
 
+pub(crate) use boxes::{Boxes, Ended, Unshown};
 pub(crate) use entry::LineEntry;
 use entry::Typed;
+pub(crate) use notice::{NOTICE_TITLE, Notice};
 use tree::Tree;
 
-/// The most boxes one client holds, counting the one on screen.
+/// The most trees and prompts one client holds, counting those on screen. A
+/// message or a warning is not one of them.
 pub(crate) const MAX_FLOATS: usize = 8;
 /// How long an asking box ignores keys once it is shown, so a person already
 /// typing into the pane beneath cannot answer it by accident. Keys inside it
@@ -136,6 +140,8 @@ pub(crate) enum Opener {
     /// The prompt for a search's text, which searches a pane's copy when
     /// Enter answers it.
     Search(Searching),
+    /// Nobody: it is a message or a warning, which no one waits for.
+    Nobody,
 }
 
 /// What a rename prompt renames, fixed when the prompt opens.
@@ -177,6 +183,8 @@ pub(crate) enum Body {
         /// The tree.
         tree: Box<Tree>,
     },
+    /// A message, which says where its box goes.
+    Message(Notice),
 }
 
 /// Which keys a box takes.
@@ -188,15 +196,22 @@ pub(crate) enum KeyRule {
     Every,
     /// Every key typed without the prefix.
     Unprefixed,
+    /// Every key, chords included, each of which closes it.
+    AnyCloses,
+    /// None: keys go on as if it were not there.
+    Nothing,
 }
 
 impl KeyRule {
-    /// How a box with this rule takes keys, for decoding them.
-    fn kind(&self) -> BoxKind {
+    /// How a box with this rule takes keys, for decoding them; `None` when
+    /// it takes none.
+    fn kind(&self) -> Option<BoxKind> {
         match self {
-            KeyRule::Named(_) => BoxKind::Named,
-            KeyRule::Every => BoxKind::Every,
-            KeyRule::Unprefixed => BoxKind::Unprefixed,
+            KeyRule::Named(_) => Some(BoxKind::Named),
+            KeyRule::Every => Some(BoxKind::Every),
+            KeyRule::Unprefixed => Some(BoxKind::Unprefixed),
+            KeyRule::AnyCloses => Some(BoxKind::AnyCloses),
+            KeyRule::Nothing => None,
         }
     }
 }
@@ -206,12 +221,27 @@ impl KeyRule {
 pub(crate) enum Layer {
     /// `choose-tree`.
     Tree,
+    /// A message, which takes no keys.
+    Message,
+    /// A warning, which any key closes.
+    Warning,
     /// A confirmation, or a prompt for a name or a search.
     Prompt,
 }
 
-/// A box to show one client that asks something of it: for one of the keys
-/// that answer it, a line of text or a choice from a tree.
+impl Layer {
+    /// Whether messages and warnings go in it, rather than boxes that wait
+    /// their turn.
+    pub(crate) fn holds_messages(self) -> bool {
+        match self {
+            Layer::Message | Layer::Warning => true,
+            Layer::Tree | Layer::Prompt => false,
+        }
+    }
+}
+
+/// A box to show one client, which tells it something or asks it for one of
+/// the keys that answer it, a line of text or a choice from a tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Float {
     /// What it shows.
@@ -248,12 +278,30 @@ impl Float {
         }
     }
 
-    /// What it says.
+    /// The box of `notice` in `layer`: [`Layer::Warning`], where any key
+    /// closes it, or [`Layer::Message`], where it takes none.
+    fn message(notice: Notice, layer: Layer) -> Float {
+        Float {
+            lasts: notice.lasts,
+            body: Body::Message(notice),
+            keys: if layer == Layer::Warning {
+                KeyRule::AnyCloses
+            } else {
+                KeyRule::Nothing
+            },
+            layer,
+            opener: Opener::Nobody,
+        }
+    }
+
+    /// What it says, unless it is a message.
+    #[cfg(test)]
     pub(crate) fn content(&self) -> &Content {
         match &self.body {
             Body::Text(content) | Body::Line { content, .. } | Body::Tree { content, .. } => {
                 content
             }
+            Body::Message(notice) => panic!("{notice:?} is a message"),
         }
     }
 
@@ -261,7 +309,7 @@ impl Float {
     pub(crate) fn tree(&self) -> Option<&Tree> {
         match &self.body {
             Body::Tree { tree, .. } => Some(tree),
-            Body::Text(_) | Body::Line { .. } => None,
+            Body::Text(_) | Body::Line { .. } | Body::Message(_) => None,
         }
     }
 }
@@ -309,18 +357,20 @@ impl From<Size> for Screen {
     }
 }
 
-/// `float` laid out on `screen`: a tree over the whole of its window area,
-/// any other box at `position`, or centred on the terminal when it does not
-/// fit there. `None` when it does not fit at all.
+/// `float` laid out on `screen`: a tree over the whole of its window area, a
+/// message at its own position, and any other box at `position`, or centred
+/// on the terminal when it does not fit there. `None` when it does not fit.
 fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Panel> {
-    if float.tree().is_some() {
-        let mut panel = full_panel(float.content(), screen.window.size())?;
-        panel.rect.col = screen.window.col;
-        panel.rect.row = screen.window.row;
-        Some(panel)
-    } else {
-        lay_out(float.content(), screen, position)
-            .or_else(|| lay_out(float.content(), screen, BoxPosition::Center))
+    match &float.body {
+        Body::Tree { content, .. } => {
+            let mut panel = full_panel(content, screen.window.size())?;
+            panel.rect.col = screen.window.col;
+            panel.rect.row = screen.window.row;
+            Some(panel)
+        }
+        Body::Message(notice) => notice.panel(&float.keys, screen),
+        Body::Text(content) | Body::Line { content, .. } => lay_out(content, screen, position)
+            .or_else(|| lay_out(content, screen, BoxPosition::Center)),
     }
 }
 
@@ -329,14 +379,15 @@ fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Pan
 pub(crate) enum Ending {
     /// One of its named keys was typed.
     Answered(Key),
-    /// A key cancelled it: it takes a line of text, or is a tree.
+    /// A key cancelled it, for a line of text or a tree, or closed it, for a
+    /// warning.
     Dismissed,
     /// Its time ran out.
     TimedOut,
     /// Its client detached, left, lost its session, or the server stopped; or
     /// the client is unknown or attached to nothing, so it was never shown.
     Gone,
-    /// The client's queue was full.
+    /// The client held [`MAX_FLOATS`] trees and prompts already.
     Displaced,
     /// It does not fit the client's screen.
     CannotShow,
@@ -361,7 +412,7 @@ impl fmt::Display for Ending {
     }
 }
 
-/// The box on a client's screen.
+/// A box on a client's screen.
 #[derive(Debug, Clone)]
 pub(crate) struct Shown {
     /// The box.
@@ -372,11 +423,12 @@ pub(crate) struct Shown {
     pub(crate) since: Instant,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
-    /// Which of the boxes shown to its client it is, counting from 1.
+    /// Which of the boxes and messages shown to its client it is, counting
+    /// from 1.
     nth: u64,
 }
 
-/// What a client's input action does to the box on its screen.
+/// What a client's input action does to a box on its screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Take {
     /// Nothing: the action goes on as if no box were up.
@@ -395,7 +447,7 @@ pub(crate) struct ReadSoFar {
     /// answers one or closes one
     /// ([`State::float_takes`](crate::state::State::float_takes)).
     pub(crate) pasted: bool,
-    /// Whether a key of the read, not one a message box took, has already
+    /// Whether a key of the read, not one a warning took, has already
     /// taken down the client's message, so that no later key takes down one
     /// the read itself showed.
     pub(crate) message_cleared: bool,
@@ -422,8 +474,8 @@ impl Shown {
     ///
     /// The mouse and host focus reports pass. So does a paste: it never
     /// answers or closes a box, and is judged by where it began, in
-    /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). The
-    /// box is answered only by an action that is exactly one of its keys, a
+    /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). Any
+    /// key closes a warning, at once. Any other box is answered only by an action that is exactly one of its keys, a
     /// root key or the bytes the pane's modes give it, typed at least
     /// [`ANSWER_GUARD`] after it was shown; it swallows every other key, the
     /// key after the prefix included, so a burst of typing that arrives in one
@@ -435,6 +487,11 @@ impl Shown {
             InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. }
         ) {
             return Take::Pass;
+        }
+        match self.float.keys {
+            KeyRule::Nothing => return Take::Pass,
+            KeyRule::AnyCloses => return Take::End(Ending::Dismissed),
+            KeyRule::Named(_) | KeyRule::Every | KeyRule::Unprefixed => {}
         }
         if now < self.since + ANSWER_GUARD {
             return Take::Swallow;
@@ -458,263 +515,6 @@ impl Shown {
                 .copied()
                 .find(|&key| encode_key(key, modes) == *bytes),
             _ => None,
-        }
-    }
-}
-
-/// How boxes ended, oldest first.
-pub(crate) type Ended = Vec<(Float, Ending)>;
-
-/// One client's boxes: the one on screen and those waiting behind it, oldest
-/// first. Whenever the front empties the next waiting box is shown, so a
-/// box waits only while another is on screen.
-#[derive(Debug, Default)]
-pub(crate) struct Floats {
-    /// The box on screen.
-    shown: Option<Shown>,
-    /// The boxes behind it, oldest first.
-    waiting: VecDeque<Float>,
-    /// How many boxes have been on screen, so that each has a number of its
-    /// own.
-    brought: u64,
-}
-
-impl Floats {
-    /// Queues `float`, showing it at once if no box is on screen. When there
-    /// are [`MAX_FLOATS`] already it is refused, ending
-    /// [`Ending::Displaced`]: none of them is dropped unanswered for it.
-    pub(crate) fn open(
-        &mut self,
-        float: Float,
-        screen: impl Into<Screen>,
-        position: BoxPosition,
-        now: Instant,
-    ) -> Ended {
-        if self.len() >= MAX_FLOATS {
-            return vec![(float, Ending::Displaced)];
-        }
-        let mut ended = Ended::new();
-        self.waiting.push_back(float);
-        self.bring_forward(screen.into(), position, now, &mut ended);
-        ended
-    }
-
-    /// How the box on screen takes the client's keys, if there is one.
-    pub(crate) fn taker(&self) -> Option<Taker> {
-        let shown = self.shown.as_ref()?;
-        Some(Taker::Box {
-            nth: shown.nth,
-            kind: shown.float.keys.kind(),
-        })
-    }
-
-    /// What typing `action` does to the box on screen when it takes a line
-    /// of text, which it does at once. `None` when no box is on screen or the
-    /// one that is takes no text.
-    ///
-    /// The mouse and host focus reports and pastes pass. A key of any table
-    /// but the root one (after the prefix or a switch to a named table) is
-    /// swallowed. Other keys are typed as the bytes the pane's
-    /// modes give them: Enter answers, Escape, `C-c` and `C-g` cancel. The
-    /// box is laid out again for the new text, and ends when it no longer
-    /// fits `screen`.
-    pub(crate) fn type_into(
-        &mut self,
-        action: &InputAction,
-        modes: TermModes,
-        screen: impl Into<Screen>,
-        position: BoxPosition,
-    ) -> Option<Take> {
-        let shown = self.shown.as_mut()?;
-        let Body::Line { content, entry } = &mut shown.float.body else {
-            return None;
-        };
-        let encoded;
-        let bytes = match action {
-            InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. } => {
-                return Some(Take::Pass);
-            }
-            InputAction::Key {
-                key,
-                table: TableId::ROOT,
-            } => {
-                encoded = encode_key(*key, modes);
-                encoded.as_slice()
-            }
-            InputAction::Key { .. } => return Some(Take::Swallow),
-            InputAction::Forward(bytes) => bytes.as_slice(),
-        };
-        Some(match entry.type_bytes(bytes) {
-            Typed::Entered => Take::End(Ending::Entered),
-            Typed::Cancelled => Take::End(Ending::Dismissed),
-            Typed::Unchanged => Take::Swallow,
-            Typed::Changed => {
-                *content = content.with_body(entry.text());
-                match panel_for(&shown.float, screen.into(), position) {
-                    Some(panel) => {
-                        shown.panel = panel;
-                        Take::Swallow
-                    }
-                    None => Take::End(Ending::CannotShow),
-                }
-            }
-        })
-    }
-
-    /// Ends the box on screen as `ending`, and shows the next.
-    pub(crate) fn end_shown(
-        &mut self,
-        ending: Ending,
-        screen: impl Into<Screen>,
-        position: BoxPosition,
-        now: Instant,
-    ) -> Ended {
-        let mut ended = Ended::new();
-        if let Some(shown) = self.shown.take() {
-            ended.push((shown.float, ending));
-        }
-        self.bring_forward(screen.into(), position, now, &mut ended);
-        ended
-    }
-
-    /// Ends the box on screen if its time is up at `now`. The next one's
-    /// time starts now.
-    pub(crate) fn expire(
-        &mut self,
-        screen: impl Into<Screen>,
-        position: BoxPosition,
-        now: Instant,
-    ) -> Ended {
-        if self.due().is_some_and(|due| due <= now) {
-            self.end_shown(Ending::TimedOut, screen, position, now)
-        } else {
-            Ended::new()
-        }
-    }
-
-    /// Lays the box on screen out again on `screen` at `position`, one of
-    /// which has changed, ending it when it no longer fits. Its time carries
-    /// on.
-    pub(crate) fn resize(
-        &mut self,
-        screen: impl Into<Screen>,
-        position: BoxPosition,
-        now: Instant,
-    ) -> Ended {
-        let screen = screen.into();
-        let Some(shown) = &mut self.shown else {
-            return Ended::new();
-        };
-        match panel_for(&shown.float, screen, position) {
-            Some(panel) => {
-                shown.panel = panel;
-                Ended::new()
-            }
-            None => self.end_shown(Ending::CannotShow, screen, position, now),
-        }
-    }
-
-    /// Ends the first box `wanted` picks, the one on screen before those
-    /// waiting, as [`Ending::Withdrawn`]. When it was on screen the next is
-    /// shown.
-    pub(crate) fn withdraw(
-        &mut self,
-        wanted: impl Fn(&Float) -> bool,
-        screen: impl Into<Screen>,
-        position: BoxPosition,
-        now: Instant,
-    ) -> Ended {
-        if self
-            .shown
-            .as_ref()
-            .is_some_and(|shown| wanted(&shown.float))
-        {
-            return self.end_shown(Ending::Withdrawn, screen, position, now);
-        }
-        let at = self.waiting.iter().position(wanted);
-        at.and_then(|at| self.waiting.remove(at))
-            .map(|float| (float, Ending::Withdrawn))
-            .into_iter()
-            .collect()
-    }
-
-    /// Ends every box, the one on screen first, as [`Ending::Gone`].
-    pub(crate) fn close_all(&mut self) -> Ended {
-        self.shown
-            .take()
-            .map(|shown| shown.float)
-            .into_iter()
-            .chain(self.waiting.drain(..))
-            .map(|float| (float, Ending::Gone))
-            .collect()
-    }
-
-    /// The box on screen.
-    pub(crate) fn shown(&self) -> Option<&Shown> {
-        self.shown.as_ref()
-    }
-
-    /// Whether the box on screen is a tree.
-    pub(crate) fn shows_tree(&self) -> bool {
-        self.shown
-            .as_ref()
-            .is_some_and(|shown| shown.float.tree().is_some())
-    }
-
-    /// The tree on screen, if the box on screen is one.
-    pub(crate) fn shown_tree_mut(&mut self) -> Option<&mut Tree> {
-        match &mut self.shown.as_mut()?.float.body {
-            Body::Tree { tree, .. } => Some(tree),
-            Body::Text(_) | Body::Line { .. } => None,
-        }
-    }
-
-    /// Every box, the one on screen first, then those waiting, oldest first.
-    #[cfg(test)]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &Float> {
-        self.shown
-            .iter()
-            .map(|shown| &shown.float)
-            .chain(&self.waiting)
-    }
-
-    /// When the box on screen's time runs out, if it has a time.
-    pub(crate) fn due(&self) -> Option<Instant> {
-        self.shown.as_ref()?.due
-    }
-
-    /// How many boxes there are, counting the one on screen.
-    pub(crate) fn len(&self) -> usize {
-        usize::from(self.shown.is_some()) + self.waiting.len()
-    }
-
-    /// Shows the oldest waiting box if none is on screen, laid out on
-    /// `screen` at `position`; a box that cannot be laid out ends as
-    /// [`Ending::CannotShow`] and the next is tried.
-    fn bring_forward(
-        &mut self,
-        screen: Screen,
-        position: BoxPosition,
-        now: Instant,
-        ended: &mut Ended,
-    ) {
-        while self.shown.is_none() {
-            let Some(float) = self.waiting.pop_front() else {
-                return;
-            };
-            match panel_for(&float, screen, position) {
-                Some(panel) => {
-                    self.brought += 1;
-                    self.shown = Some(Shown {
-                        nth: self.brought,
-                        due: float.lasts.map(|lasts| now + lasts),
-                        float,
-                        panel,
-                        since: now,
-                    });
-                }
-                None => ended.push((float, Ending::CannotShow)),
-            }
         }
     }
 }
@@ -764,12 +564,8 @@ pub(crate) mod tests {
         meta: false,
         shift: false,
     };
-    const SIZE: Size = Size { cols: 80, rows: 24 };
-    const SMALL: Size = Size { cols: 20, rows: 5 };
-    const CENTER: BoxPosition = BoxPosition::Center;
-    const FIVE_SECONDS: Duration = Duration::from_secs(5);
-    /// No box ended.
-    const NOTHING: [(Float, Ending); 0] = [];
+    pub(crate) const SIZE: Size = Size { cols: 80, rows: 24 };
+    pub(crate) const CENTER: BoxPosition = BoxPosition::Center;
 
     /// A confirmation prompt that no confirmation waits for, saying `text`,
     /// answered by `keys`, lasting `lasts` once shown.
@@ -781,194 +577,6 @@ pub(crate) mod tests {
             lasts,
             opener: Opener::Confirm(u64::MAX),
         }
-    }
-
-    fn body(f: &Floats) -> Option<&str> {
-        f.shown().map(|s| s.float.content().body.as_str())
-    }
-
-    /// A queue holding `shown` on screen and `waiting` behind it, in order.
-    fn queued(shown: Float, waiting: impl IntoIterator<Item = Float>, now: Instant) -> Floats {
-        let mut f = Floats::default();
-        assert_eq!(f.open(shown, SIZE, CENTER, now), NOTHING);
-        for w in waiting {
-            assert_eq!(f.open(w, SIZE, CENTER, now), NOTHING);
-        }
-        f
-    }
-
-    #[test]
-    fn boxes_show_one_at_a_time_oldest_first() {
-        let t0 = Instant::now();
-        let mut f = Floats::default();
-        assert_eq!(f.open(float("a", &[Y], None), SIZE, CENTER, t0), NOTHING);
-        assert_eq!(f.open(float("b", &[Y], None), SIZE, CENTER, t0), NOTHING);
-        assert_eq!(body(&f), Some("a"));
-        let ended = f.end_shown(Ending::Dismissed, SIZE, CENTER, t0);
-        assert_eq!(ended, [(float("a", &[Y], None), Ending::Dismissed)]);
-        assert_eq!(body(&f), Some("b"));
-    }
-
-    #[test]
-    fn a_full_queue_refuses_the_new_box() {
-        let t0 = Instant::now();
-        let waiting = (1..8).map(|n| float(&n.to_string(), &[Y], None));
-        let mut f = queued(float("0", &[Y], None), waiting, t0);
-        let ninth = float("9", &[Y, N], None);
-        let ended = f.open(ninth.clone(), SIZE, CENTER, t0);
-        assert_eq!(ended, [(ninth, Ending::Displaced)]);
-        assert_eq!(f.len(), MAX_FLOATS);
-        assert_eq!(body(&f), Some("0"));
-    }
-
-    #[test]
-    fn a_box_times_out_from_when_it_is_shown() {
-        let t0 = Instant::now();
-        let second = Duration::from_secs(1);
-        let mut f = Floats::default();
-        f.open(float("a", &[Y], Some(second)), SIZE, CENTER, t0);
-        f.open(float("b", &[Y], Some(second)), SIZE, CENTER, t0);
-        assert_eq!(f.due(), Some(t0 + second));
-        let later = t0 + FIVE_SECONDS;
-        let ended = f.expire(SIZE, CENTER, later);
-        assert_eq!(ended, [(float("a", &[Y], Some(second)), Ending::TimedOut)]);
-        assert_eq!(body(&f), Some("b"));
-        assert_eq!(f.due(), Some(later + second));
-        let just_before = later + Duration::from_millis(999);
-        assert_eq!(f.expire(SIZE, CENTER, just_before), NOTHING);
-        assert_eq!(f.expire(SIZE, CENTER, later + second).len(), 1);
-        assert_eq!((f.len(), f.due()), (0, None));
-    }
-
-    #[test]
-    fn no_time_means_no_deadline() {
-        let t0 = Instant::now();
-        let mut f = queued(float("a", &[Y], None), [], t0);
-        assert_eq!(f.due(), None);
-        assert_eq!(
-            f.expire(SIZE, CENTER, t0 + Duration::from_secs(86_400)),
-            NOTHING
-        );
-        assert_eq!(body(&f), Some("a"));
-    }
-
-    #[test]
-    fn a_box_that_cannot_be_drawn_ends_and_the_next_comes_forward() {
-        let t0 = Instant::now();
-        let long = "x".repeat(200);
-        let mut f = Floats::default();
-        let ended = f.open(float(&long, &[Y], None), SMALL, CENTER, t0);
-        assert_eq!(ended, [(float(&long, &[Y], None), Ending::CannotShow)]);
-        assert_eq!(f.open(float("hi", &[Y], None), SMALL, CENTER, t0), NOTHING);
-        assert_eq!(body(&f), Some("hi"));
-        assert_eq!(
-            f.resize(SIZE, CENTER, t0),
-            NOTHING,
-            "a box that still fits stays"
-        );
-        let ended = f.resize(Size::new(5, 5), CENTER, t0);
-        assert_eq!(ended, [(float("hi", &[Y], None), Ending::CannotShow)]);
-        assert!(f.shown().is_none());
-        assert_eq!(f.len(), 0);
-    }
-
-    #[test]
-    fn a_resize_lays_the_shown_box_out_again_and_keeps_its_time() {
-        let t0 = Instant::now();
-        let mut f = queued(float("hi", &[Y], Some(FIVE_SECONDS)), [], t0);
-        let later = t0 + Duration::from_secs(1);
-        assert_eq!(f.resize(SMALL, CENTER, later), NOTHING);
-        let shown = f.shown().unwrap();
-        assert_eq!(
-            shown.panel.rect.col,
-            (SMALL.cols - shown.panel.rect.cols) / 2
-        );
-        assert_eq!((shown.since, shown.due), (t0, Some(t0 + FIVE_SECONDS)));
-    }
-
-    fn titled(title: &str) -> impl Fn(&Float) -> bool + use<'_> {
-        move |f| f.content().body == title
-    }
-
-    /// A queue holding `shown` with `waiting` behind it, after withdrawing
-    /// the box whose body is `title`, and what that ended.
-    fn withdrawn(
-        shown: Float,
-        waiting: impl IntoIterator<Item = Float>,
-        title: &str,
-    ) -> (Floats, Ended) {
-        let t0 = Instant::now();
-        let mut f = queued(shown, waiting, t0);
-        let ended = f.withdraw(titled(title), SIZE, CENTER, t0);
-        (f, ended)
-    }
-
-    #[test]
-    fn withdrawing_the_shown_box_shows_the_next() {
-        let (f, ended) = withdrawn(float("a", &[Y], None), [float("b", &[Y], None)], "a");
-        assert_eq!(
-            ended.as_slice(),
-            [(float("a", &[Y], None), Ending::Withdrawn)]
-        );
-        assert_eq!(body(&f), Some("b"));
-    }
-
-    #[test]
-    fn withdrawing_a_waiting_box_leaves_the_shown_one() {
-        let (f, ended) = withdrawn(float("a", &[Y], None), [float("b", &[Y], None)], "b");
-        assert_eq!(
-            ended.as_slice(),
-            [(float("b", &[Y], None), Ending::Withdrawn)]
-        );
-        assert_eq!((body(&f), f.len()), (Some("a"), 1));
-    }
-
-    #[test]
-    fn withdrawing_what_is_not_there_ends_nothing() {
-        let (f, ended) = withdrawn(float("a", &[Y], None), [float("b", &[Y], None)], "c");
-        assert_eq!(ended.as_slice(), NOTHING);
-        assert_eq!((body(&f), f.len()), (Some("a"), 2));
-    }
-
-    #[test]
-    fn close_all_ends_every_box_as_gone() {
-        let t0 = Instant::now();
-        let mut f = queued(
-            float("a", &[Y], None),
-            [float("b", &[Y], None), float("c", &[Y], None)],
-            t0,
-        );
-        let ended = f.close_all();
-        let gone = |text: &str| (float(text, &[Y], None), Ending::Gone);
-        assert_eq!(ended, [gone("a"), gone("b"), gone("c")]);
-        assert_eq!((f.len(), f.due()), (0, None));
-        assert!(f.shown().is_none());
-    }
-
-    #[test]
-    fn an_asking_box_ends_every_way_it_can() {
-        let t0 = Instant::now();
-        let q = || float("q", &[Y, N], Some(FIVE_SECONDS));
-        let long = || float(&"x".repeat(200), &[Y, N], Some(FIVE_SECONDS));
-        let asking = || queued(q(), [], t0);
-
-        let answered = asking().end_shown(Ending::Answered(N), SIZE, CENTER, t0);
-        assert_eq!(answered, [(q(), Ending::Answered(N))]);
-
-        let timed_out = asking().expire(SIZE, CENTER, t0 + FIVE_SECONDS);
-        assert_eq!(timed_out, [(q(), Ending::TimedOut)]);
-
-        let gone = queued(q(), [q()], t0).close_all();
-        assert_eq!(gone, [(q(), Ending::Gone), (q(), Ending::Gone)]);
-
-        let mut full = queued(q(), std::iter::repeat_with(q).take(MAX_FLOATS - 1), t0);
-        assert_eq!(full.open(q(), SIZE, CENTER, t0), [(q(), Ending::Displaced)]);
-
-        let cannot = Floats::default().open(long(), SMALL, CENTER, t0);
-        assert_eq!(cannot, [(long(), Ending::CannotShow)]);
-
-        let shrunk = asking().resize(Size::new(5, 5), CENTER, t0);
-        assert_eq!(shrunk, [(q(), Ending::CannotShow)]);
     }
 
     #[test]
@@ -994,7 +602,7 @@ pub(crate) mod tests {
         mods: NO_MODS,
     };
     /// A pane that asked its terminal for nothing.
-    const MODES: TermModes = TermModes {
+    pub(crate) const MODES: TermModes = TermModes {
         app_cursor: false,
         app_keypad: false,
         bracketed_paste: false,
@@ -1013,11 +621,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn forward(bytes: &[u8]) -> InputAction {
+    pub(crate) fn forward(bytes: &[u8]) -> InputAction {
         InputAction::Forward(bytes.to_vec())
     }
 
-    fn prefix_key(c: char) -> InputAction {
+    pub(crate) fn prefix_key(c: char) -> InputAction {
         let key = Key {
             code: KeyCode::Char(c),
             mods: NO_MODS,
@@ -1028,14 +636,14 @@ pub(crate) mod tests {
         }
     }
 
-    fn root_key(key: Key) -> InputAction {
+    pub(crate) fn root_key(key: Key) -> InputAction {
         InputAction::Key {
             key,
             table: TableId::ROOT,
         }
     }
 
-    fn mouse_press() -> InputAction {
+    pub(crate) fn mouse_press() -> InputAction {
         InputAction::Mouse(MouseEvent {
             kind: MouseKind::Press(Button::Left),
             col: 40,
@@ -1049,102 +657,6 @@ pub(crate) mod tests {
         let entry = LineEntry::new(prefill, 64);
         let opener = Opener::Rename(Renaming::Window(WindowId(0)));
         Float::taking_line("Rename", Some("Enter renames"), entry, opener)
-    }
-
-    #[test]
-    fn a_box_with_a_line_takes_keys_as_text() {
-        let mut f = Floats::default();
-        f.open(line_box("sh"), SIZE, CENTER, Instant::now());
-        assert_eq!(
-            f.type_into(&forward(b"ell"), MODES, SIZE, CENTER),
-            Some(Take::Swallow)
-        );
-        assert_eq!(f.shown().unwrap().float.content().body, "shell");
-        assert_eq!(
-            f.type_into(&prefix_key('d'), MODES, SIZE, CENTER),
-            Some(Take::Swallow)
-        );
-        assert_eq!(
-            f.type_into(&mouse_press(), MODES, SIZE, CENTER),
-            Some(Take::Pass)
-        );
-        assert_eq!(
-            f.type_into(&root_key(Y), MODES, SIZE, CENTER),
-            Some(Take::Swallow)
-        );
-        assert_eq!(f.shown().unwrap().float.content().body, "shelly");
-        assert_eq!(
-            f.type_into(&forward(b"\r"), MODES, SIZE, CENTER),
-            Some(Take::End(Ending::Entered))
-        );
-        assert_eq!(
-            f.type_into(&forward(b"\x1b"), MODES, SIZE, CENTER),
-            Some(Take::End(Ending::Dismissed))
-        );
-        let mut plain = Floats::default();
-        plain.open(float("q", &[Y], None), SIZE, CENTER, Instant::now());
-        assert_eq!(plain.type_into(&forward(b"y"), MODES, SIZE, CENTER), None);
-        assert_eq!(
-            Floats::default().type_into(&forward(b"y"), MODES, SIZE, CENTER),
-            None
-        );
-    }
-
-    #[test]
-    fn a_box_with_a_line_follows_its_text_and_ends_when_it_cannot_show_it() {
-        let mut f = Floats::default();
-        f.open(line_box(""), SMALL, CENTER, Instant::now());
-        let rows = |f: &Floats| f.shown().unwrap().panel.rect.rows;
-        assert_eq!(rows(&f), 3);
-        let sixteen = forward(b"abcdefghijklmnop");
-        assert_eq!(
-            f.type_into(&sixteen, MODES, SMALL, CENTER),
-            Some(Take::Swallow)
-        );
-        assert_eq!(rows(&f), 4, "the text wraps onto a second line");
-        let thirty_two = forward(b"abcdefghijklmnopqrstuvwxyzabcdef");
-        assert_eq!(
-            f.type_into(&thirty_two, MODES, SMALL, CENTER),
-            Some(Take::End(Ending::CannotShow))
-        );
-    }
-
-    #[test]
-    fn a_box_with_a_line_keeps_its_position_until_it_outgrows_the_window_area() {
-        let screen = Screen {
-            size: Size::new(20, 4),
-            window: Rect {
-                col: 0,
-                row: 1,
-                cols: 20,
-                rows: 3,
-            },
-        };
-        let position = BoxPosition::TopLeft;
-        let mut f = Floats::default();
-        f.open(line_box(""), screen, position, Instant::now());
-        let place = |f: &Floats| {
-            let rect = f.shown().unwrap().panel.rect;
-            (rect.col, rect.row, rect.rows)
-        };
-        assert_eq!(place(&f), (0, 1, 3));
-        let mut typed = |bytes| f.type_into(&forward(bytes), MODES, screen, position);
-        assert_eq!(typed(b"a"), Some(Take::Swallow));
-        assert_eq!(place(&f), (0, 1, 3));
-        let mut typed = |bytes| f.type_into(&forward(bytes), MODES, screen, position);
-        assert_eq!(typed(b"bcdefghijklmnop"), Some(Take::Swallow));
-        assert_eq!(place(&f), (1, 0, 4), "centred over the bar");
-    }
-
-    #[test]
-    fn a_box_with_a_line_has_no_key_that_answers_it() {
-        let mut f = Floats::default();
-        f.open(line_box("x"), SIZE, CENTER, Instant::now());
-        let shown = f.shown().unwrap();
-        assert_eq!(
-            shown.takes(&forward(b"z"), MODES, shown.since + ANSWER_GUARD),
-            Take::Swallow
-        );
     }
 
     #[test]

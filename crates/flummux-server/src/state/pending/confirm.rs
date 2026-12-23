@@ -259,7 +259,7 @@ impl State {
     }
 
     /// Puts the oldest waiting confirmation's prompt on `client`, timed from
-    /// when `client` shows it, which may be after a box already up there;
+    /// when `client` shows it, which may be after a prompt already up there;
     /// or denies it when its prompt would not hold all it asks. False when
     /// none waits.
     fn put_up(&mut self, client: ClientId) -> bool {
