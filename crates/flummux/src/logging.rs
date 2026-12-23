@@ -16,9 +16,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use tracing::Level;
+use tracing::{Level, Metadata};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use fallback::Fallback;
 
@@ -131,7 +134,16 @@ fn log_panics(fallback: Arc<Fallback>) {
     }));
 }
 
-/// Sends this process's logs to `writer`. A failed write is not reported: the
+/// Whether the record `metadata` describes may hold what an agent and a person
+/// say to each other: the MCP library writes every call and its result into
+/// its records below info.
+fn quotes_calls(metadata: &Metadata<'_>) -> bool {
+    let crate_name = metadata.target().split("::").next();
+    crate_name == Some("rmcp") && *metadata.level() > Level::INFO
+}
+
+/// Sends this process's logs to `writer`, but for those that
+/// [quote calls](quotes_calls), whatever the filter says. A failed write is not reported: the
 /// subscriber would do so on stderr, over the screen of a client.
 fn init_logging<W>(writer: W, default_level: &str) -> io::Result<()>
 where
@@ -143,6 +155,8 @@ where
         .with_ansi(false)
         .with_env_filter(filter)
         .log_internal_errors(false)
+        .finish()
+        .with(filter_fn(|metadata| !quotes_calls(metadata)))
         .try_init()
         .map_err(io::Error::other)
 }

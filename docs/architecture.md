@@ -46,7 +46,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -828,7 +828,9 @@ big it is (`BoxSize`), its layer (`Layer`) and who hears how it ended
   numbers, else the bindings and the pane, but in the pause above to nobody
   unless a box other than a tree is up. `State::taker` alone decides this:
   decoding, the base table, the routing of actions, the pane numbers, the paste
-  rule and the mouse reports asked of the host all use its answer. So a key that
+  rule and the mouse reports asked of the host all use its answer (the last
+  without the pause, which holds back keys alone, so a tree or pane numbers
+  still cover the pane from the mouse in it). So a key that
   closes a warning over a tree never chooses a line that the warning hides, and
   a chord typed under a tree runs though pane numbers are up beneath it.
 - **Mouse.** `State::mouse_in_box` gives a mouse event to the topmost box under
@@ -1006,10 +1008,11 @@ boxes above in what keeps a person from answering by accident. It ignores keys
 until they have paused for 0.5 s (`QuietGuard`), everything typed in the pause
 starting it again, be it a prefix, part of a key or a paste, as does a box over
 it going away. Enter answers only when nothing else came in its read, only when
-there is something to answer, and only once a frame has shown the person every
-option it answers with, to its end, each line after the one before
-(`SeenLines`). Until then Enter highlights the first such option and scrolls on
-through it, a view at a time. An option taller than the box is shown from its
+there is something to answer, and only once every line of every option it
+answers with, each after the one before, was on a frame queued for the client
+(`SeenLines`). The server does not know when the terminal drew it, and a newer
+frame may take the place of one the client had not taken yet. Until then Enter
+highlights the first such option and scrolls on through it, a view at a time. An option taller than the box is shown from its
 start when the highlight moves to it, and when a resize wraps it again, which
 forgets what was seen of it. The mouse highlights and scrolls but never answers.
 A paste goes into its text row, if that was highlighted and the pause over when
@@ -1742,6 +1745,14 @@ feature](#the-mcp-feature)).
   the host, four times that, because JSON is longer than the message made from
   it and rmcp's own limit of 16 MiB would answer first, with a bare `Invalid
   request`.
+
+- Arguments a tool cannot accept are a protocol error (`Invalid params`). For
+  `prompt-user` and `withdraw-prompt` they are a tool error, as what the server
+  refuses is (`Tool::INVALID_IS_TOOL_ERROR`), so that a plugin has one kind of
+  failure to handle wherever a rule is checked.
+- A question's text and its answer are never logged. rmcp writes every call and
+  its result into its records below info, so those are dropped whatever
+  `FLUMMUX_LOG` says.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).

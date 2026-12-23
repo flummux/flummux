@@ -526,7 +526,7 @@ impl Terminal {
 
     /// The rows of the screen that everything written so far draws, without
     /// their trailing blanks.
-    fn screen(&self) -> Vec<String> {
+    pub(crate) fn screen(&self) -> Vec<String> {
         let mut host = LonePane::new(Size::new(SIZE.cols, SIZE.rows), 0);
         host.feed(&self.seen);
         let row = |cells: &[Cell]| {

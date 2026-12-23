@@ -1,6 +1,6 @@
 //! What the tools that take a `target` share: the trait that reads it, the
-//! macros that build such a tool, the macro that builds a tool that takes
-//! nothing, and the list of routes.
+//! macros that build such a tool, the macros that build a tool that takes no
+//! target or nothing at all, and the list of routes.
 
 use crate::tools::{IdKind, InvalidParams};
 use rmcp::schemars::JsonSchema;
@@ -37,6 +37,39 @@ macro_rules! target_params {
     )*};
 }
 
+/// Defines a tool from its type, its name, its parameters, its description and
+/// how its request is made from the parameters. After the description, a tool
+/// may name its `reply:` (default `Done`), its `hints:` (default
+/// [`Hints::CHANGES`](crate::tools::Hints::CHANGES)) and whether
+/// `invalid_is_tool_error:` (default `false`).
+macro_rules! params_tool {
+    (
+        $tool:ident, $name:literal, $params:ty, $description:expr,
+        $(reply: $reply:expr,)?
+        $(hints: $hints:expr,)?
+        $(invalid_is_tool_error: $invalid:expr,)?
+        |$args:ident| $request:expr
+    ) => {
+        #[doc = concat!("The `", $name, "` tool.")]
+        pub(crate) struct $tool;
+
+        impl crate::tools::Tool for $tool {
+            const NAME: &'static str = $name;
+            const DESCRIPTION: &'static str = $description;
+            $(const REPLY: crate::tools::ReplyKind = $reply;)?
+            $(const HINTS: crate::tools::Hints = $hints;)?
+            $(const INVALID_IS_TOOL_ERROR: bool = $invalid;)?
+            type Params = $params;
+
+            fn request(
+                $args: $params,
+            ) -> Result<flummux_protocol::AgentRequest, crate::tools::InvalidParams> {
+                $request
+            }
+        }
+    };
+}
+
 /// Defines a tool whose parameters hold a `target`: its type, its name, its
 /// parameters, its description and how its request is made from the target
 /// (`None` is the agent's own) and the parameters. After the description, a
@@ -49,24 +82,19 @@ macro_rules! target_tool {
         $(hints: $hints:expr,)?
         |$target:ident, $args:ident| $request:expr
     ) => {
-        #[doc = concat!("The `", $name, "` tool.")]
-        pub(crate) struct $tool;
-
-        impl crate::tools::Tool for $tool {
-            const NAME: &'static str = $name;
-            const DESCRIPTION: &'static str = $description;
-            $(const REPLY: crate::tools::ReplyKind = $reply;)?
-            $(const HINTS: crate::tools::Hints = $hints;)?
-            type Params = $params;
-
-            fn request(
-                $args: $params,
-            ) -> Result<flummux_protocol::AgentRequest, crate::tools::InvalidParams> {
+        params_tool!(
+            $tool,
+            $name,
+            $params,
+            $description,
+            $(reply: $reply,)?
+            $(hints: $hints,)?
+            |$args| {
                 use crate::tools::target::{TargetParams, read_target};
                 let $target = read_target(<$params as TargetParams>::KIND, $args.target())?;
                 $request
             }
-        }
+        );
     };
 }
 

@@ -3,8 +3,8 @@
 //!
 //! A tool is one file holding a [`Tool`] implementation. It never sees the
 //! server's socket, the request ids or the MCP transport. Registering a tool
-//! is one entry in the `routes` of its group (`actions`, `input` or `read`),
-//! which [`routes`] joins.
+//! is one entry in the `routes` of its group, such as `actions` or `read`, which
+//! [`routes`] joins.
 
 #[macro_use]
 mod target;
@@ -12,6 +12,7 @@ mod target;
 mod actions;
 mod buffers;
 mod input;
+mod questions;
 mod read;
 mod reply;
 mod seconds;
@@ -97,6 +98,10 @@ pub(crate) trait Tool {
     /// What the tool does to the multiplexer, for the agent to weigh before
     /// calling it. Each tool states its own where it is defined.
     const HINTS: Hints = Hints::CHANGES;
+
+    /// Whether a call with arguments the tool cannot accept gets a tool
+    /// error, as one the server refuses does, rather than a protocol error.
+    const INVALID_IS_TOOL_ERROR: bool = false;
 }
 
 /// The arguments of a tool that takes none: any argument is refused.
@@ -128,6 +133,8 @@ pub(crate) struct Prepared {
 pub(crate) struct Route {
     /// The tool as `tools/list` shows it.
     pub(crate) tool: rmcp::model::Tool,
+    /// The tool's [`Tool::INVALID_IS_TOOL_ERROR`].
+    pub(crate) invalid_is_tool_error: bool,
     prepare: fn(Map<String, Value>) -> Result<Prepared, InvalidParams>,
 }
 
@@ -142,6 +149,7 @@ fn route<T: Tool>() -> Route {
     Route {
         tool: rmcp::model::Tool::new(T::NAME, T::DESCRIPTION, schema_for_type::<T::Params>())
             .with_annotations(T::HINTS.annotations()),
+        invalid_is_tool_error: T::INVALID_IS_TOOL_ERROR,
         prepare: prepare::<T>,
     }
 }
@@ -173,6 +181,7 @@ pub(crate) fn routes() -> Vec<Route> {
     let mut routes = actions::routes();
     routes.extend(buffers::routes());
     routes.extend(input::routes());
+    routes.extend(questions::routes());
     routes.extend(read::routes());
     routes
 }
@@ -451,6 +460,8 @@ mod tests {
             ("swap-pane", Hints::CHANGES),
             ("rotate-window", Hints::CHANGES),
             ("highlight-pane", Hints::CHANGES),
+            ("prompt-user", Hints::CHANGES),
+            ("withdraw-prompt", Hints::CHANGES),
             ("select-window", Hints::SETS),
             ("rename-session", Hints::SETS),
             ("rename-window", Hints::SETS),

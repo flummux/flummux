@@ -42,7 +42,9 @@ loaded, so `-f` alone does not pin the policy: pair it with a `-L` name that
 nothing else has started.
 
 The bridge writes its logs to stderr, at `warn` unless `FLUMMUX_LOG` says
-otherwise. Standard output carries only MCP.
+otherwise. Standard output carries only MCP. The MCP library's own records
+below `info` are never written, whatever `FLUMMUX_LOG` says, as they hold every
+call and its result.
 
 To see what the agent does, attach to the same server: `flummux attach`, with
 the same `-L` name if you gave one. A pane an agent created has a highlight
@@ -210,6 +212,8 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text`, `type`, `position`, `display_time` | Denied: text on your screen could pass for flummux's own |
+| `prompt-user` | `client.prompt` | `id`, `text`, `title`, `options`, `multiple`, `allow_text`, `timeout` (seconds) | Denied: a question takes your keys. See [Asking you a question](#asking-you-a-question) |
+| `withdraw-prompt` | none | `id` | Always allowed: it only takes back the agent's own question |
 | `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
@@ -275,7 +279,7 @@ This lets an agent create sessions, windows and panes, list everything the
 server has, and type into, read, resize, scroll, break out, zoom and close the
 panes it created. It may rename or close a session or window, or set a session's
 options, only when it created every pane in it. It may not touch a pane it did not create, move
-your focus, show text on your screen, detach you, reload the config or stop
+your focus, show text on your screen, ask you a question, detach you, reload the config or stop
 the server. It may own 32 panes at once. It may write paste buffers it names
 and read, paste and delete the ones it wrote, but may not read or change
 yours, add the automatic buffer your `prefix ]` pastes next, or set your
@@ -410,6 +414,123 @@ A buffer you or a pane's program wrote is never an agent's.
 One bridge connection is one agent. A restarted bridge is a new agent: it no
 longer owns its predecessor's panes, which keep running. The label shown in
 `list-panes` is the MCP client's own name, cut to 32 characters.
+
+## Asking you a question
+
+`prompt-user` asks you a question in a box over your panes and gives the agent
+your answer. It is denied until you allow it:
+
+```toml
+[agents]
+allow = ["client.prompt"]
+```
+
+Allowing it lets the agent's model ask whatever it likes whenever it likes, not
+only a plugin of the agent's host, and what you answer goes to that agent. Under
+`request = ["client.prompt"]` a confirmation shows you each question first, and
+the question itself follows your `y`. A question too long for that confirmation,
+or asked with no client attached, is then refused with an error rather than
+ending `cannot-show` or `no-client`. [SECURITY.md](../SECURITY.md) says what
+you can trust in the box.
+
+```json
+{
+  "id": "deploy-1",
+  "title": "Deploy",
+  "text": "Where should this build go?",
+  "options": [
+    {"label": "staging", "description": "Reset every night"},
+    {"label": "production"}
+  ],
+  "allow_text": true,
+  "timeout": 600
+}
+```
+
+| Field | Value |
+|---|---|
+| `id` | Required. The agent's name for the question: 1 to 64 bytes, no hidden (control, bidirectional formatting or zero-width) characters |
+| `text` | Required. The question, 1 to 2,000 characters |
+| `title` | A line over the text, at most 64 characters |
+| `options` | 1 to 9 of `{"label": ..., "description": ...}`. A label has 1 to 100 characters. A description is optional and has at most 500 |
+| `multiple` | Whether you may choose several options. Default `false`; needs `options` |
+| `allow_text` | Whether you may type an answer too. Default `false`; without `options` you always can |
+| `timeout` | Seconds until the question goes away, from 1 to 86400, fractions allowed. It counts from when the question first shows. Without it there is no limit |
+
+Line breaks in `text` and in a description are kept. Any other hidden character
+shows as U+FFFD, as does a line break in `title` or a label.
+
+The call stays pending until the question ends, and holds back no other call.
+Its result is structured content, and the same JSON as text. An answer is
+
+```json
+{"result": "answered", "chosen": [0, 2], "text": null}
+```
+
+`chosen` holds the options you chose, counted from 0, in ascending order. `text`
+is what you typed, or `null`. With `multiple` both can be set. Any other end is
+
+```json
+{"result": "unanswered", "reason": "dismissed"}
+```
+
+where `reason` is one of:
+
+| `reason` | What happened |
+|---|---|
+| `dismissed` | You closed the question |
+| `timeout` | Its `timeout` ran out |
+| `withdrawn` | The agent took it back |
+| `client-gone` | The client it was on detached |
+| `no-client` | No client is attached |
+| `cannot-show` | A part of it is over its limit, or it does not fit your terminal. Nothing is ever cut |
+| `too-many` | The agent already has 4 unfinished questions |
+
+These are tool errors instead:
+
+- a refusal by the policy, which starts with `client.prompt denied: `. A reload
+  that no longer allows `client.prompt` outright ends the questions already
+  asked with one too
+- a call that breaks a rule above, or whose `id` an unfinished question of the
+  agent's still has. A title, text, label or description that is too long is
+  `cannot-show` instead
+- a call that the host cancelled, and a server that stops
+- a 33rd request waiting for a reply, as for [any tool](#cancelling-and-waiting)
+
+`withdraw-prompt` takes the `id` of a question and ends it: its call returns
+`withdrawn`. It returns `{}`, also when no unfinished question has that `id`.
+The `id` is then remembered (the last 32 of a connection are), and the next
+question with it ends `withdrawn` without showing, so that a withdrawal which
+overtakes its question still works. The server cannot tell that from a question
+that had already ended. So an agent should use a new `id` for every question and
+never reuse one. Cancelling the call or closing the connection takes the
+question down as well.
+
+The question goes to the attached client you used last. A client shows one at a
+time, and the others wait their turn in the order they were asked. After one
+that ended in any way but an answer, the next shows on that client only 5
+seconds later, whichever agent asks. A `timeout` does not run while a question
+waits.
+
+The box takes your keys, the prefix included, but ignores them until you have
+typed nothing for 0.5 s, so that what you were typing answers nothing.
+
+- Up and Down, or `k` and `j`, move the highlight. `1` to `9` highlight an
+  option, or toggle it under `multiple`, where Space toggles the highlighted one
+  too.
+- The last row, `>`, is where you type an answer, if you may. While it is
+  highlighted, letters, digits and Space are text. A paste goes there only then,
+  with its line breaks as spaces, and never answers.
+- Enter answers. If a chosen option was not yet shown to its end, Enter scrolls
+  on through it first.
+- Escape, `C-c` and `C-g` dismiss the question.
+- PageUp and PageDown scroll a question too tall for the terminal. With
+  `mouse = true` the wheel scrolls it and a click highlights a row; neither
+  answers.
+
+If a question that has your keys goes away by itself, what you type next goes
+nowhere until you have paused for 0.5 s, so the rest of an answer never runs in
+your shell.
 
 ## Cancelling and waiting
 

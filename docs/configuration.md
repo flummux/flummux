@@ -522,7 +522,7 @@ a command line:
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor, its selection and whether it ends at the bottom; `-u` then moves a page up. With `-e`, a copy mode it starts ends when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing. A dead pane (see `remain-on-exit`), or one whose `respawn-pane -k` is still waiting for its old program to end, refuses the paste as it refuses typing, and `-d` then keeps the buffer |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. For half a second after a prompt over the tree goes, none of these keys does anything. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. For half a second after a prompt or an agent's question over the tree goes, none of these keys does anything. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -1565,12 +1565,16 @@ line replaces it like any other.
 and get what you type first, so a message neither hides a prompt nor holds one
 back. One shows at a time, and the others wait for it to end. They go where
 `position` under `[options.prompt]` says, or in the middle when they do not fit
-there. Prompts and messages are drawn over a `choose-tree` tree too. A prompt
-over it takes the keys until it ends, and the tree is then as you left it. For
-half a second after the prompt goes, however it ended, the tree does nothing
-with the keys it takes, so a key meant for the prompt never chooses a line. Keys
-after the prefix, and in a table entered with `switch-client -T`, still run
-their bindings, and the mouse works as before. A warning's box over it takes the
+there. Prompts, messages and an agent's
+[questions](mcp.md#asking-you-a-question) are drawn over a `choose-tree` tree
+too. A prompt or a question over it takes the keys until it ends, and the tree
+is then as you left it. For half a second after the prompt or question goes,
+however it ended, the tree does nothing with the keys it takes, so a key meant
+for the box above never chooses a line. Keys after the prefix, and in a table
+entered with `switch-client -T`, still run their bindings, and the mouse works
+as before. After a question that you did not end yourself, such as one the agent
+withdrew, every key goes nowhere until you have typed nothing for half a second,
+with or without a tree. A warning's box over it takes the
 next key, which does nothing in the tree; the key after that is the tree's. The
 mouse passes a prompt and a warning's box, but a tree under either still takes
 it, and does nothing with it until the box is gone. Under any other message the
@@ -2004,7 +2008,8 @@ command line: see
   list it appears in (`allow`, `request` or `deny`), else its default: safe
   kinds are allowed, dangerous kinds (controlling a client, moving a human's
   focus, reading a pane the agent did not create, changing or closing such a
-  pane or a window or session holding one, stopping the server, reading or
+  pane or a window or session holding one, asking you a question, stopping the
+  server, reading or
   changing a paste buffer it did not write, setting the system clipboard) are
   denied. So
   `request` and `deny` can also tighten safe kinds.
@@ -2125,12 +2130,13 @@ command line: see
 | `pane.respawn` | `respawn-pane` (`respawnp`), the `respawn-pane` agent tool | safe: allowed (with `-k`, stopping a program that runs also needs `pane.kill`) | dangerous: denied (same) |
 | `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
 | `session.option` | `set-option` (`set`), the `set-option` agent tool | safe: allowed when the agent created every pane in the session | dangerous: denied (an option can steer your scripts and shows in your status bar) |
-| `client.prompt` | the `prompt-user` agent tool | dangerous: denied (a question takes your keys until you answer it) | dangerous: denied |
+| `client.prompt` | the `prompt-user` agent tool | dangerous: denied (a question takes your keys until you answer or dismiss it) | dangerous: denied (same) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
-the name of the command, plus `zoom-pane`, `scroll-pane` and `wait-for-output`;
+the name of the command, plus `zoom-pane`, `scroll-pane`, `wait-for-output`,
+`prompt-user` and `withdraw-prompt`, which has no kind and is always allowed;
 `client.attach`, `client.resize` and `client.switch` have no tool. The
 `display-message` and `detach-client` tools reach every client attached to a
 session, and the policy judges each one. The `source-file` tool always needs your confirmation. The
@@ -2174,6 +2180,15 @@ only those the new policy allows outright. One it refuses is answered with
 the denial a new wait would get. One it would ask about is ended without a
 prompt, with `pane.read denied:` and a reason telling the agent to call
 again.
+
+`allow = ["client.prompt"]` lets agents ask you questions in a box that takes
+your keys, with the [`prompt-user`](mcp.md#asking-you-a-question) tool. The
+answer goes to the agent. With `request = ["client.prompt"]` you are asked each
+time whether the agent may ask: a confirmation shows the whole question, and
+after your `y` the question itself shows. A reload that takes the kind out of
+`allow` ends the questions already asked, on screen or waiting, with an error
+that starts with `client.prompt denied:`. If the kind is then in `request`, the
+error tells the agent to call again.
 
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
 writer is the agent that wrote it, or nobody when you or a pane's program
