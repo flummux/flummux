@@ -323,11 +323,12 @@ deleting act on it.
 
 Three cases differ from tmux. A cursor restored to that place, by DECRC or by
 leaving the alternate screen, is past the column again, so its row is kept where
-tmux erases the last character. The wrap mode in force at the erase decides, not
-the one when the row was printed. And with wrap mode off, a wide character in
-the last column is erased whole, where tmux keeps it. In the last two, EL 0 can
-remove a character that tmux keeps, which is a known defect:
-[#347](https://github.com/flummux/flummux/issues/347).
+tmux erases the last character; if the pane was widened in between, what is
+right of that character is cleared or moved, as in tmux. The wrap mode in force
+at the erase decides, not the one when the row was printed. And with wrap mode
+off, a wide character in the last column is erased whole, where tmux keeps it.
+In the last two, EL 0 can remove a character that tmux keeps, which is a known
+defect: [#347](https://github.com/flummux/flummux/issues/347).
 
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate

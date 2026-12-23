@@ -15,6 +15,16 @@ pub(crate) fn term(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
     t
 }
 
+/// A terminal of `cols.0` columns and 3 rows fed `before`, widened to
+/// `cols.1` columns with the cursor `before` saved, then restored and fed
+/// `after`.
+pub(crate) fn restored_after_widening(cols: (u16, u16), before: &str, after: &str) -> Terminal {
+    let mut t = term(cols.0, 3, before.as_bytes());
+    t.resize(Size::new(cols.1, 3));
+    t.feed(format!("\x1b[H\x1b8{after}").as_bytes());
+    t
+}
+
 /// A 6 x 2 terminal keeping 3 lines of history, its view back one line
 /// to show `top` and `uvwxyz`, under two lines that fill their rows.
 /// Narrowed to 3 columns, the history limit drops those two.

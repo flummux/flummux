@@ -1,9 +1,8 @@
 //! Cursor motion, tab stops, and saving and restoring the cursor.
 //!
 //! Moves are clamped to the screen, or to the scroll region in origin mode,
-//! and every move cancels a pending wrap; a tab to the right with a wrap
-//! pending does not move. Tab counts are clamped to the columns before
-//! looping.
+//! and every move but CHT cancels a pending wrap. Tab counts are clamped to
+//! the columns before looping.
 
 use crate::cell::Pen;
 use crate::charset::Charset;
@@ -50,16 +49,19 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
     emu.dec.origin = emu.saved.origin;
 }
 
-/// Whether the cursor is past the last column: a wrap is pending and wrap
-/// mode is on. The next character then goes to the next row, and nothing on
-/// this row is at the cursor or right of it, so, as in tmux and not in
-/// alacritty, erasing, inserting and deleting from there leave the row alone
-/// (X42). With wrap mode off the cursor is on the last cell, which the next
-/// character overwrites. Unlike in tmux, the wrap mode in force now decides,
-/// not the one when the row was printed, and a wrap that a restored cursor
-/// brings back counts.
-pub(crate) fn past_last_column(emu: &Emulator) -> bool {
-    emu.cursor.pending_wrap && emu.dec.wrap
+/// The column that erasing, inserting and deleting to the right, and tabs,
+/// start from: the cursor's, or the one after it while a wrap is pending and
+/// wrap mode is on. In the last column that is past the end of the row, so,
+/// as in tmux and not in alacritty, they leave the row alone (X42). A cursor
+/// restored after the pane was widened can have a wrap pending left of the
+/// last column: they then start right of the character printed there.
+///
+/// With wrap mode off the cursor is on the cell it last printed, which the
+/// next character overwrites. Unlike in tmux, the wrap mode in force now
+/// decides, not the one when the row was printed, and a wrap that a restored
+/// cursor brings back counts.
+pub(crate) fn effective_col(emu: &Emulator) -> u16 {
+    emu.cursor.col + u16::from(emu.cursor.pending_wrap && emu.dec.wrap)
 }
 
 /// BS: one column left, unless at the first.
@@ -179,21 +181,26 @@ pub(crate) fn to_row(emu: &mut Emulator, row: u16) {
     goto_origin(emu, usize::from(row), col);
 }
 
-/// HT: to the next tab stop, or the last column if there is none. A blank
-/// cell the tab starts from takes a tab character. In the last column it does
-/// nothing, whether or not a wrap is pending, as in tmux (X42).
+/// HT: from the [effective column](effective_col) to the next tab stop, or
+/// the last column if there is none, cancelling a pending wrap. A blank cell
+/// the tab starts from takes a tab character, unless it is the last. With the
+/// cursor in the last column it does nothing, whether or not a wrap is
+/// pending, as in tmux (X42).
 pub(crate) fn tab(emu: &mut Emulator) {
-    let (row, col) = (emu.cursor.row, emu.cursor.col);
-    if col == emu.grid.cols() - 1 {
+    let last = emu.grid.cols() - 1;
+    if emu.cursor.col == last {
         return;
     }
-    if let Some(cell) = emu.grid.cell_mut(row, col)
+    let start = effective_col(emu);
+    if start < last
+        && let Some(cell) = emu.grid.cell_mut(emu.cursor.row, start)
         && cell.ch == ' '
     {
         cell.ch = '\t';
         emu.wrote(1);
     }
-    emu.cursor.col = next_stop(emu, col);
+    emu.cursor.col = next_stop(emu, start);
+    emu.cursor.pending_wrap = false;
 }
 
 /// CHT: `count` tab stops right, stopping at the last column. Unlike HT it
@@ -209,9 +216,11 @@ pub(crate) fn forward_tabs(emu: &mut Emulator, count: u16) {
 }
 
 /// CBT: `count` tab stops left. With no stop to the left the cursor goes
-/// to the first column (X21). It counts from the last column when a wrap is
-/// pending, and cancels the wrap, as in tmux (X42).
+/// to the first column (X21). It counts from the
+/// [effective column](effective_col), at most the last, and cancels a pending
+/// wrap, as in tmux (X42).
 pub(crate) fn backward_tabs(emu: &mut Emulator, count: u16) {
+    emu.cursor.col = effective_col(emu).min(emu.grid.cols() - 1);
     emu.cursor.pending_wrap = false;
     for _ in 0..count.min(emu.grid.cols()) {
         let col = emu.cursor.col;
@@ -255,7 +264,7 @@ fn is_stop(emu: &Emulator, col: u16) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{at, cell, rows, term};
+    use crate::testing::{at, cell, restored_after_widening, rows, term};
 
     /// X42: alacritty wraps to the next row.
     #[test]
@@ -317,5 +326,22 @@ mod tests {
         );
         let t = term(12, 2, b"\t\t\tx\r\n\x1b[5I\x1b[5Iy\x1b[Z\x1b[Zz");
         assert_eq!(rows(&t), ["\t       \t  x", "z          y"]);
+    }
+
+    /// Widening leaves the wrap of a saved cursor pending, in what is then
+    /// the middle of the row. As in tmux, tabs count from the column after
+    /// it, and the next character stays on the row.
+    #[test]
+    fn x42_a_tab_from_a_wrap_restored_after_widening_cancels_it() {
+        for (cols, before, after, row) in [
+            ((5, 20), "abcde\x1b7fgh", "\tx", "abcdefghx"),
+            ((5, 20), "abcde\x1b7", "\tx", "abcde\t  x"),
+            ((5, 6), "abcde\x1b7", "\tx", "abcdex"),
+            ((8, 20), "abcdefgh\x1b7ij", "\tx", "abcdefghij      x"),
+            ((9, 20), "abcdefghi\x1b7jk", "\x1b[Zx", "abcdefghxjk"),
+        ] {
+            let t = restored_after_widening(cols, before, after);
+            assert_eq!(rows(&t), [row, "", ""], "{cols:?} {before:?} {after:?}");
+        }
     }
 }
