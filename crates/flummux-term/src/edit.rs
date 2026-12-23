@@ -619,4 +619,17 @@ mod tests {
             assert_eq!(rows(&t), [row, "", ""], "{seq:?}");
         }
     }
+
+    /// A wide character printed in one column is two columns wide after
+    /// widening (X2). A cursor saved behind it is restored behind both, so
+    /// the character stays whole.
+    #[test]
+    fn x2_a_wrap_restored_after_widening_keeps_a_wide_character() {
+        for cols in [2, 5] {
+            for seq in TO_THE_RIGHT {
+                let t = restored_after_widening((1, cols), "中\x1b7", seq);
+                assert_eq!(rows(&t), ["中", "", ""], "{cols} {seq:?}");
+            }
+        }
+    }
 }

@@ -4,6 +4,8 @@
 //! and every move but CHT cancels a pending wrap. Tab counts are clamped to
 //! the columns before looping.
 
+use flummux_protocol::CellWidth;
+
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::terminal::{CursorState, Emulator};
@@ -54,14 +56,25 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
 /// wrap mode is on. In the last column that is past the end of the row, so,
 /// as in tmux and not in alacritty, they leave the row alone (X42). A cursor
 /// restored after the pane was widened can have a wrap pending left of the
-/// last column: they then start right of the character printed there.
+/// last column: they then start right of the character printed there, which
+/// for a wide character printed in one column is after its spacer (X2).
 ///
 /// With wrap mode off the cursor is on the cell it last printed, which the
 /// next character overwrites. Unlike in tmux, the wrap mode in force now
 /// decides, not the one when the row was printed, and a wrap that a restored
 /// cursor brings back counts.
 pub(crate) fn effective_col(emu: &Emulator) -> u16 {
-    emu.cursor.col + u16::from(emu.cursor.pending_wrap && emu.dec.wrap)
+    let CursorState {
+        row,
+        col,
+        pending_wrap,
+    } = emu.cursor;
+    if !pending_wrap || !emu.dec.wrap {
+        return col;
+    }
+    let next = emu.grid.cell(row, col + 1);
+    let on_wide = next.is_some_and(|cell| cell.width == CellWidth::WideSpacer);
+    col + 1 + u16::from(on_wide)
 }
 
 /// BS: one column left, unless at the first.
@@ -344,6 +357,18 @@ mod tests {
         ] {
             let t = restored_after_widening(cols, before, after);
             assert_eq!(rows(&t), [row, "", ""], "{cols:?} {before:?} {after:?}");
+        }
+    }
+
+    /// A wrap restored behind a wide character printed in one column is
+    /// behind both of its columns after widening (X2).
+    #[test]
+    fn x2_a_tab_from_a_wrap_restored_after_widening_keeps_a_wide_character() {
+        let blank_after = "中 \t     x";
+        for (cols, after, row) in [(2, "\t", "中"), (3, "\t", "中"), (20, "\tx", blank_after)] {
+            let t = restored_after_widening((1, cols), "中\x1b7", after);
+            assert_eq!(rows(&t), [row, "", ""], "{cols} {after:?}");
+            assert_eq!(cell(&t, 0, 1).ch, ' ', "{cols} {after:?}");
         }
     }
 }
