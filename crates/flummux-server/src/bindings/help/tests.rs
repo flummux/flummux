@@ -12,6 +12,15 @@ fn flags_in(usage: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The flags that `form`, a form of a command's usage, gives a value.
+fn valued_in(form: &str) -> BTreeSet<&str> {
+    form.split(['[', ']'])
+        .filter_map(|piece| piece.split_once(' '))
+        .filter(|(flag, value)| flag.starts_with('-') && !value.is_empty())
+        .map(|(flag, _)| flag)
+        .collect()
+}
+
 /// The flags the parser takes for `spec`'s command.
 fn accepted(spec: &Spec) -> BTreeSet<String> {
     let directions = DIRECTIONS.iter().map(|(flag, _)| flag);
@@ -95,6 +104,21 @@ fn the_help_says_which_flags_take_a_value() {
             } else if label.starts_with('-') {
                 assert!(!spec.valued.contains(label), "{} {label}", spec.name);
             }
+        }
+    }
+}
+
+#[test]
+fn every_form_of_the_usage_gives_a_value_to_the_flags_that_take_one() {
+    for spec in specs() {
+        for form in spec.help.usage {
+            let flags = flags_in(form);
+            let valued: BTreeSet<&str> = flags
+                .iter()
+                .map(String::as_str)
+                .filter(|flag| spec.valued.contains(flag))
+                .collect();
+            assert_eq!(valued_in(form), valued, "{} {form}", spec.name);
         }
     }
 }
