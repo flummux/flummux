@@ -2,12 +2,14 @@
 //! panes, and clients speaking the wire protocol.
 #![cfg(test)]
 
+mod fifo;
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use flummux_config::Status;
+use fifo::{closed, fifo, reading_end};
+use flummux_config::{RemainOnExit, Status};
 use flummux_protocol::{
     AgentReply, AgentRequest, ClientMessage, DetachReason, PROTOCOL_VERSION, PanesOf,
     ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
@@ -589,4 +591,25 @@ async fn an_agent_that_does_not_read_its_replies_holds_one_at_a_time() {
         captured_every_line(reply(&mut reader, id).await);
     }
     lists_sessions(&mut reader, UNREAD + 1).await;
+}
+
+#[tokio::test]
+async fn a_program_that_outlives_its_dead_pane_loses_its_terminal() {
+    let server = TestServer::start_with(|o| o.remain_on_exit = RemainOnExit::On);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = fifo(dir.path());
+    let held = reading_end(&path);
+    // The shell opens the FIFO before it starts the job, so the job holds it
+    // from its first moment, and only its end closes it: when its read of the
+    // terminal ends, as it ignores the hang-up.
+    let script = format!(
+        "exec 3>'{}' 4<&0; trap '' HUP; cat <&4 & exit 0",
+        path.display()
+    );
+    let mut client = TestClient::create(&server.paths, sh(&script)).await;
+    client.wait_for_text("Pane is dead (status 0)").await;
+    let read = timeout(GUARD, closed(held)).await;
+    read.expect("the job ends")
+        .expect("the watcher reports")
+        .expect("read the FIFO");
 }

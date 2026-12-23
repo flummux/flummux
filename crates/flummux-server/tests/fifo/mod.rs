@@ -9,6 +9,7 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use tokio::net::unix::pipe;
 use tokio::sync::oneshot;
 
 /// Makes a FIFO named `held` in `dir` and returns its path.
@@ -20,6 +21,16 @@ pub(crate) fn fifo(dir: &Path) -> PathBuf {
         .expect("run mkfifo");
     assert!(made.success(), "mkfifo failed");
     path
+}
+
+/// Opens the reading end of the FIFO at `path`, for [`closed`], without
+/// waiting for a writer.
+pub(crate) fn reading_end(path: &Path) -> OwnedFd {
+    pipe::OpenOptions::new()
+        .open_receiver(path)
+        .expect("open the FIFO")
+        .into_blocking_fd()
+        .expect("make the FIFO blocking")
 }
 
 /// Reads `held` to end of file on a detached thread, reporting how many bytes

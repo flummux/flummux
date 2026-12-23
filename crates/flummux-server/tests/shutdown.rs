@@ -14,12 +14,11 @@ mod support;
 
 use std::thread;
 
-use fifo::{closed, fifo};
+use fifo::{closed, fifo, reading_end};
 use flummux_protocol::{DetachReason, ServerMessage};
 use flummux_server::{ServeOutcome, serve};
 use rustix::process::{Signal, getpid, kill_process};
 use support::{TestClient, options, sh, temp_paths};
-use tokio::net::unix::pipe;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
@@ -27,11 +26,7 @@ use tokio::time::timeout;
 async fn stopping_the_server_says_goodbye_and_kills_every_pane() {
     let (dir, paths) = temp_paths();
     let path = fifo(dir.path());
-    let held = pipe::OpenOptions::new()
-        .open_receiver(&path)
-        .expect("open the FIFO")
-        .into_blocking_fd()
-        .expect("make the FIFO blocking");
+    let held = reading_end(&path);
     let opts = options(&paths);
     // The server gets a runtime of its own that ends when `serve` returns, as
     // in the real binary: the goodbye must be written, and the panes' processes

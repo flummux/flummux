@@ -1351,6 +1351,12 @@ an agent gets holds search text it did not supply.
   the same way whether each teardown reaped its process or failed to (a
   failure is logged), so the server exiting does not prove every pane's
   process is gone.
+  A pane that `remain-on-exit` keeps closes its master when it becomes dead
+  (`Pane::let_go`), so a dead pane holds no terminal and no task, and a
+  program left running on the terminal then gets an error or end of file
+  rather than blocking on one that nobody reads. That can be later than the
+  exit: a program left behind that keeps printing keeps the pane live while
+  its output is read.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`), like an agent's request that
   creates one, is answered once the pane's process has started or failed to,
