@@ -312,3 +312,24 @@ fn agent_repeats_its_own_search_and_a_person_repeats_any() {
     assert!(matches!(err, Err(CommandError::NoSearch)), "{err:?}");
     assert_eq!(at(&h), before);
 }
+
+#[test]
+fn agent_copies_a_match_of_its_own_search_and_of_no_other() {
+    let mut h = agent_pane_printing(format!("a {PHRASE}").as_bytes());
+    allowing(&mut h, &[CommandKind::BufferWrite]);
+    h.run(human(1), searching(P1, PHRASE)).unwrap();
+    let nothing = Outcome::CopyModeActed {
+        buffer: None,
+        clipboard: false,
+        left: false,
+    };
+    for name in ["copy-selection", "append-selection"] {
+        let (result, lines) = capture_info(|| h.run(agent(7), act(P1, name)));
+        assert_eq!(result.ok(), Some(nothing.clone()), "{name}");
+        assert!(lines.iter().all(|l| !l.contains(PHRASE)), "{lines:?}");
+    }
+    assert_eq!(newest(&h), None);
+    h.run(agent(7), searching(P1, PHRASE)).unwrap();
+    h.run(agent(7), act(P1, "copy-selection")).unwrap();
+    assert_eq!(newest(&h), Some((PHRASE.into(), Some(AgentId(7)))));
+}

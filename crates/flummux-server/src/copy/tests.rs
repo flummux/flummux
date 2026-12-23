@@ -2,7 +2,9 @@ use flummux_config::ModeKeys;
 use flummux_protocol::{Size, TermModes};
 
 use super::action::{ALIASES, NAMES};
-use super::{Acted, AfterCopy, CopyAction, CopyMode, CopySource, Ctx, Motion, Pos, RectChange};
+use super::{
+    Acted, AfterCopy, CopyAction, CopyLimits, CopyMode, CopySource, Ctx, Motion, Pos, RectChange,
+};
 use crate::render::Look;
 use crate::screen::frozen_lines;
 
@@ -352,6 +354,12 @@ fn a_wide_character_cut_by_a_narrow_pane_is_not_drawn_half() {
 
 const MAX: usize = crate::buffers::MAX_BUFFER_BYTES;
 
+/// What bounds a person's copy.
+pub(super) const PERSON: CopyLimits = CopyLimits {
+    agent: None,
+    bytes: MAX,
+};
+
 #[test]
 fn every_name_round_trips_and_aliases_map_to_copies() {
     for &(name, action) in NAMES {
@@ -402,11 +410,11 @@ fn a_count_repeats_a_motion_and_stops_when_nothing_moves() {
     let mut c = copy_of(10, 5, 100, &numbered(20));
     let e = ctx(5, ModeKeys::Emacs);
     assert_eq!(
-        c.act(CopyAction::Move(Motion::CursorUp), 3, &e, MAX),
+        c.act(CopyAction::Move(Motion::CursorUp), 3, &e, PERSON),
         Acted::Stayed
     );
     assert_eq!(c.cursor().line, 16);
-    c.act(CopyAction::Move(Motion::CursorUp), 65_535, &e, MAX);
+    c.act(CopyAction::Move(Motion::CursorUp), 65_535, &e, PERSON);
     assert_eq!(c.cursor().line, 0);
 }
 
@@ -414,12 +422,12 @@ fn a_count_repeats_a_motion_and_stops_when_nothing_moves() {
 fn copy_and_cancel_returns_the_text_and_what_follows() {
     let mut c = copy_of(20, 3, 0, b"abcdef");
     let vi = ctx(3, ModeKeys::Vi);
-    c.act(CopyAction::Move(Motion::HistoryTop), 1, &vi, MAX);
-    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
-    c.act(CopyAction::Move(Motion::CursorRight), 2, &vi, MAX);
+    c.act(CopyAction::Move(Motion::HistoryTop), 1, &vi, PERSON);
+    c.act(CopyAction::BeginSelection, 1, &vi, PERSON);
+    c.act(CopyAction::Move(Motion::CursorRight), 2, &vi, PERSON);
     let copy = CopyAction::from_name("copy-selection-and-cancel").unwrap();
     assert_eq!(
-        c.act(copy, 5, &vi, MAX),
+        c.act(copy, 5, &vi, PERSON),
         Acted::Copied {
             text: "abc".to_owned(),
             append: false,
@@ -428,7 +436,7 @@ fn copy_and_cancel_returns_the_text_and_what_follows() {
     );
     let line = CopyAction::from_name("copy-line").unwrap();
     assert_eq!(
-        c.act(line, 1, &vi, MAX),
+        c.act(line, 1, &vi, PERSON),
         Acted::Copied {
             text: "abcdef".to_owned(),
             append: false,
@@ -443,15 +451,18 @@ fn cancel_leaves_and_exit_at_bottom_leaves_on_reaching_it() {
     for (exit_at_bottom, after) in [(true, Acted::Left), (false, Acted::Stayed)] {
         let lines = frozen_lines(Size { cols: 10, rows: 3 }, 100, &numbered(20));
         let mut c = CopyMode::new(lines, 0, 3, exit_at_bottom);
-        c.act(CopyAction::Move(Motion::PageUp), 1, &e, MAX);
+        c.act(CopyAction::Move(Motion::PageUp), 1, &e, PERSON);
         assert_eq!(
-            c.act(CopyAction::Move(Motion::CursorUp), 1, &e, MAX),
+            c.act(CopyAction::Move(Motion::CursorUp), 1, &e, PERSON),
             Acted::Stayed
         );
-        assert_eq!(c.act(CopyAction::Move(Motion::PageDown), 1, &e, MAX), after);
+        assert_eq!(
+            c.act(CopyAction::Move(Motion::PageDown), 1, &e, PERSON),
+            after
+        );
     }
     let mut c = copy_of(10, 3, 0, b"x");
-    assert_eq!(c.act(CopyAction::Cancel, 1, &e, MAX), Acted::Left);
+    assert_eq!(c.act(CopyAction::Cancel, 1, &e, PERSON), Acted::Left);
 }
 
 #[test]
@@ -459,7 +470,7 @@ fn rect_changes_toggle_on_and_off() {
     let mut c = copy_of(10, 3, 0, b"x");
     let e = ctx(3, ModeKeys::Emacs);
     let mut rect = |change| {
-        c.act(CopyAction::Rect(change), 1, &e, MAX);
+        c.act(CopyAction::Rect(change), 1, &e, PERSON);
         c.rect()
     };
     assert!(rect(RectChange::Toggle));

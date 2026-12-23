@@ -612,8 +612,15 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   As in tmux, a line selection ends with a newline under vi keys
   and without one under emacs keys, so a command copied by a triple click does
   not run when it is pasted; a blank line alone then copies nothing. A
-  rectangle's rows are joined by newlines, with none at the end. A copy with no
-  selection makes no buffer. More than a buffer's 1 MiB is refused
+  rectangle's rows are joined by newlines, with none at the end. With no
+  selection, the copies named for one (`copy-selection`, `append-selection`
+  and their variants) take the search match at the cursor, as in tmux: the one
+  drawn in `copy-mode-current-match-style`, or else the one that ends just
+  before the cursor. With no such match they make no buffer. The matches
+  stay highlighted, and so can be copied, until copy mode ends; tmux drops both
+  after a copy that clears the selection and, under emacs keys, once the cursor
+  moves. A match partly off the view is copied whole; tmux copies only the part
+  on the view, or nothing. More than a buffer's 1 MiB is refused
   (`buffer too large`), and copy mode stays on.
 - **Searching.** `/` and `?` under vi keys (`C-s` and `C-r` under emacs
   keys) open a prompt, `Search down` or `Search up`, that takes the text to
@@ -632,7 +639,9 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   way it went and `N` the other way; the last search belongs to the pane and
   is kept after copy mode ends, so `n` in a later copy mode repeats it. An
   agent may repeat only a search it typed itself: a repeat of anyone else's
-  fails with `no search to repeat`, as if there were none. Every
+  fails with `no search to repeat`, as if there were none. Nor does an agent's
+  `copy-selection`, `append-selection` or variant of these take, with no
+  selection, the match of such a search: it makes no buffer. Every
   match on show is drawn in `copy-mode-match-style`, the one at the cursor in
   `copy-mode-current-match-style`, until copy mode ends. A search that finds
   nothing fails with the message `no match for "TEXT"` and moves

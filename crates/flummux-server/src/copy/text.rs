@@ -1,11 +1,12 @@
-//! The text copy mode copies: of the selection, of a logical line, and from
-//! the cursor to the end of its logical line.
+//! The text copy mode copies: of the selection, of the search match at the
+//! cursor, of a logical line, and from the cursor to the end of its logical
+//! line.
 
 use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth};
 
 use super::select::{Shape, Span};
-use super::{CopyMode, Pos};
+use super::{CopyLimits, CopyMode, Pos};
 
 /// Text being built, which stops growing once it is longer than its limit.
 struct Text {
@@ -99,6 +100,17 @@ impl CopyMode {
             Shape::Rect => {
                 self.push_rect(&mut text, &span);
             }
+        }
+        text.out
+    }
+
+    /// The text of the search match a copy takes on a view of `rows` rows,
+    /// also the part of it off the view, built only until it is longer than
+    /// `limits` allow; empty with no match that the asker may copy.
+    pub(super) fn match_text(&self, rows: u16, limits: CopyLimits) -> String {
+        let mut text = Text::new(limits.bytes);
+        if let Some((start, end)) = self.match_to_copy(rows, limits.agent) {
+            self.push_range(&mut text, start, end);
         }
         text.out
     }

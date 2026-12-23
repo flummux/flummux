@@ -1286,6 +1286,18 @@ one-letter matches (every cell but each row's last) takes about 2 ms per
 frame, against about 0.3 ms with no search; a view with fewer matches costs
 less. The highlights
 are composed into the frame by the server, so nothing new crosses the wire.
+
+With no selection, `copy-selection`, `append-selection` and their variants take
+the search match at the cursor: the current match, or else the one that ends
+just before the cursor. It is found with the marks the view is drawn from, so
+what is copied is what is highlighted. The copy runs that pass once, at the
+width the copy was frozen at, where the budget never runs out, so a match on a
+row a narrowed pane leaves unmarked is still copied. The rule is tmux's, with
+two departures. The match can be copied until copy mode ends, because the
+highlights stay that long; tmux drops them earlier. And a match partly off the
+view is copied whole, because a copied hash that lacks its end is of no use;
+tmux copies only the part on the view, or nothing.
+
 Searching is a `Command` (`CopyModeSearch`, kind `pane.scroll`), also checked
 as `pane.read`, since whether it finds a match tells what the history holds.
 
@@ -1297,8 +1309,11 @@ it. An agent may repeat only a search it typed; any other repeat fails as
 policy checks authorise the pane, not another actor's text, and a repeat that
 ran would tell the agent, besides any error quoting the text, whether that
 text occurs in a copy it can fill with output of its choosing: a one-bit
-oracle that guessing can turn into the text. So no reply, error or audit line
-an agent gets holds search text it did not supply.
+oracle that guessing can turn into the text. For the same reason an
+agent's `copy-selection`, `append-selection` or variant of these takes, with
+no selection, a match only of a search the agent typed, since the buffer would
+hold the text; otherwise it does what it does with no match. So no reply, error
+or audit line an agent gets holds search text it did not supply.
 
 ### Concurrency: tokio, with an actor owning the state
 

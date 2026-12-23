@@ -429,7 +429,9 @@ Copy mode fills them from what a pane shows and has shown:
    `C-s` and `C-r` ask for text to search down or up for; `n` goes to the
    next match and `N` back the other way.
 4. `M-w` copies the selection into a new paste buffer and onto your
-   terminal's clipboard, and leaves copy mode. `q` or `Escape` leaves
+   terminal's clipboard, and leaves copy mode. With nothing selected it
+   copies the search match at the cursor, so `C-s`, a word, `Enter` and `M-w`
+   copy that word. `q` or `Escape` leaves
    without copying.
 5. `prefix ]` pastes it.
 

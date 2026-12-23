@@ -6,14 +6,13 @@ use super::piece::{Needle, Piece};
 use super::{
     LastSearch, SEARCH_BUDGET, SearchDirection, SearchEnd, SearchLimits, SearchRun, SearchText,
 };
-use crate::buffers::MAX_BUFFER_BYTES as MAX;
-use crate::copy::tests::{copy_of, ctx};
+use crate::copy::tests::{PERSON, copy_of, ctx};
 use crate::copy::{CopyAction, CopyMode, Ctx, Motion, Pos};
 use crate::render::Look;
 
 /// A 3-row vi copy of `output` at `cols` columns, every line kept, cursor
 /// at the top.
-fn vi_at_top(cols: u16, output: &[u8]) -> (CopyMode, Ctx<'static>) {
+pub(super) fn vi_at_top(cols: u16, output: &[u8]) -> (CopyMode, Ctx<'static>) {
     let mut c = copy_of(cols, 3, 100, output);
     let vi = ctx(3, ModeKeys::Vi);
     c.motion(Motion::HistoryTop, &vi);
@@ -142,7 +141,7 @@ fn last(text: &str, direction: SearchDirection) -> LastSearch {
     }
 }
 
-fn run(text: &str, direction: SearchDirection) -> SearchRun {
+pub(super) fn run(text: &str, direction: SearchDirection) -> SearchRun {
     SearchRun {
         last: last(text, direction),
         reverse: false,
@@ -151,7 +150,7 @@ fn run(text: &str, direction: SearchDirection) -> SearchRun {
     }
 }
 
-const WRAP: SearchLimits = SearchLimits {
+pub(super) const WRAP: SearchLimits = SearchLimits {
     wrap: true,
     budget: SEARCH_BUDGET,
 };
@@ -256,7 +255,7 @@ fn without_wrap_a_search_stops_at_the_end() {
 #[test]
 fn nothing_found_changes_nothing() {
     let (mut c, vi) = vi_at_top(40, b"alpha\r\nbeta");
-    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    c.act(CopyAction::BeginSelection, 1, &vi, PERSON);
     let before = (c.cursor(), c.top(), c.selection);
     assert_eq!(
         c.search(&run("zzz", SearchDirection::Down), &vi, WRAP),
@@ -471,7 +470,7 @@ fn styles(cells: &[Cell], look: &Look) -> String {
 }
 
 /// The styles of a `cols` x `rows` view of `c`, row by row.
-fn drawn(c: &CopyMode, cols: u16, rows: u16) -> Vec<String> {
+pub(super) fn drawn(c: &CopyMode, cols: u16, rows: u16) -> Vec<String> {
     let look = Look::default();
     let snapshot = c.snapshot(
         Size::new(cols, rows),
@@ -504,7 +503,7 @@ fn the_selection_is_drawn_over_marks_and_wide_characters_whole() {
     let (mut c, vi) = vi_at_top(12, "x漢y 漢".as_bytes());
     c.search(&run("漢", SearchDirection::Down), &vi, WRAP);
     assert_eq!(&drawn(&c, 12, 3)[0][..8], ".CC..MM.");
-    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    c.act(CopyAction::BeginSelection, 1, &vi, PERSON);
     assert_eq!(&drawn(&c, 12, 3)[0][..3], ".SS");
 }
 
@@ -790,7 +789,7 @@ fn text_built_past_a_piece_spends_the_budget() {
 /// A 50-row vi copy, 500 columns wide, of 60 lines of 500 `a`s, the
 /// `landed`th of them starting with `needle`, after a search for `needle`
 /// from the top.
-fn wide_dense_copy(landed: usize) -> CopyMode {
+pub(super) fn wide_dense_copy(landed: usize) -> CopyMode {
     let line = |i| {
         if i == landed {
             format!("needle{}", "a".repeat(494))

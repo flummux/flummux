@@ -7,7 +7,7 @@ use super::State;
 use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
-use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
+use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyLimits, CopyMode, Ctx, Motion};
 use crate::model::{ClientId, CopyRun, PaneId, SelectionRun, SessionId};
 
 pub(super) use search::SEARCH_PROMPT;
@@ -101,7 +101,11 @@ impl State {
         clipboard: Option<ClientId>,
     ) -> Result<Outcome, CommandError> {
         let (session, rows, mut copy) = self.take_copy(pane)?;
-        let acted = copy.act(action, count, &self.copy_ctx(rows), MAX_BUFFER_BYTES);
+        let limits = CopyLimits {
+            agent: actor.agent(),
+            bytes: MAX_BUFFER_BYTES,
+        };
+        let acted = copy.act(action, count, &self.copy_ctx(rows), limits);
         let result = self.finish_act(actor, &mut copy, acted, clipboard);
         let left = matches!(result, Ok(Outcome::CopyModeActed { left: true, .. }));
         if !left {
