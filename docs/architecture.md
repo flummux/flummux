@@ -213,8 +213,8 @@ latest input is the forwarded start of a bracket, most often a lone Escape,
 leaves the bytes that carry that bracket on to the program.
 
 `switch-client -t` moves the client to another session instead of switching its
-key table: it dispatches the `AttachClient` that choosing a session in
-`choose-tree` does, of kind `client.attach`, both built by
+key table: it dispatches the `AttachClient` that choosing another session
+in `choose-tree` does, of kind `client.attach`, both built by
 `Command::show_session`. The command always dispatches it, so naming the session
 the client shows already is a use of that session, as in tmux, but
 `State::attach_client` then draws nothing again and leaves pane numbers up.
