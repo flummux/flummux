@@ -353,6 +353,21 @@ fn buffer_options(options: &flummux_config::Options) -> Result<BufferOptions, Se
     })
 }
 
+/// The variables `set-titles-string` refuses, each with the reason. Both are
+/// looked up when a format is expanded, and nothing redraws a title when they
+/// change.
+const NOT_IN_TITLES: [(Variable, &str); 2] = [
+    (
+        Variable::PaneCurrentCommand,
+        "with automatic-rename on, #{window_name} follows the active pane's command",
+    ),
+    (
+        Variable::PaneCurrentPath,
+        "no title is sent when a program changes directory; a shell can put its directory in \
+         #{pane_title}",
+    ),
+];
+
 /// The naming options, with `set-titles-string` parsed and checked whether or
 /// not `set-titles` is on, following its `E:` into the user options `user`.
 fn naming_options(
@@ -362,11 +377,14 @@ fn naming_options(
     const OPTION: &str = "set-titles-string";
     let format = Format::parse(&options.set_titles_string, Scope::Pane, OPTION)
         .map_err(|error| SettingsError::option(OPTION, error.to_string()))?;
-    if format.reaches(Variable::PaneCurrentCommand, user) {
+    let refused = NOT_IN_TITLES
+        .iter()
+        .find(|(variable, _)| format.reaches(*variable, user));
+    if let Some((variable, reason)) = refused {
+        let name = variable.name();
         return Err(SettingsError::option(
             OPTION,
-            "pane_current_command is not available in set-titles-string: with \
-             automatic-rename on, #{window_name} follows the active pane's command",
+            format!("{name} is not available in {OPTION}: {reason}"),
         ));
     }
     Ok(NamingOptions {
@@ -689,8 +707,20 @@ mod tests {
         assert_eq!(direction(both), Ok(Some(RippleDirection::Both)));
     }
 
+    /// The variables `set-titles-string` refuses, each with its message.
+    const REFUSED_IN_TITLES: [(&str, &str); 2] = [
+        (
+            "pane_current_command",
+            "[options] set-titles-string: pane_current_command is not available in set-titles-string: with automatic-rename on, #{window_name} follows the active pane's command",
+        ),
+        (
+            "pane_current_path",
+            "[options] set-titles-string: pane_current_path is not available in set-titles-string: no title is sent when a program changes directory; a shell can put its directory in #{pane_title}",
+        ),
+    ];
+
     #[test]
-    fn set_titles_string_is_a_pane_format_without_the_current_command() {
+    fn set_titles_string_is_a_pane_format_without_the_probed_variables() {
         let resolve = |text: &str| {
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh"))
         };
@@ -707,12 +737,10 @@ mod tests {
             bad.to_string(),
             "[options] set-titles-string: unknown format variable: nope"
         );
-        let costly =
-            resolve("[options]\nset-titles-string = \"#{pane_current_command}\"").unwrap_err();
-        assert_eq!(
-            costly.to_string(),
-            "[options] set-titles-string: pane_current_command is not available in set-titles-string: with automatic-rename on, #{window_name} follows the active pane's command"
-        );
+        for (variable, refused) in REFUSED_IN_TITLES {
+            let text = format!("[options]\nset-titles-string = \"#{{{variable}}}\"");
+            assert_eq!(resolve(&text).unwrap_err().to_string(), refused);
+        }
         let off = resolve("[options]\nautomatic-rename = false\nallow-rename = true")
             .unwrap()
             .naming;
@@ -720,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_may_expand_a_user_option_that_does_not_reach_the_current_command() {
+    fn a_title_may_expand_a_user_option_that_reaches_no_probed_variable() {
         let resolve = |user: &str| {
             let text = format!(
                 "[options]\nset-titles-string = \"#{{E:@title}}\"\n[user-options]\n{user}\n"
@@ -735,16 +763,17 @@ mod tests {
         ] {
             assert!(resolve(loads).is_ok(), "{loads:?}");
         }
-        let refused = "[options] set-titles-string: pane_current_command is not available in set-titles-string: with automatic-rename on, #{window_name} follows the active pane's command";
-        for reaching in [
-            "title = \"#{pane_current_command}\"",
-            "title = \"#{E:@inner}\"\ninner = \"#{=5:pane_current_command}\"",
-        ] {
-            assert_eq!(
-                resolve(reaching).unwrap_err().to_string(),
-                refused,
-                "{reaching:?}"
-            );
+        for (variable, refused) in REFUSED_IN_TITLES {
+            for reaching in [
+                format!("title = \"#{{{variable}}}\""),
+                format!("title = \"#{{E:@inner}}\"\ninner = \"#{{=5:{variable}}}\""),
+            ] {
+                assert_eq!(
+                    resolve(&reaching).unwrap_err().to_string(),
+                    refused,
+                    "{reaching:?}"
+                );
+            }
         }
     }
 
