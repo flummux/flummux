@@ -46,7 +46,8 @@ pub(crate) const REPLY_BACKLOG: usize = 64 * 1024;
 /// for this long plus however long each of its reads takes to send and feed.
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
 /// How long a pane's process gets to react to the hang-up once its handle is
-/// dropped, before its process group is killed.
+/// dropped or a write to its terminal fails, before its process group is
+/// killed.
 pub(crate) const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// What to run in a pane.
@@ -458,17 +459,21 @@ impl PaneWriter for PtyWriter {
 /// handle is dropped or a write fails. A size is applied before the next
 /// write starts and while a write waits on the child, so input the child is
 /// not reading never holds it back. A size the PTY refuses is logged and the
-/// pane keeps its old size. Dropping `hangup` on the way out tells the reader
-/// to let go of the master: it holds the other half, so without that the
-/// master would stay open and the child would never see a hang-up.
+/// pane keeps its old size.
+///
+/// This task, the read task and the handle's probe each hold the master, and
+/// the kernel hangs up the child only once all three let go. When the handle
+/// is dropped its probe goes with it, and dropping `hangup` on the way out
+/// tells the reader to let go too, so the master closes. When a write fails
+/// the probe still holds the master, so this task sends [`InputFailed`] and
+/// the read task hangs up the child itself.
 async fn write_task<W: PaneWriter>(
     mut writer: W,
     mut input: Drain,
     mut sizes: watch::Receiver<Size>,
     mut handle_dropped: oneshot::Receiver<()>,
-    hangup: oneshot::Sender<()>,
+    hangup: oneshot::Sender<InputFailed>,
 ) {
-    let _hangup = hangup;
     loop {
         // Dropping the handle abandons queued input and an in-flight write
         // alike: the pane is going away, so nobody wants them delivered.
@@ -488,12 +493,18 @@ async fn write_task<W: PaneWriter>(
             Ok(Delivery::Written) => {}
             Ok(Delivery::Abandoned) => break,
             Err(err) => {
-                tracing::warn!(%err, "writing to the pane failed; closing the pane's input");
+                tracing::warn!(%err, "writing to the pane failed; hanging up its process");
+                let _ = hangup.send(InputFailed);
                 break;
             }
         }
     }
 }
+
+/// Sent by the write task to the read task when it ends because a write
+/// failed.
+#[derive(Debug)]
+struct InputFailed;
 
 /// How a write handed to [`write_through`] ended.
 enum Delivery {
@@ -551,8 +562,8 @@ impl PaneReader for PtyReader {
 }
 
 /// Forwards output until EOF, a failed read or the hang-up, then reports the
-/// exit. After a failed read it hangs up the process group itself; after EOF
-/// it sends no signal.
+/// exit. After a failed read, or once the write task reports a failed write,
+/// it hangs up the process group itself; after EOF it sends no signal.
 ///
 /// One read is in flight at a time: after sending an
 /// [`Output`](PaneEvent::Output), the task reads again only once its
@@ -565,9 +576,10 @@ impl PaneReader for PtyReader {
 /// `Exited` follows the full feeding of the last read. The drain therefore
 /// bounds the time spent reading after the exit, not the time until
 /// `Exited`: a descendant that never stops writing keeps the pane open for
-/// as long as its reads take to send and feed. A hang-up ends the wait for
-/// a read to be fed at once: nobody wants the rest of a dropped pane's
-/// output.
+/// as long as its reads take to send and feed. A hang-up, whether the handle
+/// was dropped or a write failed, ends the wait for a read to be fed at once,
+/// and all further reading: nobody wants the rest of the output of a pane that
+/// is ending.
 ///
 /// The backpressure on a flooding child is the read gate above: it reads again
 /// only once its read is fed, so it stalls its own pane, not the server.
@@ -581,7 +593,7 @@ async fn read_task<R: PaneReader>(
     mut reader: R,
     mut child: Child,
     events: mpsc::Sender<PaneEvent>,
-    mut hangup: oneshot::Receiver<()>,
+    mut hangup: oneshot::Receiver<InputFailed>,
 ) {
     let mut buf = vec![0; MAX_CHUNK];
     let mut drain_until = None;
@@ -599,8 +611,8 @@ async fn read_task<R: PaneReader>(
                     None => reader.read(&mut buf).await,
                 }
             } => read,
-            // Only ever resolves with `Err`: the sender is dropped, never used.
-            _ = &mut hangup => {
+            told = &mut hangup => {
+                hang_up_if_failed(&child, &told);
                 cancelled = true;
                 break;
             }
@@ -625,11 +637,12 @@ async fn read_task<R: PaneReader>(
                     cancelled = true;
                     break;
                 }
-                // Both only ever resolve with `Err`: their senders are
-                // dropped, never used.
                 tokio::select! {
+                    // Only ever resolves with `Err`: the sender is dropped,
+                    // never used.
                     _ = fed => {}
-                    _ = &mut hangup => {
+                    told = &mut hangup => {
+                        hang_up_if_failed(&child, &told);
                         cancelled = true;
                         break;
                     }
@@ -663,24 +676,23 @@ async fn read_task<R: PaneReader>(
 /// Waits for the pane's process. Once the pane is cancelled nobody wants its
 /// output, so a process that outlasts the hang-up and [`TEARDOWN_GRACE`] (one
 /// that ignores `SIGHUP`) has its whole process group killed rather than being
-/// waited for forever. The group is signalled only in that case, while the
+/// waited for forever. The group is killed only in that case, while the
 /// leader is still unreaped; the leader is then reaped, so its status is
 /// collected.
 ///
-/// `hangup` is the pane's hang-up while it has not fired, or `None` when the
-/// pane is already cancelled. Output can end (EOF or a read error) while the
-/// process runs on, so the pane may still be cancelled during this wait. Until
-/// it is, the wait has no limit, for a process hung up after a failed read as
-/// for one whose output has ended.
+/// `hangup` resolves when the pane is cancelled: its handle is dropped, or a
+/// write to it fails. It is `None` when that has already happened. Output can
+/// end (EOF or a read error) while the process runs on, so the pane may still
+/// be cancelled during this wait. Until it is, the wait has no limit, for a
+/// process hung up after a failed read as for one whose output has ended.
 async fn reap(
     child: &mut Child,
-    hangup: Option<&mut oneshot::Receiver<()>>,
+    hangup: Option<&mut oneshot::Receiver<InputFailed>>,
 ) -> std::io::Result<ExitStatus> {
     if let Some(hangup) = hangup {
-        // Only ever resolves with `Err`: the sender is dropped, never used.
         tokio::select! {
             status = child.wait() => return status,
-            _ = hangup => {}
+            told = hangup => hang_up_if_failed(child, &told),
         }
     }
     if let Ok(status) = timeout(TEARDOWN_GRACE, child.wait()).await {
@@ -688,6 +700,15 @@ async fn reap(
     }
     signal_group(child, Signal::KILL)?;
     child.wait().await
+}
+
+/// Hangs up the process group of the pane's process if the write task `told`
+/// of a failed write. If it told nothing, the pane's handle is gone: the
+/// master closes, and the kernel sends the hang-up.
+fn hang_up_if_failed(child: &Child, told: &Result<InputFailed, oneshot::error::RecvError>) {
+    if told.is_ok() {
+        hang_up(child);
+    }
 }
 
 /// Hangs up the process group of the pane's process because its terminal
@@ -930,13 +951,14 @@ mod tests {
     }
 
     /// Starts a write task on `w` with a fresh handle, and returns the
-    /// handle, the task and what the task drops to hang up the reader.
+    /// handle, the task and what tells the reader that the task has ended: a
+    /// value after a failed write, and being dropped otherwise.
     ///
     /// The task first runs at the test's first `.await`: tests run on one
     /// thread, so whatever the test sends before then is already waiting.
     fn writer<W: PaneWriter + 'static>(
         w: W,
-    ) -> (PaneHandle, JoinHandle<()>, oneshot::Receiver<()>) {
+    ) -> (PaneHandle, JoinHandle<()>, oneshot::Receiver<InputFailed>) {
         let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
         let (hangup_tx, hangup_rx) = oneshot::channel();
         let task = tokio::spawn(write_task(w, io.input, io.sizes, io.alive, hangup_tx));
@@ -1193,7 +1215,7 @@ mod tests {
     async fn stalled() -> (
         PaneHandle,
         JoinHandle<()>,
-        oneshot::Receiver<()>,
+        oneshot::Receiver<InputFailed>,
         mpsc::UnboundedReceiver<PtySize>,
     ) {
         let (started_tx, started) = oneshot::channel();
@@ -1347,7 +1369,7 @@ mod tests {
     struct Draining {
         chunks: mpsc::UnboundedSender<Vec<u8>>,
         task: Pin<Box<dyn Future<Output = ()>>>,
-        _hangup: oneshot::Sender<()>,
+        _hangup: oneshot::Sender<InputFailed>,
     }
 
     impl Draining {
@@ -1463,7 +1485,10 @@ mod tests {
             .expect("the process is killed, not waited for");
         assert!(matches!(
             rx.try_recv(),
-            Ok(PaneEvent::Exited { pane: PANE, .. })
+            Ok(PaneEvent::Exited {
+                pane: PANE,
+                exit: PaneExit::Signal(9)
+            })
         ));
     }
 

@@ -46,7 +46,7 @@ fn on_a_pty(script: &str) -> (Child, PtyReader, (PtyWriter, ForegroundProbe)) {
 fn events_of<R: PaneReader + 'static>(
     reader: R,
     child: Child,
-    hangup: oneshot::Receiver<()>,
+    hangup: oneshot::Receiver<InputFailed>,
 ) -> mpsc::Receiver<PaneEvent> {
     let (events, rx) = mpsc::channel(64);
     tokio::spawn(read_task(PANE, reader, child, events, hangup));
@@ -59,7 +59,7 @@ fn failing_reads(
     script: &str,
 ) -> (
     mpsc::Receiver<PaneEvent>,
-    oneshot::Sender<()>,
+    oneshot::Sender<InputFailed>,
     impl Sized + use<>,
 ) {
     let (child, reader, held) = on_a_pty(script);
@@ -74,12 +74,34 @@ fn failing_reads(
 /// Starts a read task for `child` whose output has ended, and lets it run
 /// until it waits for the process: tests run on one thread, so one yield is
 /// enough. Returns the pane's events and what hangs up its reader.
-async fn waiting_for(child: Child) -> (mpsc::Receiver<PaneEvent>, oneshot::Sender<()>) {
+async fn waiting_for(child: Child) -> (mpsc::Receiver<PaneEvent>, oneshot::Sender<InputFailed>) {
     let (_, no_chunks) = mpsc::unbounded_channel();
     let (hangup, hangup_rx) = oneshot::channel();
     let rx = events_of(Chunks(no_chunks), child, hangup_rx);
     tokio::task::yield_now().await;
     (rx, hangup)
+}
+
+/// Runs `script` in a pane, fails a write to it once the script has printed,
+/// and returns how its process ended. With `unfed`, what it printed is never
+/// fed, so its read task is waiting for that when the write fails.
+async fn exit_after_a_write_error(script: &str, unfed: bool) -> PaneExit {
+    let (child, reader, _held) = on_a_pty(script);
+    let (_, permits) = mpsc::unbounded_channel();
+    let (did, _records) = mpsc::unbounded_channel();
+    let (handle, _task, hangup) = writer(Gated {
+        most: 1,
+        permits,
+        did,
+    });
+    let mut rx = events_of(reader, child, hangup);
+    let printed = next(&mut rx).await;
+    let _unfed = unfed.then_some(printed);
+    handle
+        .input
+        .write(b"x".to_vec())
+        .expect("task is listening");
+    exit_of(&mut rx).await
 }
 
 #[tokio::test]
@@ -123,4 +145,32 @@ async fn a_process_whose_output_has_ended_is_not_hung_up() {
     let (mut rx, _hangup) = waiting_for(child).await;
     drop(stdin);
     assert_eq!(exit_of(&mut rx).await, PaneExit::Status(0));
+}
+
+#[tokio::test]
+async fn a_write_error_hangs_up_the_process_group() {
+    let exit = exit_after_a_write_error(HUNG_UP_AS_A_GROUP, false).await;
+    assert_eq!(exit, PaneExit::Status(7));
+}
+
+#[tokio::test]
+async fn a_write_error_while_output_waits_to_be_fed_hangs_up_the_process_group() {
+    let exit = exit_after_a_write_error(HUNG_UP_AS_A_GROUP, true).await;
+    assert_eq!(exit, PaneExit::Status(7));
+}
+
+#[tokio::test]
+async fn a_write_error_ends_a_process_that_ignores_the_hang_up() {
+    let exit = exit_after_a_write_error(IGNORES_HANG_UP, false).await;
+    assert_eq!(exit, PaneExit::Signal(9));
+}
+
+#[tokio::test]
+async fn a_write_error_after_the_output_has_ended_hangs_up_the_process_group() {
+    let (child, mut reader, _held) = on_a_pty(HUNG_UP_AS_A_GROUP);
+    let printed = PaneReader::read(&mut reader, &mut [0; 1]).await;
+    assert_eq!(printed.expect("the job prints"), 1);
+    let (mut rx, hangup) = waiting_for(child).await;
+    hangup.send(InputFailed).expect("the task is waiting");
+    assert_eq!(exit_of(&mut rx).await, PaneExit::Status(7));
 }
