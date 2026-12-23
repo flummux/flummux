@@ -1,12 +1,13 @@
 //! Turns server frames into escape sequences for the host terminal.
 
+mod plain_marks;
+
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
 use flummux_protocol::{
-    Attrs, Cell, CellRun, CellWidth, Color, CursorStyle, FrameUpdate, Marks, MouseReport, Style,
-    TermModes,
+    Attrs, Cell, CellRun, CellWidth, Color, CursorStyle, FrameUpdate, MouseReport, Style, TermModes,
 };
 use std::io::{self, Write};
 
@@ -49,25 +50,11 @@ fn width_is_certain(cell: &Cell) -> bool {
     drawn(cell.ch).is_ascii() && cell.zerowidth.is_empty()
 }
 
-/// Whether a host terminal that does not join `marks` to the character before
-/// them may draw them in columns of their own, or draw that character wider
-/// for them: an emoji selector, a skin tone, half a flag, or anything after a
-/// zero-width joiner.
-fn marks_may_take_columns(marks: &Marks) -> bool {
-    let mut from_joiner = marks.iter().skip_while(|&&mark| mark != '\u{200d}');
-    from_joiner.nth(1).is_some()
-        || marks.iter().any(|mark| {
-            matches!(
-                *mark,
-                '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{1f1e6}'..='\u{1f1ff}'
-            )
-        })
-}
-
 /// Whether `cell`, whose first column is `col` on a screen of `cols`, is to be
 /// printed while the host terminal wraps lines. With wrapping off, tmux keeps
 /// its cursor on the last column after printing there, and puts a mark on the
-/// character before the one it belongs to, or drops it.
+/// character before the one it belongs to, or drops it. Only a cell whose marks
+/// are known to take no columns qualifies: others might wrap.
 fn needs_wrapping(cell: &Cell, col: u16, cols: u16) -> bool {
     let last = match cell.width {
         CellWidth::Wide => col.saturating_add(1),
@@ -75,7 +62,7 @@ fn needs_wrapping(cell: &Cell, col: u16, cols: u16) -> bool {
     };
     last.saturating_add(1) == cols
         && !cell.zerowidth.is_empty()
-        && !marks_may_take_columns(&cell.zerowidth)
+        && plain_marks::take_no_columns(cell.zerowidth.as_slice())
 }
 
 /// Prints the characters of `cell` in one piece.
@@ -858,6 +845,10 @@ mod tests {
             ("👍🏽", true, false),
             ("🇩🇪", true, false),
             ("\u{26a0}\u{fe0f}", true, false),
+            ("c\u{ad}", false, false),
+            ("e\u{301}\u{ad}", false, false),
+            ("\u{d15}\u{d4e}", false, false),
+            ("\u{995}\u{9be}", false, false),
             ("e", false, false),
             ("中", true, false),
         ];

@@ -1102,13 +1102,18 @@ once and turns it off at the next restore. The host is asked nothing.
 A cell that ends in the last column and holds plain marks, such as an accent, a
 Thai vowel or the letters of a decomposed Hangul syllable, is printed with
 wrapping on. With wrapping off, tmux as the host leaves its cursor on the last
-column and puts the marks on the character before, or drops them. Such marks
-take no column on any host, so they cannot make the line wrap; only a first
-character that the host draws wider can. Wrapping stays off for marks that a
-host may give columns of their own: an emoji selector, a skin tone, a flag's
-second half, and what follows a zero-width joiner. tmux as the host therefore
-drops or misplaces parts of such a character at the right edge: a thumb loses
-its skin tone, and a family shows as its first member.
+column and puts the marks on the character before, or drops them. The plain
+marks are a list (`paint/plain_marks.rs` in the client): the nonspacing marks of
+the scripts in wide use, the vowels and finals of Hangul, the tags of a flag and
+a zero-width joiner that ends the cell. Terminals agree that these take no
+column, so they cannot make the line wrap; only a first character that the host
+draws wider can. Wrapping stays off for every other mark, since terminals
+disagree on many: tmux gives a soft hyphen a column, and others give one to a
+vowel sign drawn beside its letter, as in Bengali and Tamil. It also stays off
+for an emoji selector, a skin tone, a flag's second half, and what follows a
+zero-width joiner. tmux as the host therefore drops or misplaces parts of such a
+character at the right edge: a thumb loses its skin tone, a family shows as its
+first member, and a soft hyphen covers its letter.
 
 A host that cannot save modes ignores both sequences, among them Alacritty,
 WezTerm, Windows Terminal, iTerm2 before 3.7.10, the terminals of VS Code and

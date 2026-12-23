@@ -915,5 +915,7 @@ These are deliberately not built yet.
   them. There, line wrapping is on after flummux exits. If you had turned it
   off (`printf '\033[?7l'`), turn it off again.
 - If you run flummux inside tmux, an emoji made of several characters can lose
-  parts at the right edge of the screen, such as its skin tone.
+  parts at the right edge of the screen, such as its skin tone. A soft hyphen
+  there covers the letter before it, and some vowel signs, such as the Bengali
+  `U+09BE`, show on the wrong letter.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).
