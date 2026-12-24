@@ -11,6 +11,8 @@ use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::render::Glyphs;
 
+pub(crate) mod preview;
+
 /// One thing the tree lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Item {

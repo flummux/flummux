@@ -2,6 +2,7 @@
 
 use crate::bindings::Template;
 use crate::floating::tree::Collapsed;
+use crate::floating::tree::preview::Preview;
 use crate::format::Format;
 
 /// How a [`Command::ChooseTree`](super::Command::ChooseTree) tree opens and
@@ -14,17 +15,25 @@ pub struct TreeOptions {
     format: Format,
     /// The command line a choice runs; `None`: choosing goes to the item.
     template: Option<Template>,
+    /// What starts under the list.
+    preview: Preview,
 }
 
 impl TreeOptions {
     /// Options that fold by `collapsed`, draw each line with `format` and
-    /// run `template` on a choice.
+    /// run `template` on a choice, with no preview.
     pub(crate) fn new(collapsed: Collapsed, format: Format, template: Option<Template>) -> Self {
         TreeOptions {
             collapsed,
             format,
             template,
+            preview: Preview::Off,
         }
+    }
+
+    /// These options with `preview` under the list.
+    pub(crate) fn with_preview(self, preview: Preview) -> Self {
+        TreeOptions { preview, ..self }
     }
 
     /// Which items start folded.
@@ -40,6 +49,11 @@ impl TreeOptions {
     /// The command line a choice runs, if any.
     pub(crate) fn template(&self) -> Option<&Template> {
         self.template.as_ref()
+    }
+
+    /// What starts under the list.
+    pub(crate) fn preview(&self) -> Preview {
+        self.preview
     }
 }
 
