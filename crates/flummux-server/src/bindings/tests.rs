@@ -275,23 +275,43 @@ fn prefix_must_be_one_byte() {
         ("C-b", "C-Up", "[options] prefix2"),
         ("C-b", "Nope", "[options] prefix2"),
     ] {
-        let err =
-            KeyTable::from_specs(prefix, prefix2, 500, 10, &[], &specs).expect_err("bad prefix");
+        let err = KeyTable::from_specs(
+            prefix,
+            prefix2,
+            500,
+            10,
+            &[],
+            &specs,
+            &mut Reading::default(),
+        )
+        .expect_err("bad prefix");
         assert_eq!(err.at, at, "{prefix} {prefix2}");
     }
-    assert!(KeyTable::from_specs("C-b", "none", 500, 10, &[], &specs).is_ok());
-    let keys =
-        KeyTable::from_specs("`", "C-a", 500, 10, &[], &specs).expect("a backtick is a prefix");
+    assert!(
+        KeyTable::from_specs("C-b", "none", 500, 10, &[], &specs, &mut Reading::default()).is_ok()
+    );
+    let keys = KeyTable::from_specs("`", "C-a", 500, 10, &[], &specs, &mut Reading::default())
+        .expect("a backtick is a prefix");
     assert!(keys.is_prefix(b'`') && keys.is_prefix(0x01) && !keys.is_prefix(0x02));
 }
 
 #[test]
 fn prefix_none_is_refused_and_prefix2_none_is_no_second_prefix() {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    let err = KeyTable::from_specs("none", "none", 500, 10, &[], &specs).expect_err("no prefix");
+    let err = KeyTable::from_specs(
+        "none",
+        "none",
+        500,
+        10,
+        &[],
+        &specs,
+        &mut Reading::default(),
+    )
+    .expect_err("no prefix");
     assert_eq!(err.at, "[options] prefix");
     assert_eq!(err.message, "a prefix key is required");
-    let keys = KeyTable::from_specs("C-a", "none", 500, 10, &[], &specs).expect("one prefix");
+    let keys = KeyTable::from_specs("C-a", "none", 500, 10, &[], &specs, &mut Reading::default())
+        .expect("one prefix");
     assert_eq!(keys.prefix(), 0x01);
     assert_eq!(keys.prefix2(), None);
     assert!(keys.is_prefix(0x01) && !keys.is_prefix(0x00));
@@ -693,7 +713,15 @@ fn build_with(
     config.options.prefix = prefix.into();
     let mut specs = config.bindings().expect("the defaults flatten");
     specs.extend(extra);
-    KeyTable::from_specs(prefix, prefix2, 500, 10, &[], &specs)
+    KeyTable::from_specs(
+        prefix,
+        prefix2,
+        500,
+        10,
+        &[],
+        &specs,
+        &mut Reading::default(),
+    )
 }
 
 #[test]
@@ -747,7 +775,8 @@ fn user_binding_beats_send_prefix_default() {
         flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
             .expect("parses");
     let specs = config.bindings().expect("flattens");
-    let keys = KeyTable::from_specs("n", "none", 500, 10, &[], &specs).expect("valid");
+    let keys = KeyTable::from_specs("n", "none", 500, 10, &[], &specs, &mut Reading::default())
+        .expect("valid");
     assert_eq!(
         bound(&keys, "n"),
         Some(Binding::SelectWindow(WindowTarget::Next))
@@ -1050,6 +1079,7 @@ fn keys_of(toml: &str) -> Result<KeyTable, SettingsError> {
         10,
         &tables,
         &specs,
+        &mut Reading::default(),
     )
 }
 
@@ -1117,7 +1147,16 @@ fn a_spec_for_an_undeclared_table_is_refused() {
             key: "h".into(),
         },
     };
-    let err = KeyTable::from_specs("C-b", "none", 500, 10, &[], &[spec]).expect_err("undeclared");
+    let err = KeyTable::from_specs(
+        "C-b",
+        "none",
+        500,
+        10,
+        &[],
+        &[spec],
+        &mut Reading::default(),
+    )
+    .expect_err("undeclared");
     assert_eq!(err.at, "[key-tables.t] \"h\"");
     assert_eq!(err.message, "can't find key table: t");
 }

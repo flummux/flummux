@@ -1275,7 +1275,7 @@ fn choose_tree_is_described_by_name() {
         options: crate::command::tree_options(template),
     };
     assert_eq!(described(&h, &tree(None), &[]), "choose-tree");
-    let template = crate::bindings::Template::parse("kill-pane -t '%%'").unwrap();
+    let template = crate::bindings::Template::parse("kill-pane -t '%%'", None).unwrap();
     assert_eq!(
         described(&h, &tree(Some(template)), &[]),
         "choose-tree: runs \"kill-pane -t '%%'\""

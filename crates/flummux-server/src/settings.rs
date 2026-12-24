@@ -280,6 +280,7 @@ impl ServerConfig {
                 options.escape_time,
                 &tables,
                 &specs,
+                &mut reading,
             )?
             .with_mouse(options.mouse)
             .with_focus_events(options.focus_events),

@@ -16,7 +16,7 @@ pub(super) fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, C
     let text = scanned.positional.join(" ");
     Ok(Binding::DisplayMessage {
         target: target(scanned)?,
-        message: Format::parse(&text, Scope::Pane, spec.name)?,
+        message: Format::parse_in(&text, Scope::Pane, spec.name, scanned.environment.as_ref())?,
         print: scanned.has("-p"),
         overrides: MessageOverrides {
             kind: setting(spec, scanned, "-T")?,

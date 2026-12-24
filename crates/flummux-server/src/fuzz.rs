@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 use flummux_protocol::fuzz::FuzzInput;
 
 use crate::bindings::{Binding, KeyTable};
+use crate::format::Reading;
 use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Taker};
 
 /// The op that resets the decoder.
@@ -470,6 +471,7 @@ fn table(flags: u8) -> Option<KeyTable> {
         options.escape_time,
         &tables,
         &specs,
+        &mut Reading::default(),
     )
     .ok()?;
     Some(

@@ -8,6 +8,8 @@ mod buffers;
 #[cfg(test)]
 mod compat_tests;
 mod copy;
+#[cfg(test)]
+mod environment_tests;
 mod help;
 mod highlight;
 mod lex;
@@ -31,7 +33,7 @@ use crate::command::{
     PaneTarget, Requester, TreeOptions, WindowScope, WindowTarget,
 };
 use crate::floating::{Renaming, Searching};
-use crate::format::Format;
+use crate::format::{Format, Reading};
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
@@ -236,6 +238,15 @@ impl Binding {
         }
     }
 
+    /// The format the binding shows or prints with, if it has one.
+    pub(super) fn own_format(&self) -> Option<&Format> {
+        match self {
+            Binding::DisplayMessage { message, .. } => Some(message),
+            Binding::ChooseTree(options) => Some(options.format()),
+            _ => self.format(),
+        }
+    }
+
     /// The `-t` target the binding names, if it names one.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
@@ -401,6 +412,7 @@ impl KeyTable {
             config.options.escape_time,
             &[],
             &specs,
+            &mut Reading::default(),
         )
         .expect("the built-in defaults are valid: pinned by defaults_match_m2")
     }
@@ -408,7 +420,9 @@ impl KeyTable {
     /// Builds the table from the prefix options and `specs`, applied in order
     /// so that later ones replace earlier ones on the same key. `tables` names
     /// the tables declared under `[key-tables]`; the specs may bind keys in
-    /// those, the prefix table and the root table only.
+    /// those, the prefix table and the root table only. The formats of the
+    /// bindings read the environment of `reading`, which gathers a warning
+    /// for each variable that is not set.
     ///
     /// # Errors
     ///
@@ -422,6 +436,7 @@ impl KeyTable {
         escape_time_ms: u32,
         tables: &[String],
         specs: &[BindingSpec],
+        reading: &mut Reading,
     ) -> Result<KeyTable, SettingsError> {
         let prefix = parse_prefix(prefix, "prefix")?;
         let prefix2 = if prefix2 == "none" {
@@ -430,7 +445,7 @@ impl KeyTable {
             Some(parse_prefix(prefix2, "prefix2")?)
         };
         let names = tables::named_ids(tables);
-        let mut builder = tables::Builder::new(&names);
+        let mut builder = tables::Builder::new(&names, reading);
         for spec in specs {
             builder.add(spec, prefix2)?;
         }
@@ -787,10 +802,18 @@ fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
 /// The binding `display-message TEXT` parses to, for the tests.
 #[cfg(test)]
 pub(crate) fn display(text: &str) -> Binding {
+    displaying(
+        Format::parse(text, crate::format::Scope::Pane, "display-message")
+            .expect("a message that parses"),
+    )
+}
+
+/// The binding of a `display-message` that shows `message`, for the tests.
+#[cfg(test)]
+fn displaying(message: Format) -> Binding {
     Binding::DisplayMessage {
         target: None,
-        message: Format::parse(text, crate::format::Scope::Pane, "display-message")
-            .expect("a message that parses"),
+        message,
         print: false,
         overrides: MessageOverrides::default(),
     }
