@@ -404,9 +404,10 @@ Unknown words are errors. A format's `#[STYLE]` takes the same words, but a
 (`#[fg=##89b4fa]`), or take it from a user option (`#[fg=#{@accent}]`).
 `#[fg=#89b4fa]` is an error (`unknown format sequence #8`), and
 `#[bg=#FFFFFF]` is accepted but reads `#F` as the window's flags and fails
-each time it is expanded. A style may hold a user option, a number or a
-conditional's choice of the format's own words, never a variable whose value
-is text (`#[fg=#{pane_title}]` fails when expanded).
+each time it is expanded. A style may hold a user option, an environment
+variable (`#[fg=$COLOUR]`, in the config only), a number or a conditional's
+choice of the format's own words, never a `#{…}` variable whose value is text
+(`#[fg=#{pane_title}]` fails when expanded).
 
 A colour `C` is one of:
 

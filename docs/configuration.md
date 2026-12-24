@@ -896,11 +896,13 @@ listings and `display-message -p`) prints a style back as `#[STYLE]`, as
 whitespace between words is written as a space, so `#[fg=##89b4fa]` prints as
 written and the output reads back as the same style; tmux prints the `#` once. A style is checked when the
 format is read, `invalid style in format: unknown style "blod"`, unless it holds
-a `#`, as `#[fg=#{@accent}]` does: then it is checked once it is expanded,
+something to expand, as `#[fg=#{@accent}]` and, in the config, `#[fg=$COLOUR]`
+do: then it is checked once it is expanded,
 `invalid style #[fg=nope]: unknown colour "nope"`. Such a style can hold a
-user option, a number (`#[fg=colour#{pane_index}]`) and a conditional that
+user option, an [environment variable](#environment-variables) of the config, a
+number (`#[fg=colour#{pane_index}]`) and a conditional that
 chooses between words of the format, `#[fg=#{?pane_active,red,blue}]`, but no
-variable whose value is text, which could come from a program:
+`#{…}` variable whose value is text, which could come from a program:
 `#[fg=#{pane_title}]` fails with `#{pane_title} is text, which a style cannot
 hold`. A `#[` with
 no `]` is `unclosed #[ in format`.
