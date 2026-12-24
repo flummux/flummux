@@ -45,6 +45,16 @@ impl Limits {
         steps: MAX_STEPS,
         bytes: MAX_EXPANDED_BYTES,
     };
+
+    /// Takes `steps` steps, or fails and leaves none.
+    pub(super) fn take_steps(&mut self, steps: usize) -> Result<(), ExpandError> {
+        charge(&mut self.steps, steps, ExpandError::TooManySteps)
+    }
+
+    /// Takes `bytes` bytes, or fails and leaves none.
+    pub(super) fn take_bytes(&mut self, bytes: usize) -> Result<(), ExpandError> {
+        charge(&mut self.bytes, bytes, ExpandError::TooLarge)
+    }
 }
 
 /// Where an expansion writes. Each method gives the number of bytes it
@@ -431,12 +441,12 @@ impl Evaluator<'_> {
 
     /// Counts one step against the bound.
     fn step(&mut self) -> Result<(), ExpandError> {
-        charge(&mut self.left.steps, 1, ExpandError::TooManySteps)
+        self.left.take_steps(1)
     }
 
     /// Counts `bytes` written against the bound.
     fn spend(&mut self, bytes: usize) -> Result<(), ExpandError> {
-        charge(&mut self.left.bytes, bytes, ExpandError::TooLarge)
+        self.left.take_bytes(bytes)
     }
 }
 

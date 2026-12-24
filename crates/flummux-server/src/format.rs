@@ -112,6 +112,7 @@ mod expand;
 mod fields;
 mod fit;
 mod parse;
+mod substitute;
 mod time;
 mod user;
 mod variables;
@@ -121,6 +122,7 @@ pub(crate) use environment::Reading;
 pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
+use substitute::MAX_VALUE_BYTES;
 use time::Conversion;
 pub(crate) use time::LocalTime;
 #[cfg(test)]
@@ -270,6 +272,22 @@ pub(crate) enum FormatError {
     /// `${NAME}`; the text from the `$` to the next `}`.
     #[error("invalid environment variable {0}: write ${{NAME}}, or $$ for a $")]
     BadReference(String),
+    /// The pattern or the replacement of an `s` holds something to expand;
+    /// its text.
+    #[error("an s takes fixed text only, with ## for a # and, in a status format, %% for a %: {0}")]
+    NotFixed(String),
+    /// The pattern of an `s` does not compile, or is too large.
+    #[error("invalid pattern in format: {pattern}: {reason}")]
+    Pattern {
+        /// The pattern as the format writes it.
+        pattern: String,
+        /// Why it was refused.
+        reason: String,
+    },
+    /// The replacement of an `s` names a group that its pattern does not
+    /// have; the group's number.
+    #[error("the replacement names \\{0}, a group the pattern does not have")]
+    NoGroup(usize),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -320,6 +338,9 @@ pub enum ExpandError {
     /// written into a `#[STYLE]`.
     #[error("#(…) output is text, which a style cannot hold")]
     JobInStyle,
+    /// The value an `s` would search is longer than it may be.
+    #[error("a value of more than {MAX_VALUE_BYTES} bytes is too long for an s")]
+    ValueTooLong,
 }
 
 /// Steps, and bytes if a consumer bounds them, that several expansions
