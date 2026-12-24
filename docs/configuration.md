@@ -970,8 +970,9 @@ status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
   differs a little from the POSIX extended expressions of tmux. Of two
   alternatives the first that matches is taken, not the longest: `a|ab` takes the
   `a` of `ab`. `\d`, `\w`, `\s` and `\b` work, for ASCII, and `i` ignores the case
-  of ASCII letters only. A `\` escapes inside `[…]` too, and a pattern cannot
-  refer back to its groups. `.` matches a newline as well.
+  of ASCII letters only. A `\` escapes inside `[…]` too, where a plain `[` is
+  written `\[`, and a pattern cannot refer back to its groups. `.` matches a
+  newline as well.
 
 A pattern that does not compile is an error when the format is read, `invalid
 pattern in format: ^/Users/me(/: found open group without closing ')'`, and so
@@ -1087,9 +1088,10 @@ not wait.
   built.
 - In an `s`, every match is replaced and `^` matches only at the start of the
   value. tmux replaces only the first match when the pattern starts with `^`, so
-  its `#{s/^"|"$//:@q}` strips only the opening quote, it skips an empty match at
-  the start, and a `^` later in the pattern matches again after each match. A
-  group that matched nothing inserts nothing, where tmux writes its digit.
+  its `#{s/^"|"$//:@q}` strips only the opening quote. With any other pattern,
+  such as `x*`, it skips an empty match at the start of the value, and a `^`
+  later in the pattern matches again after each match. A group that matched
+  nothing inserts nothing, where tmux writes its digit.
 - The pattern and the replacement of an `s` are fixed text. tmux expands both as
   formats, and reads a `##` in them twice: it drops one at the end and reads
   `##D` as `#D`, the alias. Here a `##` is a `#` wherever it stands.
