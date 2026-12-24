@@ -123,6 +123,7 @@ mod environment;
 mod expand;
 mod fields;
 mod fit;
+mod merge;
 mod parse;
 mod substitute;
 mod time;

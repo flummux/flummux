@@ -6,6 +6,7 @@ use std::ops::Range;
 use regex_lite::{Captures, Regex, RegexBuilder};
 
 use super::expand::Limits;
+use super::merge;
 use super::{ExpandError, FormatError};
 
 /// The bytes of a compiled pattern that a step pays for, for each byte
@@ -370,14 +371,15 @@ fn inserts(replacement: &Argument<'_>, groups: usize) -> Result<Vec<Insert>, For
 
 /// Appends `text` to the text that ends `inserts`, or as a new one.
 fn push_text(inserts: &mut Vec<Insert>, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if let Some(Insert::Text(last)) = inserts.last_mut() {
-        last.push_str(text);
-    } else {
-        inserts.push(Insert::Text(text.to_owned()));
-    }
+    merge::push_text(
+        inserts,
+        text,
+        |insert| match insert {
+            Insert::Text(last) => Some(last),
+            Insert::Group(_) => None,
+        },
+        Insert::Text,
+    );
 }
 
 #[cfg(test)]

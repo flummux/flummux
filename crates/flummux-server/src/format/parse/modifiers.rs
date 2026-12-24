@@ -94,14 +94,10 @@ impl Chain<'_, '_> {
             self.rest = rest;
             match start {
                 Start::Cut => {
-                    let (width, last) = self.width()?;
-                    let cut = if last { Fit::Last } else { Fit::First };
-                    self.modifiers.cut = Some(cut(width));
+                    self.modifiers.cut = Some(self.fitted(Fit::First, Fit::Last)?);
                 }
                 Start::Pad => {
-                    let (width, left) = self.width()?;
-                    let pad = if left { Fit::PadLeft } else { Fit::PadRight };
-                    self.modifiers.pad = Some(pad(width));
+                    self.modifiers.pad = Some(self.fitted(Fit::PadRight, Fit::PadLeft)?);
                 }
                 Start::Substitute(delimiter) => {
                     let substitution = self.substitution(delimiter)?;
@@ -143,13 +139,17 @@ impl Chain<'_, '_> {
             })
     }
 
-    /// Reads the `N` or `-N` of a cut or a padding: the width, and whether
-    /// it had a `-`.
-    fn width(&mut self) -> Result<(u16, bool), FormatError> {
-        let (negative, rest) = self
+    /// Reads the width of a cut or a padding: `plain` for an `N`,
+    /// `negative` for a `-N`.
+    fn fitted(
+        &mut self,
+        plain: fn(u16) -> Fit,
+        negative: fn(u16) -> Fit,
+    ) -> Result<Fit, FormatError> {
+        let (fit, rest) = self
             .rest
             .strip_prefix('-')
-            .map_or((false, self.rest), |rest| (true, rest));
+            .map_or((plain, self.rest), |rest| (negative, rest));
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
         let (digits, rest) = rest.split_at(digits);
         if digits.is_empty() || !rest.starts_with([':', ';']) {
@@ -157,7 +157,7 @@ impl Chain<'_, '_> {
         }
         self.rest = rest;
         match digits.parse() {
-            Ok(width) if width > 0 => Ok((width, negative)),
+            Ok(width) if width > 0 => Ok(fit(width)),
             _ => Err(FormatError::Width(self.whole())),
         }
     }

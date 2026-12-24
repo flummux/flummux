@@ -4,6 +4,7 @@ pub(super) mod modifiers;
 pub(super) mod parens;
 
 use super::environment::{Environment, Piece, dollar, pieces};
+use super::merge;
 use super::user::is_user_option_name;
 use super::{Conversion, FormatError, MAX_NESTING, Scope, Variable};
 use crate::render::{StyleWord, parse_style_words};
@@ -499,14 +500,15 @@ fn in_scope(variable: Variable, rules: Rules<'_>) -> Result<Variable, FormatErro
 
 /// Appends `text` to the literal that ends `nodes`, or as a new one.
 fn push_literal(nodes: &mut Vec<Node>, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if let Some(Node::Literal(last)) = nodes.last_mut() {
-        last.push_str(text);
-    } else {
-        nodes.push(Node::Literal(text.to_owned()));
-    }
+    merge::push_text(
+        nodes,
+        text,
+        |node| match node {
+            Node::Literal(last) => Some(last),
+            _ => None,
+        },
+        Node::Literal,
+    );
 }
 
 /// The byte index in `text` of the first `close` that is not escaped and not
