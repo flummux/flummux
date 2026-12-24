@@ -9,7 +9,7 @@ impl Scene {
     /// several answers that stays for [`LASTS`], and `keys` and Enter typed at
     /// it, so that the summary shows.
     fn summed_up(keys: &[&[u8]]) -> Scene {
-        let mut s = Scene::new(ALLOW);
+        let mut s = Scene::outside(ALLOW);
         let asks = Ask {
             multiple: true,
             allow_text: true,

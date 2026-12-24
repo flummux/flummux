@@ -58,7 +58,7 @@ impl Scene {
     /// The scene under the `[agents]` lines `agents` with agent 0's request
     /// 1, which asks `a`, answered that it is pending.
     fn left_pending(agents: &str) -> Scene {
-        let mut s = Scene::new(agents);
+        let mut s = Scene::outside(agents);
         s.send(AGENT, 1, asks("a").request());
         s.after(WAIT);
         assert_eq!(s.replies(AGENT), [pending(1)]);
@@ -120,7 +120,7 @@ impl Scene {
 
 #[test]
 fn a_wait_that_runs_out_leaves_the_question_as_it_was() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let typed = Ask {
         labels: Vec::new(),
         ..asks("a")
@@ -262,7 +262,7 @@ fn a_question_taken_down_before_it_showed_leaves_no_gap() {
 
 #[test]
 fn a_permission_no_call_waits_for_is_taken_down() {
-    let mut s = Scene::new(&format!("{REQUEST}\nconfirm-timeout = 300000"));
+    let mut s = Scene::outside(&format!("{REQUEST}\nconfirm-timeout = 300000"));
     s.send(AGENT, 1, asks("a").request());
     s.after(WAIT);
     assert_eq!(s.replies(AGENT), [pending(1)]);
@@ -303,7 +303,7 @@ fn a_call_that_waits_stops_the_time_and_its_end_starts_it_afresh() {
 #[test]
 fn cancelling_the_call_that_asked_ends_the_question() {
     for agents in [ALLOW, REQUEST] {
-        let mut s = Scene::new(agents);
+        let mut s = Scene::outside(agents);
         s.send(AGENT, 1, asks("a").request());
         s.send(AGENT, 2, AgentRequest::Cancel { id: 1 });
         s.assert_over(&[denied(1, "request cancelled"), done(2)]);
@@ -362,7 +362,7 @@ fn an_open_question_counts_as_unfinished_and_a_kept_result_does_not() {
 
 #[test]
 fn four_results_are_kept_and_the_oldest_goes_first() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let ids = ["a", "b", "c", "d", "e"];
     for (request, id) in (1..).zip(ids) {
         s.send(AGENT, request, asks(id).request());
@@ -378,7 +378,7 @@ fn four_results_are_kept_and_the_oldest_goes_first() {
 
 #[test]
 fn a_question_refused_at_once_drops_no_kept_result() {
-    let mut s = Scene::new(REQUEST);
+    let mut s = Scene::outside(REQUEST);
     for (request, id) in (1..).zip(["a", "b", "c", "d"]) {
         s.send(AGENT, request, asks(id).request());
         s.after(WAIT);
@@ -522,7 +522,7 @@ fn a_kept_result_is_given_also_when_32_requests_wait() {
 #[test]
 fn a_wait_and_an_answer_in_one_turn_give_one_reply_and_lose_nothing() {
     for answer_first in [true, false] {
-        let mut s = Scene::new(ALLOW);
+        let mut s = Scene::outside(ALLOW);
         s.send(AGENT, 1, asks("a").request());
         s.press(PERSON, &[b"1"]);
         s.wire.clock.advance(WAIT);
@@ -567,7 +567,7 @@ fn a_timeout_with_no_call_is_kept_and_with_one_beats_the_wait() {
         timeout_ms: Some(timeout_ms),
         ..asks("a")
     };
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     s.send(AGENT, 1, timed(LASTS_MS).request());
     s.after(WAIT);
     assert_eq!(s.replies(AGENT), [pending(1)]);
@@ -575,7 +575,7 @@ fn a_timeout_with_no_call_is_kept_and_with_one_beats_the_wait() {
     s.assert_over(&[]);
     s.assert_awaited(2, "a", ended(2, PromptEnd::Timeout));
 
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     s.send(AGENT, 1, timed(WAIT_MS).request());
     s.after(WAIT);
     s.assert_over(&[ended(1, PromptEnd::Timeout)]);
@@ -584,7 +584,7 @@ fn a_timeout_with_no_call_is_kept_and_with_one_beats_the_wait() {
 
 #[test]
 fn a_timeout_and_the_time_in_one_turn_leave_nothing() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let ms = u64::try_from((WAIT + ORPHAN_LIMIT).as_millis()).unwrap();
     let asked = Ask {
         timeout_ms: Some(ms),

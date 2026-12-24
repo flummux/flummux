@@ -10,7 +10,7 @@ pub(super) fn withdrawal(id: &str) -> AgentRequest {
 /// The scene under the `[agents]` lines `agents` in which agent 0 withdrew
 /// the question `a` with request 1 before it asked it with request 2.
 fn withdrawn_beforehand(agents: &str) -> Scene {
-    let mut s = Scene::new(agents);
+    let mut s = Scene::outside(agents);
     s.send(AGENT, 1, withdrawal("a"));
     s.send(AGENT, 2, prompt("a"));
     s
@@ -28,7 +28,7 @@ fn a_shown_question_is_withdrawn() {
 
 #[test]
 fn a_withdrawal_that_comes_as_the_time_runs_out_is_the_one_end() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     s.send(AGENT, 1, timed("a"));
     s.wire.clock.advance(LASTS);
     assert!(s.wire.state.deadline_due());
@@ -74,7 +74,7 @@ fn a_question_withdrawn_beforehand_never_shows_nor_is_asked_about() {
 
 #[test]
 fn only_the_last_32_ids_are_remembered() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     for n in 0..=32 {
         s.send(AGENT, n, withdrawal(&format!("q{n}")));
         s.send(AGENT, n, withdrawal("q1"));
@@ -93,13 +93,12 @@ fn another_agents_question_is_left_alone() {
     s.send(SECOND_AGENT, 1, withdrawal("a"));
     assert_eq!(s.replies(SECOND_AGENT), [done(1)], "as for any id");
     s.assert_shows(&["a?"]);
-    s.press(PERSON, &[b"1", b"\r"]);
-    s.assert_over(&[answered(1, &[0], None)]);
+    s.chooses_first(PERSON, 1);
 }
 
 #[test]
 fn a_question_still_being_confirmed_is_withdrawn() {
-    let mut s = Scene::new(REQUEST);
+    let mut s = Scene::outside(REQUEST);
     s.second_agent();
     s.send(AGENT, 1, prompt("a"));
     s.send(SECOND_AGENT, 1, prompt("a"));
@@ -130,7 +129,7 @@ fn a_withdrawal_needs_a_valid_id_and_no_permission() {
 
 #[test]
 fn a_withdrawal_runs_with_the_most_requests_waiting() {
-    let mut s = Scene::new("allow = [\"client.prompt\", \"pane.read\"]");
+    let mut s = Scene::outside("allow = [\"client.prompt\", \"pane.read\"]");
     s.send(AGENT, 1, prompt("a"));
     for id in 2..=32 {
         let wait = AgentRequest::WaitPane {

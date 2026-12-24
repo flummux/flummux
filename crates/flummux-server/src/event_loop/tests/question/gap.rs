@@ -24,7 +24,7 @@ impl Scene {
 #[test]
 fn an_agent_that_asks_and_withdraws_leaves_the_person_their_keys() {
     const PART: Duration = Duration::from_millis(300);
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let mut reached = 0;
     for round in 0..100 {
         s.send(AGENT, 2 * round, prompt("a"));
@@ -72,7 +72,7 @@ fn a_question_not_answered_leaves_a_gap_however_it_ended() {
         }),
     ];
     for (way, end) in ways {
-        let mut s = Scene::new(ALLOW);
+        let mut s = Scene::outside(ALLOW);
         s.send(AGENT, 1, timed("a"));
         end(&mut s);
         s.after(Duration::ZERO);
@@ -143,7 +143,7 @@ fn a_client_without_a_gap_is_asked_at_once_when_it_comes_into_use() {
     s.assert_shows(&[]);
     s.other_in_its_own_session();
     assert_eq!(s.questions(OTHER), ["b?"]);
-    s.other_answers(2);
+    s.chooses_first(OTHER, 2);
 }
 
 /// The ways to end the question `id` of request `n` that waits.
