@@ -391,8 +391,10 @@ pub enum AgentRequest {
     /// Asks a person a question in a box on the attached client used most
     /// recently. Answered [`AgentReply::Prompted`] once the question ends, or
     /// with [`PromptEnd::Pending`] once `wait_ms` runs out; a
-    /// question that waits its turn holds back no other request. The server
-    /// refuses a question that breaks a bound said to be refused below.
+    /// question that waits its turn holds back no other request. While that
+    /// client shows the agent's origin pane, no box shows and it is answered
+    /// with [`PromptEnd::PaneVisible`] instead. The server refuses a question
+    /// that breaks a bound said to be refused below.
     PromptUser {
         /// The agent's name for the question, for
         /// [`AgentRequest::AwaitPrompt`] and
@@ -478,6 +480,9 @@ pub enum PromptEnd {
     TooMany,
     /// It has not ended: the time its request may wait ran out first.
     Pending,
+    /// It was not shown, because the person can see the agent's pane: the
+    /// agent is to ask there.
+    PaneVisible,
 }
 
 /// What [`AgentRequest::DisplayMessage`] shows its message as.
@@ -1383,6 +1388,7 @@ mod tests {
             (PromptEnd::CannotShow, b"\x0d\x06"),
             (PromptEnd::TooMany, b"\x0d\x07"),
             (PromptEnd::Pending, b"\x0d\x08"),
+            (PromptEnd::PaneVisible, b"\x0d\x09"),
         ];
         for (end, expected) in table {
             let reply = AgentReply::Prompted { end };
