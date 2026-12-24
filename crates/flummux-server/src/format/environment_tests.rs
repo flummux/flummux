@@ -131,3 +131,26 @@ fn a_format_that_is_not_from_the_config_keeps_every_dollar() {
     }
     assert_eq!(plain("#{?pane_active,${NAME},x}"), Ok("${NAME,x}".into()));
 }
+
+#[test]
+fn a_user_option_expanded_as_a_format_holds_its_values_as_text() {
+    let table = [("x".to_owned(), "$V$$V #S".to_owned())]
+        .into_iter()
+        .collect();
+    let environment = [("V", "#S")].into_iter().collect();
+    let user = UserOptions::resolve(&table, &mut Reading::new(&environment)).unwrap();
+    let format = Format::parse("#{@x}|#{E:@x}", Scope::Pane, "x").unwrap();
+    let shown = expand_parsed(&format, &sample(), UserValues::new(&user, None));
+    assert_eq!(shown, Ok("#S$V #S|#S$V work".into()));
+}
+
+#[test]
+fn a_sessions_own_value_is_never_expanded() {
+    let table = [("x".to_owned(), "$NAME".to_owned())].into_iter().collect();
+    let config = UserOptions::resolve(&table, &mut Reading::new(&environment())).unwrap();
+    let format = Format::parse("#{@x}|#{E:@x}", Scope::Pane, "x").unwrap();
+    for (own, expected) in [(Some(&table), "$NAME|$NAME"), (None, "val|val")] {
+        let shown = expand_parsed(&format, &sample(), UserValues::new(&config, own));
+        assert_eq!(shown, Ok(expected.into()));
+    }
+}

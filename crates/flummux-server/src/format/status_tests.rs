@@ -33,7 +33,7 @@ fn a_value_is_padded_right_or_left() {
 #[test]
 fn a_user_option_can_be_cut() {
     let table = [("u".to_owned(), "xyz".to_owned())].into_iter().collect();
-    let user = UserOptions::resolve(&table).unwrap();
+    let user = UserOptions::resolve(&table, &mut Reading::default()).unwrap();
     assert_eq!(listed("#{=1:@u}", &user), Ok("x".into()));
 }
 

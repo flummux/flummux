@@ -19,6 +19,20 @@ impl Environment {
     pub(super) fn get(&self, name: &str) -> Option<&str> {
         self.0.get(name).map(String::as_str)
     }
+
+    /// `text` with each reference replaced by its variable's value, by
+    /// nothing when that is not set, and each `$$` by a `$`.
+    ///
+    /// # Errors
+    ///
+    /// As [`pieces`].
+    pub(super) fn substitute(&self, text: &str) -> Result<String, FormatError> {
+        let value = |piece| match piece {
+            Piece::Text(text) => text,
+            Piece::Variable(name) => self.get(name).unwrap_or_default(),
+        };
+        Ok(pieces(text)?.into_iter().map(value).collect())
+    }
 }
 
 impl<K: Into<OsString>, V: Into<OsString>> FromIterator<(K, V)> for Environment {
@@ -38,6 +52,54 @@ impl<K: Into<OsString>, V: Into<OsString>> FromIterator<(K, V)> for Environment 
 impl fmt::Debug for Environment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Environment({} variables)", self.0.len())
+    }
+}
+
+/// The environment a configuration is read in, and what its formats warn
+/// about.
+#[derive(Debug, Default)]
+pub(crate) struct Reading {
+    /// The variables the formats may name.
+    environment: Environment,
+    /// A warning for each variable that is not set, in the order they are
+    /// met.
+    warnings: Vec<String>,
+}
+
+impl Reading {
+    /// The reading of a configuration in `environment`, with no warning yet.
+    pub(crate) fn new(environment: &Environment) -> Reading {
+        Reading {
+            environment: environment.clone(),
+            warnings: Vec::new(),
+        }
+    }
+
+    /// The variables the formats may name.
+    pub(crate) fn environment(&self) -> &Environment {
+        &self.environment
+    }
+
+    /// Warns, once each, of the variables that the format `text`, set at
+    /// `at`, names and the environment does not hold.
+    pub(crate) fn note_unset(&mut self, at: &str, text: &str) {
+        for piece in pieces(text).unwrap_or_default() {
+            let Piece::Variable(name) = piece else {
+                continue;
+            };
+            if self.environment.get(name).is_some() {
+                continue;
+            }
+            let warning = format!("{at}: environment variable {name} is not set");
+            if !self.warnings.contains(&warning) {
+                self.warnings.push(warning);
+            }
+        }
+    }
+
+    /// The warnings, one for each variable and place.
+    pub(crate) fn into_warnings(self) -> Vec<String> {
+        self.warnings
     }
 }
 

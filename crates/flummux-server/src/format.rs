@@ -115,6 +115,7 @@ mod user;
 mod variables;
 
 pub use environment::Environment;
+pub(crate) use environment::Reading;
 pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};

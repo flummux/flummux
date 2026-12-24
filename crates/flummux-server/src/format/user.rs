@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Format, FormatError, MAX_FORMAT_BYTES, Scope};
+use super::{Format, FormatError, MAX_FORMAT_BYTES, Reading, Scope};
 use crate::settings::SettingsError;
 
 /// The most user options a configuration may set, and the most a session may
@@ -20,7 +20,7 @@ const TABLE: &str = "[user-options]";
 /// One user option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct UserOption {
-    /// Its value, as written.
+    /// Its value, with the environment variables it names replaced.
     text: String,
     /// Its value parsed as a format, or why it is not one.
     format: Result<Format, FormatError>,
@@ -37,14 +37,20 @@ pub(crate) struct UserOptions {
 impl UserOptions {
     /// Checks the `[user-options]` table and parses each value as a format.
     /// A value that is not a format is kept (a colour such as `#1e1e2e` is
-    /// not one); only an `E:` of it fails.
+    /// not one); only an `E:` of it fails. The environment variables that a
+    /// value names are those of `reading`, which gathers a warning for each
+    /// that is not set.
     ///
     /// # Errors
     ///
     /// [`SettingsError`] if there are more than 256 options, or at the first
     /// option whose name is not 1 to 64 ASCII letters, digits, `-` or `_`,
-    /// or whose value is longer than [`MAX_FORMAT_BYTES`].
-    pub(crate) fn resolve(table: &BTreeMap<String, String>) -> Result<UserOptions, SettingsError> {
+    /// or whose value is longer than [`MAX_FORMAT_BYTES`] as written or holds
+    /// a `${` that is not a whole `${NAME}`.
+    pub(crate) fn resolve(
+        table: &BTreeMap<String, String>,
+        reading: &mut Reading,
+    ) -> Result<UserOptions, SettingsError> {
         if table.len() > MAX_USER_OPTIONS {
             return Err(SettingsError {
                 at: TABLE.to_owned(),
@@ -52,7 +58,7 @@ impl UserOptions {
             });
         }
         let mut options = BTreeMap::new();
-        for (name, text) in table {
+        for (name, written) in table {
             let at = || format!("{TABLE} {name}");
             if !is_user_option_name(name) {
                 return Err(SettingsError {
@@ -62,14 +68,21 @@ impl UserOptions {
                     ),
                 });
             }
-            if text.len() > MAX_FORMAT_BYTES {
+            if written.len() > MAX_FORMAT_BYTES {
                 return Err(SettingsError {
                     at: at(),
                     message: format!("longer than {MAX_FORMAT_BYTES} bytes"),
                 });
             }
-            let format = Format::parse(text, Scope::Pane, TABLE);
-            let text = text.clone();
+            let environment = reading.environment();
+            let text = environment
+                .substitute(written)
+                .map_err(|error| SettingsError {
+                    at: at(),
+                    message: error.to_string(),
+                })?;
+            let format = Format::parse_in(written, Scope::Pane, TABLE, Some(environment));
+            reading.note_unset(&at(), written);
             options.insert(name.clone(), UserOption { text, format });
         }
         Ok(UserOptions { options })
@@ -157,13 +170,15 @@ mod tests {
 
     /// The text of the error resolving `table` gives.
     fn error(table: &BTreeMap<String, String>) -> String {
-        UserOptions::resolve(table).unwrap_err().to_string()
+        UserOptions::resolve(table, &mut Reading::default())
+            .unwrap_err()
+            .to_string()
     }
 
     #[test]
     fn user_options_are_validated() {
         let most: BTreeMap<_, _> = (0..256).map(|i| (format!("o{i}"), String::new())).collect();
-        assert!(UserOptions::resolve(&most).is_ok());
+        assert!(UserOptions::resolve(&most, &mut Reading::default()).is_ok());
         let more: BTreeMap<_, _> = (0..257).map(|i| (format!("o{i}"), String::new())).collect();
         assert_eq!(error(&more), "[user-options]: at most 256 user options");
         let bad_name = "a user option name is 1 to 64 letters, digits, - or _";
@@ -172,14 +187,23 @@ mod tests {
             format!("[user-options] a.b: {bad_name}")
         );
         let longest = "n".repeat(64);
-        assert!(UserOptions::resolve(&table(&[(&longest, ""), ("A-z_9", "")])).is_ok());
+        assert!(
+            UserOptions::resolve(
+                &table(&[(&longest, ""), ("A-z_9", "")]),
+                &mut Reading::default()
+            )
+            .is_ok()
+        );
         let longer = "n".repeat(65);
         assert_eq!(
             error(&table(&[(&longer, "")])),
             format!("[user-options] {longer}: {bad_name}")
         );
-        assert!(UserOptions::resolve(&table(&[("", "")])).is_err());
-        assert!(UserOptions::resolve(&table(&[("x", &"v".repeat(1024))])).is_ok());
+        assert!(UserOptions::resolve(&table(&[("", "")]), &mut Reading::default()).is_err());
+        assert!(
+            UserOptions::resolve(&table(&[("x", &"v".repeat(1024))]), &mut Reading::default())
+                .is_ok()
+        );
         assert_eq!(
             error(&table(&[("x", &"v".repeat(1025))])),
             "[user-options] x: longer than 1024 bytes"
@@ -188,7 +212,9 @@ mod tests {
 
     #[test]
     fn a_value_that_is_not_a_format_is_kept() {
-        let options = UserOptions::resolve(&table(&[("accent", "#1e1e2e")])).unwrap();
+        let options =
+            UserOptions::resolve(&table(&[("accent", "#1e1e2e")]), &mut Reading::default())
+                .unwrap();
         assert_eq!(options.text("accent"), Some("#1e1e2e"));
         assert!(options.format("accent").is_some_and(Result::is_err));
         assert_eq!(options.text("nope"), None);

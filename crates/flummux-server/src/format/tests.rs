@@ -563,7 +563,7 @@ fn a_style_never_reads_a_text_value() {
     let mut row = sample();
     row.title = "red,bg=blue".into();
     let table = [("p".to_owned(), "#T".to_owned())].into_iter().collect();
-    let user = UserOptions::resolve(&table).unwrap();
+    let user = UserOptions::resolve(&table, &mut Reading::default()).unwrap();
     let error = |text: &str| expand_in(text, Scope::Pane, &row, &user).unwrap_err();
     let refused = "#{pane_title} is text, which a style cannot hold";
     assert_eq!(error("#[fg=#{pane_title}]x"), refused);
@@ -629,7 +629,7 @@ fn a_value_is_never_read_as_a_format() {
 fn a_style_expanded_from_a_user_option_prints_its_separators_as_spaces() {
     let expansion = |value: &str| {
         let table = [("c".to_owned(), value.to_owned())].into_iter().collect();
-        let user = UserOptions::resolve(&table).unwrap();
+        let user = UserOptions::resolve(&table, &mut Reading::default()).unwrap();
         expand_in("#[fg=#{@c}]x", Scope::Pane, &sample(), &user)
     };
     assert_eq!(expansion("red\nbold"), Ok("#[fg=red bold]x".into()));
@@ -649,7 +649,7 @@ fn options() -> UserOptions {
         ("loop", "#{E:@loop}"),
     ]
     .map(|(name, value)| (name.to_owned(), value.to_owned()));
-    UserOptions::resolve(&table.into_iter().collect()).unwrap()
+    UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap()
 }
 
 #[test]
@@ -737,7 +737,7 @@ fn fan() -> UserOptions {
         ("d", "x".to_owned()),
     ]
     .map(|(name, value)| (name.to_owned(), value));
-    UserOptions::resolve(&table.into_iter().collect()).unwrap()
+    UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap()
 }
 
 #[test]
@@ -798,7 +798,7 @@ fn reaches_follows_e_through_each_user_option_once() {
         ("accent", "#1e1e2e"),
     ]
     .map(|(name, value)| (name.to_owned(), value.to_owned()));
-    let user = UserOptions::resolve(&table.into_iter().collect()).unwrap();
+    let user = UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap();
     let cases = [
         ("#{E:@plain}", false),
         ("#{E:@via}", true),
