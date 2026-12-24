@@ -253,6 +253,11 @@ fn the_persons_shell_beside_an_agent_is_allowed() {
 }
 
 #[test]
+fn an_orphan_beside_an_agent_that_is_a_job_passes_for_the_persons() {
+    Scene::new("").assert_allowed(Some(orphan_of(P0)));
+}
+
+#[test]
 fn an_agent_that_is_its_panes_program_covers_the_pane() {
     let mut scene = Scene::of_person("");
     scene.agent(process(&[900, P0], P0, Some(P0)));

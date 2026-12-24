@@ -2205,8 +2205,12 @@ killing a session.
     command line looks things up before it dispatches, and dispatch also serves
     keys and a client's leaving, which are never refused. A refusal is logged
     with the request's name and never its arguments.
-  - *What it is not.* A sandbox: a process that left both its parents and its
-    pane's session, or was started from outside, passes for a person's. See
+  - *What it is not.* A sandbox: a process cut off from the agent, because a
+    parent between them exited, passes for a person's, and so does one started
+    from outside. The session still gives an orphan away where it is matched to
+    a pane's program: in a pane an agent owns, or where the root is that
+    program. Where the root is a job, it does not, as a background job of the
+    person's shell looks the same. See
     [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action, `input = "any"` or `command-line = "allow"`
   produces a warning whenever the config is loaded, unless `warning = false`. The server shows it to whoever reloaded the config

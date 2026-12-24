@@ -740,9 +740,10 @@ bridge from a full build.
 The policy governs what an agent does through its tools, and refuses its
 processes the `flummux` command line. It does not govern what else a program in
 a pane does: under `set-clipboard = "on"`, any of them can set your clipboard
-and your next paste with OSC 52. Nor is it a sandbox: a process that has left
-its parents and its pane's session, or that was started from elsewhere, passes
-for yours, and so do the processes of an agent whose host runs outside flummux.
+and your next paste with OSC 52. Nor is it a sandbox: a process whose parents
+have exited (and which, in a pane the agent created or whose own program it is,
+has left the pane's session too), or that was started from elsewhere, passes for
+yours, and so do the processes of an agent whose host runs outside flummux.
 Deny `flummux` in the agent's own permission system too, and know that only a
 sandbox keeps a shell off the socket. See
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).

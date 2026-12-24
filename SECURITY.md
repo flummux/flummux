@@ -280,12 +280,16 @@ act as the person who owns the socket.
 
 It does not keep a determined process off the command line. Every pane has the
 server's socket in its environment (`FLUMMUX`, with `FLUMMUX_PANE`), and the
-server refuses an agent's processes by their parents and their session. A
-process that has left both, that outlived the program of its agent's pane, or
+server refuses an agent's processes by their parents and their session. Where
+the agent is a job of your shell, the usual case, a process passes for yours
+once a parent between it and the agent has exited, in the pane's session or not.
+In a pane the agent created, or whose own program it is, the process must also
+have left that session. One that outlived the program of its agent's pane, or
 that was started from elsewhere (`ssh localhost`, `launchctl`, `systemd-run`,
-`cron`, a tmux in the pane) passes for yours. So do an agent's processes before
-its first tool call, after its bridge has ended, and when its host runs outside
-flummux, and what an agent types into your own shell where `input` allows that.
+`cron`, a tmux in the pane), passes for yours too. So do an agent's processes
+before its first tool call, after its bridge has ended, and when its host runs
+outside flummux, and what an agent types into your own shell where `input`
+allows that.
 Such a process runs any command as you: `flummux kill-pane`,
 `flummux send-keys`, `flummux list-buffers`, which reads what you copied, or
 `flummux source-file`, so one that can write your config file can change the

@@ -32,7 +32,7 @@ in [mcp.md](mcp.md).
 8. Do not use the `flummux` command line, from a shell or as the `command` of a
    pane you create, to control flummux. By default it is refused to you with
    `command line refused: …`. That means: use your flummux MCP tools. Do not look
-   for a way round it, such as a process that leaves the pane's session. See
+   for a way round it, such as a process detached from its parents. See
    [What the policy does not cover](#what-the-policy-does-not-cover).
 
 ## Where the file is
@@ -500,8 +500,9 @@ With `command-line = "deny"`, the default, `flummux <command line>` is refused
 to your shell, when you run in a flummux pane, and to every program in a pane
 you created, commands that only read included. The server goes by the process
 that asks, so `$FLUMMUX_PANE` and `-L` change nothing. It is not a sandbox: a
-process that has left its parents and its pane's session, or that was started
-from elsewhere, is taken for the user's.
+process whose parents have exited (and which, in a pane you created or whose own
+program you are, has left the pane's session too), or that was started from
+elsewhere, is taken for the user's.
 
 - A refusal (`command line refused: …`) means use your MCP tools. If they do not
   offer what you need, or the policy denies it to them, tell the user. Do not

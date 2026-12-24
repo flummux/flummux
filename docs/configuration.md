@@ -2300,8 +2300,11 @@ by default.
 session. That stops an agent's shell, and what it starts in a pane, from
 running `flummux` as you. It does not stop:
 
-- a process that has left both its parents and its pane's session, so that
-  init or launchd is its parent;
+- a process whose tie to the agent through its parents is cut, because one of
+  them has exited and init or launchd took over what it had started. In a pane
+  an agent created, and in one whose own program is the agent, it must also have
+  left the pane's session. In a pane where the agent is a job of your shell, the
+  usual case, it need not: nothing tells it from a background job of yours;
 - a process started from elsewhere: through `ssh localhost`, `launchctl`,
   `systemd-run`, `at` or `cron`, or inside a tmux or a second flummux server
   that runs in the pane;
