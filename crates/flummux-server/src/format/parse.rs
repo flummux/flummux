@@ -69,14 +69,16 @@ pub(super) enum Node {
 /// The style of a `#[STYLE]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StyleRun {
-    /// A style with no `#` in it, checked when the format was parsed.
+    /// A style that is only the format's own text, checked when the format
+    /// was parsed.
     Fixed {
         /// Its words.
         words: Vec<StyleWord>,
         /// Its text, as written between `#[` and `]`.
         source: String,
     },
-    /// A style with a `#` in it, expanded and then checked.
+    /// A style that holds a sequence to expand or an environment variable,
+    /// expanded and then checked.
     Dynamic(Vec<Node>),
 }
 

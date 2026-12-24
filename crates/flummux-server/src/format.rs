@@ -71,12 +71,14 @@
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
 //! program that sets its pane's title cannot restyle or rewrite what shows
-//! it. A `#[STYLE]` with a `#` in it is expanded and then read as a style,
-//! so a variable whose value is text is an error inside one
-//! ([`ExpandError::TextInStyle`]); numbers and user options are not. Only
-//! `E:` reads text as a format, and only a user option's from the
-//! configuration, which the user wrote. A session's own value, which a
-//! command set and may come from an agent, is inserted as text there too.
+//! it. A `#[STYLE]` that holds a sequence to expand or an environment
+//! variable is expanded and then read as a style, so a [`Variable`] whose
+//! value is text is an error inside one ([`ExpandError::TextInStyle`]);
+//! numbers, user options and environment variables, which only the
+//! configuration's formats read, are not. Only `E:` reads text as a format,
+//! and only a user option's from the configuration, which the user wrote. A
+//! session's own value, which a command set and may come from an agent, is
+//! inserted as text there too.
 //!
 //! # Escaping
 //!
@@ -197,7 +199,8 @@ pub(crate) enum FormatError {
     /// A `#(` in a status format has no closing `)`.
     #[error("unclosed #( in format")]
     UnclosedJob,
-    /// A `#[STYLE]` with no `#` in it does not parse; the reason why.
+    /// A `#[STYLE]` that is only the format's own text does not parse; the
+    /// reason why.
     #[error("invalid style in format: {0}")]
     Style(String),
     /// A `#{name}` names no variable.
@@ -279,9 +282,9 @@ pub enum ExpandError {
     /// The expansion would write more than its bound of bytes.
     #[error("format expands to more than {MAX_EXPANDED_BYTES} bytes")]
     TooLarge,
-    /// A `#[STYLE]` with a `#` in it expanded to a style that does not
-    /// parse. Control characters and backslashes in both texts are written
-    /// as the octal of their bytes.
+    /// A `#[STYLE]` that holds a sequence to expand or an environment
+    /// variable expanded to a style that does not parse. Control characters
+    /// and backslashes in both texts are written as the octal of their bytes.
     #[error("invalid style #[{style}]: {reason}")]
     Style {
         /// The style it expanded to.
@@ -289,7 +292,7 @@ pub enum ExpandError {
         /// Why that does not parse.
         reason: String,
     },
-    /// A variable whose value is text, which may come from outside
+    /// A `#{name}` variable whose value is text, which may come from outside
     /// flummux, would be written into a `#[STYLE]`; its name.
     #[error("#{{{0}}} is text, which a style cannot hold")]
     TextInStyle(&'static str),
