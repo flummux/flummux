@@ -152,7 +152,7 @@ async fn typing_into_a_persons_pane_is_refused_and_types_nothing() {
         .run_in_pane_env(&["send-keys", "person-typed", "Enter"], Some("%0"))
         .await;
     assert!(status.success(), "{stderr}");
-    let capture = capture_showing(&h, "person-typed").await;
+    let capture = capture_showing(&h, "%0", "person-typed").await;
     assert!(!capture.contains("agent-typed"), "{capture}");
 }
 

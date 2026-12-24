@@ -11,7 +11,7 @@ in [mcp.md](mcp.md).
 
 1. Never give yourself, or agents in general, more power unless the user
    explicitly asks for that. The settings that do this are `[agents] allow`
-   entries and `input = "any"`. Do not add them to fix an error, to make a task
+   entries, `input = "any"` and `command-line = "allow"`. Do not add them to fix an error, to make a task
    easier or "for convenience".
 2. If the user does ask for a grant, make that change and nothing wider. Then
    tell the user exactly what you changed, and whether the existing
@@ -30,7 +30,9 @@ in [mcp.md](mcp.md).
    not in this page, it is not supported (see
    [Not supported](#not-supported)).
 8. Do not use the `flummux` command line, from a shell or as the `command` of a
-   pane you create, to do what `[agents]` denies you. See
+   pane you create, to control flummux. By default it is refused to you with
+   `command line refused: …`. That means: use your flummux MCP tools. Do not look
+   for a way round it, such as a process that leaves the pane's session. See
    [What the policy does not cover](#what-the-policy-does-not-cover).
 
 ## Where the file is
@@ -262,9 +264,10 @@ Escape = { command = "switch-client -T root", repeat = true }
 | `request` | array of kind names | `[]` | need the user's confirmation: a prompt is put on their client. |
 | `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
+| `command-line` | string | `"deny"` | `"deny"`: your processes, and every process in a pane you created, are refused all `flummux` commands. `"allow"`: they run any command as the user, which triggers a warning |
 | `pane-limit` | integer | `32` | the most panes you may have created and still open at once, counted per bridge connection (see [the policy, from your side](#the-policy-from-your-side)). 0: you may create none |
 | `confirm-timeout` | integer | `30000` | milliseconds the person has to answer a prompt about your request, counted from when it shows on their client; no answer refuses it. 5000 to 600000 |
-| `warning` | boolean | `true` | warn when the config grants dangerous actions |
+| `warning` | boolean | `true` | warn when the config grants dangerous actions, `input = "any"` or `command-line = "allow"` |
 
 ### `[user-options]`
 
@@ -481,7 +484,7 @@ Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
 `session.kill`, `window.kill`, `session.rename`, `window.rename`,
 `session.option`, `window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
-`buffer.read`), and `input = "any"`. The warning is `warning = true` by
+`buffer.read`), `input = "any"`, and `command-line = "allow"`. The warning is `warning = true` by
 default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
@@ -490,17 +493,22 @@ Narrowing access, for example adding to `deny`, is safe to do when asked.
 ### What the policy does not cover
 
 The policy governs what you do through your flummux tools (the MCP bridge,
-`flummux mcp`). It does not govern the command line, or what a pane you create
-runs: that program runs as the user.
-`flummux <command line>` runs as the user who owns the socket, whichever pane
-it names, and is never checked against `[agents]`. Every pane has `$FLUMMUX`
-and `$FLUMMUX_PANE` in its environment, so with a shell in a pane, or as the
-`command` of a pane you create, you could run `flummux select-pane -L`,
-`flummux kill-pane`, `FLUMMUX_PANE=%0 flummux send-keys ...` or
-`flummux source-file`.
+`flummux mcp`). It does not govern what a pane you create runs: that program
+runs as the user.
 
-- Do not use the `flummux` command line, from a shell or as the `command` of a
-  pane you create, to do what the policy would deny you through your tools.
+With `command-line = "deny"`, the default, `flummux <command line>` is refused
+to your shell, when you run in a flummux pane, and to every program in a pane
+you created, commands that only read included. The server goes by the process
+that asks, so `$FLUMMUX_PANE` and `-L` change nothing. It is not a sandbox: a
+process that has left its parents and its pane's session, or that was started
+from elsewhere, is taken for the user's.
+
+- A refusal (`command line refused: …`) means use your MCP tools. If they do not
+  offer what you need, or the policy denies it to them, tell the user. Do not
+  look for a way round the refusal.
+- Do not use the command line to do what the policy would deny you through your
+  tools, where it does work: under `command-line = "allow"`, or when your host
+  runs outside flummux.
 - Do not tell the user the policy makes something impossible when a shell, or
   a program you start in a pane, can do it. Say it is denied to your tools,
   and that what your shell may run is decided by your own permission system.

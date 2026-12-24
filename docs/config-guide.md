@@ -612,8 +612,8 @@ every pane in it. They may not
 move your focus, read, change or close your panes, or control your terminal. A
 pane an agent creates runs a program as you (your shell, or a program the
 agent names), so the policy is not a sandbox. It covers what an agent does
-through its flummux tools, not what a shell in a pane can run with the
-`flummux` command: see
+through its flummux tools, and refuses the `flummux` command to the agent's
+shell and to programs in its panes, but a process can get out of its reach: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 `[agents]` changes the defaults. You have three lists, which name kinds
 (capabilities such as `pane.focus` or `config.reload`):
@@ -672,8 +672,28 @@ input = "any"
 With `"any"` an agent can type into every pane, including the ones where you
 are logged in. Anything it types runs as you. Treat this as handing over your
 shell. flummux warns you each time the config loads: `agents may type into any
-pane (set warning = false in [agents] to hide this)`. The `warning = false`
+pane, and so run any flummux command as you from your shell (set warning = false
+in [agents] to hide this)`. The `warning = false`
 setting hides the message and not the risk.
+
+### Let agents use the command line
+
+By default an agent goes through its flummux tools only. A `flummux` command run
+by its shell, or in a pane it created, fails with `command line refused: …`. You
+notice this too: what you type in a pane an agent created is refused as well, and
+so is a command you have the agent run for you (`!` in Claude Code). Your keys
+work in every pane, and your own shell beside the agent is not affected. If you
+want the old freedom back, for example for scripts that agents run:
+
+```toml
+[agents]
+command-line = "allow"
+```
+
+Agents' processes then run any `flummux` command as you, whatever the rest of
+`[agents]` says, so flummux warns you each time the config loads: `agents may run
+any flummux command as you: command-line = "allow" (set warning = false in
+[agents] to hide this)`.
 
 ### How flummux asks
 
@@ -698,8 +718,8 @@ could grant itself anything. So agents may never run `config.reload` (the
 `source-file` command) unconfirmed. It is denied by default. You can move it
 to `request`, which asks you each time, and the prompt shows the full
 path of every file it may read. Listing it in `allow` is an error. Listing it in `deny`
-is accepted. This holds for the agent interface: a shell in a pane can still
-run `flummux source-file`.
+is accepted. `flummux source-file` is refused to an agent's processes like every
+other command, unless `command-line = "allow"`.
 
 ## Scripting
 

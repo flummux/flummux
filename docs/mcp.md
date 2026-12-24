@@ -274,7 +274,10 @@ settings. A kind in `allow` is allowed on every pane, `deny` refuses it on
 every pane, and `request` asks you first. A kind in none of them gets its
 default, which the tables above and the
 [kinds table](configuration.md#kinds-and-their-defaults) give. `[agents]`
-restricts agents only: your keys and the command line are never checked.
+restricts agents only: your keys and your own command line are never checked.
+An agent's processes may not use the `flummux` command line at all, so that they
+go through these tools, unless `command-line` is `"allow"`
+([Agent policy](configuration.md#agent-policy)).
 
 ### The defaults
 
@@ -284,6 +287,7 @@ allow = []
 request = []
 deny = []
 input = "own-panes"
+command-line = "deny"
 pane-limit = 32
 confirm-timeout = 30000
 warning = true
@@ -297,7 +301,8 @@ your focus, show text on your screen, ask you a question, detach you, reload the
 the server. It may own 32 panes at once. It may write paste buffers it names
 and read, paste and delete the ones it wrote, but may not read or change
 yours, add the automatic buffer your `prefix ]` pastes next, or set your
-system clipboard.
+system clipboard. Its shell, and any program in a pane it created, is refused
+every `flummux` command.
 
 ### An agent that may read every pane
 
@@ -732,13 +737,14 @@ bridge from a full build.
 
 ## What the policy does not cover
 
-The policy governs what an agent does through its tools. It does not govern
-the `flummux` command line, `$FLUMMUX_PANE` in every pane's environment, or
-what a program in a pane does, so an agent with a shell can run commands as
-you. Under `set-clipboard = "on"`, that includes any program in a pane
-setting your clipboard and your next paste with OSC 52. Deny `flummux` in the
-agent's own permission system, and know that only a sandbox keeps a shell off
-the socket. See
+The policy governs what an agent does through its tools, and refuses its
+processes the `flummux` command line. It does not govern what else a program in
+a pane does: under `set-clipboard = "on"`, any of them can set your clipboard
+and your next paste with OSC 52. Nor is it a sandbox: a process that has left
+its parents and its pane's session, or that was started from elsewhere, passes
+for yours, and so do the processes of an agent whose host runs outside flummux.
+Deny `flummux` in the agent's own permission system too, and know that only a
+sandbox keeps a shell off the socket. See
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 
 ## Known limitations
@@ -747,8 +753,9 @@ the socket. See
 - `pane-limit` counts per connection, not per host.
 - Only stdio is served, not HTTP.
 - Tools take ids, not names or tmux targets.
-- No tool attaches a person's client, and none reaches copy mode: an agent
-  reaches it only through the command line (`copy-mode`, `send-keys -X`).
+- No tool attaches a person's client, and none reaches copy mode: only the
+  command line does (`copy-mode`, `send-keys -X`), which an agent's processes
+  may use only under `command-line = "allow"`.
   No tool reads the status bar, which is drawn in clients' frames only. Only a
   `source-file` you confirm can change its formats; any other tool changes
   only what they show, such as a window's name or an option of the session
