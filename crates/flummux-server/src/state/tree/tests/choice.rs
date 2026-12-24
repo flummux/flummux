@@ -26,7 +26,7 @@ pub(super) fn two_sessions(config: ServerConfig) -> (Harness, OutboxReceiver) {
 
 /// Opens a tree on client 1 as `actor`, running `template` on a choice.
 pub(super) fn open(h: &mut Harness, actor: Actor, template: Option<&str>) {
-    let template = template.map(|text| Template::parse(text).unwrap());
+    let template = template.map(|text| Template::parse(text, None).unwrap());
     let base = options(Collapsed::Nothing);
     let options = TreeOptions::new(Collapsed::Nothing, base.format().clone(), template);
     let cmd = Command::ChooseTree {

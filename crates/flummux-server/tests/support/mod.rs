@@ -45,6 +45,7 @@ fn loader(source: Option<ConfigSource>) -> ConfigLoader {
         source,
         home: None,
         shell: Some("/bin/sh".to_owned()),
+        ..ConfigLoader::default()
     }
 }
 

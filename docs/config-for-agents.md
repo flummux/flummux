@@ -153,6 +153,13 @@ Every format also takes `#{=N:NAME}`/`#{=-N:NAME}` (first/last `N` cells) and
 `#{pN:NAME}`/`#{p-N:NAME}` (pad on the right/left), `N` from 1 to 65535, on a
 variable's full name or a `@name`.
 
+In every format of the config, `$NAME` and `${NAME}` are the value of a variable
+of the server's environment, inserted as text; an unset one gives nothing and a
+warning. `$$` is a `$`, a `$` before anything but a letter, `_`, `{` or `$` is a
+plain `$`, and a `${` that is not a whole `${NAME}` is a config error. They are
+not read in a `#(command)`, in the rest of a binding's command line, in other
+options, or in any format given on the command line or by an agent.
+
 ### `[actions]`
 
 A value is one key (string) or a list of keys. `[]` unbinds.
@@ -278,7 +285,9 @@ Escape = { command = "switch-client -T root", repeat = true }
 
 A name is 1 to 64 ASCII letters, digits, `-` or `_`. A value is at most 1024
 bytes. At most 256 entries. Breaking a rule is a config error. A value that is
-not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails.
+not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails. `$NAME`
+and `${NAME}` in a value are replaced from the server's environment, and `$$` is
+a `$`.
 
 `set-option` overrides an entry for one session while the server runs. That
 value is not in the file: a reload keeps it, and `set-option -u` brings the
@@ -395,9 +404,10 @@ Unknown words are errors. A format's `#[STYLE]` takes the same words, but a
 (`#[fg=##89b4fa]`), or take it from a user option (`#[fg=#{@accent}]`).
 `#[fg=#89b4fa]` is an error (`unknown format sequence #8`), and
 `#[bg=#FFFFFF]` is accepted but reads `#F` as the window's flags and fails
-each time it is expanded. A style may hold a user option, a number or a
-conditional's choice of the format's own words, never a variable whose value
-is text (`#[fg=#{pane_title}]` fails when expanded).
+each time it is expanded. A style may hold a user option, an environment
+variable (`#[fg=$COLOUR]`, in the config only), a number or a conditional's
+choice of the format's own words, never a `#{…}` variable whose value is text
+(`#[fg=#{pane_title}]` fails when expanded).
 
 A colour `C` is one of:
 
@@ -536,7 +546,9 @@ flummux -f path/to/config.toml -L cfgcheck-$$ new -d -- true
 ```
 
 - Exit code 0 and no error: the file is valid. Anything printed as
-  `flummux: warning: ...` is a policy warning. Show it to the user.
+  `flummux: warning: ...` is about what the config grants to agents, a default
+  key the prefix took, or an environment variable that is not set where you ran
+  the check, which may be a typo. Show it to the user.
 - Exit code 1: the error is printed. It names the file, the table and the key.
   Fix that and run it again.
 

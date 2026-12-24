@@ -46,7 +46,7 @@ pub use command::{
 };
 pub use copy::{AfterCopy, CopyAction, CopySource, CopyWhat, Motion as CopyMotion, RectChange};
 pub use copy::{CopySearch, SearchDirection, SearchText};
-pub use format::ExpandError;
+pub use format::{Environment, ExpandError};
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;
 pub use model::{AgentId, ClientId, PaneExit, PaneId, SessionId, WindowId};

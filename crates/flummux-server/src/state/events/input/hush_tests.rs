@@ -113,7 +113,7 @@ fn a_read_that_takes_long_is_swallowed_to_its_end() {
         for keys in reads {
             let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
             if tree {
-                let template = Template::parse("new-window").unwrap();
+                let template = Template::parse("new-window", None).unwrap();
                 open_tree(&mut h, tree_options(Some(template)));
             }
             ask(&mut h);
@@ -195,7 +195,7 @@ fn open_tree(h: &mut Harness, options: TreeOptions) {
 #[test]
 fn a_tree_beneath_gets_no_key_until_the_pause() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    let template = Template::parse("new-window").unwrap();
+    let template = Template::parse("new-window", None).unwrap();
     open_tree(&mut h, tree_options(Some(template)));
     ask(&mut h);
     times_out(&mut h);

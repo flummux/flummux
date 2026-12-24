@@ -5,9 +5,9 @@ use std::time::Duration;
 use flummux_config::{Options, Status, StatusPosition};
 
 use crate::command::PaneFields;
-use crate::format::{Format, UserOptions, Variable};
+use crate::format::{Format, Reading, UserOptions, Variable};
 use crate::render::{BorderStyle, parse_style};
-use crate::settings::SettingsError;
+use crate::settings::{SettingsError, option_place};
 
 /// The most different `#(command)`s the status formats may hold together.
 pub(crate) const MAX_STATUS_COMMANDS: usize = 16;
@@ -54,7 +54,9 @@ pub(crate) struct StatusOptions {
 
 impl StatusOptions {
     /// Resolves and checks the status options of `options`, following the
-    /// `E:` of its formats into the user options `user`.
+    /// `E:` of its formats into the user options `user`. The environment
+    /// variables its formats name are those of `reading`, which gathers a
+    /// warning for each that is not set.
     ///
     /// # Errors
     ///
@@ -62,6 +64,7 @@ impl StatusOptions {
     pub(crate) fn resolve(
         options: &Options,
         user: &UserOptions,
+        reading: &mut Reading,
     ) -> Result<StatusOptions, SettingsError> {
         if options.status_interval > MAX_STATUS_INTERVAL {
             return Err(SettingsError::option(
@@ -73,8 +76,9 @@ impl StatusOptions {
             .map_err(|message| SettingsError::option("status-style", message))?;
         let mut commands = Vec::new();
         let mut parse = |text: &str, name: &'static str| {
-            let format = Format::parse_status(text, name)
+            let format = Format::parse_status(text, name, reading.environment())
                 .map_err(|e| SettingsError::option(name, e.to_string()))?;
+            reading.note_unset(&option_place(name), text);
             collect_commands(&format, name, &mut commands)?;
             Ok::<Format, SettingsError>(format)
         };
@@ -156,7 +160,7 @@ mod tests {
     fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<StatusOptions, SettingsError> {
         let mut options = Options::default();
         edit(&mut options);
-        StatusOptions::resolve(&options, &UserOptions::default())
+        StatusOptions::resolve(&options, &UserOptions::default(), &mut Reading::default())
     }
 
     fn error_with(edit: impl FnOnce(&mut Options)) -> String {
@@ -275,7 +279,8 @@ mod tests {
             ("via", "#{E:@path}"),
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()));
-        let user = UserOptions::resolve(&table.into_iter().collect()).unwrap();
+        let user =
+            UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap();
         for (text, reads) in [
             ("#{pane_current_path}", true),
             ("#{?pane_active,#{pane_current_path},}", true),
@@ -286,7 +291,9 @@ mod tests {
             for format in FORMATS {
                 let mut options = Options::default();
                 text.clone_into(format(&mut options));
-                let fields = StatusOptions::resolve(&options, &user).unwrap().fields;
+                let fields = StatusOptions::resolve(&options, &user, &mut Reading::default())
+                    .unwrap()
+                    .fields;
                 assert_eq!(fields.current_path, reads, "{text}");
                 assert_eq!(fields.current_command, text.contains("E:"), "{text}");
             }

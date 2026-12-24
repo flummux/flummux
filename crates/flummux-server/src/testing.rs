@@ -13,6 +13,7 @@ use tokio::sync::watch;
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::event_loop::StateMsg;
+use crate::format::Reading;
 use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::peer::Lineage;
@@ -415,8 +416,16 @@ pub(crate) fn key_table(
             origin,
         });
     }
-    KeyTable::from_specs(prefix, prefix2, 500, escape_time_ms, &tables, &specs)
-        .expect("valid configuration")
+    KeyTable::from_specs(
+        prefix,
+        prefix2,
+        500,
+        escape_time_ms,
+        &tables,
+        &specs,
+        &mut Reading::default(),
+    )
+    .expect("valid configuration")
 }
 
 /// A dispatcher that is current on no thread, kept so that a capture's own is

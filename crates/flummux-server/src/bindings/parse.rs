@@ -15,7 +15,7 @@ use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
 };
 use crate::floating::tree::Collapsed;
-use crate::format::{Format, FormatError, Scope};
+use crate::format::{Environment, Format, FormatError, Scope};
 use crate::keys::Key;
 use crate::session_options::OptionError;
 
@@ -797,7 +797,7 @@ fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comm
         reason,
     })?;
     let branch = |line: &String| {
-        parse_command(line)
+        parse_line(line, scanned.environment.as_ref())
             .map(Box::new)
             .map_err(|reason| CommandLineError::BadBranch {
                 branch: line.clone(),
@@ -834,11 +834,12 @@ fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
         None => Collapsed::Nothing,
     };
     let text = scanned.value("-F").unwrap_or(DEFAULT_TREE_FORMAT);
-    let format = Format::parse(text, Scope::Pane, spec.name)?;
+    let environment = scanned.environment.as_ref();
+    let format = Format::parse_in(text, Scope::Pane, spec.name, environment)?;
     let template = scanned
         .positional
         .first()
-        .map(|text| Template::parse(text))
+        .map(|text| Template::parse(text, environment))
         .transpose()?;
     Ok(Binding::ChooseTree(TreeOptions::new(
         collapsed, format, template,
@@ -854,7 +855,7 @@ fn build_source(scanned: &Scanned) -> Binding {
 fn format_of(spec: &Spec, scanned: &Scanned, scope: Scope) -> Result<Option<Format>, FormatError> {
     scanned
         .value("-F")
-        .map(|text| Format::parse(text, scope, spec.name))
+        .map(|text| Format::parse_in(text, scope, spec.name, scanned.environment.as_ref()))
         .transpose()
 }
 
@@ -946,24 +947,39 @@ fn line_bound(spec: &Spec, text: &str) -> Result<LineBound, CommandLineError> {
     text.parse().map(LineBound::At).map_err(|_| spec.bad(text))
 }
 
-/// The binding a command line stands for.
+/// The binding a command line stands for. Its formats read `environment`,
+/// which only a line of the configuration is given.
+pub(super) fn parse_line(
+    line: &str,
+    environment: Option<&Environment>,
+) -> Result<Binding, CommandLineError> {
+    parse_args_unchecked(&lex::words(line)?, environment)
+}
+
+/// The binding a command line that is not from the configuration stands
+/// for.
+#[cfg(test)]
 pub(crate) fn parse_command(line: &str) -> Result<Binding, CommandLineError> {
-    parse_args_unchecked(&lex::words(line)?)
+    parse_line(line, None)
 }
 
 /// The binding a command word followed by its arguments stands for, as a
 /// shell passed them: each argument is one word as is; a trailing `;` is
-/// reserved.
+/// reserved. Its formats never read the environment.
 pub(crate) fn parse_args(args: &[String]) -> Result<Binding, CommandLineError> {
-    parse_args_unchecked(&lex::argv_words(args)?)
+    parse_args_unchecked(&lex::argv_words(args)?, None)
 }
 
 /// The binding a command word followed by its arguments stands for, the
-/// words already lexed.
-fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> {
+/// words already lexed. Its formats read `environment`, if there is one.
+fn parse_args_unchecked(
+    tokens: &[String],
+    environment: Option<&Environment>,
+) -> Result<Binding, CommandLineError> {
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
     let spec = spec_named(name).ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
-    let scanned = spec.scan(args)?;
+    let mut scanned = spec.scan(args)?;
+    scanned.environment = environment.cloned();
     match spec.build {
         Build::Infallible(build) => Ok(build(&scanned)),
         Build::Fallible(build) => build(spec, &scanned),

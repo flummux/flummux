@@ -25,6 +25,16 @@
 //! `#` sequences are errors that name what is not supported, never silently
 //! empty.
 //!
+//! # Environment variables
+//!
+//! In a format of the configuration, `$NAME` and `${NAME}` in its text are
+//! the values of environment variables, and `$$` is a `$`. Only
+//! [`Format::parse_in`] with an [`Environment`], and
+//! [`Format::parse_status`], which only the options of the configuration
+//! use, read them; for any other format `$` is a character like the rest. A
+//! variable's value is a value like any other: it is never read as a format,
+//! and it is escaped as below.
+//!
 //! # Using it
 //!
 //! Parse once, expand many times:
@@ -61,12 +71,14 @@
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
 //! program that sets its pane's title cannot restyle or rewrite what shows
-//! it. A `#[STYLE]` with a `#` in it is expanded and then read as a style,
-//! so a variable whose value is text is an error inside one
-//! ([`ExpandError::TextInStyle`]); numbers and user options are not. Only
-//! `E:` reads text as a format, and only a user option's from the
-//! configuration, which the user wrote. A session's own value, which a
-//! command set and may come from an agent, is inserted as text there too.
+//! it. A `#[STYLE]` that holds a sequence to expand or an environment
+//! variable is expanded and then read as a style, so a [`Variable`] whose
+//! value is text is an error inside one ([`ExpandError::TextInStyle`]);
+//! numbers, user options and environment variables, which only the
+//! configuration's formats read, are not. Only `E:` reads text as a format,
+//! and only a user option's from the configuration, which the user wrote. A
+//! session's own value, which a command set and may come from an agent, is
+//! inserted as text there too.
 //!
 //! # Escaping
 //!
@@ -95,6 +107,7 @@ use std::collections::HashSet;
 
 use crate::render::BorderStyle;
 
+mod environment;
 mod expand;
 mod fields;
 mod fit;
@@ -103,6 +116,8 @@ mod time;
 mod user;
 mod variables;
 
+pub use environment::Environment;
+pub(crate) use environment::Reading;
 pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
@@ -184,7 +199,8 @@ pub(crate) enum FormatError {
     /// A `#(` in a status format has no closing `)`.
     #[error("unclosed #( in format")]
     UnclosedJob,
-    /// A `#[STYLE]` with no `#` in it does not parse; the reason why.
+    /// A `#[STYLE]` that is only the format's own text does not parse; the
+    /// reason why.
     #[error("invalid style in format: {0}")]
     Style(String),
     /// A `#{name}` names no variable.
@@ -250,6 +266,10 @@ pub(crate) enum FormatError {
     /// format is parsed, so the command is never run.
     #[error("#(…) output is text, which a style cannot hold: #({0})")]
     JobInStyle(String),
+    /// A `${` in a format of the configuration that is not a whole
+    /// `${NAME}`; the text from the `$` to the next `}`.
+    #[error("invalid environment variable {0}: write ${{NAME}}, or $$ for a $")]
+    BadReference(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -262,9 +282,9 @@ pub enum ExpandError {
     /// The expansion would write more than its bound of bytes.
     #[error("format expands to more than {MAX_EXPANDED_BYTES} bytes")]
     TooLarge,
-    /// A `#[STYLE]` with a `#` in it expanded to a style that does not
-    /// parse. Control characters and backslashes in both texts are written
-    /// as the octal of their bytes.
+    /// A `#[STYLE]` that holds a sequence to expand or an environment
+    /// variable expanded to a style that does not parse. Control characters
+    /// and backslashes in both texts are written as the octal of their bytes.
     #[error("invalid style #[{style}]: {reason}")]
     Style {
         /// The style it expanded to.
@@ -272,7 +292,7 @@ pub enum ExpandError {
         /// Why that does not parse.
         reason: String,
     },
-    /// A variable whose value is text, which may come from outside
+    /// A `#{name}` variable whose value is text, which may come from outside
     /// flummux, would be written into a `#[STYLE]`; its name.
     #[error("#{{{0}}} is text, which a style cannot hold")]
     TextInStyle(&'static str),
@@ -373,35 +393,59 @@ pub(crate) struct Format {
 
 impl Format {
     /// Parses `text` for a command that lists rows of `scope`. `command` is
-    /// named in the error for a variable its rows cannot answer.
+    /// named in the error for a variable its rows cannot answer. Every `$`
+    /// is text: a format that is not from the configuration never reads the
+    /// environment.
     pub(crate) fn parse(
         text: &str,
         scope: Scope,
         command: &'static str,
     ) -> Result<Format, FormatError> {
+        Format::parse_in(text, scope, command, None)
+    }
+
+    /// Parses `text` as [`Format::parse`] does, but with the environment
+    /// variables it names replaced by their values in `environment`, which
+    /// only a format of the configuration is given.
+    pub(crate) fn parse_in(
+        text: &str,
+        scope: Scope,
+        command: &'static str,
+        environment: Option<&Environment>,
+    ) -> Result<Format, FormatError> {
         let rules = Rules {
             scope,
             command,
             status: false,
+            environment,
         };
         Format::parse_with(text, rules)
     }
 
-    /// Parses `text` as the status format of the option `option`: a format
-    /// for panes in which `%` starts a time conversion.
-    pub(crate) fn parse_status(text: &str, option: &'static str) -> Result<Format, FormatError> {
+    /// Parses `text` as the status format of the option `option`, set in a
+    /// configuration read in `environment`: a format for panes in which `%`
+    /// starts a time conversion.
+    pub(crate) fn parse_status(
+        text: &str,
+        option: &'static str,
+        environment: &Environment,
+    ) -> Result<Format, FormatError> {
         let rules = Rules {
             scope: Scope::Pane,
             command: option,
             status: true,
+            environment: Some(environment),
         };
         Format::parse_with(text, rules)
     }
 
     /// Parses `text` under `rules`.
-    fn parse_with(text: &str, rules: Rules) -> Result<Format, FormatError> {
+    fn parse_with(text: &str, rules: Rules<'_>) -> Result<Format, FormatError> {
         if text.len() > MAX_FORMAT_BYTES {
             return Err(FormatError::TooLong(text.len()));
+        }
+        if rules.environment.is_some() {
+            environment::pieces(text)?;
         }
         let nodes = parse::parse_nodes(text, rules, 0)?;
         Ok(Format {
@@ -518,6 +562,8 @@ impl Format {
     }
 }
 
+#[cfg(test)]
+mod environment_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

@@ -7,6 +7,7 @@ mod cli;
 mod crash;
 mod cursor;
 mod directories;
+mod environment;
 mod handshake;
 mod harness;
 mod help;

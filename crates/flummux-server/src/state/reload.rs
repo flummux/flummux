@@ -273,6 +273,7 @@ mod tests {
             source: own.map(source),
             home: home.map(PathBuf::from),
             shell: Some("/bin/sh".into()),
+            environment: [("NAME", "val")].into_iter().collect(),
         };
         h
     }

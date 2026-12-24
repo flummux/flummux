@@ -369,6 +369,15 @@ the session's name, the window's index and the pane's index, `#{?C,A,B}` picks
 written `##`: `display-message 'PR ##29'`. `display-message -t %3 '#T'` shows
 another pane's title.
 
+`$NAME` and `${NAME}` in a format of the config are the value of an environment
+variable, so your home directory needs no spelling out. Write `$$` for a `$`
+(see [Environment variables](configuration.md#environment-variables)):
+
+```toml
+[bindings]
+"m" = "display-message '#{?#{==:#{pane_current_path},$HOME},at home,#{pane_current_path}}'"
+```
+
 ### A theme in one place
 
 `[user-options]` holds named strings that formats read as `#{@name}`, and
@@ -581,7 +590,7 @@ r = "source-file"
 | `bind-key -n 'C-\' if-shell ...` (both tmux version branches) | One `[root-bindings]` entry. There is no version check to make |
 | `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"` |
 | (no tmux line: an addition) | `"C-w" = "send-prefix -2"`, so that `C-w C-w` reaches Vim while `C-w` is `prefix2` |
-| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | A `[bindings]` entry such as `b = '''choose-tree -F "..." "..."'''`: flummux has no environment-held format, so the format goes into `-F`, and `%%` in the template becomes the chosen id |
+| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | A `[bindings]` entry such as `b = '''choose-tree -F "..." "..."'''`: the value of an environment variable is text in flummux, never a format, so the format itself goes into `-F`, and `%%` in the template becomes the chosen id |
 | `bind B break-pane -d` | `B = "break-pane -d"` |
 | `bind q killp` | `q = "killp"` |
 | `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |

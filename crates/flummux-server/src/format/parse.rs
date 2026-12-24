@@ -1,7 +1,8 @@
 //! The parser: format text into a tree of [`Node`]s.
 
-mod parens;
+pub(super) mod parens;
 
+use super::environment::{Environment, Piece, dollar, pieces};
 use super::fit::Fit;
 use super::user::is_user_option_name;
 use super::{Conversion, FormatError, MAX_NESTING, Scope, Variable};
@@ -42,6 +43,9 @@ pub(super) enum Node {
     Style(StyleRun),
     /// `#{@name}`: the value of the user option `name`, inserted as a value.
     User(String),
+    /// The value of an environment variable that the configuration's text
+    /// names, inserted as a value; empty when the variable is not set.
+    Environment(String),
     /// `#{E:@name}`: the value of the user option `name`, expanded as a
     /// format when it is the configuration's, which the user wrote. A
     /// session's own value, which a command set and may come from an agent,
@@ -65,14 +69,16 @@ pub(super) enum Node {
 /// The style of a `#[STYLE]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum StyleRun {
-    /// A style with no `#` in it, checked when the format was parsed.
+    /// A style that is only the format's own text, checked when the format
+    /// was parsed.
     Fixed {
         /// Its words.
         words: Vec<StyleWord>,
         /// Its text, as written between `#[` and `]`.
         source: String,
     },
-    /// A style with a `#` in it, expanded and then checked.
+    /// A style that holds a sequence to expand or an environment variable,
+    /// expanded and then checked.
     Dynamic(Vec<Node>),
 }
 
@@ -143,7 +149,7 @@ const OPERATORS: [(&str, Operator); 10] = [
 /// What a format may name: the variables of rows of `scope`, for the error
 /// that names `command` when it names a narrower one.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Rules {
+pub(super) struct Rules<'e> {
     /// The rows the format describes.
     pub(super) scope: Scope,
     /// The command whose rows they are.
@@ -151,12 +157,15 @@ pub(super) struct Rules {
     /// Whether the format is a status format, whose `%` starts a time
     /// conversion.
     pub(super) status: bool,
+    /// The environment the format's text reads `$NAME` and `${NAME}` from,
+    /// for a format of the configuration; `None` leaves every `$` as text.
+    pub(super) environment: Option<&'e Environment>,
 }
 
 /// Parses `text`, which sits `depth` constructs deep in its format.
 pub(super) fn parse_nodes(
     text: &str,
-    rules: Rules,
+    rules: Rules<'_>,
     depth: usize,
 ) -> Result<Vec<Node>, FormatError> {
     if depth > MAX_NESTING {
@@ -173,13 +182,41 @@ pub(super) fn parse_nodes(
 }
 
 /// Appends the format's own `text`, which `next` follows (`None` at the
-/// end), to `nodes`: as a literal, except that in a status format each `%`
-/// starts a time conversion and `%%` is a `%`.
+/// end), to `nodes`. With an environment, each reference to a variable
+/// becomes its value and `$$` a `$` that starts nothing.
 fn push_text(
     nodes: &mut Vec<Node>,
     text: &str,
     next: Option<char>,
-    rules: Rules,
+    rules: Rules<'_>,
+) -> Result<(), FormatError> {
+    let Some(environment) = rules.environment else {
+        return push_own_text(nodes, text, next, rules);
+    };
+    let mut pieces = pieces(text)?.into_iter().peekable();
+    while let Some(piece) = pieces.next() {
+        match piece {
+            Piece::Variable(name) => {
+                let value = environment.get(name).unwrap_or_default();
+                nodes.push(Node::Environment(value.to_owned()));
+            }
+            Piece::Text(text) => {
+                let next = pieces.peek().map_or(next, |_| Some('$'));
+                push_own_text(nodes, text, next, rules)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Appends `text`, which holds no reference and which `next` follows
+/// (`None` at the end), to `nodes`: as a literal, except that in a status
+/// format each `%` starts a time conversion and `%%` is a `%`.
+fn push_own_text(
+    nodes: &mut Vec<Node>,
+    text: &str,
+    next: Option<char>,
+    rules: Rules<'_>,
 ) -> Result<(), FormatError> {
     if !rules.status {
         push_literal(nodes, text);
@@ -208,7 +245,7 @@ fn push_text(
 /// after it.
 fn parse_hash<'t>(
     after: &'t str,
-    rules: Rules,
+    rules: Rules<'_>,
     depth: usize,
     nodes: &mut Vec<Node>,
 ) -> Result<&'t str, FormatError> {
@@ -218,12 +255,12 @@ fn parse_hash<'t>(
     match next {
         '#' | ',' | '}' => push_literal(nodes, next.encode_utf8(&mut [0; 4])),
         '{' => {
-            let end = closing(rest, b'}').ok_or(FormatError::Unclosed)?;
+            let end = closing(rest, b'}', rules).ok_or(FormatError::Unclosed)?;
             nodes.push(parse_braced(&rest[..end], rules, depth)?);
             return Ok(&rest[end + 1..]);
         }
         '[' => {
-            let end = closing(rest, b']').ok_or(FormatError::UnclosedStyle)?;
+            let end = closing(rest, b']', rules).ok_or(FormatError::UnclosedStyle)?;
             nodes.push(parse_style_run(&rest[..end], rules, depth)?);
             return Ok(&rest[end + 1..]);
         }
@@ -269,7 +306,7 @@ fn parse_job(command: &str) -> Result<Node, FormatError> {
 }
 
 /// Parses the `body` of a `#{body}`.
-fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
+fn parse_braced(body: &str, rules: Rules<'_>, depth: usize) -> Result<Node, FormatError> {
     if let Some(arms) = body.strip_prefix('?') {
         return parse_conditional(arms, rules, depth);
     }
@@ -294,7 +331,7 @@ fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatEr
 /// Parses a `#{=N:NAME}`, `#{=-N:NAME}`, `#{pN:NAME}` or `#{p-N:NAME}`
 /// whose `body` is the text between the braces, or gives `None` when the
 /// body starts no modifier.
-fn parse_fit(body: &str, rules: Rules) -> Option<Result<Node, FormatError>> {
+fn parse_fit(body: &str, rules: Rules<'_>) -> Option<Result<Node, FormatError>> {
     if let Some(spec) = body.strip_prefix('=') {
         return Some(fitted(body, false, spec, rules));
     }
@@ -305,7 +342,7 @@ fn parse_fit(body: &str, rules: Rules) -> Option<Result<Node, FormatError>> {
 
 /// The modifier of the `#{body}` whose text after its `=` or `p` is `spec`:
 /// padding when `pad`, else a cut.
-fn fitted(body: &str, pad: bool, spec: &str, rules: Rules) -> Result<Node, FormatError> {
+fn fitted(body: &str, pad: bool, spec: &str, rules: Rules<'_>) -> Result<Node, FormatError> {
     let unsupported = || FormatError::Unsupported(format!("#{{{body}}}"));
     let (from_end, spec) = spec.strip_prefix('-').map_or((false, spec), |s| (true, s));
     let digits = spec.bytes().take_while(u8::is_ascii_digit).count();
@@ -354,7 +391,7 @@ fn user_option_named(name: &str) -> Result<String, FormatError> {
 }
 
 /// Parses the `body` of a `#[body]`, which may not hold a `#(command)`.
-fn parse_style_run(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
+fn parse_style_run(body: &str, rules: Rules<'_>, depth: usize) -> Result<Node, FormatError> {
     let nodes = parse_nodes(body, rules, depth + 1)?;
     let source = match nodes.as_slice() {
         [] => "",
@@ -375,8 +412,8 @@ fn parse_style_run(body: &str, rules: Rules, depth: usize) -> Result<Node, Forma
 }
 
 /// Parses the arms of a `#{?arms}`.
-fn parse_conditional(text: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
-    let arguments = split_arguments(text);
+fn parse_conditional(text: &str, rules: Rules<'_>, depth: usize) -> Result<Node, FormatError> {
+    let arguments = split_arguments(text, rules);
     let mut rest = arguments.as_slice();
     if rest.len() < 2 {
         return Err(arity("#{?}", "a condition and a value", rest.len()));
@@ -396,7 +433,7 @@ fn parse_conditional(text: &str, rules: Rules, depth: usize) -> Result<Node, For
 
 /// Parses a conditional's condition: a format if it holds a `#`, else a
 /// user option's `@name` or the name of a variable.
-fn parse_condition(text: &str, rules: Rules, depth: usize) -> Result<Condition, FormatError> {
+fn parse_condition(text: &str, rules: Rules<'_>, depth: usize) -> Result<Condition, FormatError> {
     if text.is_empty() {
         return Err(FormatError::EmptyCondition);
     }
@@ -414,10 +451,10 @@ fn parse_condition(text: &str, rules: Rules, depth: usize) -> Result<Condition, 
 fn parse_operator(
     operator: Operator,
     text: &str,
-    rules: Rules,
+    rules: Rules<'_>,
     depth: usize,
 ) -> Result<Node, FormatError> {
-    let arguments = split_arguments(text);
+    let arguments = split_arguments(text, rules);
     let parse = |text: &str| parse_nodes(text, rules, depth + 1);
     Ok(match (operator, arguments.as_slice()) {
         (Operator::Compare(op), [left, right]) => Node::Compare {
@@ -481,7 +518,7 @@ impl Logic {
 }
 
 /// The variable a `#{...}` holds, whose `body` is the text between the braces.
-fn variable_named(body: &str, rules: Rules) -> Result<Variable, FormatError> {
+fn variable_named(body: &str, rules: Rules<'_>) -> Result<Variable, FormatError> {
     let is_name = !body.is_empty()
         && body
             .bytes()
@@ -494,7 +531,7 @@ fn variable_named(body: &str, rules: Rules) -> Result<Variable, FormatError> {
 }
 
 /// `variable`, if the rows of `rules` can answer it.
-fn in_scope(variable: Variable, rules: Rules) -> Result<Variable, FormatError> {
+fn in_scope(variable: Variable, rules: Rules<'_>) -> Result<Variable, FormatError> {
     if variable.scope() > rules.scope {
         return Err(FormatError::OutOfScope {
             name: variable.name(),
@@ -519,18 +556,18 @@ fn push_literal(nodes: &mut Vec<Node>, text: &str) {
 /// The byte index in `text` of the first `close` that is not escaped and not
 /// inside a nested `#{…}`: the end of a construct whose body starts at
 /// `text`.
-pub(super) fn closing(text: &str, close: u8) -> Option<usize> {
-    TopLevel::new(text)
+pub(super) fn closing(text: &str, close: u8, rules: Rules<'_>) -> Option<usize> {
+    TopLevel::new(text, rules)
         .find(|&(_, byte)| byte == close)
         .map(|(at, _)| at)
 }
 
 /// `body` split at each `,` that is not escaped and not inside a nested
 /// `#{…}`. There is always at least one argument.
-fn split_arguments(body: &str) -> Vec<&str> {
+fn split_arguments<'t>(body: &'t str, rules: Rules<'_>) -> Vec<&'t str> {
     let mut arguments = Vec::new();
     let mut start = 0;
-    for (at, _) in TopLevel::new(body).filter(|&(_, byte)| byte == b',') {
+    for (at, _) in TopLevel::new(body, rules).filter(|&(_, byte)| byte == b',') {
         arguments.push(&body[start..at]);
         start = at + 1;
     }
@@ -540,11 +577,14 @@ fn split_arguments(body: &str) -> Vec<&str> {
 
 /// The bytes of a text that sit outside every nested `#{…}` and every
 /// complete `#(…)`, and are not part of an escape (`##`, `#,`, `#}`), with
-/// their byte indices.
+/// their byte indices. When the text may name environment variables, those
+/// of a reference and of `$$` are left out too.
 ///
 /// Only ASCII bytes are ever looked for, and an ASCII byte is never part of
 /// a longer UTF-8 character, so each index is on a character boundary.
 struct TopLevel<'t> {
+    /// The text.
+    text: &'t str,
     /// The text's bytes.
     bytes: &'t [u8],
     /// The index of the next byte to look at.
@@ -553,15 +593,33 @@ struct TopLevel<'t> {
     depth: usize,
     /// Where each `(` closes, found the first time a `#(` is met.
     ends: Option<Vec<Option<usize>>>,
+    /// Whether the text may name environment variables.
+    references: bool,
 }
 
 impl<'t> TopLevel<'t> {
-    fn new(text: &'t str) -> Self {
+    fn new(text: &'t str, rules: Rules<'_>) -> Self {
         TopLevel {
+            text,
             bytes: text.as_bytes(),
             at: 0,
             depth: 0,
             ends: None,
+            references: rules.environment.is_some(),
+        }
+    }
+}
+
+impl TopLevel<'_> {
+    /// Steps over the reference or the `$$` that the `$` at `at` starts, and
+    /// tells whether it starts one.
+    fn skip_dollar(&mut self, at: usize) -> bool {
+        match dollar(&self.text[at..]) {
+            Ok((_, length)) if length > 1 => {
+                self.at = at + length;
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -585,6 +643,7 @@ impl Iterator for TopLevel<'_> {
                         self.at = close + 1;
                     }
                 }
+                (b'$', _) if self.references && self.skip_dollar(at) => {}
                 (b'}', _) if self.depth > 0 => self.depth -= 1,
                 _ if self.depth == 0 => return Some((at, byte)),
                 _ => {}
@@ -613,7 +672,8 @@ impl Node {
             | Node::Job(_)
             | Node::Time(_)
             | Node::Style(StyleRun::Fixed { .. })
-            | Node::User(_) => false,
+            | Node::User(_)
+            | Node::Environment(_) => false,
             Node::Expand(name) => expand(name),
             Node::Variable(named) => *named == variable,
             Node::Choose { arms, otherwise } => {
@@ -657,6 +717,7 @@ pub(super) fn commands<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             | Node::Variable(_)
             | Node::Style(StyleRun::Fixed { .. })
             | Node::User(_)
+            | Node::Environment(_)
             | Node::Expand(_)
             | Node::Time(_)
             | Node::Fit { .. } => {}

@@ -4,6 +4,7 @@
 use std::slice::Iter;
 
 use super::parse::{CommandLineError, Spec};
+use crate::format::Environment;
 
 /// The words that ask for a command's help where it reads a flag it does not
 /// have.
@@ -22,6 +23,9 @@ pub(super) struct Scanned {
     flags: Vec<(&'static str, Option<String>)>,
     /// The non-flag arguments, in order.
     pub(super) positional: Vec<String>,
+    /// The environment the formats among them read, for a command line of
+    /// the configuration; `None` for any other, which never reads it.
+    pub(super) environment: Option<Environment>,
 }
 
 impl Scanned {
@@ -188,6 +192,7 @@ mod tests {
                 .map(|(flag, value)| (*flag, value.map(str::to_owned)))
                 .collect(),
             positional: positional.iter().map(|w| (*w).to_owned()).collect(),
+            environment: None,
         }
     }
 

@@ -185,7 +185,8 @@ struct Evaluator<'c> {
     /// How many `E:` expansions the nodes being expanded sit inside.
     depth: usize,
     /// Whether what is written goes into the text of a style run, which a
-    /// text value must not reach.
+    /// variable's text and a command's output must not reach. A user option
+    /// and an environment variable may.
     in_style: bool,
 }
 
@@ -206,6 +207,10 @@ impl Evaluator<'_> {
                 Node::Style(run) => self.style(run, sink)?,
                 Node::User(name) => {
                     let written = self.ctx.user.text(name).map_or(0, |text| sink.value(text));
+                    self.spend(written)?;
+                }
+                Node::Environment(text) => {
+                    let written = sink.value(text);
                     self.spend(written)?;
                 }
                 Node::Expand(name) => self.expand_option(name, sink)?,
@@ -246,8 +251,9 @@ impl Evaluator<'_> {
         expanded
     }
 
-    /// Sets the style of what follows. A style with `#` in it is expanded,
-    /// with no text value in it, and checked first.
+    /// Sets the style of what follows. One that is not only the format's own
+    /// text is expanded and checked first; a variable whose value is text is
+    /// an error in it, a user option or an environment variable is not.
     fn style(&mut self, run: &StyleRun, sink: &mut dyn Sink) -> Result<(), ExpandError> {
         let written = match run {
             StyleRun::Fixed { words, source } => sink.style(words, source),
@@ -495,6 +501,7 @@ mod tests {
             scope: Scope::Pane,
             command: "x",
             status: false,
+            environment: None,
         };
         let nodes = parse_nodes(text, rules, 0).unwrap();
         let mut out = String::new();

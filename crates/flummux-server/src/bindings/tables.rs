@@ -7,6 +7,7 @@ use flummux_config::{BindingSpec, Origin, Table};
 
 use super::{Binding, Bound, parse};
 use crate::command::CommandError;
+use crate::format::{Environment, Reading};
 use crate::keys::Key;
 use crate::settings::SettingsError;
 
@@ -101,10 +102,12 @@ fn leaf_check(leaf: &Binding, names: &HashMap<String, TableId>) -> Result<(), St
 
 /// The key and binding `spec` stands for, or `None` for an unbind. A switch
 /// to a key table must name one of `names`, `prefix` or `root`. The command
-/// of a `choose-tree` template is checked as the binding's own is.
+/// of a `choose-tree` template is checked as the binding's own is. The
+/// formats of both read `environment`.
 fn resolve(
     spec: &BindingSpec,
     names: &HashMap<String, TableId>,
+    environment: &Environment,
 ) -> Result<(Key, Option<Binding>), SettingsError> {
     let at = || spec.origin.to_string();
     let key = spec.key.parse::<Key>().map_err(|e| SettingsError {
@@ -114,7 +117,7 @@ fn resolve(
     let binding = spec
         .command
         .as_deref()
-        .map(parse::parse_command)
+        .map(|line| parse::parse_line(line, Some(environment)))
         .transpose()
         .map_err(|e| SettingsError {
             at: at(),
@@ -156,12 +159,16 @@ pub(super) struct Builder<'a> {
     written_by: HashMap<(TableId, Key), &'a Origin>,
     /// Default keys that a default `send-prefix` took, with the warning.
     clashes: Vec<(Key, String)>,
+    /// The environment the formats read, and what they warn about.
+    reading: &'a mut Reading,
 }
 
 impl<'a> Builder<'a> {
     /// A builder of the built-in tables and the `names` declared under
-    /// `[key-tables]` (see [`named_ids`]), all empty.
-    pub(super) fn new(names: &'a HashMap<String, TableId>) -> Self {
+    /// `[key-tables]` (see [`named_ids`]), all empty. The formats of the
+    /// bindings read the environment of `reading`, which gathers a warning
+    /// for each variable that is not set.
+    pub(super) fn new(names: &'a HashMap<String, TableId>, reading: &'a mut Reading) -> Self {
         let count = names.len() + TableId::FIRST_NAMED;
         Builder {
             names,
@@ -169,6 +176,7 @@ impl<'a> Builder<'a> {
             set_by: HashMap::new(),
             written_by: HashMap::new(),
             clashes: Vec::new(),
+            reading,
         }
     }
 
@@ -185,7 +193,7 @@ impl<'a> Builder<'a> {
         prefix2: Option<u8>,
     ) -> Result<(), SettingsError> {
         let table = self.table_of(spec)?;
-        let (key, binding) = resolve(spec, self.names)?;
+        let (key, binding) = resolve(spec, self.names, self.reading.environment())?;
         if spec.origin.is_user()
             && let Some(first) = self.written_by.insert((table, key), &spec.origin)
         {
@@ -198,6 +206,10 @@ impl<'a> Builder<'a> {
         if let Some(binding) = &binding {
             each_runnable(binding, &mut |leaf| {
                 sends_prefix2 |= *leaf == Binding::SendPrefix { second: true };
+                if let Some(format) = leaf.own_format() {
+                    self.reading
+                        .note_unset(&spec.origin.to_string(), format.source());
+                }
                 Ok(())
             })
             .map_err(|message| SettingsError {

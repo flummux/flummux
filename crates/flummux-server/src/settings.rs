@@ -10,7 +10,7 @@ use flummux_protocol::Color;
 
 use crate::bindings::KeyTable;
 use crate::command::MessageOverrides;
-use crate::format::{Format, Scope, UserOptions, Variable};
+use crate::format::{Environment, Format, Reading, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
 use crate::render::{Look, MAX_RIPPLE_DEPTH, parse_colour};
@@ -60,10 +60,15 @@ impl SettingsError {
     /// An error at `[options] <option>`.
     pub(crate) fn option(option: &str, message: impl Into<String>) -> SettingsError {
         SettingsError {
-            at: format!("[options] {option}"),
+            at: option_place(option),
             message: message.into(),
         }
     }
+}
+
+/// Where in the configuration the option `option` is set.
+fn option_place(option: &str) -> String {
+    format!("[options] {option}")
 }
 
 /// How windows, and the panes in them, are numbered.
@@ -208,18 +213,37 @@ pub struct ServerConfig {
     pub(crate) copy: CopyOptions,
     /// How the status bar looks and what it shows.
     pub(crate) status: StatusOptions,
+    /// A warning for each environment variable that a format names and that
+    /// is not set, with the place of the format.
+    pub(crate) unset: Vec<String>,
 }
 
 impl ServerConfig {
-    /// Resolves `config` without side effects. `shell_env` is `$SHELL`.
+    /// Resolves `config` as [`ServerConfig::resolve_in`] does, in an empty
+    /// environment.
     ///
     /// # Errors
     ///
-    /// [`SettingsError`] naming the first option or binding that is invalid.
+    /// As [`ServerConfig::resolve_in`].
     pub fn resolve(
         config: &Config,
         shell_env: Option<&str>,
     ) -> Result<ServerConfig, SettingsError> {
+        ServerConfig::resolve_in(config, shell_env, &Environment::default())
+    }
+
+    /// Resolves `config` without side effects. `shell_env` is `$SHELL`, and
+    /// `environment` holds the variables its formats may name.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] naming the first option or binding that is invalid.
+    pub fn resolve_in(
+        config: &Config,
+        shell_env: Option<&str>,
+        environment: &Environment,
+    ) -> Result<ServerConfig, SettingsError> {
+        let mut reading = Reading::new(environment);
         let options = &config.options;
         if options.base_index > MAX_BASE_INDEX {
             return Err(SettingsError::option(
@@ -247,7 +271,7 @@ impl ServerConfig {
         }
         let specs = config.bindings().map_err(binding_error)?;
         let tables = config.key_tables().map_err(binding_error)?;
-        let user_options = UserOptions::resolve(&config.user_options)?;
+        let user_options = UserOptions::resolve(&config.user_options, &mut reading)?;
         Ok(ServerConfig {
             keys: KeyTable::from_specs(
                 &options.prefix,
@@ -256,6 +280,7 @@ impl ServerConfig {
                 options.escape_time,
                 &tables,
                 &specs,
+                &mut reading,
             )?
             .with_mouse(options.mouse)
             .with_focus_events(options.focus_events),
@@ -271,7 +296,7 @@ impl ServerConfig {
             message: message_settings(options.message),
             prompt: options.prompt,
             buffers: buffer_options(options)?,
-            naming: naming_options(options, &user_options)?,
+            naming: naming_options(options, &user_options, &mut reading)?,
             bells: Bells {
                 action: options.bell_action,
                 visual: options.visual_bell,
@@ -279,8 +304,9 @@ impl ServerConfig {
             picker: picker_options(options)?,
             sizing: size::sizing(options)?,
             copy: copy_options(options)?,
-            status: StatusOptions::resolve(options, &user_options)?,
+            status: StatusOptions::resolve(options, &user_options, &mut reading)?,
             user_options,
+            unset: reading.into_warnings(),
         })
     }
 
@@ -299,12 +325,14 @@ impl ServerConfig {
             .expect("the built-in defaults are valid: pinned by defaults_resolve")
     }
 
-    /// What the configuration grants, and which default keys the prefix took,
-    /// that the user should be told about.
+    /// What the user should be told about: what the configuration grants,
+    /// which default keys the prefix took, and which environment variables
+    /// its formats name that are not set.
     #[must_use]
     pub fn warnings(&self) -> Vec<String> {
         let mut warnings = self.policy.warnings().to_vec();
         warnings.extend_from_slice(self.keys.warnings());
+        warnings.extend_from_slice(&self.unset);
         warnings
     }
 }
@@ -370,13 +398,18 @@ const NOT_IN_TITLES: [(Variable, &str); 2] = [
 
 /// The naming options, with `set-titles-string` parsed and checked whether or
 /// not `set-titles` is on, following its `E:` into the user options `user`.
+/// The environment variables it names are those of `reading`, which gathers a
+/// warning for each that is not set.
 fn naming_options(
     options: &flummux_config::Options,
     user: &UserOptions,
+    reading: &mut Reading,
 ) -> Result<NamingOptions, SettingsError> {
     const OPTION: &str = "set-titles-string";
-    let format = Format::parse(&options.set_titles_string, Scope::Pane, OPTION)
+    let text = &options.set_titles_string;
+    let format = Format::parse_in(text, Scope::Pane, OPTION, Some(reading.environment()))
         .map_err(|error| SettingsError::option(OPTION, error.to_string()))?;
+    reading.note_unset(&option_place(OPTION), text);
     let refused = NOT_IN_TITLES
         .iter()
         .find(|(variable, _)| format.reaches(*variable, user));
@@ -506,6 +539,8 @@ fn main_pane(options: &flummux_config::Options) -> Result<MainPane, SettingsErro
     })
 }
 
+#[cfg(test)]
+mod environment_tests;
 #[cfg(test)]
 mod tests {
     use flummux_config::{Config, ModeKeys, Options, PulseEffect, RippleDirection, SetClipboard};
