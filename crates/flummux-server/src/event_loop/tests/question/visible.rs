@@ -116,3 +116,50 @@ fn a_pane_that_came_into_view_before_the_y_ends_the_question() {
     s.answer(PERSON, b"y");
     s.assert_over(&[ended(1, PromptEnd::PaneVisible)]);
 }
+
+#[test]
+fn every_waiting_question_of_a_visible_pane_ends_in_its_turn() {
+    let mut s = Scene::new(ALLOW);
+    s.person_leaves();
+    for (request, id) in (1..).zip(["a", "b", "c"]) {
+        s.send(AGENT, request, prompt(id));
+    }
+    s.person_returns();
+    s.assert_shows(&["a?"]);
+    s.press(PERSON, &[b"1", b"\r"]);
+    s.assert_over(&[
+        answered(1, &[0], None),
+        ended(2, PromptEnd::PaneVisible),
+        ended(3, PromptEnd::PaneVisible),
+    ]);
+}
+
+#[test]
+fn the_question_after_one_that_ended_so_shows_at_once() {
+    let mut s = Scene::new(ALLOW);
+    s.wire.hello(SECOND_AGENT, None);
+    s.wire.queued(SECOND_AGENT);
+    s.person_leaves();
+    s.send(AGENT, 1, prompt("a"));
+    s.send(AGENT, 2, prompt("b"));
+    s.send(SECOND_AGENT, 1, prompt("c"));
+    s.person_returns();
+    s.dismiss(1);
+    s.after(QUESTION_GAP.saturating_sub(MS_1));
+    s.assert_shows(&[]);
+    s.after(MS_1);
+    assert_eq!(s.replies(AGENT), [ended(2, PromptEnd::PaneVisible)]);
+    assert_eq!(s.questions(PERSON), ["c?"], "no second gap");
+}
+
+#[test]
+fn a_waiting_question_is_judged_on_the_client_in_use() {
+    let mut s = Scene::new(ALLOW);
+    s.other_in_its_own_session();
+    s.send(AGENT, 1, prompt("a"));
+    s.send(AGENT, 2, prompt("b"));
+    assert_eq!(s.replies(AGENT), []);
+    s.input(PERSON, b"x");
+    assert_eq!(s.replies(AGENT), [ended(2, PromptEnd::PaneVisible)]);
+    assert_eq!(s.questions(OTHER), ["a?"], "the box that is up stays");
+}

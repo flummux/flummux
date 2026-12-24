@@ -4,7 +4,10 @@
 //! client, in a floating box on the attached client used most recently, and
 //! the others wait, in the order they came or were allowed, also for the gap
 //! after one that was not answered
-//! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)).
+//! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)). None shows on a client
+//! that has the agent's pane on show, judged when it is asked and again when
+//! its turn comes: it ends, and the agent is told to ask in that pane. A box
+//! that is up stays.
 //!
 //! However a question ends, one call is answered with how: the one that waits
 //! for it, or else the next, for which the result is kept. Only a cancel, a
@@ -322,8 +325,8 @@ impl State {
     /// most recently, unless that client shows one or still has the gap that
     /// [`Boxes::questions_from`](crate::floating::Boxes::questions_from) ends.
     /// With no client attached, every waiting question ends; one that ends as
-    /// it is put up, because it cannot show, is followed by the next. It does
-    /// nothing while the server is stopping.
+    /// its turn comes, because its agent's pane is visible or it cannot show,
+    /// is followed by the next. It does nothing while the server is stopping.
     pub(crate) fn ask_next_question(&mut self) {
         while self.has_waiting_question() {
             let Some(client) = self.most_recent_client() else {
@@ -469,18 +472,26 @@ impl State {
         }
     }
 
-    /// Shows the oldest question waiting its turn on `client`.
+    /// Shows the oldest question waiting its turn on `client`, or ends it if
+    /// `client` [shows its agent's pane](State::sees_asker) or it cannot show.
     fn put_question_up(&mut self, client: ClientId) {
-        let waiting = self.questions.find_mut(|q| q.stage == Stage::Waiting);
-        let Some(waiting) = waiting else {
+        let is_waiting = |q: &&OpenQuestion| q.stage == Stage::Waiting;
+        let Some(waiting) = self.questions.each().find(is_waiting) else {
             return;
         };
-        let Ok(question) = Question::new(&waiting.asking.asks) else {
+        let (number, lasts, actor) = (waiting.number, waiting.asking.lasts, waiting.asking.actor);
+        let question = Question::new(&waiting.asking.asks);
+        if self.sees_asker(client, &actor) {
+            self.end_waiting_question(PromptEnd::PaneVisible, "its pane is visible");
+            return;
+        }
+        let Ok(question) = question else {
             self.end_waiting_question(PromptEnd::CannotShow, "too long");
             return;
         };
-        waiting.stage = Stage::Shown(client);
-        let (number, lasts, actor) = (waiting.number, waiting.asking.lasts, waiting.asking.actor);
+        if let Some(waiting) = self.questions.find_mut(|q| q.number == number) {
+            waiting.stage = Stage::Shown(client);
+        }
         let asker = self.asker(&actor);
         tracing::info!(
             agent = actor.agent().map(tracing::field::display),

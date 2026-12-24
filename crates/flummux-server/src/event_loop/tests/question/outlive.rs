@@ -65,6 +65,15 @@ impl Scene {
         s
     }
 
+    /// Asks `b` with agent 0's request 2 and asserts that it is answered
+    /// pending.
+    #[track_caller]
+    fn leave_b_pending(&mut self) {
+        self.send(AGENT, 2, asks("b").request());
+        self.after(WAIT);
+        assert_eq!(self.replies(AGENT), [pending(2)]);
+    }
+
     /// [`Scene::left_pending`] with `a` answered `red` while no call waits.
     fn answered_between_calls() -> Scene {
         let mut s = Scene::left_pending(ALLOW);
@@ -142,9 +151,7 @@ fn a_wait_that_runs_out_leaves_the_question_as_it_was() {
 #[test]
 fn a_wait_counts_from_the_call_also_in_the_queue_and_at_the_permission() {
     let mut s = Scene::questioned();
-    s.send(AGENT, 2, asks("b").request());
-    s.after(WAIT);
-    assert_eq!(s.replies(AGENT), [pending(2)]);
+    s.leave_b_pending();
     s.answer_red();
     assert_eq!(s.replies(AGENT), [answered(1, &[0], None)]);
     s.assert_shows(&["b?"]);
@@ -213,6 +220,17 @@ fn every_end_between_two_calls_is_kept() {
     let gone = ended(1, PromptEnd::ClientGone);
     assert_eq!(s.replies(AGENT), [pending(2), gone]);
     s.assert_awaited(3, "b", ended(3, PromptEnd::NoClient));
+}
+
+#[test]
+fn a_pane_that_comes_into_view_between_two_calls_is_told_to_the_next() {
+    let mut s = Scene::asked_out_of_view(ALLOW);
+    s.leave_b_pending();
+    s.person_returns();
+    s.answer_red();
+    s.assert_over(&[answered(1, &[0], None)]);
+    s.assert_awaited(3, "b", ended(3, PromptEnd::PaneVisible));
+    s.assert_awaited(4, "b", unknown(4, "b"));
 }
 
 #[test]
@@ -600,9 +618,7 @@ fn a_timeout_and_the_time_in_one_turn_leave_nothing() {
 #[test]
 fn a_stopping_server_answers_only_a_call_that_waits() {
     let mut s = Scene::left_pending(ALLOW);
-    s.send(AGENT, 2, asks("b").request());
-    s.after(WAIT);
-    assert_eq!(s.replies(AGENT), [pending(2)]);
+    s.leave_b_pending();
     s.send(AGENT, 3, awaiting("b"));
     s.wire.state.handle(StateMsg::Shutdown);
     assert_eq!(s.replies(AGENT), [denied(3, "server exited")]);
