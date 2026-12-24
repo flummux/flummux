@@ -335,7 +335,7 @@ never does. Listing sessions or windows asks no pane. Past a bound the command
 fails with an error that names the limit and, where there is one, how to narrow
 the read, and prints nothing. The longest
 capture the bounds allow holds the server for about 20 ms, and the longest
-listing about 50 ms, up to about 17 ms of it to expand a costly `-F` format
+listing about 65 ms, up to about 31 ms of it to expand a costly `-F` format
 (Apple M2, release build, measured without session options, which add a lookup
 to each step that reads a user option). A connection's next command, or an
 agent's next request after a capture or a listing, is read only once the reply

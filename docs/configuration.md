@@ -1033,22 +1033,24 @@ list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so its
 first error stops after the limit and the others end `use a shorter -F`.
 
 An `s` has bounds of its own. Its pattern takes at most 8,192 bytes once it is
-compiled, about 250 plain characters (`compiled regex exceeded size limit`), and
-the value it searches is at most 4,096 bytes long (`a value of more than 4096
-bytes is too long for an s`). It takes a step, one more for each piece of the
-replacement at each match and, before each search for a match, as many as the
-search could need: for each byte left in the value and one more, a step for each
-256 bytes, rounded up, of the compiled pattern. The bytes it writes count too. A
-path or a title stays far inside the bounds, but a pattern that matches very
-often in a long value can pass them, since each match starts a new search: one
-that matches every character does in a value of about 180.
+compiled, about 250 plain characters, or 168 letters with `i` (`compiled regex
+exceeded size limit`), and the value it searches is at most 4,096 bytes long (`a
+value of more than 4096 bytes is too long for an s`). It takes a step, one more
+for each piece of the replacement at each match and, before each search for a
+match, as many as the search could need: for each byte left in the value and one
+more, a step for each 256 bytes, rounded up, of the compiled pattern. The groups
+of the pattern make a search slower, so they add to those steps in proportion:
+16 groups double them. The bytes it writes count too. A path or a title stays
+far inside the bounds, but a pattern that matches very often in a long value can
+pass them, since each match starts a new search: one that matches every
+character does in a value of about 180.
 
 A listing asks each pane for its foreground process only when the format may show
 `pane_current_command`, and for its directory only when it may show
 `pane_current_path`; a format with an `E:` may show both. The longest listing
-the bounds allow holds the server for about 55 ms: about 16 ms for each of the
-two over 4096 panes, up to about 22 ms to expand its rows, and the rest to
-build them. The longest expansion takes about 0.7 ms (Apple M2, release
+the bounds allow holds the server for about 65 ms: about 16 ms for each of the
+two over 4096 panes, up to about 31 ms to expand its rows, and the rest to
+build them. The longest expansion takes about 1 ms (Apple M2, release
 build). These times were measured without session options, which add a lookup
 to each step that reads a user option.
 
