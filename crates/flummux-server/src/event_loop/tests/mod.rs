@@ -756,6 +756,7 @@ fn a_batch_of_turns_stops_when_a_frame_is_due() {
     assert!(state.has_backlog(), "the rest waits for the next batch");
 }
 
+mod activity;
 mod agent;
 mod agent_actions;
 mod agent_buffers;

@@ -26,7 +26,7 @@ async fn targets_reach_a_window_of_another_session() {
     let h = Harness::new("tg");
     h.write_default_config("[options]\nautomatic-rename = false\n");
     h.new_detached_session("other", READY_THEN_CAT).await;
-    // Both land in `other`, the most recently used session.
+    // Both land in `other`, the session created last.
     h.script_ok(&["new-window"]).await;
     h.script_ok(&["new-window"]).await;
     h.new_detached_session("here", READY_THEN_CAT).await;

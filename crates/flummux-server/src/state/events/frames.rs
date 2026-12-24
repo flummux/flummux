@@ -166,18 +166,16 @@ impl State {
             self.send_host_modes(id);
         }
         self.send_titles();
-        let listing = self.rows_on_show();
-        let rows_changed = listing
-            .as_ref()
-            .is_some_and(|rows| *rows != self.trees_drawn_from);
-        let trees_stale = self.trees_stale || rows_changed;
+        let listings = self.rows_on_show();
         let wanted: Vec<(ClientId, SessionId)> = self
             .clients
             .iter()
             .filter_map(|(&id, client)| {
                 let session = client.attached?;
                 let dirty = self.sessions.get(&session)?.dirty;
-                let tree = trees_stale && client.boxes.shows_tree();
+                let tree = self.tree_reads(id).is_some_and(|shown| {
+                    self.trees_stale || listings.get(&shown) != self.trees_drawn_from.get(&shown)
+                });
                 (dirty || client.needs_full || tree).then_some((id, session))
             })
             .collect();
@@ -186,9 +184,9 @@ impl State {
         let (look, picker) = (self.config.look, self.config.picker);
         for (id, session) in wanted {
             let numbers = self.numbers_shown(id, session);
-            let tree = listing
-                .as_deref()
-                .and_then(|rows| self.refresh_tree(id, rows));
+            let tree = self
+                .tree_reads(id)
+                .and_then(|shown| self.refresh_tree(id, listings.get(&shown)?));
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let bar = bar_of(&self.status, &self.config.status, session);
             let active = self.sessions.get(&session).map(|s| s.active);
@@ -215,7 +213,7 @@ impl State {
             session.dirty = false;
         }
         self.trees_stale = false;
-        self.trees_drawn_from = listing.unwrap_or_default();
+        self.trees_drawn_from = listings;
     }
 }
 

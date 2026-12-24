@@ -566,6 +566,10 @@ pub(crate) struct Session {
     pub(crate) cwd: Option<PathBuf>,
     /// The options it holds of its own.
     pub(crate) options: SessionOptions,
+    /// When it was last used, in whole seconds since the Unix epoch: when a
+    /// client last attached or moved to it, or sent input while attached to
+    /// it, else when it was created.
+    pub(crate) activity: u64,
     /// Whether the screen changed since frames were last sent.
     pub(crate) dirty: bool,
 }

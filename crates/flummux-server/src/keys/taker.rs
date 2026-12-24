@@ -103,12 +103,45 @@ impl Taker {
         self.covers_pane_and(|kind| kind.takes().chords)
     }
 
+    /// Whether it asks the person something: a prompt, a confirmation or a
+    /// question, or the pause after a question that went by itself. What is
+    /// typed then is an answer, no use of the session.
+    pub(crate) fn asks(self) -> bool {
+        match self {
+            Self::Nobody => true,
+            Self::Box { kind, .. } => matches!(kind, BoxKind::Named | BoxKind::Every),
+            Self::Pane | Self::ClosingPane | Self::Numbers { .. } => false,
+        }
+    }
+
     /// Whether it covers the pane and, if it is a box, `holds` for its kind.
     fn covers_pane_and(self, holds: impl Fn(BoxKind) -> bool) -> bool {
         match self {
             Self::Pane | Self::ClosingPane => false,
             Self::Numbers { .. } | Self::Nobody => true,
             Self::Box { kind, .. } => holds(kind),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_asks_is_a_prompt_a_confirmation_a_question_or_its_pause() {
+        let shown = |kind| Taker::Box { nth: 1, kind };
+        for taker in [shown(BoxKind::Every), shown(BoxKind::Named), Taker::Nobody] {
+            assert!(taker.asks(), "{taker:?}");
+        }
+        for taker in [
+            Taker::Pane,
+            Taker::ClosingPane,
+            Taker::Numbers { nth: 1 },
+            shown(BoxKind::Unprefixed),
+            shown(BoxKind::AnyCloses),
+        ] {
+            assert!(!taker.asks(), "{taker:?}");
         }
     }
 }

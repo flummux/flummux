@@ -74,6 +74,15 @@ fn switch_client_to_the_session_shown_draws_nothing() {
 }
 
 #[test]
+fn switch_client_to_the_session_shown_makes_it_the_session_used_last() {
+    let mut wire = viewers();
+    assert_eq!(run(&mut wire, &["switch-client", "-t", "w"], Some(0)), None);
+    assert_eq!(run(&mut wire, &["switch-client", "-t", "b"], None), None);
+    let shown = [Some(1), Some(0), Some(1)];
+    assert_eq!(shown_sessions(&wire), shown, "a client of w moved");
+}
+
+#[test]
 fn switch_client_names_a_missing_session_before_a_missing_client() {
     let mut wire = viewers();
     wire.request(3, ClientMessage::Input(b"\x02d".to_vec()));

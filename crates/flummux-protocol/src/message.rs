@@ -39,8 +39,9 @@ pub struct NewSession {
     /// Whether to attach the sending client.
     pub attach: bool,
     /// Whether a session that is already there is used instead of creating
-    /// one: the one called `name`, compared whole, or the one used last if
-    /// `name` is absent. `command` and `cwd` are then ignored.
+    /// one: the one called `name`, compared whole, or the one a person created
+    /// or attached to last if `name` is absent. `command` and `cwd` are then
+    /// ignored.
     pub reuse: bool,
     /// The format of a line that describes the session, if one is wanted.
     pub print: Option<String>,
@@ -74,8 +75,8 @@ pub enum ClientMessage {
     NewSession(NewSession),
     /// Attaches to an existing session.
     AttachSession {
-        /// Session target (`$N`, `NAME` or `=NAME`); the most recent session
-        /// if absent.
+        /// Session target (`$N`, `NAME` or `=NAME`); the session a person
+        /// created or attached to last if absent.
         target: Option<String>,
         /// The client's terminal size.
         size: Size,
@@ -91,8 +92,8 @@ pub enum ClientMessage {
     Command {
         /// The command word and its arguments, as the shell split them.
         args: Vec<String>,
-        /// The pane the command is aimed at (`$FLUMMUX_PANE`); the most
-        /// recently used session's active pane if absent.
+        /// The pane the command is aimed at (`$FLUMMUX_PANE`); if absent, the
+        /// active pane of the session a person created or attached to last.
         pane: Option<u32>,
     },
     /// Registers the connection as one agent. Sent once, after the handshake

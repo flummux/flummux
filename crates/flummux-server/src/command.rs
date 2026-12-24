@@ -664,4 +664,12 @@ impl Command {
             pin: None,
         }
     }
+
+    /// The attach that shows `session`, named by its id, on `client`.
+    pub(crate) fn show_session(client: ClientId, session: SessionId) -> Command {
+        Command::AttachClient {
+            client,
+            target: Some(session.to_string()),
+        }
+    }
 }

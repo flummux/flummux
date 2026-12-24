@@ -516,7 +516,7 @@ a command line:
 | `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Print a line for each pane of `WINDOW`, or of the current window, in layout order. `-s` lists every pane of the window's session, `-a` every pane. `-a` cannot be combined with `-s` or `-t` |
 | `has-session [-t SESSION]` (`has`) | Succeed if `SESSION`, or the current session, exists; else fail with `can't find session: SESSION`. Prints nothing |
 | `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Print the text of lines of `PANE`, or of the active pane: see [Capturing a pane](#capturing-a-pane). `-p` is required: flummux cannot capture into a paste buffer yet |
-| `switch-client -t SESSION \| -T TABLE` (`switchc`) | `-t` shows `SESSION` (see [Targets](#targets)) on the client instead of the session it shows, as choosing it in `choose-tree` does; from the command line it moves the client "The command line" describes. `-T` looks up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). One of the two is required, and they cannot be combined. Only `-T` is for keys only: it is refused from the command line. Unbound by default |
+| `switch-client -t SESSION \| -T TABLE` (`switchc`) | `-t` shows `SESSION` (see [Targets](#targets)) on the client instead of the session it shows, as choosing another session in `choose-tree` does; naming the session the client shows already still counts as attaching to it, which choosing it in `choose-tree` does not. From the command line it acts on the client "The command line" describes. `-T` looks up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). One of the two is required, and they cannot be combined. Only `-T` is for keys only: it is refused from the command line. Unbound by default |
 | `set-buffer [-aw] [-b NAME] DATA`, `set-buffer -n NEW [-b NAME]` (`setb`) | Write `DATA` to the paste buffer `NAME`, or to a new automatic buffer: see [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard). `-a` appends instead, without `-b` to the newest automatic buffer. `-w` also sends the buffer's text to the host terminal's clipboard. Empty `DATA` changes nothing. `set-buffer -n NEW [-b NAME]` renames `NAME`, or the newest automatic buffer, to `NEW`, replacing any buffer already called `NEW`; `-n` cannot be combined with `DATA`, `-a` or `-w` |
 | `delete-buffer [-b NAME]` (`deleteb`) | Delete the paste buffer `NAME`, or the newest automatic buffer |
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
@@ -749,8 +749,8 @@ while output streams in.
 
 `-t` names a session, a window or a pane, from where the command runs. For a
 key, that is the pane of the client that pressed it. For `flummux <command
-line>`, it is the pane `$FLUMMUX_PANE` names, else the most recently used
-session.
+line>`, it is the pane `$FLUMMUX_PANE` names, else the session you created or
+attached to last.
 
 | Target | Names |
 |---|---|
@@ -808,6 +808,7 @@ active pane is, such as `work:1.0`.
 | `session_id` | The session's id, `$N` |
 | `session_windows` | How many windows the session has |
 | `session_attached` | How many clients are attached to the session |
+| `session_activity` | When the session was last used, in whole seconds since the Unix epoch: when a client last attached or moved to it, or last sent input while attached to it (a key, a paste, a mouse or a focus report); the time it was created if nobody has used it. `switch-client -t` counts even when the client shows the session already. While a prompt or an agent's question has the keys, only the mouse counts, not what is typed into it. Listing the session, output from its panes and a command from a shell or an agent that moves no client to it do not change it. Sessions used within the same second have the same value, as the two that a key switches between do |
 | `session_format` | `1` on a session's row (a `list-sessions` line, a session line of `choose-tree`), else `0` |
 | `window_format` | `1` on a window's row, else `0` |
 | `pane_format` | `1` on a pane's row, else `0` |
@@ -1085,7 +1086,7 @@ status formats that is not still running from an earlier tick. A command runs
 with `/bin/sh -c`, in the server's working directory and environment plus
 `FLUMMUX` (as in panes; there is no `FLUMMUX_PANE`: one the server was started
 with is removed, so a `flummux` command there that names no target acts on the
-most recently used session), with its input and its
+session you created or attached to last), with its input and its
 errors on `/dev/null`, in a process group of its own, without holding up the
 server. Its output is read up to 64 KiB. The last line is kept: a final
 newline ends it, and a final line without one counts once the output ends. At
@@ -2350,16 +2351,18 @@ to do). Once greeted, the client waits for the command, however long it takes.
 `detach-client`, `send-prefix` and `switch-client -T` are refused. A command
 that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and
-the wheel are uses, and so is attaching or being moved to the session; a focus
-report and pointer motion are not. tmux differs in three of these: it counts a
-focus report and the pointer motion its terminal reports, and does not count a
-move by `switch-client`. `display-message`, `display-panes` and `choose-tree`
+the wheel are uses, and so is attaching, being moved to the session or being
+told by `switch-client -t` to show the session it shows already; a focus
+report and pointer motion are not. tmux differs in four of these: it counts a
+focus report and the pointer motion its terminal reports, and does not count
+`switch-client -t`, whether it moves the client or names the session it shows
+already. `display-message`, `display-panes` and `choose-tree`
 look in the target session (the session of `display-message`'s `-t` pane, if it
 has one). `switch-client -t` looks in the session the command runs in (the
-session of `$FLUMMUX_PANE`, else the most recently used one), whichever session
-`-t` names. These four, `display-message` with `-p` excepted, fail with
-`no client attached` if the session they look in has no client. A key always
-acts on the client that pressed it. `flummux kill-server` stops the server even
+session of `$FLUMMUX_PANE`, else the one you created or attached to last),
+whichever session `-t` names. These four, `display-message` with `-p`
+excepted, fail with `no client attached` if the session they look in has no
+client. A key always acts on the client that pressed it. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and
@@ -2385,7 +2388,8 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 and starts a server if none runs.
 `-A` uses the session named `NAME` if there is one, compared whole and not as
 a target, else creates it. The server decides in one step, so launchers that
-race get one session. Without `-s` it is the most recently used session.
+race get one session. Without `-s` it is the session you created or attached to
+last.
 `COMMAND` is ignored for an existing session. With `-d` an existing session is
 left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
 stdout with `-d`, for a session found by `-A` too; without `-d` on the client,

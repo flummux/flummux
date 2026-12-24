@@ -144,7 +144,8 @@ impl State {
     /// redraw, their boxes laid out again in the rows the status bar now
     /// leaves. Bytes a client's decoder held and hands on are acted on as
     /// input, and a client whose handed-on input is a use becomes the one
-    /// `window-size = "latest"` follows. The warnings the server started
+    /// `window-size = "latest"` follows; its session is marked used as
+    /// [`State::note_input`] says. The warnings the server started
     /// with are no longer held for a client: the new configuration's own
     /// went to whoever asked for the reload. A mouse gesture in progress
     /// outlives the reload unless the reload turns the mouse off.
@@ -191,9 +192,9 @@ impl State {
             }
         }
         for (id, actions) in held {
-            if actions.iter().any(InputAction::is_use) {
-                self.mark_used(id);
-            }
+            let taker = self.taker(id, self.now());
+            let used = actions.iter().any(InputAction::is_use);
+            self.note_input(id, taker, used, &actions);
             self.clear_message_on_keys(id, &actions);
             if let Err(err) = self.act_on(id, actions) {
                 tracing::warn!(client = %id, "typed input lost on reload: {err}");

@@ -24,7 +24,8 @@ pub enum AttachTarget {
     New(NewSession),
     /// Attach to an existing session.
     Existing {
-        /// Session name; the most recent session if absent.
+        /// Session name; the session a person created or attached to last if
+        /// absent.
         target: Option<String>,
     },
 }

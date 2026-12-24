@@ -303,6 +303,7 @@ pub(in crate::state) fn session_row(
         name: session.name.clone(),
         windows: session.windows.len(),
         attached: attached.get(&session.id).copied().unwrap_or(0),
+        activity: session.activity,
     }
 }
 
@@ -394,6 +395,7 @@ mod tests {
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
     };
+    use crate::clock::MANUAL_START;
     use crate::command::{
         Axis, CommandKind, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
         WindowScope,
@@ -462,6 +464,7 @@ mod tests {
             name: name.into(),
             windows,
             attached,
+            activity: MANUAL_START,
         };
         assert_eq!(sessions(&mut h), [row(1, "a", 1, 0), row(0, "b", 2, 1)]);
     }

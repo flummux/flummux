@@ -42,6 +42,7 @@ impl Fields for SessionRow {
             Variable::SessionId => Some(owned(self.id.to_string())),
             Variable::SessionWindows => Some(number(self.windows)),
             Variable::SessionAttached => Some(number(self.attached)),
+            Variable::SessionActivity => Some(number(self.activity)),
             var if is_row_kind(var) => Some(flag(var == Variable::SessionFormat)),
             _ => None,
         }
