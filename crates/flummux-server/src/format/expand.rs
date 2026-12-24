@@ -2,6 +2,7 @@
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
 use super::fit;
+use super::parse::modifiers::Modifiers;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
 use super::user::Expansion;
 use super::{
@@ -31,10 +32,12 @@ pub(crate) struct Span {
 /// What an expansion may still spend.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
-    /// Steps: each node visited, each condition tested and each operand
-    /// judged is one.
+    /// Steps: each node visited, each condition tested, each operand judged
+    /// and each substitution is one, and a substitution takes more for its
+    /// searches and for the pieces it writes.
     pub(super) steps: usize,
-    /// Bytes written to a sink.
+    /// Bytes written to a sink, and those a substitution writes to the text
+    /// it gives.
     pub(super) bytes: usize,
 }
 
@@ -45,6 +48,16 @@ impl Limits {
         steps: MAX_STEPS,
         bytes: MAX_EXPANDED_BYTES,
     };
+
+    /// Takes `steps` steps, or fails and leaves none.
+    pub(super) fn take_steps(&mut self, steps: usize) -> Result<(), ExpandError> {
+        charge(&mut self.steps, steps, ExpandError::TooManySteps)
+    }
+
+    /// Takes `bytes` bytes, or fails and leaves none.
+    pub(super) fn take_bytes(&mut self, bytes: usize) -> Result<(), ExpandError> {
+        charge(&mut self.bytes, bytes, ExpandError::TooLarge)
+    }
 }
 
 /// Where an expansion writes. Each method gives the number of bytes it
@@ -216,14 +229,31 @@ impl Evaluator<'_> {
                 Node::Expand(name) => self.expand_option(name, sink)?,
                 Node::Time(conversion) => self.time(*conversion, sink)?,
                 Node::Job(command) => self.job(command, sink)?,
-                Node::Fit { fit, inner } => {
-                    let text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
-                    let written = sink.value(&fit::fit(&text, *fit));
-                    self.spend(written)?;
-                }
+                Node::Modified { modifiers, inner } => self.modified(modifiers, inner, sink)?,
             }
         }
         Ok(())
+    }
+
+    /// Writes the value of `inner` with each of `modifiers` applied, one
+    /// step for each substitution besides what its searches cost. In a style
+    /// run the value is one that may stand there, or an error.
+    fn modified(
+        &mut self,
+        modifiers: &Modifiers,
+        inner: &Node,
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        let mut text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
+        for substitution in &modifiers.substitutions {
+            self.step()?;
+            text = substitution.apply(&text, &mut self.left)?;
+        }
+        for fit in [modifiers.cut, modifiers.pad].into_iter().flatten() {
+            text = fit::fit(&text, fit);
+        }
+        let written = sink.value(&text);
+        self.spend(written)
     }
 
     /// Expands the configuration's value of the user option `name` as a
@@ -431,12 +461,12 @@ impl Evaluator<'_> {
 
     /// Counts one step against the bound.
     fn step(&mut self) -> Result<(), ExpandError> {
-        charge(&mut self.left.steps, 1, ExpandError::TooManySteps)
+        self.left.take_steps(1)
     }
 
     /// Counts `bytes` written against the bound.
     fn spend(&mut self, bytes: usize) -> Result<(), ExpandError> {
-        charge(&mut self.left.bytes, bytes, ExpandError::TooLarge)
+        self.left.take_bytes(bytes)
     }
 }
 

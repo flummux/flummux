@@ -90,6 +90,27 @@ fn no_value_keeps_a_config_from_loading() {
 }
 
 #[test]
+fn no_value_keeps_a_pattern_from_loading() {
+    let long = "v".repeat(100_000);
+    let toml = r"options.status-left = '#{s!^$V(/|$)!~\1!:pane_current_path}'";
+    for value in ["", "(", "[", "a{9999}", &long] {
+        let loaded = resolve(toml, &[("V", value)]).unwrap();
+        assert_eq!(loaded.warnings(), [""; 0], "{value:.20}");
+    }
+    assert_eq!(
+        resolve(toml, &[]).unwrap().warnings(),
+        ["[options] status-left: environment variable V is not set"]
+    );
+    let no_group = r"options.status-left = '#{s/$V/\3/:session_name}'";
+    for variables in [&[][..], &[("V", "v")], &[("V", &long)]] {
+        assert_eq!(
+            resolve(no_group, variables).unwrap_err(),
+            r"[options] status-left: the replacement names \3, a group the pattern does not have"
+        );
+    }
+}
+
+#[test]
 fn other_options_keep_their_dollar() {
     let config = resolve("[options]\ndefault-command = \"$V\"\n", &[("V", "val")]).unwrap();
     assert_eq!(config.panes.command, ["/bin/sh", "-c", "$V"]);

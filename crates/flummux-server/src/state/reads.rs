@@ -16,8 +16,8 @@ use crate::pty::ProcessProbe;
 /// built, and each pane's foreground process and its directory looked up if
 /// the format may show them, before any text is written. At about 4 µs a
 /// lookup, up to two a pane, the longest listing it allows holds the server
-/// for about 50 ms when its format shows both: about 16 ms of lookups for
-/// each, up to about 17 ms to expand its rows within the listing's step
+/// for about 75 ms when its format shows both: about 16 ms of lookups for
+/// each, up to about 40 ms to expand its rows within the listing's step
 /// budget, and the rest to build them, measured without session options,
 /// which add a lookup to each step that reads a user option. On macOS a
 /// directory on a network mount that does not answer can hold it for longer

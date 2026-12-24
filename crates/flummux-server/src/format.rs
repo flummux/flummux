@@ -15,7 +15,13 @@
 //! (a session's own value is inserted as text). `#{=N:name}`
 //! is the first `N` cells of a variable's or user option's value and
 //! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
-//! `N` cells and `#{p-N:name}` on the left. In a status format
+//! `N` cells and `#{p-N:name}` on the left. `#{s/PATTERN/REPLACEMENT/:name}`
+//! replaces each match of a regular expression in the value, ignoring case
+//! with an `i` after the last delimiter, and inserts the groups of the match
+//! for `\0` to `\9`; both texts are fixed, so the pattern is compiled when the
+//! format is parsed. A `;` chains modifiers (`#{=9;s/a/b/:name}`): the
+//! substitutions run first, in order, then the last cut, then the last
+//! padding. In a status format
 //! ([`Format::parse_status`]), `%` starts a strftime time conversion of the
 //! row's [`Fields::local_time`] and `%%` is a `%`; `#(command)` inserts
 //! the row's [`Fields::job_output`] for the command, which is the text up to
@@ -33,7 +39,8 @@
 //! [`Format::parse_status`], which only the options of the configuration
 //! use, read them; for any other format `$` is a character like the rest. A
 //! variable's value is a value like any other: it is never read as a format,
-//! and it is escaped as below.
+//! and it is escaped as below. In the pattern of an `s` it matches as literal
+//! text.
 //!
 //! # Using it
 //!
@@ -66,8 +73,14 @@
 //! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits,
 //! each condition it tests and each operand it judges is one) and writes at
 //! most [`MAX_EXPANDED_BYTES`] bytes, operands included, or fails whole with
-//! an [`ExpandError`] and writes nothing. A format is at most
-//! [`MAX_FORMAT_BYTES`] long and nests at most [`MAX_NESTING`] deep.
+//! an [`ExpandError`] and writes nothing. A substitution takes a step, one
+//! for each piece of the replacement at each match, and, before each search,
+//! those of the longest that search could be: for each byte left and one
+//! more, a step for each 256 bytes of the compiled pattern, and as many again
+//! for each 16 groups it has. The bytes it writes count too, its pattern is
+//! at most 8,192 bytes compiled, and the value it searches at most
+//! [`MAX_VALUE_BYTES`]. A format is at most [`MAX_FORMAT_BYTES`] long and
+//! nests at most [`MAX_NESTING`] deep.
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
 //! program that sets its pane's title cannot restyle or rewrite what shows
@@ -111,7 +124,9 @@ mod environment;
 mod expand;
 mod fields;
 mod fit;
+mod merge;
 mod parse;
+mod substitute;
 mod time;
 mod user;
 mod variables;
@@ -121,6 +136,7 @@ pub(crate) use environment::Reading;
 pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
+use substitute::MAX_VALUE_BYTES;
 use time::Conversion;
 pub(crate) use time::LocalTime;
 #[cfg(test)]
@@ -137,10 +153,12 @@ pub(crate) const MAX_FORMAT_BYTES: usize = 1024;
 const MAX_NESTING: usize = 16;
 
 /// The most steps one expansion takes: each piece of the format it visits,
-/// each condition it tests and each operand it judges is one.
+/// each condition it tests and each operand it judges is one, and a
+/// substitution takes more for what it searches.
 pub(crate) const MAX_STEPS: usize = 16_384;
 
-/// The most bytes one expansion writes.
+/// The most bytes one expansion writes, those its substitutions write
+/// included.
 pub(crate) const MAX_EXPANDED_BYTES: usize = 65_536;
 
 /// The deepest an `E:` may sit inside the expansions of others.
@@ -270,6 +288,27 @@ pub(crate) enum FormatError {
     /// `${NAME}`; the text from the `$` to the next `}`.
     #[error("invalid environment variable {0}: write ${{NAME}}, or $$ for a $")]
     BadReference(String),
+    /// The pattern or the replacement of an `s` holds something to expand;
+    /// its text.
+    #[error("an s takes fixed text only, with ## for a # and, in a status format, %% for a %: {0}")]
+    NotFixed(String),
+    /// The pattern of an `s` does not compile, or is too large.
+    #[error("invalid pattern in format: {pattern}: {reason}")]
+    Pattern {
+        /// The pattern as the format writes it.
+        pattern: String,
+        /// Why it was refused.
+        reason: String,
+    },
+    /// The replacement of an `s` names a group that its pattern does not
+    /// have; the group's number.
+    #[error("the replacement names \\{0}, a group the pattern does not have")]
+    NoGroup(usize),
+    /// An environment variable stands in the pattern or the replacement of
+    /// an `s` where its value could not be literal text; the pattern or the
+    /// replacement as written.
+    #[error("in an s, an environment variable cannot follow a \\ or stand in [...]: {0}")]
+    Reference(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -320,6 +359,13 @@ pub enum ExpandError {
     /// written into a `#[STYLE]`.
     #[error("#(…) output is text, which a style cannot hold")]
     JobInStyle,
+    /// The value an `s` would search is longer than it may be.
+    #[error("a value of more than {MAX_VALUE_BYTES} bytes is too long for an s")]
+    ValueTooLong,
+    /// The values of environment variables make the pattern of an `s` too
+    /// large.
+    #[error("the pattern of an s is too large with its environment variables")]
+    PatternTooLarge,
 }
 
 /// Steps, and bytes if a consumer bounds them, that several expansions
@@ -564,6 +610,8 @@ impl Format {
 
 #[cfg(test)]
 mod environment_tests;
+#[cfg(test)]
+mod modifier_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

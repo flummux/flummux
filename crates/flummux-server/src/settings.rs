@@ -773,8 +773,13 @@ mod tests {
             "[options] set-titles-string: unknown format variable: nope"
         );
         for (variable, refused) in REFUSED_IN_TITLES {
-            let text = format!("[options]\nset-titles-string = \"#{{{variable}}}\"");
-            assert_eq!(resolve(&text).unwrap_err().to_string(), refused);
+            for format in [
+                format!("#{{{variable}}}"),
+                format!("#{{s/a/b/:{variable}}}"),
+            ] {
+                let text = format!("[options]\nset-titles-string = \"{format}\"");
+                assert_eq!(resolve(&text).unwrap_err().to_string(), refused);
+            }
         }
         let off = resolve("[options]\nautomatic-rename = false\nallow-rename = true")
             .unwrap()

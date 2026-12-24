@@ -51,6 +51,15 @@ fn a_binding_expands_its_formats_at_any_depth() {
 }
 
 #[test]
+fn a_binding_leaves_the_groups_of_a_replacement_alone() {
+    let format = r"#{s!^$NAME(/|$)!~\1!:pane_current_path}";
+    assert_eq!(
+        configured(&format!("display-message '{format}'")),
+        Ok(message(format))
+    );
+}
+
+#[test]
 fn a_template_expands_when_a_line_is_chosen_only_if_the_config_holds_it() {
     let chosen = |tree: Result<Binding, CommandLineError>| match tree {
         Ok(Binding::ChooseTree(options)) => options

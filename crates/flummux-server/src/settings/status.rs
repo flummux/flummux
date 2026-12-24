@@ -219,6 +219,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_that_does_not_compile_names_its_option() {
+        assert_eq!(
+            error_with(|o| o.status_right = "#{s/(/b/:pane_current_path}".into()),
+            "[options] status-right: invalid pattern in format: (: \
+             found open group without closing ')'"
+        );
+    }
+
+    #[test]
     fn a_command_in_a_style_is_refused_and_never_run() {
         assert_eq!(
             error_with(|o| o.status_right = "#[fg=#(pick-colour)]x".into()),
@@ -285,6 +294,7 @@ mod tests {
             ("#{pane_current_path}", true),
             ("#{?pane_active,#{pane_current_path},}", true),
             ("#{E:@via}", true),
+            ("#{s/a/b/;=9:pane_current_path}", true),
             ("#{E:@clock}#{E:@unset}", false),
             ("#{@path}", false),
         ] {
