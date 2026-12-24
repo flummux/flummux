@@ -2106,7 +2106,9 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
   `flummux mcp`. If you start your agent from a shell inside a shell, or from
   inside another program such as an editor, that shell or program counts as the
   agent's while it is connected, and so do the commands an editor's plugins run.
-  So does the shell where you run `flummux mcp` at a prompt by hand. `"allow"`
+  So does the shell where you run `flummux mcp` at a prompt by hand, and one
+  whose job control was off (`set +m`) when you started the agent there, even if
+  you turn it back on: only job control tells the agent from the shell. `"allow"`
   lets those processes run any command as you, and produces a warning.
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
