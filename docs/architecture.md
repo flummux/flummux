@@ -1194,7 +1194,7 @@ budget of 65,536 steps (16 times less than a listing's) and 262,144 bytes, so a
 session with thousands of windows or a costly format cannot hold the state task
 for long. With the defaults and 10 windows one expansion takes about 4 µs and
 laying the line out at 80 columns about 3 µs; a bar that spends the whole
-budget, about 0.9 ms (Apple M2, release build, best of ten, without session
+budget, about 2.7 ms (Apple M2, release build, best of ten, without session
 options). A tick every `status-interval` seconds, while the bar is on and a
 client is attached, starts the `#()` commands; it is a deadline of the state
 task, like a message's timer, and neither it nor what it reports is a
@@ -1936,7 +1936,8 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
 - **Bounds by count, not time.** A format is at most 1024 bytes and nests at
   most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
   16,384 steps (each piece of the format it visits, each condition it tests
-  and each operand it judges) and writes at most 65,536 bytes, operands
+  and each operand it judges, and what a substitution searches, below) and
+  writes at most 65,536 bytes, operands
   included. Over a bound is an error and nothing of the expansion is kept,
   never a silent truncation, so a listing is never shorter than it looks.
   Counts make the worst case deterministic and testable: without the step
@@ -1963,6 +1964,27 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   value is text under an `E:`, so it reaches nothing. Every format also has
   `=N:` and `pN:`, which cut and pad a variable's or a user option's value by
   cells.
+- **Substitution is paid for before it searches.** `#{s/PATTERN/REPLACEMENT/:NAME}`
+  runs `regex-lite` on the state task, over values that programs set. Both texts
+  are fixed, unlike in tmux, so the pattern is compiled once, when the format is
+  read. Replacing every match can take time in the square of the value's length,
+  and `regex-lite` does not say how far a search read (`a.*b|a` reads to the end
+  for every match), so each search is charged, before it runs, for the worst it
+  could read: for each byte left and one more, a step for each 256 bytes of the
+  compiled pattern. `regex-lite` does not tell the compiled size either; it is
+  the smallest of 32 size limits, up to 8,192 bytes, that the pattern compiles
+  within, found by bisection in at most six compilations. Copy-mode search
+  rejects the same engine because no count of bytes alone bounds it; here the
+  charge counts the compiled size as well, and a value is at most 4,096 bytes,
+  where copy mode searches a whole history.
+- **An environment variable in a pattern is literal text, and never decides
+  whether a config loads.** The pattern is compiled first with other text in
+  place of each value, so that an error depends only on the text as written and
+  not on what a variable holds. A `(` in its place also finds a value inside
+  `[…]` or after a `\`, where it could not be literal: only there does the
+  pattern still compile. That leaves `regex-lite` the only reader of pattern
+  syntax. The values go in last, and one that makes the pattern too large fails
+  the expansion, not the config.
 
 The worst cases, measured on an Apple M2 (release build, best of ten while
 other builds ran, parse included). A step that looks up a user option costs
@@ -1975,9 +1997,13 @@ the most when the 256 options have 64-byte names that differ only at the end:
 | A fan of `E:` references to a conditional of 15 arms on 64-byte option names | the step bound | 0.36 ms |
 | A fan of `E:` references to `#{\|\|:…}` with 1016 empty operands | the step bound | 0.05 ms |
 | `#T` × 512 with a 1024-byte pane title | the byte bound | 0.07 ms |
+| `#{s/a*…a*b/x/:@a}` with 54 `a*`, on 1000 `a` | nearly the step bound, in one search | 0.70 ms |
+| A chain of 16 `s/a*b/x/` on 1000 `a` | nearly the step bound | 0.50 ms |
+| Reading 1020 bytes of `s/a{200#}/b/;` in a chain | done | 1.0 ms |
 | 1022 bytes of `#{==:…,#T}` nested 16 deep | the byte bound with a 1024-byte title; done with a short one | 0.03 ms |
 | `list-panes -a` of 4096 panes, default line | done | 0.8 ms |
 | A listing whose rows fan out to conditionals on 64-byte option names | the listing's step bound | 13 ms |
+| A listing whose rows are the 54 `a*` above | nearly the listing's step bound | 22 ms |
 | `#T#{E:@e}` on 4096 panes with 1024-byte titles, `e` taking 120 steps of 64-byte names | the text bound, with the listing's steps nearly spent | 17 ms |
 
 The listing rows time the expansion alone. Before it, a listing builds its
@@ -1985,7 +2011,7 @@ rows, looks up each pane's foreground process when its format may show
 `pane_current_command`, and that process's directory when it may show
 `pane_current_path` (any format with an `E:` may show both). Each of the two
 takes about 4 µs a pane, about 16 ms for 4096 panes. So the longest listing
-holds the state task for about 50 ms.
+holds the state task for about 55 ms.
 
 All of this was measured without session options. A session that has some adds
 one lookup, in a second map of at most 256 names, to each step that reads a

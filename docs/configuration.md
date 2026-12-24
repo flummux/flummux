@@ -931,6 +931,53 @@ parts are counted and cut one by one, and each joiner is one cell.
 is 1 to 65535: #{=0:pane_title}`. `#{=21:pane_title}` keeps a long title from
 crowding the status bar.
 
+**Replacing.** `#{s/PATTERN/REPLACEMENT/:NAME}` is the value of `NAME` with
+every match of the regular expression `PATTERN` replaced, and
+`#{s/PATTERN/REPLACEMENT/i:NAME}` ignores case. In the replacement `\1` to `\9`
+are what the pattern's groups matched, nothing for a group that took no part,
+`\0` is the whole match and `\\` is a `\`. This shows the end of the pane's
+directory, with `~` for the home directory:
+
+```toml
+[options]
+status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
+```
+
+- **Quoting.** In a TOML string in double quotes a `\1` is written `\\1`; in one
+  in single quotes, as above, it is written as it is.
+- **The delimiter** is the character after the `s`: any ASCII punctuation but
+  `-`, `:`, `;` and `#`, nor `$` in the config, nor `%` in a [status
+  format](#status-formats). It cannot appear in the pattern or the replacement,
+  so the example uses `!`, since its pattern holds a `/` and a `|`. The last one
+  may be left out when no `i` follows: `#{s/a/b:NAME}`.
+- **Both texts are fixed.** They cannot hold a `#{…}`, a `#(…)`, an alias such as
+  `#S` or a time conversion: `an s takes fixed text only, with ## for a # and, in
+  a status format, %% for a %: #{session_name}`. Only `$NAME` is read in the
+  config, as literal text: see [Environment variables](#environment-variables).
+- **Escapes.** A `}` is written `#}` and a `#` is written `##`, so a repetition is
+  `#{s/o{2#}/0/:window_name}`. A comma needs no escape, inside a conditional
+  either, though `#,` is one too. In the pattern a `:` and a `;` are written as
+  they are, as in `[[:alpha:]]`; in the replacement a `:` is written `#:`, and a
+  `;` cannot be written. In a status format a `%` is written `%%`.
+- **Chains.** A `;` joins modifiers, `#{s/a/b/;s/c/d/;=20;p20:NAME}`. Whatever the
+  order they are written in, each `s` runs first, from left to right, then the
+  cut, then the padding; of two cuts or two paddings the last counts. Only `s`,
+  `=N`, `=-N`, `pN` and `p-N` can be joined.
+- **The result is a value** like the one it was made from: it is escaped in text
+  output, and in a `#[STYLE]` it is allowed or refused as that value is, so
+  refused for `#{s/a/b/:pane_title}` and allowed for a user option or a number.
+- **The syntax** is that of [`regex-lite`](https://docs.rs/regex-lite), which
+  differs a little from the POSIX extended expressions of tmux. Of two
+  alternatives the first that matches is taken, not the longest: `a|ab` takes the
+  `a` of `ab`. `\d`, `\w`, `\s` and `\b` work, for ASCII, and `i` ignores the case
+  of ASCII letters only. A `\` escapes inside `[…]` too, and a pattern cannot
+  refer back to its groups. `.` matches a newline as well.
+
+A pattern that does not compile is an error when the format is read, `invalid
+pattern in format: ^/Users/me(/: found open group without closing ')'`, and so
+is a `\3` for a pattern without a third group, `the replacement names \3, a group
+the pattern does not have`.
+
 A value is never read as a format or a style. A pane's title that holds
 `#[fg=red]` or `#{pane_id}` is printed, or shown, as it is, and it cannot
 take part in a style. Only `E:` reads
@@ -983,13 +1030,25 @@ would look whole to a script. The error names the limit and how to list less:
 costly: its rows take more than 524288 steps to expand; list less with -t, or
 use a shorter -F`, or `listing too large: more than 4194304 bytes of text;
 list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so its
-first error stops after the limit and the others end `use a shorter -F`. A
-listing asks each pane for its foreground process only when the format may show
+first error stops after the limit and the others end `use a shorter -F`.
+
+An `s` has bounds of its own. Its pattern takes at most 8,192 bytes once it is
+compiled, about 250 plain characters (`compiled regex exceeded size limit`), and
+the value it searches is at most 4,096 bytes long (`a value of more than 4096
+bytes is too long for an s`). It takes a step, one more for each piece of the
+replacement at each match and, before each search for a match, as many as the
+search could need: for each byte left in the value and one more, a step for each
+256 bytes, rounded up, of the compiled pattern. The bytes it writes count too. A
+path or a title stays far inside the bounds, but a pattern that matches very
+often in a long value can pass them, since each match starts a new search: one
+that matches every character does in a value of about 180.
+
+A listing asks each pane for its foreground process only when the format may show
 `pane_current_command`, and for its directory only when it may show
 `pane_current_path`; a format with an `E:` may show both. The longest listing
-the bounds allow holds the server for about 50 ms: about 16 ms for each of the
-two over 4096 panes, up to about 17 ms to expand its rows, and the rest to
-build them. The longest expansion takes about 0.4 ms (Apple M2, release
+the bounds allow holds the server for about 55 ms: about 16 ms for each of the
+two over 4096 panes, up to about 22 ms to expand its rows, and the rest to
+build them. The longest expansion takes about 0.7 ms (Apple M2, release
 build). These times were measured without session options, which add a lookup
 to each step that reads a user option.
 
@@ -1024,9 +1083,23 @@ not wait.
   expands it.
 - Comparisons compare text only; tmux's numeric comparison (`#{e|<|:…}`) is not
   built.
-- The other modifiers (`#{t:…}`, `#{m:…}`, `#{e|…|:…}`, `#{s/…/…/:…}`,
+- In an `s`, every match is replaced and `^` matches only at the start of the
+  value. tmux replaces only the first match when the pattern starts with `^`, so
+  its `#{s/^"|"$//:@q}` strips only the opening quote, it skips an empty match at
+  the start, and a `^` later in the pattern matches again after each match. A
+  group that matched nothing inserts nothing, where tmux writes its digit.
+- The pattern and the replacement of an `s` are fixed text. tmux expands both as
+  formats, and reads a `##` in them twice: it drops one at the end and reads
+  `##D` as `#D`, the alias. Here a `##` is a `#` wherever it stands.
+- A plain `:` or `;` in the pattern of an `s` is part of it. In tmux it ends the
+  `s` there, which mostly leaves an empty text.
+- A pattern that does not compile, a flag other than `i`, a missing replacement
+  (`#{s/a/:@v}`) and a `\N` without a group are errors when the format is read.
+  tmux ignores the first three and writes the digit for the last.
+- The other modifiers (`#{t:…}`, `#{m:…}`, `#{e|…|:…}`,
   `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`, `q:`, `b:`, `d:`, `n:`, `w:`
-  and `;` chains), the marker form `#{=/N/…:…}`, `=N:` and `pN:` on anything
+  and `;` chains of anything but `s`, `=N` and `pN`), the marker form
+  `#{=/N/…:…}`, `s`, `=N:` and `pN:` on anything
   but a variable's full name or a user option and commands (`#(…)`) outside
   the [status formats](#status-formats) are not built. Each is an error that
   names it, such as `not supported in a format: #{t:session_name}`.
@@ -1163,6 +1236,17 @@ does.
 words and a plain `#rrggbb`, and a value that makes no style there is an error
 when the format is expanded. The 1024 bytes a format may have are those of its
 text as written.
+
+**In an `s`.** In the pattern of a `#{s/…/…/:…}` the value matches as literal
+text, so a `.` in it is only a `.`, and a `*` or `+` after it repeats all of it.
+In the replacement it is inserted as it is: a `\1` in it is no group. A `$` at
+the end of the pattern, or before a `)`, is a plain `$`; write `$$` for one
+before a letter, `_`, `{` or `$`. A variable cannot stand in `[…]` or right
+after a `\`, where it could not be literal text: `in an s, an environment
+variable cannot follow a \ or stand in [...]: \$HOME`. A value that makes the
+pattern too large does not keep the config from loading; the format fails when
+it is expanded, `the pattern of an s is too large with its environment
+variables`.
 
 **What is not text.** Names are not expanded, such as the variable or the
 condition of a `#{…}`: `#{?$NAME,a,b}` is `unknown format variable: $NAME`. To

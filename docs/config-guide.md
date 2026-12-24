@@ -535,6 +535,15 @@ other strftime conversions are the time of the bar's latest tick, and
 seconds. `#{=12:window_name}` cuts a long name to 12 cells. `status = "off"`
 gives the bar's row back to the panes.
 
+To show the directory of the active pane instead, with `~` for your home
+directory and at most its last 40 cells, [replace](configuration.md#formats) the
+start of the path:
+
+```toml
+[options]
+status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
+```
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -910,8 +919,8 @@ These are deliberately not built yet.
 - The status bar has one row; `status-justify`, the `*-style` options but
   `status-style`, and the bell and activity flags
   are not built.
-- Formats have no modifiers but `E:`, `=N:` and `pN:` (`t:`, `m:`, `e|…|:`,
-  …), and commands (`#()`) only in the status formats.
+- Formats have no modifiers but `E:`, `s/…/…/:`, `=N:` and `pN:` (`t:`, `m:`,
+  `e|…|:`, …), and commands (`#()`) only in the status formats.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
   `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
   is never answered.
