@@ -70,6 +70,16 @@ fn expand_with(
     user: UserValues<'_>,
 ) -> Result<String, String> {
     let format = Format::parse(text, scope, "list-panes").map_err(|error| error.to_string())?;
+    expand_parsed(&format, row, user)
+}
+
+/// The expansion of `format` against `row` and the values `user`, or the
+/// text of the error it gives.
+pub(super) fn expand_parsed(
+    format: &Format,
+    row: &dyn Fields,
+    user: UserValues<'_>,
+) -> Result<String, String> {
     let mut out = String::new();
     format
         .expand_text(&Context { row, user }, &mut out, &mut one())

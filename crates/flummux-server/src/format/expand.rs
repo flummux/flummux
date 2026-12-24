@@ -208,6 +208,10 @@ impl Evaluator<'_> {
                     let written = self.ctx.user.text(name).map_or(0, |text| sink.value(text));
                     self.spend(written)?;
                 }
+                Node::Environment(text) => {
+                    let written = sink.value(text);
+                    self.spend(written)?;
+                }
                 Node::Expand(name) => self.expand_option(name, sink)?,
                 Node::Time(conversion) => self.time(*conversion, sink)?,
                 Node::Job(command) => self.job(command, sink)?,
@@ -495,6 +499,7 @@ mod tests {
             scope: Scope::Pane,
             command: "x",
             status: false,
+            environment: None,
         };
         let nodes = parse_nodes(text, rules, 0).unwrap();
         let mut out = String::new();

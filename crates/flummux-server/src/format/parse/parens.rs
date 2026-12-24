@@ -4,7 +4,7 @@
 /// For each index of `bytes` that holds a `(`, the index of the `)` that
 /// closes it, counting nested parentheses; `None` at every other index and
 /// for a `(` that nothing closes.
-pub(super) fn ends(bytes: &[u8]) -> Vec<Option<usize>> {
+pub(in crate::format) fn ends(bytes: &[u8]) -> Vec<Option<usize>> {
     let mut found = vec![None; bytes.len()];
     let mut open = Vec::new();
     for (at, &byte) in bytes.iter().enumerate() {

@@ -5,7 +5,7 @@ use std::time::Duration;
 use flummux_config::{Options, Status, StatusPosition};
 
 use crate::command::PaneFields;
-use crate::format::{Format, UserOptions, Variable};
+use crate::format::{Environment, Format, UserOptions, Variable};
 use crate::render::{BorderStyle, parse_style};
 use crate::settings::SettingsError;
 
@@ -73,7 +73,7 @@ impl StatusOptions {
             .map_err(|message| SettingsError::option("status-style", message))?;
         let mut commands = Vec::new();
         let mut parse = |text: &str, name: &'static str| {
-            let format = Format::parse_status(text, name)
+            let format = Format::parse_status(text, name, &Environment::default())
                 .map_err(|e| SettingsError::option(name, e.to_string()))?;
             collect_commands(&format, name, &mut commands)?;
             Ok::<Format, SettingsError>(format)

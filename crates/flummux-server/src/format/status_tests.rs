@@ -1,7 +1,7 @@
 //! Tests of what the status bar adds to the format engine: the `=N:` and
 //! `pN:` modifiers of every format, and the status formats.
 
-use super::tests::{Hosted, hosted, sample, thrice};
+use super::tests::{Hosted, expand_parsed, hosted, sample, thrice};
 use super::*;
 use crate::command::PaneRow;
 
@@ -10,19 +10,7 @@ use crate::command::PaneRow;
 fn listed(text: &str, user: &UserOptions) -> Result<String, String> {
     let format =
         Format::parse(text, Scope::Pane, "list-panes").map_err(|error| error.to_string())?;
-    let mut out = String::new();
-    let row = sample();
-    format
-        .expand_text(
-            &Context {
-                row: &row,
-                user: UserValues::new(user, None),
-            },
-            &mut out,
-            &mut Budget::new(MAX_STEPS),
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(out)
+    expand_parsed(&format, &sample(), UserValues::new(user, None))
 }
 
 /// [`listed`] with no user options.
@@ -87,7 +75,7 @@ fn a_modifier_uses_its_variable() {
 }
 
 /// [`sample`], with a reading of the local time.
-struct Timed(PaneRow);
+pub(super) struct Timed(pub(super) PaneRow);
 
 impl Fields for Timed {
     fn value(&self, var: Variable) -> Option<Value<'_>> {
@@ -104,20 +92,10 @@ static TIME: std::sync::LazyLock<LocalTime> = std::sync::LazyLock::new(sample_ti
 /// The expansion of the status format `text` against `row`, or the text of
 /// the error it gives.
 fn status_in(text: &str, row: &dyn Fields) -> Result<String, String> {
-    let format = Format::parse_status(text, "status-right").map_err(|error| error.to_string())?;
-    let mut out = String::new();
-    let user = UserOptions::default();
-    format
-        .expand_text(
-            &Context {
-                row,
-                user: UserValues::new(&user, None),
-            },
-            &mut out,
-            &mut Budget::new(MAX_STEPS),
-        )
+    let format = Format::parse_status(text, "status-right", &Environment::default())
         .map_err(|error| error.to_string())?;
-    Ok(out)
+    let user = UserOptions::default();
+    expand_parsed(&format, row, UserValues::new(&user, None))
 }
 
 /// [`status_in`] against [`sample`] with [`sample_time`].
@@ -164,7 +142,7 @@ fn other_formats_keep_percent_as_text() {
 
 #[test]
 fn a_time_uses_no_variable() {
-    let format = Format::parse_status("%H", "status-right").unwrap();
+    let format = Format::parse_status("%H", "status-right", &Environment::default()).unwrap();
     assert!(!Variable::ALL.iter().any(|&variable| format.uses(variable)));
 }
 
@@ -192,7 +170,7 @@ fn jobbed(text: &str) -> Result<String, String> {
 
 /// The `#()` commands of the status format `text`.
 fn commands(text: &str) -> Vec<String> {
-    let format = Format::parse_status(text, "status-right").unwrap();
+    let format = Format::parse_status(text, "status-right", &Environment::default()).unwrap();
     format.commands().into_iter().map(str::to_owned).collect()
 }
 
