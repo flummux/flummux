@@ -615,12 +615,13 @@ confined to eight small blocks: six in `src/spawn.rs` and two in
    the only call that names an arbitrary pid there, and it is a C function. The
    block hands it a live, writable stack buffer and its length. Linux reads
    `/proc/<pid>/comm` with `std::fs`.
-6. Reading the working directory of a PTY's foreground process, on macOS alone:
-   `proc_pidinfo` with `PROC_PIDVNODEPATHINFO` is the only call that gives
-   another process's directory there. The block hands it a live, writable byte
-   buffer the size of the structure it fills, and the path is taken from those
-   bytes, so nothing uninitialised is read. Linux reads the link
-   `/proc/<pid>/cwd` with `std::fs`.
+6. Reading the working directory of a PTY's foreground process, or the parent
+   of any process, on macOS alone: `proc_pidinfo` is the only call that gives
+   either there, with `PROC_PIDVNODEPATHINFO` or `PROC_PIDT_SHORTBSDINFO`. Both
+   go through one block, which hands it a live, writable byte buffer the size
+   of the structure it fills. The path or the pid is taken from those bytes, so
+   nothing uninitialised is read. Linux reads the link `/proc/<pid>/cwd` and
+   the file `/proc/<pid>/stat` with `std::fs`.
 
 Everything else (opening the PTY, `termios`, sizes) uses `rustix`'s safe
 wrappers. `scripts/check-unsafe-confinement.sh`, run by CI, checks the
