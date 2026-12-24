@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Cursor, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
 use super::{
@@ -34,6 +34,15 @@ fn term_size(size: Size) -> term::Size {
 
 fn size(s: term::Size) -> Size {
     Size::new(s.cols, s.rows)
+}
+
+fn cursor(c: term::Cursor) -> Cursor {
+    Cursor {
+        row: c.row,
+        col: c.col,
+        visible: c.visible,
+        style: c.style,
+    }
 }
 
 fn modes(m: term::Modes) -> PaneModes {
@@ -98,13 +107,15 @@ impl Screen for TermScreen {
     }
 
     fn cursor(&self) -> Cursor {
-        let cursor = self.term.cursor();
-        Cursor {
-            row: cursor.row,
-            col: cursor.col,
-            visible: cursor.visible,
-            style: cursor.style,
-        }
+        cursor(self.term.cursor())
+    }
+
+    fn live_row(&self, row: u16) -> &[Cell] {
+        self.term.live_row(row)
+    }
+
+    fn live_cursor(&self) -> Cursor {
+        cursor(self.term.live_cursor())
     }
 
     fn scroll(&mut self, lines: i32) {
@@ -176,8 +187,6 @@ impl Screen for TermScreen {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::Cell;
-
     use super::*;
 
     #[test]
@@ -196,6 +205,18 @@ mod tests {
         let cells = s.snapshot().cells;
         assert_eq!(cells.len(), 12);
         assert!(cells[2..6].iter().all(|c| *c == Cell::blank()));
+    }
+
+    #[test]
+    fn the_live_screen_is_read_while_scrolled_back() {
+        let mut s = TermScreen::new(Size::new(6, 2), 10);
+        s.feed(b"a\r\nb\r\nc");
+        s.scroll(1);
+        assert_eq!(s.snapshot().cells[0].ch, 'a');
+        assert_eq!((s.live_row(0)[0].ch, s.live_row(1)[0].ch), ('b', 'c'));
+        let live = s.live_cursor();
+        assert_eq!((live.row, live.col, live.visible), (1, 1, true));
+        assert_eq!(s.live_row(2).len(), 0);
     }
 
     #[test]

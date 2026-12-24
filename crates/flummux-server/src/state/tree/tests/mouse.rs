@@ -10,10 +10,10 @@ use crate::outbox::OutboxReceiver;
 use crate::state::harness::{Harness, human};
 use crate::testing::config_from;
 
-const MOUSE_ON: &str = "[options]\nmouse = true\n";
+pub(in crate::state::tree) const MOUSE_ON: &str = "[options]\nmouse = true\n";
 const WHEEL_UP: u16 = 64;
-const WHEEL_DOWN: u16 = 65;
-const LEFT: u16 = 0;
+pub(in crate::state::tree) const WHEEL_DOWN: u16 = 65;
+pub(in crate::state::tree) const LEFT: u16 = 0;
 /// The row of the terminal, from 1, that holds the first line of a tree
 /// that starts on its top row.
 const FIRST_LINE: u16 = 2;
@@ -28,7 +28,7 @@ fn pointing() -> (Harness, OutboxReceiver) {
 
 /// Has client 1's terminal report `button` at `col` and `row`, counted from
 /// 1: a turn of the wheel, or a press and its release.
-fn report(h: &mut Harness, button: u16, col: u16, row: u16) {
+pub(in crate::state::tree) fn report(h: &mut Harness, button: u16, col: u16, row: u16) {
     h.input(1, format!("\x1b[<{button};{col};{row}M").as_bytes());
     if button < WHEEL_UP {
         h.input(1, format!("\x1b[<{button};{col};{row}m").as_bytes());

@@ -5,6 +5,7 @@ use flummux_config::{Config, Origin, Table};
 use super::*;
 use crate::command::{DisplayText, LayoutChoice, LineBound, MessageOverrides, Preset};
 use crate::floating::tree::Collapsed;
+use crate::floating::tree::preview::Preview;
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -1244,6 +1245,34 @@ fn choose_tree_parses_its_flags() {
             Some("kill-pane -t %%".to_owned())
         )
     );
+}
+
+#[test]
+fn choose_tree_counts_its_n_flags() {
+    let preview = |line: &str| match parse::parse_command(line) {
+        Ok(Binding::ChooseTree(options)) => options.preview(),
+        other => panic!("{line}: {other:?}"),
+    };
+    assert_eq!(preview("choose-tree"), Preview::Normal);
+    assert_eq!(preview("choose-tree -N"), Preview::Off);
+    for line in [
+        "choose-tree -N -N",
+        "choose-tree -NN",
+        "choose-tree -ZNNs",
+        "choose-tree -NNN",
+    ] {
+        assert_eq!(preview(line), Preview::Big, "{line}");
+    }
+}
+
+#[test]
+fn only_n_of_choose_tree_may_be_repeated() {
+    for (line, message) in [
+        ("choose-tree -Z -Z", "flag -Z given twice for choose-tree"),
+        ("split-window -h -h", "flag -h given twice for split-window"),
+    ] {
+        assert_eq!(parse::parse_command(line).unwrap_err().to_string(), message);
+    }
 }
 
 #[test]

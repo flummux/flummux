@@ -114,6 +114,12 @@ pub(crate) trait Screen: Send {
     /// The cursor, as [`Screen::snapshot`] gives it, without copying the
     /// screen.
     fn cursor(&self) -> Cursor;
+    /// The cells of row `row` of the live screen, whatever the scroll
+    /// offset; while a synchronized update is open, of the screen as it was
+    /// when the update began. A row past the bottom has none.
+    fn live_row(&self, row: u16) -> &[Cell];
+    /// The cursor on the screen [`Screen::live_row`] reads.
+    fn live_cursor(&self) -> Cursor;
     /// Moves the view `lines` back into history; negative moves it towards
     /// live output. The view stops at the oldest line and at the live screen.
     fn scroll(&mut self, lines: i32);

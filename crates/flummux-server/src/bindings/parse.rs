@@ -15,6 +15,7 @@ use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
 };
 use crate::floating::tree::Collapsed;
+use crate::floating::tree::preview::Preview;
 use crate::format::{Environment, Format, FormatError, Scope};
 use crate::keys::Key;
 use crate::session_options::OptionError;
@@ -182,6 +183,8 @@ pub(super) struct Spec {
     pub(super) switches: &'static [&'static str],
     /// Flags followed by a value.
     pub(super) valued: &'static [&'static str],
+    /// The switches that may be given more than once.
+    pub(super) repeats: &'static [&'static str],
     /// Whether the four direction flags are accepted.
     pub(super) directions: bool,
     /// How many non-flag arguments follow.
@@ -238,6 +241,7 @@ const fn plain(name: &'static str, help: &'static HelpText, build: Build) -> Spe
         alias: None,
         switches: &[],
         valued: &[],
+        repeats: &[],
         directions: false,
         positionals: 0,
         help,
@@ -587,6 +591,7 @@ const SPECS: [Spec; 35] = [
     Spec {
         switches: &["-s", "-w", "-Z", "-N"],
         valued: &["-F"],
+        repeats: &["-N"],
         positionals: 1,
         ..plain(
             "choose-tree",
@@ -793,8 +798,9 @@ fn build_switch_client(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
 /// a window's name and flags, a pane's command, `*` if active, and title.
 pub(super) const DEFAULT_TREE_FORMAT: &str = "#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, \"#{pane_title}\",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}";
 
-/// `choose-tree [-s|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-Z` and `-N`
-/// are accepted and change nothing.
+/// `choose-tree [-s|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-Z` is
+/// accepted and changes nothing; `-N` starts without the preview, and given
+/// twice or more with the big one.
 fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let collapsed = match scanned.one_of(spec.name, &["-s", "-w"])? {
         Some("-s") => Collapsed::Sessions,
@@ -809,9 +815,13 @@ fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
         .first()
         .map(|text| Template::parse(text, environment))
         .transpose()?;
-    Ok(Binding::ChooseTree(TreeOptions::new(
-        collapsed, format, template,
-    )))
+    let preview = match scanned.count("-N") {
+        0 => Preview::Normal,
+        1 => Preview::Off,
+        _ => Preview::Big,
+    };
+    let options = TreeOptions::new(collapsed, format, template).with_preview(preview);
+    Ok(Binding::ChooseTree(options))
 }
 
 /// `source-file [PATH]`.

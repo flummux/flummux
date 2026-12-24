@@ -482,6 +482,14 @@ impl Terminal {
         grid::view_row(grid, &self.emu.history, shown, row).map_or(&[], |r| r.cells.as_slice())
     }
 
+    /// The cells of row `row` of the screen, as [`Terminal::view_row`] gives
+    /// them for a view that is not back in history. While a synchronized
+    /// update is open, that screen is as it was when the update began. A row
+    /// past the bottom has none.
+    pub fn live_row(&self, row: u16) -> &[Cell] {
+        self.view().0.row(row).map_or(&[], |r| r.cells.as_slice())
+    }
+
     /// Whether the view is frozen: a synchronized update began (BSU) and
     /// has not ended. It ends with ESU, a reset, a change of size or
     /// [`Terminal::release_sync`]. Output, modes and replies are applied
@@ -546,15 +554,20 @@ impl Terminal {
     /// shows history, and where it was, in the style it had, when an update
     /// began while one is open.
     pub fn cursor(&self) -> Cursor {
-        let cursor = self
-            .emu
-            .frozen
-            .as_ref()
-            .map_or_else(|| self.emu.cursor_shown(), Frozen::cursor);
+        let cursor = self.live_cursor();
         Cursor {
             visible: cursor.visible && self.view().1 == 0,
             ..cursor
         }
+    }
+
+    /// The cursor of the screen [`Terminal::live_row`] reads: as
+    /// [`Terminal::cursor`] gives it for a view that is not back in history.
+    pub fn live_cursor(&self) -> Cursor {
+        self.emu
+            .frozen
+            .as_ref()
+            .map_or_else(|| self.emu.cursor_shown(), Frozen::cursor)
     }
 
     /// A frozen copy of the lines: the history, unless the alternate screen
@@ -794,6 +807,38 @@ mod tests {
     fn a_row_past_the_bottom_is_empty() {
         let t = term(4, 2, b"");
         assert_eq!(t.view_row(2).len(), 0);
+    }
+
+    /// The first character of a row, a blank if it has no cells.
+    fn first(row: &[Cell]) -> char {
+        row.first().map_or(' ', |cell| cell.ch)
+    }
+
+    #[test]
+    fn the_live_screen_ignores_the_scroll_offset() {
+        let mut t = term(10, 2, b"a\r\nb\r\nc");
+        t.scroll(1);
+        assert_eq!(first(t.view_row(0)), 'a');
+        assert_eq!((first(t.live_row(0)), first(t.live_row(1))), ('b', 'c'));
+        assert!(!t.cursor().visible);
+        let live = t.live_cursor();
+        assert_eq!((live.row, live.col, live.visible), (1, 1, true));
+    }
+
+    #[test]
+    fn the_live_screen_waits_for_a_held_update() {
+        let mut t = term(10, 2, b"one");
+        t.feed(b"\x1b[?2026h\r\x1b[2Ktwo!");
+        assert_eq!(first(t.live_row(0)), 'o');
+        assert_eq!(t.live_cursor().col, 3);
+        t.feed(b"\x1b[?2026l");
+        assert_eq!(first(t.live_row(0)), 't');
+        assert_eq!(t.live_cursor().col, 4);
+    }
+
+    #[test]
+    fn a_live_row_past_the_bottom_is_empty() {
+        assert_eq!(term(4, 2, b"").live_row(2).len(), 0);
     }
 
     #[test]

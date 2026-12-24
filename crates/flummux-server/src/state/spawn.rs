@@ -131,6 +131,7 @@ impl State {
             owner,
             handle,
             screen: new_screen(size, self.config.panes.history),
+            revision: 0,
             size,
             highlight: owner.map(|_| Highlight {
                 started: self.tick,

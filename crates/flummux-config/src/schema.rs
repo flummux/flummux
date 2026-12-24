@@ -121,9 +121,11 @@ pub struct Options {
     /// typed first; 0 keeps them until a key is typed.
     pub display_panes_time: u32,
     /// Colour of the numbers `display-panes` shows over panes other than the
-    /// active one.
+    /// active one, and of the labels of such panes and windows in the preview
+    /// of `choose-tree`.
     pub display_panes_colour: String,
-    /// Colour of the number `display-panes` shows over the active pane.
+    /// Colour of the number `display-panes` shows over the active pane, and of
+    /// the label of the active pane or window in the preview of `choose-tree`.
     pub display_panes_active_colour: String,
     /// Size of a session created without a client to fit, as `COLSxROWS`.
     pub default_size: String,

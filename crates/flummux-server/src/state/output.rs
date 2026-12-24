@@ -186,9 +186,10 @@ impl State {
     /// them in the pane's output cursor. Returns how many bytes were fed and
     /// the output cursor of the first, or `None` if the pane is gone.
     ///
-    /// Only output in a session's active window changes what its clients
-    /// see. A held update is drawn as it stood when it began, and has
-    /// [`SYNC_TIMEOUT`](super::events::SYNC_TIMEOUT) from then; one
+    /// Output of a pane on show marks its session printed. Output of any
+    /// pane, on show or not, counts as a change to its screen, for the trees
+    /// that preview it. A held update is drawn as it stood when it began,
+    /// and has [`SYNC_TIMEOUT`](super::events::SYNC_TIMEOUT) from then; one
     /// beginning in the turn that ended another starts afresh. An update
     /// that spans turns is held across them as across reads.
     fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<Fed> {
@@ -214,8 +215,9 @@ impl State {
             Some(since) if !began => Some(since),
             _ => Some(self.clock.now()),
         };
-        if shown && (began || !held) {
-            session.dirty = true;
+        if began || !held {
+            target.screen_changed();
+            session.printed |= shown;
         }
         if !fed.replies.is_empty() {
             let len = fed.replies.len();

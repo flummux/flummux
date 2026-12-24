@@ -7,6 +7,7 @@ use flummux_protocol::Size;
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
 use crate::floating::tests::{Y, float, line_box};
 use crate::floating::tree::Collapsed;
+use crate::floating::tree::preview::Preview;
 use crate::floating::{ANSWER_GUARD, Body, Renaming};
 use crate::format::{Format, Scope};
 use crate::layout::Rect;
@@ -33,7 +34,7 @@ pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandEr
 }
 
 mod choice;
-mod mouse;
+pub(super) mod mouse;
 mod pause;
 
 /// Client 1 viewing a session, under a tree it opened.
@@ -68,6 +69,17 @@ fn choose_tree_opens_a_full_screen_tree() {
     };
     assert_eq!(shown.panel.rect, whole);
     assert!(h.state.clients[&ClientId(1)].boxes.shows_tree());
+}
+
+#[test]
+fn prefix_s_shows_the_preview() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.input(1, b"\x02s");
+    let shown = h.state.clients[&ClientId(1)].boxes.shown_tree().unwrap();
+    let tree = shown.float.tree().unwrap();
+    assert_eq!(tree.options.preview(), Preview::Normal);
+    let split = tree.view.split(3, shown.panel.body_size());
+    assert!(split.preview.is_some());
 }
 
 #[test]

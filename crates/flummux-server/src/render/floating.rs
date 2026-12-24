@@ -30,6 +30,9 @@ const MIN_NOTICE_COLS: u16 = 24;
 /// The smallest area a box that scrolls is laid out in, its frame included.
 const MIN_SCROLL: Size = Size { cols: 24, rows: 5 };
 
+/// The fewest rows a box is centred in as a label.
+const MIN_LABEL_ROWS: u16 = 4;
+
 /// A box laid out for one client: where it goes and its cells.
 #[derive(Debug, Clone)]
 pub(crate) struct Panel {
@@ -45,6 +48,9 @@ pub(crate) struct Panel {
     top: usize,
     /// The footer's cells, without trailing blanks.
     footer: Vec<Cell>,
+    /// The row inside the frame that a line across the box takes, counted
+    /// from the first, and the cells of the label on it.
+    divider: Option<(usize, Vec<Cell>)>,
     /// Where the cursor shows, for a box that takes a line of text: the
     /// body line and the column of it just after its last character.
     caret: Option<(usize, u16)>,
@@ -150,10 +156,15 @@ pub(super) fn frame(
     Some(empty_panel(content, place(size, screen, position)?))
 }
 
+/// The columns a label on the edge of a box at `rect` may take.
+fn label_cols(rect: Rect) -> u16 {
+    rect.cols.saturating_sub(SIDES + 2)
+}
+
 /// The box at `rect` with `content`'s title and footer on its edges, cut to
 /// its width, and an empty body.
 fn empty_panel(content: &Content, rect: Rect) -> Panel {
-    let label_cols = rect.cols.saturating_sub(SIDES + 2);
+    let label_cols = label_cols(rect);
     Panel {
         rect,
         title: label(&content.title, label_cols),
@@ -161,6 +172,7 @@ fn empty_panel(content: &Content, rect: Rect) -> Panel {
         row_lines: Vec::new(),
         top: 0,
         footer: label(content.footer.as_deref().unwrap_or(""), label_cols),
+        divider: None,
         caret: None,
     }
 }
@@ -289,6 +301,17 @@ impl Panel {
         Panel { body, ..self }
     }
 
+    /// This panel with a line across its frame on `row` of the body,
+    /// counted from the first on screen, and `text` on it, cut as the title
+    /// is. The body has nothing to show on that row.
+    pub(crate) fn with_divider(self, row: usize, text: &str) -> Panel {
+        let cells = label(text, label_cols(self.rect));
+        Panel {
+            divider: Some((row, cells)),
+            ..self
+        }
+    }
+
     /// Whether the panel fits a grid of `size`, so that
     /// [`draw_panel`] draws it.
     fn fits(&self, size: Size) -> bool {
@@ -345,6 +368,27 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
     cells
 }
 
+/// A box of one line, `text` in `style`, in the middle of `within`, whose
+/// frame leaves the text four columns less than `within` has. `None` where
+/// `within` has no room for it.
+pub(super) fn label_box(text: &str, style: BorderStyle, within: Rect) -> Option<Panel> {
+    if within.cols <= SIDES || within.rows < MIN_LABEL_ROWS {
+        return None;
+    }
+    let mut cells = label(text, within.cols - SIDES);
+    for cell in &mut cells {
+        (cell.fg, cell.bg, cell.attrs) = (style.fg, style.bg, style.attrs);
+    }
+    let cols = u16::try_from(cells.len()).ok()?;
+    let rect = Rect {
+        col: within.col + (within.cols - cols).div_ceil(2) - SIDES / 2,
+        row: within.row + within.rows.div_ceil(2) - 1,
+        cols: cols + SIDES,
+        rows: 3,
+    };
+    Some(empty_panel(&Content::new("", "", None), rect).with_body(vec![cells]))
+}
+
 /// Draws `panel` over `grid`, a grid of the client's size, and nothing else:
 /// the cursor and modes stay as they are. A wide character cut by the box's
 /// left or right edge is blanked, so no half is left beneath it. A panel
@@ -356,7 +400,8 @@ pub(crate) fn draw_panel(grid: &mut Grid, panel: &Panel, look: &Look) {
     }
     let rect = panel.rect;
     clear_beneath(grid, rect);
-    draw_frame(grid, rect, look);
+    let divider = panel.divider.as_ref().map(|(row, cells)| (row + 1, cells));
+    draw_frame(grid, rect, divider.map(|(row, _)| row), look);
     draw_label(grid, rect, 0, &panel.title, look.active_border, Attrs::BOLD);
     let bottom = usize::from(rect.rows) - 1;
     draw_label(
@@ -368,6 +413,9 @@ pub(crate) fn draw_panel(grid: &mut Grid, panel: &Panel, look: &Look) {
         Attrs::EMPTY,
     );
     draw_body(grid, rect, panel.in_sight());
+    if let Some((row, cells)) = divider.filter(|(row, _)| *row < bottom) {
+        draw_label(grid, rect, row, cells, look.active_border, Attrs::EMPTY);
+    }
 }
 
 /// Draws `panel` as [`draw_panel`] does, and hides the cursor, or for a box
@@ -397,7 +445,7 @@ fn take_cursor(grid: &mut Grid) {
 }
 
 /// The index of the cell at (`row`, `col`) of `grid`.
-fn index(grid: &Grid, row: usize, col: usize) -> usize {
+pub(super) fn index(grid: &Grid, row: usize, col: usize) -> usize {
     row * usize::from(grid.size.cols) + col
 }
 
@@ -425,11 +473,13 @@ fn clear_beneath(grid: &mut Grid, rect: Rect) {
     }
 }
 
-/// Fills the box with blanks and draws its frame.
-fn draw_frame(grid: &mut Grid, rect: Rect, look: &Look) {
+/// Fills the box with blanks and draws its frame, with a line across it on
+/// its row `divider`, if it has one.
+fn draw_frame(grid: &mut Grid, rect: Rect, divider: Option<usize>, look: &Look) {
     let (cols, rows) = (usize::from(rect.cols), usize::from(rect.rows));
     let on_frame = |row: usize, col: usize| {
-        row < rows && col < cols && (row == 0 || row + 1 == rows || col == 0 || col + 1 == cols)
+        let across = row == 0 || row + 1 == rows || divider == Some(row);
+        row < rows && col < cols && (across || col == 0 || col + 1 == cols)
     };
     for row in 0..rows {
         for col in 0..cols {
@@ -565,6 +615,47 @@ mod tests {
         assert_eq!(text(&g, 1), "│ a                          │");
         assert_eq!(text(&g, 3), "│ c                          │");
         assert_eq!(text(&g, 4), "╰─ Enter chooses, q quits ───╯");
+    }
+
+    #[test]
+    fn a_divider_joins_the_frame() {
+        let size = Size::new(12, 7);
+        let panel = full_panel(&Content::new("", "", None), size)
+            .unwrap()
+            .with_body(vec![padded_row("a", 8), padded_row("b", 8), Vec::new()])
+            .with_divider(2, "ab");
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert_eq!(text(&g, 2), "│ b        │");
+        assert_eq!(text(&g, 3), "├─ ab ─────┤");
+        assert_eq!(text(&g, 4), "│          │");
+        assert_eq!(at(&g, 3, 3).fg, Color::Indexed(2));
+        assert!(!at(&g, 3, 3).attrs.contains(Attrs::BOLD));
+        let look = Look {
+            lines: BorderLines::Simple,
+            ..Look::default()
+        };
+        assert_eq!(text(&drawn(size, &[], &panel, &look), 3), "+- ab -----+");
+    }
+
+    #[test]
+    fn a_label_box_needs_5_columns_and_4_rows() {
+        let within = |cols, rows| Rect {
+            col: 0,
+            row: 0,
+            cols,
+            rows,
+        };
+        let fits = |cols, rows| label_box("abc", BorderStyle::PLAIN, within(cols, rows)).is_some();
+        assert!(fits(5, 4));
+        assert!(!fits(4, 4) && !fits(5, 3));
+        let panel = label_box("abc", BorderStyle::PLAIN, within(5, 4)).unwrap();
+        assert_eq!(
+            panel.rect,
+            Rect {
+                row: 1,
+                ..within(5, 3)
+            }
+        );
     }
 
     #[test]

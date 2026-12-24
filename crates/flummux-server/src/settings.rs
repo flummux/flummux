@@ -167,14 +167,17 @@ impl MessageSettings {
     }
 }
 
-/// How `display-panes` shows the pane numbers.
+/// How `display-panes` shows the pane numbers, and the colours of the labels in
+/// the preview of `choose-tree`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PickerOptions {
     /// How long the numbers stay; `None` keeps them until a key.
     pub(crate) time: Option<Duration>,
-    /// The colour of the numbers over panes other than the active one.
+    /// The colour of the numbers over panes other than the active one, and of
+    /// the labels of such panes and windows in the preview.
     pub(crate) colour: Color,
-    /// The colour of the number over the active pane.
+    /// The colour of the number over the active pane, and of the label of the
+    /// active pane or window in the preview.
     pub(crate) active: Color,
 }
 
@@ -205,7 +208,8 @@ pub struct ServerConfig {
     pub(crate) naming: NamingOptions,
     /// How bells alert clients.
     pub(crate) bells: Bells,
-    /// How `display-panes` shows the pane numbers.
+    /// How `display-panes` shows the pane numbers, and the colours of the
+    /// labels in the preview of `choose-tree`.
     pub(crate) picker: PickerOptions,
     /// How sessions are sized.
     pub(crate) sizing: Sizing,
@@ -442,7 +446,8 @@ fn message_settings(options: MessageOptions) -> MessageSettings {
     }
 }
 
-/// How `display-panes` shows the pane numbers.
+/// How `display-panes` shows the pane numbers, and the colours of the labels in
+/// the preview of `choose-tree`.
 fn picker_options(options: &flummux_config::Options) -> Result<PickerOptions, SettingsError> {
     let colour = |option: &str, text: &str| {
         parse_colour(text).map_err(|message| SettingsError::option(option, message))

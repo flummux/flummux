@@ -76,6 +76,7 @@ impl State {
         let rows = size.rows;
         let written = format!("\x1b[r\x1b[?6l\x1b[{rows};1H\n\r\x1b[0m\x1b(B\x0f{line}");
         found.screen.feed(written.as_bytes());
+        found.screen_changed();
         self.mark_dirty(session);
         self.end_waits_on_exit(pane);
     }

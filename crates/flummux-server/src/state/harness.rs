@@ -591,10 +591,11 @@ impl Harness {
     }
 
     /// Whether session `$n` has changes waiting to be drawn, clearing the
-    /// flag so the next check sees only what happens after this one.
+    /// flags so the next check sees only what happens after this one.
     pub(super) fn take_dirty(&mut self, n: u32) -> bool {
         let session = self.state.sessions.get_mut(&SessionId(n)).unwrap();
-        std::mem::take(&mut session.dirty)
+        let printed = std::mem::take(&mut session.printed);
+        std::mem::take(&mut session.dirty) || printed
     }
 
     /// The window `%pane` is in.

@@ -15,8 +15,9 @@ pub(super) fn is_help_word(word: &str) -> bool {
     HELP_WORDS.contains(&word)
 }
 
-/// The arguments of one command line: its flags, each at most once, in the
-/// order given, then its positionals.
+/// The arguments of one command line: its flags, in the order given and each
+/// at most once unless the command lets it repeat ([`Spec::repeats`]), then its
+/// positionals.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Scanned {
     /// Each flag given and its value, if it takes one.
@@ -32,6 +33,14 @@ impl Scanned {
     /// Whether `flag` was given.
     pub(super) fn has(&self, flag: &str) -> bool {
         self.flags.iter().any(|(given, _)| *given == flag)
+    }
+
+    /// How many times `flag` was given.
+    pub(super) fn count(&self, flag: &str) -> usize {
+        self.flags
+            .iter()
+            .filter(|(given, _)| *given == flag)
+            .count()
     }
 
     /// The value given to `flag`, if it was given one.
@@ -67,8 +76,9 @@ impl Scanned {
 
 impl Spec {
     /// Splits `args` into flags and positionals. Flags come first, in any
-    /// order and clustered (`-hd`), each at most once; a flag's value is the
-    /// rest of its word or else the next word. They end at the first word
+    /// order and clustered (`-hd`), each at most once unless it is one of
+    /// [`Spec::repeats`]; a flag's value is the rest of its word or else the
+    /// next word. They end at the first word
     /// that is not a flag, or at `--`, which is dropped.
     pub(super) fn scan(&self, args: &[String]) -> Result<Scanned, CommandLineError> {
         let mut scanned = Scanned::default();
@@ -131,7 +141,7 @@ impl Spec {
                     flag: written,
                 });
             };
-            if scanned.has(flag) {
+            if scanned.has(flag) && !self.repeats.contains(&flag) {
                 return Err(CommandLineError::RepeatedFlag {
                     command: self.name,
                     flag,
@@ -174,6 +184,7 @@ mod tests {
         alias: None,
         switches: &["-d", "-h"],
         valued: &["-t", "-F"],
+        repeats: &[],
         directions: false,
         positionals: 2,
         help: &PROBE_HELP,

@@ -7,12 +7,14 @@ use flummux_protocol::{Attrs, CellWidth, ServerMessage, Size};
 use crate::bindings::{Binding, parse_args};
 use crate::command::{Axis, Command};
 use crate::floating::tree::{Collapsed, Item, TreeView};
-use crate::model::{ClientId, PaneExit, PaneId, SessionId};
+use crate::model::{ClientId, PaneExit, PaneId, SessionId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::testing::config_from;
+
+mod preview;
 
 /// Client 1 viewing session `a` (`$0`) at `size`, run by `config` with
 /// the status bar off, so the tree fills the screen, with every pane
@@ -27,7 +29,12 @@ fn viewing(mut config: ServerConfig, size: Size) -> (Harness, OutboxReceiver) {
 /// Client 1 viewing session `a` (`$0`): `@0` split into `%0` and `%1`, and
 /// `@1` with `%2`; and session `b` (`$1`), `@2` with `%3`.
 fn two_sessions() -> (Harness, OutboxReceiver) {
-    let (mut h, rx) = viewing(config_from(""), Size::new(80, 24));
+    two_sessions_with("")
+}
+
+/// [`two_sessions`], run by the configuration `toml`.
+fn two_sessions_with(toml: &str) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(config_from(toml), Size::new(80, 24));
     h.split(0, Axis::LeftRight, false);
     h.new_window(0, false);
     h.create(Some("b"));
@@ -35,9 +42,24 @@ fn two_sessions() -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
+/// [`two_sessions`], with client 2 at 80x24 viewing session `name`. The
+/// receivers are the clients' outboxes, in order.
+fn with_client_2_on(name: &str) -> (Harness, [OutboxReceiver; 2]) {
+    let (mut h, rx) = two_sessions();
+    let rx2 = h.client(2, 80, 24);
+    h.attach(2, Some(name)).unwrap();
+    (h, [rx, rx2])
+}
+
+/// Opens a tree without a preview on `client` as its person, from the
+/// command line `choose-tree` with `args`.
+fn open(h: &mut Harness, client: u64, args: &[&str]) {
+    open_showing(h, client, &[&["-N"], args].concat());
+}
+
 /// Opens a tree on `client` as its person, from the command line
 /// `choose-tree` with `args`.
-fn open(h: &mut Harness, client: u64, args: &[&str]) {
+fn open_showing(h: &mut Harness, client: u64, args: &[&str]) {
     let args: Vec<String> = std::iter::once("choose-tree")
         .chain(args.iter().copied())
         .map(str::to_owned)
@@ -53,10 +75,11 @@ fn open(h: &mut Harness, client: u64, args: &[&str]) {
 }
 
 /// Selects `item` in client 1's tree, which is drawn again on the next
-/// frame.
+/// frame, with the preview it opened with.
 fn select(h: &mut Harness, item: Item) {
     let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
-    entry.boxes.shown_tree_mut().unwrap().view = TreeView::new(Collapsed::Nothing, item);
+    let tree = entry.boxes.shown_tree_mut().unwrap();
+    tree.view = TreeView::new(Collapsed::Nothing, item).with_preview(tree.options.preview());
     h.state.trees_stale = true;
 }
 
@@ -87,10 +110,17 @@ fn reversed(screen: &Painted, line: usize) -> bool {
         .all(|cell| cell.attrs.contains(Attrs::REVERSE))
 }
 
-/// Opens a tree with `args` on `h` and paints it.
+/// Opens a tree without a preview with `args` on `h` and paints it.
 fn painted(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str]) -> Painted {
     open(h, 1, args);
-    let mut screen = Painted::new(h.state.clients[&ClientId(1)].size);
+    paint(h, rx)
+}
+
+/// Client 1's screen as it is now, painted from a full frame.
+fn paint(h: &mut Harness, rx: &mut OutboxReceiver) -> Painted {
+    let client = h.state.clients.get_mut(&ClientId(1)).unwrap();
+    client.needs_full = true;
+    let mut screen = Painted::new(client.size);
     screen.take(rx, h);
     screen
 }
@@ -304,9 +334,7 @@ fn a_use_of_another_session_sends_no_frame_to_a_tree_that_does_not_read_it() {
 /// Asserts that when `change` happens under client 1's tree with the default
 /// lines and client 2's with the lines `format`, only client 2 is sent a frame.
 fn assert_only_the_tree_that_reads_it_is_drawn(format: &str, change: fn(&mut Harness)) {
-    let (mut h, mut rx) = two_sessions();
-    let mut rx2 = h.client(2, 80, 24);
-    h.attach(2, Some("a")).unwrap();
+    let (mut h, [mut rx, mut rx2]) = with_client_2_on("a");
     open(&mut h, 1, &[]);
     open(&mut h, 2, &["-F", format]);
     h.state.render_dirty();
@@ -345,9 +373,7 @@ fn a_pane_dying_in_a_window_not_shown_shows_in_the_open_tree() {
 
 #[test]
 fn a_client_leaving_another_session_shows_in_the_open_tree() {
-    let (mut h, mut rx) = two_sessions();
-    let _rx2 = h.client(2, 80, 24);
-    h.attach(2, Some("b")).unwrap();
+    let (mut h, [mut rx, _rx2]) = with_client_2_on("b");
     let mut screen = painted(&mut h, &mut rx, &[]);
     assert_eq!(body(&screen)[6], "(6) - b: 1 windows (attached)");
     h.state.remove_client(ClientId(2));
@@ -383,8 +409,14 @@ fn a_killed_selected_item_moves_the_selection() {
 
 /// Client 1 viewing session `a` at 80x10, with 30 windows of one pane each.
 fn thirty_windows() -> (Harness, OutboxReceiver) {
-    let (mut h, rx) = viewing(config_from(""), Size::new(80, 10));
-    for _ in 0..29 {
+    with_windows(30, Size::new(80, 10))
+}
+
+/// Client 1 viewing session `a` at `size`, with `count` windows of one pane
+/// each.
+fn with_windows(count: usize, size: Size) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(config_from(""), size);
+    for _ in 1..count {
         h.new_window(0, false);
     }
     (h, rx)

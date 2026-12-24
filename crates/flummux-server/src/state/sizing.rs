@@ -40,6 +40,7 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
     if !pane.screen.sync_open() {
         pane.sync_since = None;
     }
+    pane.screen_changed();
     Resize::Done
 }
 

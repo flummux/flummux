@@ -65,6 +65,7 @@ impl State {
             options: SessionOptions::default(),
             activity: self.clock.unix_seconds(),
             dirty: false,
+            printed: false,
         };
         self.sessions.insert(id, session);
         match actor {
