@@ -5,6 +5,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
+use super::cli::solo;
 use super::*;
 use crate::start_dir::StartDir;
 
@@ -23,9 +24,7 @@ struct Viewed {
 
 impl Viewed {
     async fn start() -> Viewed {
-        let rig = Rig::start();
-        let (viewer, first) = rig.create_with_pane().await;
-        let cli = rig.connect(2, OUTBOX).await;
+        let (rig, viewer, first, cli) = solo().await;
         Viewed {
             rig,
             _viewer: viewer,

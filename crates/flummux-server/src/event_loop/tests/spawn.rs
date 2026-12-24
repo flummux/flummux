@@ -1,7 +1,9 @@
 //! Starting a pane's process off the state task: what everyone else sees
 //! while a start is under way, and how its requester is answered.
 
+use super::cli::{run, solo};
 use super::*;
+use crate::start_dir::StartDir;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_pane_start_holds_up_nothing_else() {
@@ -46,9 +48,7 @@ struct HeldSplit {
 impl HeldSplit {
     /// Sets the scene, once client 1 has been drawn the new border.
     async fn new() -> HeldSplit {
-        let rig = Rig::start();
-        let (mut viewer, _first) = rig.create_with_pane().await;
-        let cli = rig.connect(2, OUTBOX).await;
+        let (rig, mut viewer, _first, cli) = solo().await;
         let release = rig.hold_next_spawn();
         rig.request(2, command(&["split-window", "-h"], None)).await;
         border_drawn(&mut viewer).await;
@@ -168,6 +168,18 @@ async fn a_process_that_exits_before_its_start_is_reported_still_answers_success
     s.rig.send(process_exit(pane)).await;
     s.release();
     assert_eq!(result(&mut s.cli).await, None);
+}
+
+#[tokio::test]
+async fn a_split_from_the_command_line_takes_its_arguments() {
+    let (rig, _viewer, _first, mut cli) = solo().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().to_str().expect("utf-8 path");
+    let line = ["split-window", "-d", "-c", path, "-t", "%0", "cat", "-u"];
+    assert_eq!(run(&rig, 2, &mut cli, &line, None).await, None);
+    let (_, spec, _) = &rig.spawns(2).await[1];
+    assert_eq!(spec.cwd, StartDir::Named(dir.path().to_owned()));
+    assert_eq!(spec.argv, ["cat", "-u"]);
 }
 
 #[tokio::test]

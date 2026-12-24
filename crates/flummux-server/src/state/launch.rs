@@ -21,23 +21,41 @@ impl State {
         binding: &Binding,
         focus: Focus,
     ) -> Result<Option<Command>, CommandError> {
-        Ok(Some(match binding {
-            Binding::NewWindow { cwd } => Command::NewWindow {
-                session: focus.session,
-                command: None,
-                cwd: self.start_directory(cwd.as_ref(), focus.pane)?,
-                focus: true,
-            },
-            Binding::RespawnPane {
-                kill, cwd, words, ..
-            } => Command::RespawnPane {
-                pane: focus.pane,
-                kill: *kill,
-                command: self.program(words),
-                cwd: self.start_directory(cwd.as_ref(), focus.pane)?,
-            },
+        let (cwd, words) = match binding {
+            Binding::NewWindow { cwd } => (cwd, &[] as &[String]),
+            Binding::RespawnPane { cwd, words, .. } | Binding::SplitPane { cwd, words, .. } => {
+                (cwd, words.as_slice())
+            }
             _ => return Ok(None),
-        }))
+        };
+        let command = self.program(words);
+        let cwd = self.start_directory(cwd.as_ref(), focus.pane)?;
+        Ok(match *binding {
+            Binding::NewWindow { .. } => Some(Command::NewWindow {
+                session: focus.session,
+                command,
+                cwd,
+                focus: true,
+            }),
+            Binding::RespawnPane { kill, .. } => Some(Command::RespawnPane {
+                pane: focus.pane,
+                kill,
+                command,
+                cwd,
+            }),
+            Binding::SplitPane {
+                axis,
+                focus: select,
+                ..
+            } => Some(Command::SplitPane {
+                pane: focus.pane,
+                axis,
+                command,
+                cwd,
+                focus: select,
+            }),
+            _ => None,
+        })
     }
 
     /// The directory the `-c` format `dir` names when it is expanded against
@@ -95,11 +113,12 @@ mod tests {
 
     use flummux_protocol::Size;
 
-    use super::super::harness::{CWD, Harness, INPUT_BACKLOG, P0, P1, dead_split};
+    use super::super::harness::{CWD, Harness, INPUT_BACKLOG, P0, P1, P2, dead_split, human};
     use crate::bindings::{Binding, parse_command};
-    use crate::command::Command;
+    use crate::command::{Axis, Command, CommandError, Outcome, Requester};
     use crate::format::{Format, Scope};
-    use crate::model::PaneId;
+    use crate::model::{ClientId, PaneId};
+    use crate::outbox::OutboxReceiver;
     use crate::start_dir::StartDir;
     use crate::testing::config_from;
 
@@ -117,6 +136,21 @@ mod tests {
             Ok(other) => panic!("{line}: {other:?}"),
             Err(err) => Err(err.to_string()),
         }
+    }
+
+    /// Runs `line` as client 1's human, where that client is looking.
+    fn run(h: &mut Harness, line: &str) -> Result<Outcome, CommandError> {
+        let focus = h.state.focus(ClientId(1)).unwrap();
+        let binding = parse_command(line).unwrap();
+        let requester = Requester::Attached(ClientId(1));
+        let command = h.state.command_for_binding(&binding, requester, focus)?;
+        h.run(human(1), command.expect("a command to run"))
+    }
+
+    /// What the last process started runs, and where.
+    fn started(h: &Harness) -> (Vec<String>, StartDir) {
+        let (_, spec, _) = h.last_spawn();
+        (spec.argv, spec.cwd)
     }
 
     #[test]
@@ -163,6 +197,71 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_split_names_only_its_pane() {
+        let (h, _rx) = Harness::viewing_pair();
+        let focus = h.state.focus_of_pane(P1).unwrap();
+        for (line, axis) in [
+            ("split-window", Axis::TopBottom),
+            ("split-window -h", Axis::LeftRight),
+        ] {
+            let command = h.state.launch_command(&parse_command(line).unwrap(), focus);
+            assert_eq!(
+                command.ok().flatten(),
+                Some(Command::SplitPane {
+                    pane: P1,
+                    axis,
+                    command: None,
+                    cwd: None,
+                    focus: true,
+                }),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_split_names_its_pane_directory_and_command() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.new_window(0, false).1, P1);
+        let split = run(&mut h, "split-window -t %1 -c '/srv/#{pane_id}' htop");
+        assert_eq!(split.ok(), Some(Outcome::PaneCreated { pane: P2 }));
+        assert_eq!(h.last_spawn().0, P2);
+        let argv = ["/bin/sh", "-c", "htop"].map(str::to_owned).to_vec();
+        assert_eq!(started(&h), (argv, StartDir::Named("/srv/%1".into())));
+        assert_eq!(h.focus_of(1).0, P2, "active in the window it is in");
+        let focus = h.state.focus(ClientId(1)).unwrap();
+        assert_eq!(focus.pane, P0, "the window shown stays");
+    }
+
+    #[test]
+    fn a_split_with_d_leaves_the_focus() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert!(run(&mut h, "split-window -d htop -t x").is_ok());
+        assert_eq!(started(&h).0, ["htop", "-t", "x"]);
+        assert_eq!(h.focus_of(0).0, P0);
+        assert!(run(&mut h, "split-window htop").is_ok());
+        assert_eq!(h.focus_of(0).0, P2);
+    }
+
+    #[test]
+    fn a_split_of_a_dead_pane_starts_in_the_sessions_directory() {
+        let (mut h, _rx) = dead_split("on");
+        h.foreground.set_directory("/srv");
+        assert!(run(&mut h, "split-window -t %1 -c '#{pane_current_path}'").is_ok());
+        assert_eq!(started(&h).1, StartDir::Remembered(Some(CWD.into())));
+    }
+
+    #[test]
+    fn a_split_of_no_pane_does_nothing() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.foreground.set_directory("/srv");
+        let split = run(&mut h, "split-window -t %9 -c '#{pane_current_path}'");
+        assert_eq!(split.unwrap_err().to_string(), "can't find pane: %9");
+        assert_eq!(h.foreground.directory_lookups(), 0);
+        assert_eq!(h.spawned.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_plain_new_window_names_nothing() {
         let (h, _rx) = Harness::viewing_pair();
         let focus = h.state.focus_of_pane(P1).unwrap();
@@ -180,17 +279,32 @@ mod tests {
         );
     }
 
+    /// Client 1 viewing `%0`, with `c` bound to `command` after the prefix.
+    fn binding_c(command: &str) -> (Harness, OutboxReceiver) {
+        let toml = format!("[options]\nstatus = \"off\"\n[bindings]\nc = \'\'\'{command}\'\'\'\n");
+        Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    #[test]
+    fn a_branch_splits_with_its_directory() {
+        let command = r##"if-pane-command vim 'split-window -c "#{pane_current_path}"'"##;
+        let (mut h, _rx) = binding_c(command);
+        *h.foreground.lock().unwrap() = Some("vim".to_owned());
+        h.foreground.set_directory("/srv");
+        h.input(1, b"\x02c");
+        assert_eq!(h.last_spawn().0, P1);
+        assert_eq!(started(&h).1, StartDir::Named("/srv".into()));
+    }
+
     #[test]
     fn a_key_opens_a_window_where_the_pane_is() {
-        let toml = "[options]\nstatus = \"off\"\n[bindings]\nc = 'new-window -c \"#{pane_current_path}\"'\n";
-        let (mut h, _rx) =
-            Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) = binding_c("new-window -c '#{pane_current_path}'");
         h.input(1, b"\x02c");
-        let started = h.last_spawn().1.cwd;
-        assert_eq!(started, StartDir::Remembered(Some(CWD.into())), "unread");
+        let unread = StartDir::Remembered(Some(CWD.into()));
+        assert_eq!(started(&h).1, unread);
         h.foreground.set_directory("/srv/www");
         h.input(1, b"\x02c");
-        assert_eq!(h.last_spawn().1.cwd, StartDir::Named("/srv/www".into()));
+        assert_eq!(started(&h).1, StartDir::Named("/srv/www".into()));
     }
 
     #[test]

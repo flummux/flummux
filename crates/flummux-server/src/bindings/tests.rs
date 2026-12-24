@@ -27,6 +27,19 @@ fn user(key: &str, command: Option<&str>) -> BindingSpec {
     }
 }
 
+impl Binding {
+    /// A `split-window` along `axis` with nothing else given.
+    pub(super) fn split(axis: Axis) -> Binding {
+        Binding::SplitPane {
+            target: None,
+            axis,
+            focus: true,
+            cwd: None,
+            words: Vec::new(),
+        }
+    }
+}
+
 /// The default bindings with `extra` applied over them, under `prefix`.
 fn build(prefix: &str, extra: Vec<BindingSpec>) -> Result<KeyTable, SettingsError> {
     build_with(prefix, "none", extra)
@@ -47,8 +60,8 @@ fn defaults_match_m2() {
     let check = |name: &str, binding: Binding| {
         assert_eq!(bound(&keys, name), Some(binding), "{name:?}");
     };
-    check("\"", Binding::SplitPane(Axis::TopBottom));
-    check("%", Binding::SplitPane(Axis::LeftRight));
+    check("\"", Binding::split(Axis::TopBottom));
+    check("%", Binding::split(Axis::LeftRight));
     check("c", Binding::NewWindow { cwd: None });
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
@@ -185,7 +198,7 @@ fn deferred_keys_are_unbound() {
 #[test]
 fn user_spec_overrides_default_key() {
     let keys = with(vec![user("c", Some("split-window -h"))]);
-    assert_eq!(bound(&keys, "c"), Some(Binding::SplitPane(Axis::LeftRight)));
+    assert_eq!(bound(&keys, "c"), Some(Binding::split(Axis::LeftRight)));
 }
 
 #[test]
@@ -394,13 +407,6 @@ fn message(pane: PaneId) -> (Binding, Command) {
 /// and looking at session `s`, window `w` and pane `p`.
 fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
-    let open = |axis| Command::SplitPane {
-        pane,
-        axis,
-        command: None,
-        cwd: None,
-        focus: true,
-    };
     let mut table = vec![
         (
             Binding::Detach,
@@ -409,7 +415,6 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
                 from: None,
             },
         ),
-        (Binding::SplitPane(Axis::TopBottom), open(Axis::TopBottom)),
         (
             Binding::SelectWindow(WindowTarget::Last),
             Command::SelectWindow {

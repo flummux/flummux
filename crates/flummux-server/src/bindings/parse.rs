@@ -293,7 +293,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 36] = [
+const SPECS: [Spec; 35] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
@@ -327,17 +327,6 @@ const SPECS: [Spec; 36] = [
         fixed("last-pane", &help::panes::LAST_PANE, |_| {
             Binding::SelectPane(PaneTarget::Last)
         }),
-    ),
-    aliased(
-        "splitw",
-        Spec {
-            switches: &["-h", "-v"],
-            ..plain(
-                "split-window",
-                &help::panes::SPLIT_WINDOW,
-                Build::Fallible(build_split),
-            )
-        },
     ),
     aliased(
         "selectw",
@@ -651,11 +640,6 @@ fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
         Some("-h") => Axis::LeftRight,
         _ => Axis::TopBottom,
     })
-}
-
-/// `split-window [-h|-v]`.
-fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    Ok(Binding::SplitPane(axis_of(spec, scanned)?))
 }
 
 /// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
@@ -1001,11 +985,11 @@ mod tests {
 
     #[test]
     fn parses_every_form() {
-        use Binding::{Detach, SelectPane, SelectWindow, SelectWindowAt, SplitPane, ZoomPane};
+        use Binding::{Detach, SelectPane, SelectWindow, SelectWindowAt, ZoomPane};
         let table = [
-            ("split-window", SplitPane(Axis::TopBottom)),
-            ("split-window -v", SplitPane(Axis::TopBottom)),
-            ("split-window -h", SplitPane(Axis::LeftRight)),
+            ("split-window", Binding::split(Axis::TopBottom)),
+            ("split-window -v", Binding::split(Axis::TopBottom)),
+            ("split-window -h", Binding::split(Axis::LeftRight)),
             ("select-window -t :=3", SelectWindowAt(current_index(3))),
             ("select-window -t :3", SelectWindowAt(current_index(3))),
             ("select-window -t 3", SelectWindowAt(bare_three())),

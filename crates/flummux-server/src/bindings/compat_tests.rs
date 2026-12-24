@@ -161,7 +161,7 @@ fn argument_lists_keep_their_meaning() {
         ),
         (
             &["split-window", "-h"],
-            Binding::SplitPane(crate::command::Axis::LeftRight),
+            Binding::split(crate::command::Axis::LeftRight),
         ),
         (&["kill-pane"], Binding::KillPane(None)),
         (&["send-keys", "x"], keys(&["x"])),

@@ -209,11 +209,15 @@ pub(in crate::bindings) const SEND_PREFIX: HelpText = HelpText {
 
 pub(in crate::bindings) const SPLIT_WINDOW: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Split the active pane in two",
-    usage: &["[-h|-v]"],
+    summary: "Split a pane in two",
+    usage: &["[-h|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]"],
     arguments: &[
         ("-h", "Side by side"),
         ("-v", "One above the other (the default)"),
+        ("-d", "Leave the focus where it is"),
+        START_DIRECTORY,
+        ("-t PANE", "The pane (default: the active one)"),
+        ("COMMAND...", "What to run (default: default-command)"),
     ],
     details: "",
 };

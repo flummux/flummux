@@ -57,8 +57,21 @@ pub(crate) use template::Template;
 pub(crate) enum Binding {
     /// Detach the client.
     Detach,
-    /// Split the active pane along an axis.
-    SplitPane(Axis),
+    /// Split the pane a `-t` target names, or the active pane.
+    SplitPane {
+        /// The pane; the active one when `None`.
+        target: Option<PaneRef>,
+        /// Whether the new pane goes right of or below it.
+        axis: Axis,
+        /// Whether the new pane becomes its window's active pane.
+        focus: bool,
+        /// Where the new pane starts (`-c`), a format of the pane split; the
+        /// session's directory when `None` or when it expands to nothing.
+        cwd: Option<Format>,
+        /// The command's words: none for the default command, one for a shell
+        /// command line, more for a program and its arguments.
+        words: Vec<String>,
+    },
     /// Open a window in the client's session.
     NewWindow {
         /// Where its pane starts (`-c`), a format of the active pane; the
@@ -250,7 +263,9 @@ impl Binding {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(options.format()),
-            Binding::NewWindow { cwd } | Binding::RespawnPane { cwd, .. } => cwd.as_ref(),
+            Binding::NewWindow { cwd }
+            | Binding::RespawnPane { cwd, .. }
+            | Binding::SplitPane { cwd, .. } => cwd.as_ref(),
             _ => self.format(),
         }
     }
@@ -262,6 +277,7 @@ impl Binding {
             Binding::CapturePane { target, .. }
             | Binding::JoinPane { target, .. }
             | Binding::RespawnPane { target, .. }
+            | Binding::SplitPane { target, .. }
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Buffer(BufferBinding::Paste { target, .. })
@@ -657,13 +673,6 @@ pub(crate) fn command_for(
     let client = requester.client();
     let command = match *binding {
         Binding::Detach => Command::DetachClient { client, from: None },
-        Binding::SplitPane(axis) => Command::SplitPane {
-            pane: focus.pane,
-            axis,
-            command: None,
-            cwd: None,
-            focus: true,
-        },
         Binding::SelectWindow(target) => Command::SelectWindow {
             session: focus.session,
             target,
@@ -712,7 +721,8 @@ pub(crate) fn command_for(
         | Binding::Arrange(_)
         | Binding::SwitchSession(_)
         | Binding::NewWindow { .. }
-        | Binding::RespawnPane { .. } => return None,
+        | Binding::RespawnPane { .. }
+        | Binding::SplitPane { .. } => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }

@@ -489,7 +489,7 @@ a command line:
 | `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows. `last-window` goes to the window used before this one; once that one has closed, to the one used before it |
 | `last-pane` | Select the pane active before this one; once that one has closed or left the window, the one active before it |
-| `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |
+| `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` | Split `PANE`, or the active pane; `-v` (the default) stacks panes, `-h` puts them side by side. The new pane gets the focus unless `-d`. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `select-window -t WINDOW` | Select the window `WINDOW` names: see [Targets](#targets). `-t :=N` (or `-t N`) is window number `N` of the current session |
 | `select-pane -U\|-D\|-L\|-R\|-l` | Select the pane above, below, left, right, or the last one |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |

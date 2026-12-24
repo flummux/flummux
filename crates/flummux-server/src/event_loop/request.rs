@@ -650,7 +650,7 @@ impl State {
                 focus: *select,
             }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
-            Binding::NewWindow { .. } | Binding::RespawnPane { .. } => {
+            Binding::NewWindow { .. } | Binding::RespawnPane { .. } | Binding::SplitPane { .. } => {
                 self.launch_command(binding, focus)?
             }
             Binding::SwitchSession(_) => {

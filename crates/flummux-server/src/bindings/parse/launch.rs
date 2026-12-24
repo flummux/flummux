@@ -1,16 +1,16 @@
-//! The command lines that start a program in a pane: `new-window` and
-//! `respawn-pane`.
+//! The command lines that start a program in a pane: `new-window`,
+//! `respawn-pane` and `split-window`.
 
 use std::path::Path;
 
-use super::{Build, CommandLineError, Spec, aliased, format_at, optional_target, plain};
+use super::{Build, CommandLineError, Spec, aliased, axis_of, format_at, optional_target, plain};
 use crate::bindings::Binding;
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::format::{Format, Scope};
 
 /// The commands that start a program in a pane.
-pub(super) const SPECS: [Spec; 2] = [
+pub(super) const SPECS: [Spec; 3] = [
     aliased(
         "neww",
         Spec {
@@ -32,6 +32,19 @@ pub(super) const SPECS: [Spec; 2] = [
                 "respawn-pane",
                 &help::panes::RESPAWN_PANE,
                 Build::Fallible(build_respawn),
+            )
+        },
+    ),
+    aliased(
+        "splitw",
+        Spec {
+            switches: &["-d", "-h", "-v"],
+            valued: &["-c", "-t"],
+            positionals: usize::MAX,
+            ..plain(
+                "split-window",
+                &help::panes::SPLIT_WINDOW,
+                Build::Fallible(build_split),
             )
         },
     ),
@@ -70,16 +83,35 @@ fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineE
     })
 }
 
+/// `split-window [-h|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]`. One empty
+/// word, which in tmux asks for a pane with no process, is refused: every
+/// pane here has one.
+fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    if let [word] = scanned.positional.as_slice()
+        && word.is_empty()
+    {
+        return Err(spec.bad(word));
+    }
+    Ok(Binding::SplitPane {
+        target: optional_target(scanned)?,
+        axis: axis_of(spec, scanned)?,
+        focus: !scanned.has("-d"),
+        cwd: start_directory(spec, scanned)?,
+        words: scanned.positional.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::target::PaneRef;
     use super::super::{CommandLineError, parse_args, parse_command, words};
     use crate::bindings::Binding;
+    use crate::command::Axis;
     use crate::format::{Format, Scope};
     use crate::model::PaneId;
 
     /// The commands whose `-c` names a start directory.
-    const COMMANDS: [&str; 2] = ["new-window", "respawn-pane"];
+    const COMMANDS: [&str; 3] = ["new-window", "respawn-pane", "split-window"];
 
     #[test]
     fn new_window_takes_a_directory() {
@@ -100,6 +132,26 @@ mod tests {
             parse_command("new-window -d").unwrap_err().to_string(),
             "unknown flag -d for new-window"
         );
+    }
+
+    #[test]
+    fn split_window_takes_a_pane_a_directory_and_a_command() {
+        assert_eq!(
+            parse_command("split-window -h"),
+            Ok(Binding::split(Axis::LeftRight))
+        );
+        assert_eq!(
+            parse_command("splitw -dh -c /srv -t %2 less -h"),
+            Ok(Binding::SplitPane {
+                target: Some(PaneRef::Id(PaneId(2))),
+                axis: Axis::LeftRight,
+                focus: false,
+                cwd: Some(Format::parse("/srv", Scope::Pane, "split-window").unwrap()),
+                words: words(&["less", "-h"]),
+            })
+        );
+        let empty = parse_args(&words(&["split-window", ""])).unwrap_err();
+        assert_eq!(empty.to_string(), "invalid argument \"\" for split-window");
     }
 
     #[test]
