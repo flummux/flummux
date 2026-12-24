@@ -15,6 +15,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
+use crate::peer::Lineage;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
 use crate::render::TICK_MS;
 use crate::settings::{LoadError, LoadedConfig};
@@ -49,6 +50,8 @@ pub(crate) enum StateMsg {
         client: ClientId,
         /// Its outbox, of capacity [`OUTBOX`].
         tx: OutboxSender,
+        /// The process that connected, or `None` if it could not be read.
+        peer: Option<Lineage>,
     },
     /// A client sent a request.
     ClientRequest {

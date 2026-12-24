@@ -139,8 +139,9 @@ impl State {
     /// stop is left to [`State::handle`], which sees it in the state.
     fn handle_message(&mut self, msg: StateMsg) -> Flow {
         match msg {
-            StateMsg::ClientConnected { client, tx } => {
+            StateMsg::ClientConnected { client, tx, peer } => {
                 self.add_client(client, tx, UNATTACHED_SIZE);
+                self.set_peer(client, peer);
                 Flow::Continue
             }
             StateMsg::ClientRequest { client, msg } => {

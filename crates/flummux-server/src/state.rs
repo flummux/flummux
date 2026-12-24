@@ -18,6 +18,7 @@ use crate::model::{
     Window, WindowId,
 };
 use crate::outbox::OutboxSender;
+use crate::peer::Lineage;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::{FEED_BUDGET, MouseReport};
 use crate::settings::{ConfigLoader, ServerConfig};
@@ -488,9 +489,18 @@ impl State {
                 host_focused: true,
                 paste_taker: Taker::default(),
                 agent: None,
+                peer: None,
                 touched: 0,
             },
         );
+    }
+
+    /// Records the process behind a client's connection, which decides
+    /// whether its command line is an agent's.
+    pub(crate) fn set_peer(&mut self, client: ClientId, peer: Option<Lineage>) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.peer = peer;
+        }
     }
 
     /// Forgets a client, detaching it first so its session's size is

@@ -26,6 +26,7 @@ use crate::event_loop::{
 use crate::job::{RunsStop, runs};
 use crate::model::ClientId;
 use crate::outbox::{self, OutboxReceiver};
+use crate::peer::Lineage;
 use crate::pty::TEARDOWN_GRACE;
 use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig};
 
@@ -373,6 +374,8 @@ async fn connection(
     pending: PendingGuard,
     _live: mpsc::Sender<()>,
 ) {
+    // As early as can be, while the process that connected is still there.
+    let peer = Lineage::of_peer(&stream);
     match timeout(HANDSHAKE_TIMEOUT, server_handshake(&mut stream)).await {
         Ok(Ok(())) => {}
         Ok(Err(HandshakeError::Closed)) => {
@@ -390,7 +393,7 @@ async fn connection(
     }
     let (tx, outbox) = outbox::channel(OUTBOX);
     if inbox
-        .send(StateMsg::ClientConnected { client, tx })
+        .send(StateMsg::ClientConnected { client, tx, peer })
         .await
         .is_err()
     {
@@ -767,6 +770,20 @@ mod tests {
         }
         assert!(matches!(next().await, Some(StateMsg::ClientGone { .. })));
         assert!(ended.recv().await.is_none(), "the connection ends");
+    }
+
+    #[tokio::test]
+    async fn a_connection_carries_its_peers_lineage() {
+        let (server, mut client) = UnixStream::pair().expect("socket pair");
+        let (inbox, mut state_rx) = mpsc::channel(1);
+        let (live, _ended) = mpsc::channel(1);
+        let pending = Pending::default().enter(&inbox);
+        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
+        client_handshake(&mut client).await.expect("handshake");
+        let Some(StateMsg::ClientConnected { peer, .. }) = state_rx.recv().await else {
+            panic!("expected the client's registration");
+        };
+        assert_eq!(peer.expect("identified").pids, [std::process::id()]);
     }
 
     /// Regression for #272. The first message is larger than the socket takes

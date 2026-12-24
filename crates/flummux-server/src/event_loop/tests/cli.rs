@@ -351,10 +351,7 @@ async fn cli_disconnecting_during_a_reload_is_harmless() {
 fn cli_runs_as_the_human_whatever_pane_it_names() {
     let (mut state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
     let (tx, _viewer) = outbox::recording(OUTBOX);
-    state.handle(StateMsg::ClientConnected {
-        client: ClientId(1),
-        tx,
-    });
+    state.handle(connected(ClientId(1), tx));
     state.handle(StateMsg::ClientRequest {
         client: ClientId(1),
         msg: new_session(true),

@@ -248,7 +248,7 @@ impl Wire {
         let (tx, rx) = outbox::recording(OUTBOX);
         self.outboxes.push(rx);
         let client = ClientId(n);
-        self.state.handle(StateMsg::ClientConnected { client, tx });
+        self.state.handle(connected(client, tx));
     }
 
     /// The outbox of client `n`.

@@ -17,6 +17,7 @@ use crate::format::Span;
 use crate::keys::{Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
+use crate::peer::Lineage;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
 use crate::screen::{MouseReport, Screen};
@@ -883,6 +884,9 @@ pub(crate) struct ClientEntry {
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
     pub(crate) agent: Option<AgentSeat>,
+    /// The process behind the connection, as it was when it connected, or
+    /// `None` if it could not be read.
+    pub(crate) peer: Option<Lineage>,
     /// When it was last used, by input that counts as a use (see
     /// [`PrefixDecoder::take_use`]) or by attaching, a move to another
     /// session included, in the state's count of uses: the attached client

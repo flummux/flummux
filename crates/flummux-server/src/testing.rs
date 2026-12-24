@@ -12,7 +12,10 @@ use tokio::sync::watch;
 
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
-use crate::model::PaneId;
+use crate::event_loop::StateMsg;
+use crate::model::{ClientId, PaneId};
+use crate::outbox::OutboxSender;
+use crate::peer::Lineage;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::Grid;
@@ -166,6 +169,25 @@ impl ProcessProbe for FixedProbe {
 
     fn pid(&self) -> Option<u32> {
         Some(FIXED_PID)
+    }
+}
+
+/// The process of a person's client in no pane: no child of the server.
+pub(crate) fn outsider() -> Lineage {
+    Lineage {
+        pids: vec![9001],
+        session: Some(9001),
+        child: None,
+        root: None,
+    }
+}
+
+/// The registration of `client`, whose process is an [`outsider`].
+pub(crate) fn connected(client: ClientId, tx: OutboxSender) -> StateMsg {
+    StateMsg::ClientConnected {
+        client,
+        tx,
+        peer: Some(outsider()),
     }
 }
 
