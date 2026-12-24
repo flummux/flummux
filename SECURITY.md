@@ -289,8 +289,9 @@ that was started from elsewhere (`ssh localhost`, `launchctl`, `systemd-run`,
 `cron`, a tmux in the pane), passes for yours too. So do an agent's processes
 before its first tool call, after its bridge has ended, and when its host runs
 outside flummux, a process that asks another flummux server than the one whose
-pane it is in (each knows only its own panes and agents), and what an agent
-types into your own shell where `input` allows that.
+pane it is in (each knows only its own panes and agents), what an agent
+types into your own shell where `input` allows that, and a program it starts in
+a pane of yours where `pane.respawn` allows that.
 Such a process runs any command as you: `flummux kill-pane`,
 `flummux send-keys`, `flummux list-buffers`, which reads what you copied, or
 `flummux source-file`, so one that can write your config file can change the

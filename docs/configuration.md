@@ -2325,7 +2325,11 @@ running `flummux` as you. It does not stop:
   with no time limit, a job that nothing kills, such as `nohup job &` in a
   shell that then exits;
 - an agent that types into your shell, which `input = "any"` allows, and
-  `"confirm"` once you say yes: the command is then your shell's.
+  `"confirm"` once you say yes: the command is then your shell's;
+- a program an agent starts in a pane of yours with `respawn-pane`, which
+  `pane.respawn` in `allow` lets it do, and in `request` once you say yes (while
+  the pane's program runs, it needs `pane.kill` as well): the pane is still
+  yours, so the program counts as yours.
 
 What gets through runs any command as you: it can close or read your panes,
 type into them, set your clipboard, and run `flummux source-file`, so the rule
