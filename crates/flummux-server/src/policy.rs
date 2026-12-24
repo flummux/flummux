@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use flummux_config::{Agents, InputMode};
+use flummux_config::{Agents, CommandLineAccess, InputMode};
 
 use crate::command::{Actor, CommandKind};
 use crate::model::AgentId;
@@ -148,7 +148,15 @@ impl Policy {
             ));
         }
         if agents.input == InputMode::Any {
-            warnings.push("agents may type into any pane".to_owned());
+            warnings.push(
+                "agents may type into any pane, and so run any flummux command as you from your shell"
+                    .to_owned(),
+            );
+        }
+        if agents.command_line == CommandLineAccess::Allow {
+            warnings.push(
+                "agents may run any flummux command as you: command-line = \"allow\"".to_owned(),
+            );
         }
         let hint = "(set warning = false in [agents] to hide this)";
         Ok(Policy {
@@ -1220,7 +1228,9 @@ mod tests {
         );
         assert_eq!(
             any.warnings(),
-            ["agents may type into any pane (set warning = false in [agents] to hide this)"]
+            [
+                "agents may type into any pane, and so run any flummux command as you from your shell (set warning = false in [agents] to hide this)"
+            ]
         );
 
         let confirm = with_input(InputMode::Confirm);
@@ -1233,6 +1243,26 @@ mod tests {
             assert_eq!(asked, Ok(Verdict::Ask), "{other:?}");
         }
         assert_eq!(confirm.warnings(), [] as [String; 0]);
+    }
+
+    #[test]
+    fn allowing_the_command_line_warns() {
+        let warnings = |command_line, warning| {
+            let agents = Agents {
+                command_line,
+                warning,
+                ..Agents::default()
+            };
+            Policy::from_config(&agents).unwrap().warnings().to_vec()
+        };
+        assert_eq!(
+            warnings(CommandLineAccess::Allow, true),
+            [
+                "agents may run any flummux command as you: command-line = \"allow\" (set warning = false in [agents] to hide this)"
+            ]
+        );
+        assert_eq!(warnings(CommandLineAccess::Allow, false), [] as [String; 0]);
+        assert_eq!(warnings(CommandLineAccess::Deny, true), [] as [String; 0]);
     }
 
     #[test]

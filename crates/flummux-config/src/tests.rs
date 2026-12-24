@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BindingSpec, BorderLines, BoxPosition, Config, ConfigError, ConfigFile, ConfigSource,
-    FileError, InputMode, MessageOptions, MessageType, ModeKeys, Options, PulseEffect,
-    RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition, Table, load, parse,
+    Agents, BindingSpec, BorderLines, BoxPosition, CommandLineAccess, Config, ConfigError,
+    ConfigFile, ConfigSource, FileError, InputMode, MessageOptions, MessageType, ModeKeys, Options,
+    PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition, Table, load,
+    parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -270,6 +271,17 @@ fn agents_pane_limit_defaults_to_32_and_parses() {
     assert_eq!(Agents::default().pane_limit, 32);
     let agents = parse("[agents]\npane-limit = 5").expect("parses").agents;
     assert_eq!(agents.pane_limit, 5);
+}
+
+#[test]
+fn agents_command_line_is_denied_unless_allowed() {
+    assert_eq!(Agents::default().command_line, CommandLineAccess::Deny);
+    let parsed = |value: &str| parse(&format!("[agents]\ncommand-line = {value}"));
+    let access = |value| parsed(value).expect("parses").agents.command_line;
+    assert_eq!(access("\"allow\""), CommandLineAccess::Allow);
+    assert_eq!(access("\"deny\""), CommandLineAccess::Deny);
+    assert!(parsed("\"confirm\"").is_err());
+    assert!(parsed("true").is_err());
 }
 
 #[test]
