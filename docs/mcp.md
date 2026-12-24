@@ -277,8 +277,9 @@ every pane, and `request` asks you first. A kind in none of them gets its
 default, which the tables above and the
 [kinds table](configuration.md#kinds-and-their-defaults) give. `[agents]`
 restricts agents only: your keys and your own command line are never checked.
-An agent's processes may not use the `flummux` command line at all, so that they
-go through these tools, unless `command-line` is `"allow"`
+An agent that runs in a flummux pane may not use the `flummux` command line from
+its shell, nor may any program in a pane an agent created, so that they go
+through these tools, unless `command-line` is `"allow"`
 ([Agent policy](configuration.md#agent-policy)).
 
 ### The defaults
@@ -303,8 +304,10 @@ your focus, show text on your screen, ask you a question, detach you, reload the
 the server. It may own 32 panes at once. It may write paste buffers it names
 and read, paste and delete the ones it wrote, but may not read or change
 yours, add the automatic buffer your `prefix ]` pastes next, or set your
-system clipboard. Its shell, and any program in a pane it created, is refused
-every `flummux` command.
+system clipboard. Any program in a pane it created is refused every `flummux`
+command, and so is its own shell when the agent runs in a flummux pane. The shell
+of a host that runs outside flummux is not
+([what the policy does not cover](#what-the-policy-does-not-cover)).
 
 ### An agent that may read every pane
 

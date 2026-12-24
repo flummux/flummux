@@ -30,7 +30,8 @@ in [mcp.md](mcp.md).
    not in this page, it is not supported (see
    [Not supported](#not-supported)).
 8. Do not use the `flummux` command line, from a shell or as the `command` of a
-   pane you create, to control flummux. By default it is refused to you with
+   pane you create, to control flummux. By default it is refused in a pane you
+   created, and to your shell when you run in a flummux pane, with
    `command line refused: …`. That means: use your flummux MCP tools. Do not look
    for a way round it, such as a process detached from its parents. See
    [What the policy does not cover](#what-the-policy-does-not-cover).
@@ -264,7 +265,7 @@ Escape = { command = "switch-client -T root", repeat = true }
 | `request` | array of kind names | `[]` | need the user's confirmation: a prompt is put on their client. |
 | `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
-| `command-line` | string | `"deny"` | `"deny"`: your processes, and every process in a pane you created, are refused all `flummux` commands. `"allow"`: they run any command as the user, which triggers a warning |
+| `command-line` | string | `"deny"` | `"deny"`: every process in a pane you created, and your own processes when you run in a flummux pane, are refused all `flummux` commands. `"allow"`: they run any command as the user, which triggers a warning |
 | `pane-limit` | integer | `32` | the most panes you may have created and still open at once, counted per bridge connection (see [the policy, from your side](#the-policy-from-your-side)). 0: you may create none |
 | `confirm-timeout` | integer | `30000` | milliseconds the person has to answer a prompt about your request, counted from when it shows on their client; no answer refuses it. 5000 to 600000 |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions, `input = "any"` or `command-line = "allow"` |

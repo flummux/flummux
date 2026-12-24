@@ -678,12 +678,16 @@ setting hides the message and not the risk.
 
 ### Let agents use the command line
 
-By default an agent goes through its flummux tools only. A `flummux` command run
-by its shell, or in a pane it created, fails with `command line refused: …`. You
-notice this too: what you type in a pane an agent created is refused as well, and
-so is a command you have the agent run for you (`!` in Claude Code). Your keys
-work in every pane, and your own shell beside the agent is not affected. If you
-want the old freedom back, for example for scripts that agents run:
+By default agents are kept to their flummux tools. A `flummux` command run in a
+pane an agent created, or by its shell when the agent itself runs in a flummux
+pane, fails with `command line refused: …`. The shell of an agent whose host runs
+outside flummux, such as a desktop app, is not refused: see
+[What the policy does not cover](configuration.md#what-the-policy-does-not-cover).
+You notice the refusal too: what you type in a pane an agent created is refused as
+well, and so is a command you have an agent in a flummux pane run for you (`!` in
+Claude Code). Your keys work in every pane, and your own shell beside the agent is
+not affected. If you want the old freedom back, for example for scripts that
+agents run:
 
 ```toml
 [agents]
@@ -718,8 +722,8 @@ could grant itself anything. So agents may never run `config.reload` (the
 `source-file` command) unconfirmed. It is denied by default. You can move it
 to `request`, which asks you each time, and the prompt shows the full
 path of every file it may read. Listing it in `allow` is an error. Listing it in `deny`
-is accepted. `flummux source-file` is refused to an agent's processes like every
-other command, unless `command-line = "allow"`.
+is accepted. `flummux source-file` is refused where every other command is (see
+[Let agents use the command line](#let-agents-use-the-command-line)).
 
 ## Scripting
 

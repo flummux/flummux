@@ -2191,7 +2191,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and your own command line run as you, and the kinds are never
-checked for them (an agent's processes may not use the command line at all, see
+checked for them (whether an agent's processes may use the command line, see
 `command-line` above): the "Reached by" column says what an agent's tool would be doing. An agent tool has
 the name of the command, plus `zoom-pane`, `scroll-pane`, `wait-for-output`,
 `prompt-user`, and `await-prompt` and `withdraw-prompt`, which have no kind and
