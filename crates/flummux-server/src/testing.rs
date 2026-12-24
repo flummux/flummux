@@ -139,36 +139,48 @@ impl Foreground {
     }
 }
 
-/// The process id every fake pane reports once it has started.
-pub(crate) const FIXED_PID: u32 = 4242;
+/// The process id of the first fake pane, `%0`.
+const FIXED_PID: u32 = 4242;
+
+/// The process id the fake pane `pane` reports once it has started.
+pub(crate) const fn fixed_pid(pane: PaneId) -> u32 {
+    FIXED_PID + pane.0
+}
 
 /// A probe that reports the name, directory, group and living group its
-/// test last set, and [`FIXED_PID`].
-#[derive(Debug, Default)]
-pub(crate) struct FixedProbe(pub(crate) Foreground);
+/// test last set, and the [`fixed_pid`] of its pane.
+#[derive(Debug)]
+struct FixedProbe {
+    foreground: Foreground,
+    pane: PaneId,
+}
 
 impl ProcessProbe for FixedProbe {
     fn command(&self) -> Option<String> {
-        self.0.lookups.fetch_add(1, Ordering::Relaxed);
-        self.0.lock().unwrap().clone()
+        self.foreground.lookups.fetch_add(1, Ordering::Relaxed);
+        self.foreground.lock().unwrap().clone()
     }
 
     fn directory(&self) -> Option<String> {
-        self.0.directory_lookups.fetch_add(1, Ordering::Relaxed);
-        self.0.directory.lock().unwrap().clone()
+        self.foreground
+            .directory_lookups
+            .fetch_add(1, Ordering::Relaxed);
+        self.foreground.directory.lock().unwrap().clone()
     }
 
     fn group(&self) -> Option<u32> {
-        self.0.group_lookups.fetch_add(1, Ordering::Relaxed);
-        *self.0.group.lock().unwrap()
+        self.foreground
+            .group_lookups
+            .fetch_add(1, Ordering::Relaxed);
+        *self.foreground.group.lock().unwrap()
     }
 
     fn group_exists(&self, group: u32) -> bool {
-        *self.0.alive.lock().unwrap() == Some(group)
+        *self.foreground.alive.lock().unwrap() == Some(group)
     }
 
     fn pid(&self) -> Option<u32> {
-        Some(FIXED_PID)
+        Some(fixed_pid(self.pane))
     }
 }
 
@@ -264,7 +276,10 @@ impl PaneSpawner for FakeSpawner {
         };
         self.receivers.lock().unwrap().insert(pane, fake);
         self.control.recorded.send_modify(|count| *count += 1);
-        Ok(Box::new(FixedProbe(self.foreground.clone())))
+        Ok(Box::new(FixedProbe {
+            foreground: self.foreground.clone(),
+            pane,
+        }))
     }
 }
 

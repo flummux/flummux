@@ -401,7 +401,7 @@ mod tests {
         WindowScope,
     };
     use crate::model::{PaneExit, PaneId, SessionId};
-    use crate::testing::FIXED_PID;
+    use crate::testing::fixed_pid;
 
     /// The rows a person's `$cmd` lists, out of its `Outcome::$variant`.
     /// A macro because what varies is the variant.
@@ -571,7 +571,7 @@ mod tests {
         for row in &rows {
             assert_eq!(row.size, h.pane(row.id.0).size);
             assert_eq!(row.command.as_deref(), Some("vim"));
-            assert_eq!(row.pid, Some(FIXED_PID));
+            assert_eq!(row.pid, Some(fixed_pid(row.id)));
             assert_eq!(row.window.id, WindowId(0));
         }
         assert!(rows[0].history > 0, "{:?}", rows[0]);
@@ -633,7 +633,7 @@ mod tests {
         let rows = listed!(h, cmd, PanesListed);
         assert_eq!(
             (rows[0].command.as_deref(), rows[0].pid),
-            (None, Some(FIXED_PID))
+            (None, Some(fixed_pid(P0)))
         );
         assert_eq!(h.foreground.lookups(), 0);
         let rows = panes(&mut h, PaneScope::All);
