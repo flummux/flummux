@@ -7,12 +7,14 @@ use flummux_protocol::{Attrs, CellWidth, ServerMessage, Size};
 use crate::bindings::{Binding, parse_args};
 use crate::command::{Axis, Command};
 use crate::floating::tree::{Collapsed, Item, TreeView};
-use crate::model::{ClientId, PaneExit, PaneId, SessionId};
+use crate::model::{ClientId, PaneExit, PaneId, SessionId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::testing::config_from;
+
+mod preview;
 
 /// Client 1 viewing session `a` (`$0`) at `size`, run by `config` with
 /// the status bar off, so the tree fills the screen, with every pane
@@ -27,7 +29,12 @@ fn viewing(mut config: ServerConfig, size: Size) -> (Harness, OutboxReceiver) {
 /// Client 1 viewing session `a` (`$0`): `@0` split into `%0` and `%1`, and
 /// `@1` with `%2`; and session `b` (`$1`), `@2` with `%3`.
 fn two_sessions() -> (Harness, OutboxReceiver) {
-    let (mut h, rx) = viewing(config_from(""), Size::new(80, 24));
+    two_sessions_with("")
+}
+
+/// [`two_sessions`], run by the configuration `toml`.
+fn two_sessions_with(toml: &str) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(config_from(toml), Size::new(80, 24));
     h.split(0, Axis::LeftRight, false);
     h.new_window(0, false);
     h.create(Some("b"));
@@ -35,9 +42,15 @@ fn two_sessions() -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
+/// Opens a tree without a preview on `client` as its person, from the
+/// command line `choose-tree` with `args`.
+fn open(h: &mut Harness, client: u64, args: &[&str]) {
+    open_showing(h, client, &[&["-N"], args].concat());
+}
+
 /// Opens a tree on `client` as its person, from the command line
 /// `choose-tree` with `args`.
-fn open(h: &mut Harness, client: u64, args: &[&str]) {
+fn open_showing(h: &mut Harness, client: u64, args: &[&str]) {
     let args: Vec<String> = std::iter::once("choose-tree")
         .chain(args.iter().copied())
         .map(str::to_owned)
@@ -53,10 +66,11 @@ fn open(h: &mut Harness, client: u64, args: &[&str]) {
 }
 
 /// Selects `item` in client 1's tree, which is drawn again on the next
-/// frame.
+/// frame, with the preview it opened with.
 fn select(h: &mut Harness, item: Item) {
     let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
-    entry.boxes.shown_tree_mut().unwrap().view = TreeView::new(Collapsed::Nothing, item);
+    let tree = entry.boxes.shown_tree_mut().unwrap();
+    tree.view = TreeView::new(Collapsed::Nothing, item).with_preview(tree.options.preview());
     h.state.trees_stale = true;
 }
 
@@ -87,10 +101,17 @@ fn reversed(screen: &Painted, line: usize) -> bool {
         .all(|cell| cell.attrs.contains(Attrs::REVERSE))
 }
 
-/// Opens a tree with `args` on `h` and paints it.
+/// Opens a tree without a preview with `args` on `h` and paints it.
 fn painted(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str]) -> Painted {
     open(h, 1, args);
-    let mut screen = Painted::new(h.state.clients[&ClientId(1)].size);
+    paint(h, rx)
+}
+
+/// Client 1's screen as it is now, painted from a full frame.
+fn paint(h: &mut Harness, rx: &mut OutboxReceiver) -> Painted {
+    let client = h.state.clients.get_mut(&ClientId(1)).unwrap();
+    client.needs_full = true;
+    let mut screen = Painted::new(client.size);
     screen.take(rx, h);
     screen
 }

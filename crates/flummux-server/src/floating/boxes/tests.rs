@@ -13,7 +13,7 @@ use crate::floating::question::tests::{asks, question_box};
 use crate::floating::tests::{
     CENTER, MODES, N, SIZE, Y, float, forward, line_box, mouse_press, prefix_key, root_key,
 };
-use crate::floating::tree::{Collapsed, Item, Tree, TreeView};
+use crate::floating::tree::{Collapsed, Item, Tree};
 use crate::floating::{ANSWER_GUARD, Body, BoxSize, Content, NOTICE_TITLE};
 use crate::format::{Format, Scope, Span};
 use crate::keys::BoxKind;
@@ -660,13 +660,11 @@ fn a_confirmation_too_tall_is_still_refused() {
 /// A tree that opens on `%0`.
 fn tree_box() -> Float {
     let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree").unwrap();
-    let tree = Tree {
-        view: TreeView::new(Collapsed::Nothing, Item::Pane(PaneId(0))),
-        options: TreeOptions::new(Collapsed::Nothing, format, None),
-        actor: Actor::Human {
-            client: ClientId(1),
-        },
+    let options = TreeOptions::new(Collapsed::Nothing, format, None);
+    let person = Actor::Human {
+        client: ClientId(1),
     };
+    let tree = Tree::new(options, person, Item::Pane(PaneId(0)));
     Float {
         body: Body::Tree {
             content: Content::new("choose-tree", "", None),

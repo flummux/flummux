@@ -15,6 +15,7 @@ use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
 
+mod preview;
 mod rows;
 
 pub(super) use rows::Listings;
@@ -67,11 +68,7 @@ impl State {
             .focus(client)
             .ok_or(CommandError::ClientNotFound(client))?;
         self.withdraw_float(client, |float| float.tree().is_some());
-        let tree = Tree {
-            view: TreeView::new(options.collapsed(), Item::Pane(focus.pane)),
-            options,
-            actor: *actor,
-        };
+        let tree = Tree::new(options, *actor, Item::Pane(focus.pane));
         let float = Float {
             body: Body::Tree {
                 content: Content::new(TREE_TITLE, "", Some(TREE_FOOTER)),

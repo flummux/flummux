@@ -3,10 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flummux_protocol::Cell;
+use flummux_protocol::{Cell, Size};
+
+use super::preview::previewed;
 
 use crate::command::{InSession, PaneFields, PaneRow, SessionRow, WindowRow};
-use crate::floating::tree::{Item, Line, Node, nodes, shortcut_label};
+use crate::floating::tree::preview::Split;
+use crate::floating::tree::{Item, Line, Node, Tree, nodes, shortcut_label};
 use crate::format::{Budget, Context, Fields, Format, Span, Variable};
 use crate::model::{ClientId, SessionId};
 use crate::render::{BorderStyle, Glyphs, MESSAGE_STYLE, Panel, line_cells};
@@ -140,6 +143,14 @@ struct Drawing<'a> {
     label_cols: usize,
 }
 
+/// A tree's view settled for one frame.
+struct Settled {
+    /// Every line the tree shows, on screen or not.
+    lines: Vec<Line>,
+    /// How the rows of its body are shared.
+    split: Split,
+}
+
 impl State {
     /// The rows each tree on show is drawn from, [`State::tree_rows`], under
     /// what [`State::tree_reads`] says of its client.
@@ -202,22 +213,16 @@ impl State {
 
     /// The tree on `client`'s screen laid out for this frame, if it shows
     /// one: its view settled on `rows`, the state's rows as they are now,
-    /// and the lines on screen drawn in its body.
+    /// the lines on screen drawn in its body, and under them the preview, if
+    /// one is on show.
     pub(in crate::state) fn refresh_tree(
         &mut self,
         client: ClientId,
         rows: &[TreeRow],
     ) -> Option<Panel> {
-        if !self.clients.get(&client)?.boxes.shows_tree() {
-            return None;
-        }
+        let panel = self.clients.get(&client)?.boxes.shown_tree()?.panel.clone();
         let nodes = tree_nodes(rows);
-        let boxes = &mut self.clients.get_mut(&client)?.boxes;
-        let panel = boxes.shown_tree()?.panel.clone();
-        let size = panel.body_size();
-        let view = &mut boxes.shown_tree_mut()?.view;
-        let lines = view.settle(&nodes, size);
-        let (top, at) = (view.top(), view.selected_at());
+        let settled = self.settle_tree(client, &nodes, panel.body_size())?;
         let tree = self
             .clients
             .get(&client)?
@@ -225,27 +230,62 @@ impl State {
             .shown_tree()?
             .float
             .tree()?;
+        let mut body = self.tree_lines(tree, rows, &settled, panel.body_size().cols);
+        let Some(size) = settled.split.preview else {
+            return Some(panel.with_body(body));
+        };
+        let selected = tree.view.selected();
+        let strip = tree.view.strip(&nodes, size.cols);
+        let preview = self.draw_preview(size, &strip, &previewed(rows, selected));
+        let row = rows.iter().find(|row| row.item() == selected);
+        let name = row.map(TreeRow::name).unwrap_or_default();
+        let divider = settled.split.list;
+        body.resize(divider + 1, Vec::new());
+        body.extend(preview);
+        Some(panel.with_body(body).with_divider(divider, &name))
+    }
+
+    /// Settles the view of the tree on `client`'s screen on `nodes` in a
+    /// panel body of size `body`. `None` if it shows no tree.
+    fn settle_tree(&mut self, client: ClientId, nodes: &[Node], body: Size) -> Option<Settled> {
+        let boxes = &mut self.clients.get_mut(&client)?.boxes;
+        let view = &mut boxes.shown_tree_mut()?.view;
+        let lines = view.settle(nodes, body);
+        let split = view.split(lines.len(), body);
+        Some(Settled { lines, split })
+    }
+
+    /// The cells of the lines of `tree` on screen, `cols` columns wide, from
+    /// `rows`, which its view has `settled` on.
+    fn tree_lines(
+        &self,
+        tree: &Tree,
+        rows: &[TreeRow],
+        settled: &Settled,
+        cols: u16,
+    ) -> Vec<Vec<Cell>> {
         let format = tree.options.format();
         let draw = Drawing {
             glyphs: Glyphs::for_lines(self.config.look.lines),
             format,
             fields: PaneFields::written_by(Some(format)),
-            cols: size.cols,
-            label_cols: label_cols(lines.len()),
+            cols,
+            label_cols: label_cols(settled.lines.len()),
         };
         let by_item: HashMap<Item, &TreeRow> = rows.iter().map(|row| (row.item(), row)).collect();
         let mut budget = Budget::new(TREE_STEPS);
-        let body = lines
+        let at = tree.view.selected_at();
+        settled
+            .lines
             .iter()
             .enumerate()
-            .skip(top)
-            .take(usize::from(size.rows))
+            .skip(tree.view.top())
+            .take(settled.split.list)
             .filter_map(|(index, line)| {
                 let row = by_item.get(&line.node.item)?;
                 Some(self.tree_line(&draw, index, row, line, index == at, &mut budget))
             })
-            .collect();
-        Some(panel.with_body(body))
+            .collect()
     }
 
     /// The cells of line `index` of a tree, `line`, which lists `row`:
