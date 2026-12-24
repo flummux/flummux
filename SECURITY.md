@@ -24,9 +24,7 @@ owns it, or when it grants any access to group or others. The server's log,
 `NAME.log`, sits beside the socket.
 
 Access to the socket is the authentication boundary, as in tmux. Any process
-running as you can connect to it and do anything you can do in flummux, except
-that an agent's processes are refused the command line as far as the server can
-tell them from yours ([below](#what-the-agent-policy-promises)).
+running as you can connect to it and do anything you can do in flummux.
 
 ## What the agent policy promises
 
@@ -34,9 +32,7 @@ The `[agents]` table governs commands that arrive through the agent interface,
 the MCP bridge (`flummux mcp`). An agent connects through that bridge, and the
 `[agents]` table governs every command it sends. The policy is enforced in the
 server's single command dispatch, which every command passes through, and it
-is tested there. The table also decides whether an agent's processes may use the
-`flummux` command line instead, which the server checks before it reads what
-they ask. [docs/mcp.md](docs/mcp.md) says how to set an agent host up.
+is tested there. [docs/mcp.md](docs/mcp.md) says how to set an agent host up.
 
 By default:
 
@@ -171,19 +167,12 @@ By default:
   unconfirmed, because a reload can change the policy. Listing it in `allow`
   is a config error. In `request` it is confirmed each time, and the prompt
   shows the full path of every file it may read.
-- The `flummux` command line is refused, for every command, to the processes in
-  a pane an agent created, while the pane's program runs, and to an agent's own
-  processes in the pane it runs in, while it is connected. The server goes by
-  the process that asks, not by `$FLUMMUX_PANE`, and refuses one it cannot
-  identify while an agent has a pane or runs in one.
-  `command-line = "allow"` lifts this. What it does not catch is
-  [below](#what-it-does-not-promise).
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
   `session.kill`, `window.kill`, `session.rename`, `window.rename`,
   `session.option`, `window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
-  `buffer.read`, `input = "any"`, or `command-line = "allow"`)
+  `buffer.read`, or `input = "any"`)
   produces a warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in
@@ -275,32 +264,23 @@ default, `"external"`, ignores OSC 52 from panes. Nor does it make every paste
 safe: a paste without `-p`, or into a program that has not asked for
 bracketed paste, is typed as keys, so a shell runs each line of it.
 
-It does not govern key bindings, or `flummux <command line>` run by you: both
-act as the person who owns the socket.
+It does not govern the command line or key bindings. `flummux <command line>`
+acts as the person who owns the socket and is not checked against `[agents]`.
 
-It does not keep a determined process off the command line. Every pane has the
-server's socket in its environment (`FLUMMUX`, with `FLUMMUX_PANE`), and the
-server refuses an agent's processes by their parents and their session. Where
-the agent is a job of your shell, the usual case, a process passes for yours
-once a parent between it and the agent has exited, in the pane's session or not.
-In a pane the agent created, or whose own program it is, the process must also
-have left that session. One that outlived the program of its agent's pane, or
-that was started from elsewhere (`ssh localhost`, `launchctl`, `systemd-run`,
-`cron`, a tmux in the pane), passes for yours too. So do an agent's processes
-before its first tool call, after its bridge has ended, and when its host runs
-outside flummux, a process that asks another flummux server than the one whose
-pane it is in (each knows only its own panes and agents), what an agent
-types into your own shell where `input` allows that, and a program it starts in
-a pane of yours where `pane.respawn` allows that.
-Such a process runs any command as you: `flummux kill-pane`,
-`flummux send-keys`, `flummux list-buffers`, which reads what you copied, or
-`flummux source-file`, so one that can write your config file can change the
-policy. The full list is in
+Every pane has the server's socket in its environment (`FLUMMUX`, with
+`FLUMMUX_PANE`). So any process in a pane, an agent's shell tool or a program
+an agent started included, can run the flummux command line as you:
+`flummux kill-pane`, `flummux send-keys`, `flummux select-pane`, and
+`flummux list-buffers` or `flummux set-buffer -w`, which read what you copied
+and set your clipboard. That includes
+`flummux source-file`, so a process that can write your config file can change
+the policy. The rule that agents never run `config.reload` unconfirmed holds for
+the agent interface only. If you rely on `[agents]`, deny the `flummux` command
+in the agent's own permission system, and keep the agent's shell from reaching
+the socket by other means, which only isolation such as a sandbox does. Neither
+covers a program an agent starts in a pane: the server starts it, as you, with
+the socket in its environment. See
 [docs/configuration.md](docs/configuration.md#what-the-policy-does-not-cover).
-If you rely on `[agents]`, deny the `flummux` command in the agent's own
-permission system too, and know that only isolation such as a sandbox keeps the
-agent's shell from the socket. Neither covers a program an agent starts in a
-pane: the server starts it, as you, with the socket in its environment.
 
 It is not a sandbox. It does not limit what a process running as your user can
 do.

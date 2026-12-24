@@ -26,7 +26,10 @@ pub(super) fn configured_state(
         fake_state_running(config, INPUT_BACKLOG, foreground);
     let mut state = state.with_limits(limits);
     let (tx, _outbox) = outbox::recording(OUTBOX);
-    state.handle(connected(ClientId(2), tx));
+    state.handle(StateMsg::ClientConnected {
+        client: ClientId(2),
+        tx,
+    });
     state
 }
 

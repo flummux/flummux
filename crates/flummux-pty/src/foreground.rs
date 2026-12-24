@@ -1,5 +1,4 @@
-//! What the kernel says about a process: the name and working directory of the
-//! one in a PTY's foreground, and the parent of any.
+//! The name and working directory of the process in a PTY's foreground.
 
 #[cfg(target_os = "macos")]
 use std::mem::offset_of;
@@ -131,66 +130,27 @@ fn directory_bytes(pid: i32) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "proc_pidinfo is the only call that gives another process's directory on macOS, and it is a C function"
+)]
 fn directory_bytes(pid: i32) -> Option<Vec<u8>> {
     const LEN: usize = size_of::<libc::proc_vnodepathinfo>();
     const PATH: usize = offset_of!(libc::proc_vnodepathinfo, pvi_cdir.vip_path);
     const PATH_END: usize = offset_of!(libc::proc_vnodepathinfo, pvi_rdir);
-    let info = pid_info::<LEN>(pid, libc::PROC_PIDVNODEPATHINFO)?;
-    let path = info.get(PATH..PATH_END)?;
-    path.split(|&byte| byte == 0).next().map(<[u8]>::to_vec)
-}
-
-/// What the kernel tells of the process `pid` for `flavor`, or `None` when it
-/// tells nothing or not exactly `LEN` bytes, the size of the structure that
-/// goes with the flavour.
-#[cfg(target_os = "macos")]
-#[expect(
-    unsafe_code,
-    reason = "proc_pidinfo is the only call that gives another process's directory or parent on macOS, and it is a C function"
-)]
-fn pid_info<const LEN: usize>(pid: i32, flavor: libc::c_int) -> Option<[u8; LEN]> {
     let mut buf = [0u8; LEN];
     let len = i32::try_from(LEN).ok()?;
     let info = buf.as_mut_ptr().cast();
     // SAFETY: the pointer and length describe `buf`, which is live and
-    // writable for the whole call. Whatever the flavour, the kernel writes at
-    // most `len` bytes and copies them as bytes, so `buf` needs no alignment,
-    // and any bytes are valid in it.
-    let written = unsafe { libc::proc_pidinfo(pid, flavor, 0, info, len) };
-    (written == len).then_some(buf)
-}
-
-/// The pid of the parent of the process `pid`, or `None` when there is no
-/// such process or its parent cannot be read. It never waits, and it works for
-/// another user's process too, unless Linux hides those (`hidepid`).
-pub fn process_parent(pid: u32) -> Option<u32> {
-    parent_of(pid)
-}
-
-#[cfg(target_os = "linux")]
-fn parent_of(pid: u32) -> Option<u32> {
-    parent_in_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)
-}
-
-/// `PROC_PIDTBSDINFO` holds the parent too, but the kernel refuses it for
-/// another user's process.
-#[cfg(target_os = "macos")]
-fn parent_of(pid: u32) -> Option<u32> {
-    const LEN: usize = size_of::<libc::proc_bsdshortinfo>();
-    const PARENT: usize = offset_of!(libc::proc_bsdshortinfo, pbsi_ppid);
-    let info = pid_info::<LEN>(i32::try_from(pid).ok()?, libc::PROC_PIDT_SHORTBSDINFO)?;
-    let parent = info.get(PARENT..)?.first_chunk()?;
-    Some(u32::from_ne_bytes(*parent))
-}
-
-/// The parent's pid in the text of `/proc/<pid>/stat`: the second field after
-/// the process's name, which stands in parentheses and may itself hold
-/// parentheses and spaces.
-#[cfg(any(target_os = "linux", test))]
-fn parent_in_stat(stat: &[u8]) -> Option<u32> {
-    let name_end = stat.iter().rposition(|&byte| byte == b')')?;
-    let rest = std::str::from_utf8(stat.get(name_end + 1..)?).ok()?;
-    rest.split_ascii_whitespace().nth(1)?.parse().ok()
+    // writable for the whole call. The kernel writes at most `len` bytes and
+    // copies them as bytes, so `buf` needs no alignment, and any bytes are
+    // valid in it.
+    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, info, len) };
+    if written != len {
+        return None;
+    }
+    let path = buf.get(PATH..PATH_END)?;
+    path.split(|&byte| byte == 0).next().map(<[u8]>::to_vec)
 }
 
 /// The path in `bytes`, kept whole but for invalid UTF-8, which is replaced,
@@ -230,32 +190,6 @@ mod tests {
         let pid = i32::try_from(child.id()).expect("a pid");
         child.wait().expect("reaped");
         assert_eq!(process_directory(pid), None);
-    }
-
-    #[test]
-    fn a_process_gives_its_parent_and_a_reaped_one_none() {
-        let mut child = std::process::Command::new("cat")
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawns cat");
-        let pid = child.id();
-        assert_eq!(process_parent(pid), Some(std::process::id()));
-        drop(child.stdin.take());
-        child.wait().expect("reaped");
-        assert_eq!(process_parent(pid), None);
-    }
-
-    #[test]
-    fn another_users_process_gives_its_parent() {
-        assert_eq!(process_parent(1), Some(0));
-    }
-
-    #[test]
-    fn the_parent_is_read_after_the_last_parenthesis() {
-        assert_eq!(parent_in_stat(b"42 (cat) S 7 42 42 0"), Some(7));
-        assert_eq!(parent_in_stat(b"42 (a) S 9 (\xff) R 7 42"), Some(7));
-        assert_eq!(parent_in_stat(b"42 (cat) S"), None);
-        assert_eq!(parent_in_stat(b""), None);
     }
 
     #[test]

@@ -67,7 +67,6 @@ impl State {
             id,
             origin_pane,
             label,
-            root: entry.peer.as_ref().and_then(|peer| peer.root),
             withdrawn: VecDeque::new(),
         });
         Ok(id)
@@ -95,16 +94,11 @@ impl State {
         }
     }
 
-    /// Every connected agent.
-    pub(super) fn seats(&self) -> impl Iterator<Item = &AgentSeat> {
+    /// The label of `agent`, while it is connected.
+    pub(crate) fn agent_label(&self, agent: AgentId) -> Option<&str> {
         self.clients
             .values()
             .filter_map(|entry| entry.agent.as_ref())
-    }
-
-    /// The label of `agent`, while it is connected.
-    pub(crate) fn agent_label(&self, agent: AgentId) -> Option<&str> {
-        self.seats()
             .find(|seat| seat.id == agent)
             .map(|seat| seat.label.as_str())
     }

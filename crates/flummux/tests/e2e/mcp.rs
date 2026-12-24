@@ -8,7 +8,6 @@ use tokio::time::timeout;
 use crate::harness::{Bridge, GUARD, Harness, NEW_DETACHED, Terminal};
 
 mod boxes;
-mod command_line;
 mod questions;
 mod tools;
 mod wait;
@@ -56,12 +55,12 @@ async fn marked_split(h: &Harness, term: &mut Terminal, made: &str) -> Bridge {
     bridge
 }
 
-/// Captures `pane`, as a person would, until it shows `shown`, and returns
+/// Captures `%0`, as a person would, until it shows `shown`, and returns
 /// the capture.
-async fn capture_showing(h: &Harness, pane: &str, shown: &str) -> String {
+async fn capture_showing(h: &Harness, shown: &str) -> String {
     let reading = async {
         loop {
-            let capture = h.script_ok(&["capture-pane", "-p", "-t", pane]).await;
+            let capture = h.script_ok(&["capture-pane", "-p", "-t", "%0"]).await;
             if capture.contains(shown) {
                 return capture;
             }
@@ -69,7 +68,7 @@ async fn capture_showing(h: &Harness, pane: &str, shown: &str) -> String {
     };
     timeout(GUARD, reading)
         .await
-        .unwrap_or_else(|_| panic!("{pane} never showed {shown:?}"))
+        .unwrap_or_else(|_| panic!("%0 never showed {shown:?}"))
 }
 
 /// Asserts that `initialize`'s `response` names the server `flummux`.

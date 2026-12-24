@@ -10,7 +10,7 @@ use flummux_protocol::{AgentReply, AgentRequest, WaitEnd};
 use super::agent::{Scene, created, reply, split};
 use super::wire::Wire;
 use super::*;
-use crate::testing::{config_from, fixed_pid, loaded_config};
+use crate::testing::{FIXED_PID, config_from, loaded_config};
 
 /// What a wait on a pane the agent may not read is refused with.
 const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
@@ -33,9 +33,8 @@ const P0: u32 = 0;
 const P1: u32 = 1;
 /// A timeout long enough that no test reaches it unless it means to.
 const LONG: u32 = 30_000;
-/// The pane's own process.
-const SHELL: u32 = fixed_pid(PaneId(P1));
-/// A foreground process group other than the pane's own process, [`SHELL`].
+/// A foreground process group other than the pane's own process,
+/// [`FIXED_PID`].
 const COMMAND: u32 = 5_000;
 /// How often a wait that ends on an exit checks the foreground, in
 /// milliseconds.
@@ -700,7 +699,7 @@ fn until_exit_ends_when_the_command_at_the_call_leaves_the_foreground() {
     let mut w = Watch::waiting_for_exit(COMMAND, LONG);
     w.check(COMMAND);
     w.still_held("the command still runs");
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.ends(&[exited()]);
 }
 
@@ -721,7 +720,7 @@ fn the_exit_check_runs_on_the_clock_not_per_output() {
 /// each exit check in turn, and asserts that it is held until the last one,
 /// which ends it.
 fn shell_wait_ends_at_the_last(groups: &[Option<u32>]) {
-    let mut w = Watch::waiting_for_exit(SHELL, LONG);
+    let mut w = Watch::waiting_for_exit(FIXED_PID, LONG);
     let (last, earlier) = groups.split_last().expect("a group to end on");
     for group in earlier {
         w.group(*group);
@@ -735,12 +734,12 @@ fn shell_wait_ends_at_the_last(groups: &[Option<u32>]) {
 
 #[test]
 fn a_wait_begun_at_the_shell_waits_for_the_next_command() {
-    shell_wait_ends_at_the_last(&[Some(SHELL), Some(COMMAND), Some(SHELL)]);
+    shell_wait_ends_at_the_last(&[Some(FIXED_PID), Some(COMMAND), Some(FIXED_PID)]);
 }
 
 #[test]
 fn an_unreadable_foreground_is_ignored_before_the_next_command_starts() {
-    shell_wait_ends_at_the_last(&[None, Some(COMMAND), Some(SHELL)]);
+    shell_wait_ends_at_the_last(&[None, Some(COMMAND), Some(FIXED_PID)]);
 }
 
 #[test]
@@ -771,32 +770,32 @@ fn an_unreadable_foreground_ends_a_wait_on_a_command() {
 fn a_command_that_leaves_the_foreground_alive_is_still_waited_for() {
     let mut w = Watch::waiting_for_exit(COMMAND, LONG);
     w.alive(Some(COMMAND));
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.still_held("the command was suspended, not ended");
     w.group(None);
     w.due(CHECK_MS);
     w.still_held("the foreground is unreadable but the command lives");
     w.alive(None);
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.ends(&[exited()]);
 }
 
 #[test]
 fn a_suspended_next_command_is_still_waited_for() {
-    let mut w = Watch::waiting_for_exit(SHELL, LONG);
+    let mut w = Watch::waiting_for_exit(FIXED_PID, LONG);
     w.check(COMMAND);
     w.still_held("the next command runs");
     w.alive(Some(COMMAND));
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.still_held("the next command was suspended, not ended");
     w.alive(None);
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.ends(&[exited()]);
 }
 
 #[test]
 fn a_command_missed_between_checks_leaves_the_timeout() {
-    let mut w = Watch::waiting_for_exit(SHELL, 300);
+    let mut w = Watch::waiting_for_exit(FIXED_PID, 300);
     w.due(300);
     w.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
 }
@@ -804,7 +803,7 @@ fn a_command_missed_between_checks_leaves_the_timeout() {
 #[test]
 fn exit_and_timeout_due_together_end_as_exited() {
     let mut w = Watch::waiting_for_exit(COMMAND, 100);
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.ends(&[exited()]);
 }
 

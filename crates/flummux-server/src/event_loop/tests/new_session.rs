@@ -187,7 +187,7 @@ fn a_created_session_is_printed_once_its_process_has_started() {
     );
     assert!(wire.queued(2).is_empty(), "not before the start");
     wire.state.start_queued_panes();
-    assert_eq!(wire.queued(2), [printed("x", "$1 %1 4243\n")]);
+    assert_eq!(wire.queued(2), [printed("x", "$1 %1 4242\n")]);
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn the_line_shows_once_the_process_has_started_and_attaching_does_not_wait() {
     wire.state.start_queued_panes();
     assert_eq!(
         wire.shown(1).0.as_deref().map(str::trim_end),
-        Some("made x 4243")
+        Some("made x 4242")
     );
     wire.settled();
 }
@@ -534,9 +534,9 @@ fn three_ask_for_x() -> Wire {
 fn a_session_still_starting_is_answered_for_once_it_has_started() {
     let mut wire = three_ask_for_x();
     wire.state.start_queued_panes();
-    assert_eq!(wire.queued(1), [printed("x", "4243\n")]);
+    assert_eq!(wire.queued(1), [printed("x", "4242\n")]);
     assert_eq!(wire.queued(2), [created("x")]);
-    assert_eq!(wire.queued(3), [printed("x", "$1 4243\n")]);
+    assert_eq!(wire.queued(3), [printed("x", "$1 4242\n")]);
     wire.settled();
 }
 
@@ -569,8 +569,8 @@ fn a_client_that_stops_waiting_leaves_the_others_waiting() {
     let client = ClientId(2);
     wire.state.handle(StateMsg::ClientGone { client });
     wire.state.start_queued_panes();
-    assert_eq!(wire.queued(1), [printed("x", "4243\n")]);
-    assert_eq!(wire.queued(3), [printed("x", "$1 4243\n")]);
+    assert_eq!(wire.queued(1), [printed("x", "4242\n")]);
+    assert_eq!(wire.queued(3), [printed("x", "$1 4242\n")]);
     wire.settled();
 }
 
@@ -597,7 +597,7 @@ fn a_session_renamed_before_its_start_is_answered_for_by_its_new_name() {
     wire.command_line(CLI, &["rename-session", "-t", "x", "y"]);
     wire.state.start_queued_panes();
     assert_eq!(wire.queued(2), [created("y")]);
-    assert_eq!(wire.queued(3), [printed("y", "$1 4243\n")]);
+    assert_eq!(wire.queued(3), [printed("y", "$1 4242\n")]);
     wire.settled();
 }
 

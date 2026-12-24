@@ -1,7 +1,6 @@
 //! Asking the policy whether an actor may run a command: which of the
 //! command's checks apply now, and who made what they are judged on. Also the
-//! grant a person's yes becomes, and running what it covers. And asking it
-//! whether a client may use the command line at all.
+//! grant a person's yes becomes, and running what it covers.
 
 use super::{Grant, State};
 use crate::buffers::Buffer;
@@ -9,9 +8,8 @@ use crate::command::{
     Actor, Ask, BufferPin, CaptureRange, Check, Command, CommandError, CommandKind, Outcome,
     Requester, Subject,
 };
-use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId, visible_label};
-use crate::peer::Sender;
-use crate::policy::{self, CommandLineRefused, Denied, PaneOwner, Verdict};
+use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId};
+use crate::policy::{self, Denied, PaneOwner, Verdict};
 
 /// Why a confirmed command is refused when running it would ask about a kind
 /// the person was not asked about.
@@ -255,8 +253,8 @@ impl State {
 
     /// Whether `actor` may read `pane` outright, judged by
     /// [`Self::authorize`] as a capture of it, so that `authorize` stays the
-    /// only place that asks the policy about a command. A check that would
-    /// ask the user counts as no, and nothing is asked. True for a person.
+    /// only place that asks the policy. A check that would ask the user
+    /// counts as no, and nothing is asked. True for a person.
     pub(super) fn may_read(&self, actor: &Actor, pane: PaneId) -> bool {
         let capture = Command::CapturePane {
             pane,
@@ -269,8 +267,7 @@ impl State {
     /// Asks the policy about `cmd` for `actor`: every check of
     /// [`Command::checks`] that applies now, in that order. Returns the kinds
     /// whose check asks the user, in that order and without repeats; empty
-    /// when every check allows. The only place the server asks `policy` about a
-    /// command.
+    /// when every check allows. The only place the server asks `policy`.
     ///
     /// # Errors
     ///
@@ -293,37 +290,6 @@ impl State {
             }
         }
         Ok(asked)
-    }
-
-    /// Asks the policy whether `client` may use the command line now, for a
-    /// request called `request`, and logs a refusal. The name is made safe to
-    /// log; a request's arguments are never logged, as they can hold what a
-    /// person typed or copied.
-    ///
-    /// # Errors
-    ///
-    /// The policy's refusal, when `client` is or may be an agent's process.
-    pub(crate) fn authorize_command_line(
-        &self,
-        client: ClientId,
-        request: &str,
-    ) -> Result<(), CommandLineRefused> {
-        let sender = self.sender(client);
-        policy::check_command_line(&self.config.policy, sender).inspect_err(|_| {
-            let (agent, pane) = match sender {
-                Sender::OwnedPane { pane, agent } => (Some(agent), Some(pane)),
-                Sender::Agent(agent) => (Some(agent), None),
-                Sender::Person | Sender::Unknown => (None, None),
-            };
-            let label = agent.and_then(|agent| self.agent_label(agent));
-            tracing::info!(
-                agent = agent.map(tracing::field::display),
-                label = %label.unwrap_or_default(),
-                pane = pane.map(tracing::field::display),
-                request = %visible_label(request),
-                "agent command line refused"
-            );
-        })
     }
 
     /// Asks the policy one `check` of a command of kind `of`, which the
@@ -508,7 +474,10 @@ impl State {
 
     /// How many live panes, in every session, `agent` created.
     fn panes_owned_by(&self, agent: AgentId) -> usize {
-        self.panes()
+        self.sessions
+            .values()
+            .flat_map(|session| session.windows.values())
+            .flat_map(|window| window.panes.values())
             .filter(|pane| pane.owner == Some(agent))
             .count()
     }

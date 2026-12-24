@@ -151,9 +151,15 @@ async fn registration_queued_behind_the_last_removal_keeps_the_server_alive() {
     let (tx, rx) = outbox::recording(OUTBOX);
     let gone = ClientId(1);
     let rig = Rig::start_with(vec![
-        connected(gone, outbox::recording(OUTBOX).0),
+        StateMsg::ClientConnected {
+            client: gone,
+            tx: outbox::recording(OUTBOX).0,
+        },
         StateMsg::ClientGone { client: gone },
-        connected(ClientId(2), tx),
+        StateMsg::ClientConnected {
+            client: ClientId(2),
+            tx,
+        },
     ]);
     let mut rx = rx;
     rig.request(2, new_session(false)).await;

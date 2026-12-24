@@ -481,18 +481,8 @@ pub enum InputMode {
     Any,
 }
 
-/// Whether an agent's processes may use the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CommandLineAccess {
-    /// Every command line of theirs is refused, one that only reads included.
-    Deny,
-    /// They run any command, as the user.
-    Allow,
-}
-
-/// The `[agents]` table: what agents may do through the agent interface, and
-/// whether their processes may use the command line instead.
+/// The `[agents]` table: what agents may do through the agent interface. The
+/// command line is not checked against it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Agents {
@@ -504,18 +494,13 @@ pub struct Agents {
     pub deny: Vec<String>,
     /// Which panes agents may send input to.
     pub input: InputMode,
-    /// Whether an agent's processes, and those in the panes it created, may
-    /// run `flummux` commands. The rest of this table never applies to such a
-    /// command.
-    pub command_line: CommandLineAccess,
     /// The most panes one agent may have created and still open at once; 0
     /// lets agents create none.
     pub pane_limit: u32,
     /// Milliseconds the user has to answer a confirmation prompt, counted
     /// from when a client shows it. From 5000 to 600000.
     pub confirm_timeout: u32,
-    /// Warn when the file grants agents dangerous actions, `input = "any"` or
-    /// `command-line = "allow"`.
+    /// Warn when the file grants agents dangerous actions or `input = "any"`.
     pub warning: bool,
 }
 
@@ -526,7 +511,6 @@ impl Default for Agents {
             request: Vec::new(),
             deny: Vec::new(),
             input: InputMode::OwnPanes,
-            command_line: CommandLineAccess::Deny,
             pane_limit: 32,
             confirm_timeout: 30_000,
             warning: true,

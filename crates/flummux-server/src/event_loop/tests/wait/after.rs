@@ -365,7 +365,7 @@ fn an_exit_check_while_a_kill_respawn_waits_does_not_end_the_wait() {
 #[test]
 fn an_exit_found_before_a_kill_respawn_ends_the_wait_while_the_respawn_waits() {
     let mut w = waiting_for_exit_in_the_backlog();
-    w.check(SHELL);
+    w.check(FIXED_PID);
     ask_respawn(&mut w, true);
     w.due(CHECK_MS);
     w.still_held("the output read when the exit was found is not fed yet");
@@ -381,7 +381,7 @@ fn an_exit_found_before_a_kill_respawn_ends_the_wait_while_the_respawn_waits() {
 #[test]
 fn a_command_that_exits_before_the_output_read_is_fed_ends_the_wait_after_it() {
     let mut w = waiting_for_exit_in_the_backlog();
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.still_held("the wait's start is read and not fed yet");
     w.feed_turns();
     w.due(CHECK_MS);
@@ -391,7 +391,7 @@ fn a_command_that_exits_before_the_output_read_is_fed_ends_the_wait_after_it() {
 #[test]
 fn output_read_after_a_commands_exit_is_found_does_not_hold_the_wait() {
     let mut w = waiting_for_exit_in_the_backlog();
-    w.check(SHELL);
+    w.check(FIXED_PID);
     w.feed_turns();
     let more = b"b\x1b[mc".to_vec();
     w.wire.state.pane_read(PaneId(P1), more, NextRead::new().0);

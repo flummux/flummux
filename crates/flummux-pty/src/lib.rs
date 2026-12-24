@@ -12,8 +12,7 @@
 //! that keep descriptors this process inherited out of the child: marking one
 //! close-on-exec, marking a range of them on Linux, and asking macOS how far
 //! their numbers go. A seventh and an eighth, in the `foreground` module on
-//! macOS alone, ask the kernel for a process's name, and for its directory or
-//! its parent.
+//! macOS alone, ask the kernel for a process's name and its directory.
 //! Everything else here uses safe `rustix` calls.
 
 mod attrs;
@@ -30,7 +29,7 @@ use rustix::io::Errno;
 use rustix::termios::Winsize;
 use tokio::process::Child;
 
-pub use foreground::{ForegroundProbe, process_group_exists, process_parent};
+pub use foreground::{ForegroundProbe, process_group_exists};
 pub use io::{PtyReader, PtyWriter};
 
 /// The erase character (`VERASE`) every pane's terminal starts with: DEL, the

@@ -1,20 +1,16 @@
 //! The safe-by-default policy for agents. This is the only place that decides
-//! whether an actor may run a command, which only `State::authorize` asks, and
-//! whether a process may use the command line, which only
-//! `State::authorize_command_line` asks.
+//! whether an actor may run a command; `State::authorize` is its only caller.
 //!
-//! The first decides what an `Actor::Agent` may do. Key bindings and the
-//! command line dispatch as `Actor::Human`, which it never restricts, so an
-//! agent's process is refused the command line before anything dispatches.
+//! The policy decides what an `Actor::Agent` may do. Key bindings and the
+//! command line dispatch as `Actor::Human`, which it never restricts.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use flummux_config::{Agents, CommandLineAccess, InputMode};
+use flummux_config::{Agents, InputMode};
 
 use crate::command::{Actor, CommandKind};
-use crate::model::{AgentId, PaneId};
-use crate::peer::Sender;
+use crate::model::AgentId;
 use crate::settings::SettingsError;
 
 /// The reason an agent is refused typing into a pane it did not create under
@@ -64,8 +60,6 @@ pub(crate) struct Policy {
     rules: BTreeMap<CommandKind, Rule>,
     /// Which panes agents may type into.
     input: InputMode,
-    /// Whether agents' processes may use the command line.
-    command_line: CommandLineAccess,
     /// The most panes one agent may own at once.
     pane_limit: u32,
     /// How many milliseconds the user has to answer a confirmation prompt.
@@ -83,7 +77,6 @@ impl Policy {
         Policy {
             rules: BTreeMap::new(),
             input: InputMode::OwnPanes,
-            command_line: CommandLineAccess::Deny,
             pane_limit: Agents::default().pane_limit,
             confirm_timeout: Agents::default().confirm_timeout,
             warnings: Vec::new(),
@@ -101,7 +94,6 @@ impl Policy {
         Policy {
             rules: kinds.into_iter().map(|kind| (kind, Rule::Allow)).collect(),
             input,
-            command_line: CommandLineAccess::Deny,
             pane_limit: Agents::default().pane_limit,
             confirm_timeout: Agents::default().confirm_timeout,
             warnings: Vec::new(),
@@ -156,15 +148,7 @@ impl Policy {
             ));
         }
         if agents.input == InputMode::Any {
-            warnings.push(
-                "agents may type into any pane, and so run any flummux command as you from your shell"
-                    .to_owned(),
-            );
-        }
-        if agents.command_line == CommandLineAccess::Allow {
-            warnings.push(
-                "agents may run any flummux command as you: command-line = \"allow\"".to_owned(),
-            );
+            warnings.push("agents may type into any pane".to_owned());
         }
         let hint = "(set warning = false in [agents] to hide this)";
         Ok(Policy {
@@ -173,7 +157,6 @@ impl Policy {
                 .map(|(kind, (_, rule))| (kind, rule))
                 .collect(),
             input: agents.input,
-            command_line: agents.command_line,
             pane_limit: agents.pane_limit,
             confirm_timeout: agents.confirm_timeout,
             warnings: if agents.warning {
@@ -344,43 +327,6 @@ pub(crate) fn check_pane_limit(
         });
     }
     Ok(())
-}
-
-/// Why a command line was refused: whose process sent it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum CommandLineRefused {
-    /// One in a pane an agent made.
-    #[error(
-        "command line refused: this process belongs to an agent's pane ({0}); use the flummux MCP tools ([agents] command-line = \"deny\")"
-    )]
-    OwnedPane(PaneId),
-    /// One of an agent's own.
-    #[error(
-        "command line refused: this process belongs to {0}; use the flummux MCP tools ([agents] command-line = \"deny\")"
-    )]
-    Agent(AgentId),
-    /// One that may be an agent's.
-    #[error(
-        "command line refused: cannot tell whether an agent's process sent this ([agents] command-line = \"deny\")"
-    )]
-    Unknown,
-}
-
-/// Decides whether `sender` may use the command line, for any command at all:
-/// under `[agents] command-line = "deny"` only a person may.
-pub(crate) fn check_command_line(
-    policy: &Policy,
-    sender: Sender,
-) -> Result<(), CommandLineRefused> {
-    if policy.command_line == CommandLineAccess::Allow {
-        return Ok(());
-    }
-    match sender {
-        Sender::Person => Ok(()),
-        Sender::OwnedPane { pane, .. } => Err(CommandLineRefused::OwnedPane(pane)),
-        Sender::Agent(agent) => Err(CommandLineRefused::Agent(agent)),
-        Sender::Unknown => Err(CommandLineRefused::Unknown),
-    }
 }
 
 /// The most highlights one agent may start in any [`HIGHLIGHT_WINDOW`].
@@ -1274,9 +1220,7 @@ mod tests {
         );
         assert_eq!(
             any.warnings(),
-            [
-                "agents may type into any pane, and so run any flummux command as you from your shell (set warning = false in [agents] to hide this)"
-            ]
+            ["agents may type into any pane (set warning = false in [agents] to hide this)"]
         );
 
         let confirm = with_input(InputMode::Confirm);
@@ -1289,62 +1233,6 @@ mod tests {
             assert_eq!(asked, Ok(Verdict::Ask), "{other:?}");
         }
         assert_eq!(confirm.warnings(), [] as [String; 0]);
-    }
-
-    #[test]
-    fn allowing_the_command_line_warns() {
-        let warnings = |command_line, warning| {
-            let agents = Agents {
-                command_line,
-                warning,
-                ..Agents::default()
-            };
-            Policy::from_config(&agents).unwrap().warnings().to_vec()
-        };
-        assert_eq!(
-            warnings(CommandLineAccess::Allow, true),
-            [
-                "agents may run any flummux command as you: command-line = \"allow\" (set warning = false in [agents] to hide this)"
-            ]
-        );
-        assert_eq!(warnings(CommandLineAccess::Allow, false), [] as [String; 0]);
-        assert_eq!(warnings(CommandLineAccess::Deny, true), [] as [String; 0]);
-    }
-
-    #[test]
-    fn the_command_line_is_checked_by_sender() {
-        let (pane, agent) = (PaneId(3), AgentId(0));
-        let refusals = [
-            (
-                Sender::OwnedPane { pane, agent },
-                CommandLineRefused::OwnedPane(pane),
-                "command line refused: this process belongs to an agent's pane (%3); use the flummux MCP tools ([agents] command-line = \"deny\")",
-            ),
-            (
-                Sender::Agent(agent),
-                CommandLineRefused::Agent(agent),
-                "command line refused: this process belongs to agent 0; use the flummux MCP tools ([agents] command-line = \"deny\")",
-            ),
-            (
-                Sender::Unknown,
-                CommandLineRefused::Unknown,
-                "command line refused: cannot tell whether an agent's process sent this ([agents] command-line = \"deny\")",
-            ),
-        ];
-        let deny = Policy::from_config(&Agents::default()).unwrap();
-        let allow = Policy::from_config(&Agents {
-            command_line: CommandLineAccess::Allow,
-            ..Agents::default()
-        })
-        .unwrap();
-        for (sender, refused, text) in refusals {
-            assert_eq!(refused.to_string(), text);
-            assert_eq!(check_command_line(&deny, sender), Err(refused));
-            assert_eq!(check_command_line(&allow, sender), Ok(()));
-        }
-        for policy in [deny, allow] {
-            assert_eq!(check_command_line(&policy, Sender::Person), Ok(()));
-        }
     }
 
     #[test]

@@ -21,7 +21,7 @@ use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 use crate::state::Limits;
 use crate::testing::{
-    FakePane, Foreground, ManualClock, Receivers, SpawnControl, Spawned, connected, fake_state,
+    FakePane, Foreground, ManualClock, Receivers, SpawnControl, Spawned, fake_state,
     fake_state_controlled, key_table, line_config, test_config,
 };
 
@@ -179,7 +179,7 @@ impl Rig {
     async fn register(&self, n: u64, outbox: (OutboxSender, OutboxReceiver)) -> OutboxReceiver {
         let (tx, rx) = outbox;
         let client = ClientId(n);
-        self.send(connected(client, tx)).await;
+        self.send(StateMsg::ClientConnected { client, tx }).await;
         rx
     }
 
@@ -533,7 +533,7 @@ async fn queued_pane_output_renders_once() {
     let client = ClientId(1);
     let msg = new_session(true);
     let queued = [
-        connected(client, tx),
+        StateMsg::ClientConnected { client, tx },
         StateMsg::ClientRequest { client, msg },
     ];
     let rig = Rig::start_with(queued.into_iter().chain(numbered_lines()).collect());
@@ -578,7 +578,7 @@ fn a_removal_inside_a_batch_is_not_lost() {
     let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let (tx, _outbox) = outbox::recording(OUTBOX);
     let client = ClientId(1);
-    state.handle(connected(client, tx));
+    state.handle(StateMsg::ClientConnected { client, tx });
     let started = clock.now();
     let gone = StateMsg::ClientGone { client };
     let (mut rx, inbox) = queued_inbox(std::iter::once(gone).chain(numbered_lines()));
@@ -663,7 +663,7 @@ async fn keystroke_after_reads(
         msg: ClientMessage::Input(bytes.to_vec()),
     };
     let mut queued = vec![
-        connected(client, tx),
+        StateMsg::ClientConnected { client, tx },
         StateMsg::ClientRequest {
             client,
             msg: new_session(true),
@@ -740,7 +740,7 @@ fn a_batch_of_turns_stops_when_a_frame_is_due() {
     });
     let (tx, _outbox) = outbox::recording(OUTBOX);
     let client = ClientId(1);
-    state.handle(connected(client, tx));
+    state.handle(StateMsg::ClientConnected { client, tx });
     state.handle(StateMsg::ClientRequest {
         client,
         msg: new_session(true),
@@ -766,7 +766,6 @@ mod buffers;
 mod cli;
 mod cli_clients;
 mod clients;
-mod command_line_access;
 mod confirm;
 mod floating;
 mod keys;
