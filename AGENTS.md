@@ -65,8 +65,10 @@ reason is itself a lint error.
 
 **Architecture**
 - Every state change goes through the `Command` dispatch with an `Actor`.
-  Policy checks live only there. No front end (keybinding, CLI, MCP) changes
-  state directly.
+  Policy checks for commands live only there. Whether a process may use the
+  command line at all is the exception: `State::authorize_command_line` asks
+  the policy before a request is parsed. No front end (keybinding, CLI, MCP)
+  changes state directly.
 - No `vte` type appears outside `flummux-term`, and no `flummux-term` type
   outside the server's `screen` module.
 - A new `unsafe` block, or `unsafe` anywhere outside
