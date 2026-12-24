@@ -1048,9 +1048,9 @@ character does in a value of about 180.
 A listing asks each pane for its foreground process only when the format may show
 `pane_current_command`, and for its directory only when it may show
 `pane_current_path`; a format with an `E:` may show both. The longest listing
-the bounds allow holds the server for about 65 ms: about 16 ms for each of the
-two over 4096 panes, up to about 31 ms to expand its rows, and the rest to
-build them. The longest expansion takes about 1 ms (Apple M2, release
+the bounds allow holds the server for about 75 ms: about 16 ms for each of the
+two over 4096 panes, up to about 40 ms to expand its rows, and the rest to
+build them. The longest expansion takes about 1.3 ms (Apple M2, release
 build). These times were measured without session options, which add a lookup
 to each step that reads a user option.
 

@@ -1194,9 +1194,10 @@ budget of 65,536 steps (16 times less than a listing's) and 262,144 bytes, so a
 session with thousands of windows or a costly format cannot hold the state task
 for long. With the defaults and 10 windows one expansion takes about 4 µs and
 laying the line out at 80 columns about 3 µs; a bar that spends the whole
-budget, about 3.9 ms (Apple M2, release build, best of ten, without session
-options). A tick every `status-interval` seconds, while the bar is on and a
-client is attached, starts the `#()` commands; it is a deadline of the state
+budget, about 5 ms (Apple M2, release build, without session options; see
+[Formats](#formats) for the pattern it is of). A tick every `status-interval`
+seconds, while the bar is on and a client is attached, starts the `#()`
+commands; it is a deadline of the state
 task, like a message's timer, and neither it nor what it reports is a
 `Command`, since they change nothing a front end asked for and only redraw.
 Agents see nothing of the bar. Each tick also reads the local time for the
@@ -2003,6 +2004,7 @@ the most when the 256 options have 64-byte names that differ only at the end:
 | `#T` × 512 with a 1024-byte pane title | the byte bound | 0.07 ms |
 | `#{s/a*…a*b/x/:@a}` with 54 `a*`, on 1000 `a` | nearly the step bound, in one search | 0.70 ms |
 | `#{s/(a{110#})b/x/:pane_current_path}`, on 1091 `a` | nearly the step bound, in one search | 0.97 ms |
+| `#{s/(?:a\|a\|…\|a)*b/x/:@a}` with 180 `a` in the pattern, on 600 `a` | nearly the step bound, in one search | 1.2 ms |
 | `#{s/(()…()){0#}()a{100#}b/x/:pane_current_path}` with 256 groups, on 31 `a` | nearly the step bound, in one search | 0.20 ms |
 | A chain of 16 `s/a*b/x/` on 1000 `a` | nearly the step bound | 0.50 ms |
 | Reading 1020 bytes of `s/a{200#}/b/;` in a chain | done | 1.0 ms |
@@ -2011,6 +2013,7 @@ the most when the 256 options have 64-byte names that differ only at the end:
 | A listing whose rows fan out to conditionals on 64-byte option names | the listing's step bound | 13 ms |
 | A listing whose rows are the 54 `a*` above | nearly the listing's step bound | 22 ms |
 | A listing whose rows are the `(a{110#})b` above | nearly the listing's step bound | 31 ms |
+| A listing whose rows are the 180 alternatives above | nearly the listing's step bound | 36 ms |
 | `#T#{E:@e}` on 4096 panes with 1024-byte titles, `e` taking 120 steps of 64-byte names | the text bound, with the listing's steps nearly spent | 17 ms |
 
 The listing rows time the expansion alone. Before it, a listing builds its
@@ -2018,7 +2021,12 @@ rows, looks up each pane's foreground process when its format may show
 `pane_current_command`, and that process's directory when it may show
 `pane_current_path` (any format with an `E:` may show both). Each of the two
 takes about 4 µs a pane, about 16 ms for 4096 panes. So the longest listing
-holds the state task for about 65 ms.
+holds the state task for about 75 ms.
+
+The 180 alternatives are the costliest pattern found, not one proven to be the
+costliest: they spend the status bar's budget in 4.5 ms. The times given for the
+longest expansion (about 1.3 ms), a bar that spends its budget (about 5 ms) and
+the rows of a listing (up to about 40 ms) are theirs with some room.
 
 All of this was measured without session options. A session that has some adds
 one lookup, in a second map of at most 256 names, to each step that reads a
