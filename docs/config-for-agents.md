@@ -499,7 +499,9 @@ runs as the user.
 With `command-line = "deny"`, the default, `flummux <command line>` is refused
 to your shell, when you run in a flummux pane, and to every program in a pane
 you created, commands that only read included. The server goes by the process
-that asks, so `$FLUMMUX_PANE` and `-L` change nothing. It is not a sandbox: a
+that asks, so changing `$FLUMMUX_PANE` does not help, nor does naming this
+server with `-L`. Another server of the user's does not know you, so it does not
+refuse you: do not use it to get round the refusal. It is not a sandbox: a
 process whose parents have exited (and which, in a pane you created or whose own
 program you are, has left the pane's session too), or that was started from
 elsewhere, is taken for the user's.
@@ -508,8 +510,8 @@ elsewhere, is taken for the user's.
   offer what you need, or the policy denies it to them, tell the user. Do not
   look for a way round the refusal.
 - Do not use the command line to do what the policy would deny you through your
-  tools, where it does work: under `command-line = "allow"`, or when your host
-  runs outside flummux.
+  tools, where it does work: under `command-line = "allow"`, when your host
+  runs outside flummux, or on another server than the one whose pane you run in.
 - Do not tell the user the policy makes something impossible when a shell, or
   a program you start in a pane, can do it. Say it is denied to your tools,
   and that what your shell may run is decided by your own permission system.

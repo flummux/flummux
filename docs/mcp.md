@@ -39,7 +39,9 @@ policy, because that server reads the config you give it and nothing else
 shares it. `-f FILE` names the config file, but it is read only when the
 bridge starts the server. A server that is already running keeps the policy it
 loaded, so `-f` alone does not pin the policy: pair it with a `-L` name that
-nothing else has started.
+nothing else has started. If the host itself runs in a pane of another server,
+neither server refuses its shell the `flummux` command line
+([why](configuration.md#what-the-policy-does-not-cover)).
 
 The bridge writes its logs to stderr, at `warn` unless `FLUMMUX_LOG` says
 otherwise. Standard output carries only MCP. The MCP library's own records
@@ -743,7 +745,8 @@ a pane does: under `set-clipboard = "on"`, any of them can set your clipboard
 and your next paste with OSC 52. Nor is it a sandbox: a process whose parents
 have exited (and which, in a pane the agent created or whose own program it is,
 has left the pane's session too), or that was started from elsewhere, passes for
-yours, and so do the processes of an agent whose host runs outside flummux.
+yours, and so do the processes of an agent whose host runs outside flummux, and
+one that asks another flummux server than the one whose pane it is in.
 Deny `flummux` in the agent's own permission system too, and know that only a
 sandbox keeps a shell off the socket. See
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).

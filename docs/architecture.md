@@ -2207,9 +2207,10 @@ killing a session.
     with the request's name and never its arguments.
   - *What it is not.* A sandbox: a process cut off from the agent, because a
     parent between them exited, passes for a person's, and so does one started
-    from outside. The session still gives an orphan away where it is matched to
-    a pane's program: in a pane an agent owns, or where the root is that
-    program. Where the root is a job, it does not, as a background job of the
+    from outside, or one that asks another server than its pane's, as each
+    server knows only its own panes and agents. The session still gives an
+    orphan away where it is matched to a pane's program: in a pane an agent
+    owns, or where the root is that program. Where the root is a job, it does not, as a background job of the
     person's shell looks the same. See
     [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action, `input = "any"` or `command-line = "allow"`

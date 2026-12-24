@@ -2311,6 +2311,10 @@ running `flummux` as you. It does not stop:
 - an agent in the pane it runs in before its first tool call, or after its
   bridge has ended;
 - an agent whose host runs outside every flummux pane, such as a desktop app;
+- a command to another flummux server than the one whose pane the process is in
+  (`flummux -L NAME`): each server knows only its own panes and agents. So the
+  shell of an agent that runs in a pane of one server, with its bridge on
+  another (`flummux -L NAME mcp`), is refused by neither;
 - some processes of an agent host that is itself its pane's program: when it
   starts its bridge through a wrapper that has a process group of its own but
   not a session, only the wrapper's processes count as the agent's;
