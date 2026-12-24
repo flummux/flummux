@@ -88,9 +88,10 @@ impl Tool for PromptUser {
         shows at a time on a terminal and the others wait their turn. After a question that \
         showed and was not answered, the next one on that terminal shows only 5 seconds later, \
         whoever asks it. `timeout` counts only from when the question shows, not from the call. \
-        The box names you and the pane you run in, so the person knows who asks. Kind client.prompt: denied by default; the person's [agents] \
-        policy must allow it, or list it in `request` to be asked first each time. A refusal is \
-        an error that starts with `client.prompt denied: `.";
+        The box names you and the pane you run in, so the person knows who asks. Kind \
+        client.prompt: denied by default; the person's [agents] policy must allow it, or list it \
+        in `request` to be asked first each time. A refusal is an error that starts with \
+        `client.prompt denied: `.";
     const REPLY: ReplyKind = ReplyKind::Prompted;
     const INVALID_IS_TOOL_ERROR: bool = true;
     type Params = Params;
