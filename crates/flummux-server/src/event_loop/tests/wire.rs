@@ -7,9 +7,10 @@ use flummux_protocol::{AgentReply, AgentRequest};
 
 use super::*;
 use crate::command::{Actor, Command};
+use crate::peer::Lineage;
 use crate::start_dir::StartDir;
 use crate::state::Matcher;
-use crate::testing::{config_from, fake_state_running};
+use crate::testing::{config_from, fake_state_running, outsider};
 
 /// A state with clients 1 to `n` connected through recording outboxes.
 pub(super) struct Wire {
@@ -242,13 +243,21 @@ impl Wire {
             .collect()
     }
 
-    /// Connects client `n`, which must be the next one.
+    /// Connects client `n`, which must be the next one, from outside every
+    /// pane.
     fn join(&mut self, n: u64) {
+        self.join_from(n, Some(outsider()));
+    }
+
+    /// Connects client `n`, which must be the next one, from the process
+    /// `peer`, or from one the server cannot identify.
+    pub(super) fn join_from(&mut self, n: u64, peer: Option<Lineage>) {
         assert_eq!(index_of(n), self.outboxes.len(), "client {n}");
         let (tx, rx) = outbox::recording(OUTBOX);
         self.outboxes.push(rx);
         let client = ClientId(n);
-        self.state.handle(connected(client, tx));
+        self.state
+            .handle(StateMsg::ClientConnected { client, tx, peer });
     }
 
     /// The outbox of client `n`.

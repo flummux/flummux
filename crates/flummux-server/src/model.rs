@@ -938,6 +938,9 @@ pub(crate) struct AgentSeat {
     /// The name its MCP client gave, made safe to log and to show: it is
     /// logged and shown as the creator of the panes the agent made.
     pub(crate) label: String,
+    /// The process its processes descend from ([`Lineage::root`]), if it runs
+    /// in a pane. Gone with the seat, so a pid used again never matches it.
+    pub(crate) root: Option<u32>,
     /// The questions the agent withdrew before they came, oldest first:
     /// they are not to show.
     pub(crate) withdrawn: VecDeque<String>,

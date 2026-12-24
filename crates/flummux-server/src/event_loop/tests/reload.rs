@@ -7,7 +7,7 @@ use crate::testing::{PaneRequest, config_from, load_error, loaded_config};
 
 /// A reload result. No reload was requested through a command, so the
 /// current request is number 0.
-fn loaded(result: Result<ServerConfig, LoadError>) -> StateMsg {
+pub(super) fn loaded(result: Result<ServerConfig, LoadError>) -> StateMsg {
     StateMsg::ConfigLoaded {
         seq: 0,
         result: Box::new(result.map(loaded_config)),

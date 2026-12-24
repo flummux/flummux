@@ -1,8 +1,11 @@
-//! What the kernel says about the process behind a connection.
+//! What the kernel says about the process behind a connection, and who that
+//! can make its sender.
 
 use flummux_pty::process_parent;
 use rustix::process::{Pid, getpgid, getsid};
 use tokio::net::UnixStream;
+
+use crate::model::{AgentId, PaneId};
 
 /// The most parents a process is followed through. A chain this long is not a
 /// real one: it was read while processes ended and their pids were given out
@@ -24,6 +27,24 @@ pub(crate) struct Lineage {
     /// bridge of an agent in a pane: the job of the pane's shell the bridge is
     /// in, or the pane's program when that is no shell with job control.
     pub(crate) root: Option<u32>,
+}
+
+/// Who sends a command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sender {
+    /// A person, as far as can be told.
+    Person,
+    /// A process in a pane an agent made.
+    OwnedPane {
+        /// The pane.
+        pane: PaneId,
+        /// The agent that made it, which may have gone since.
+        agent: AgentId,
+    },
+    /// A process of a connected agent, in the pane the agent runs in.
+    Agent(AgentId),
+    /// It cannot be told, and it may be an agent's.
+    Unknown,
 }
 
 impl Lineage {
@@ -199,6 +220,16 @@ mod tests {
         trace(peer, SERVER, &Table(rows))
     }
 
+    /// Asserts that a bridge the pane's program started, in process group
+    /// `group`, has that program as its root.
+    #[track_caller]
+    fn assert_program_is_root_of_its_child(group: u32) {
+        assert_eq!(
+            traced(&[SHELL, (400, 200, group, 200)], 400),
+            Some(lineage(&[400, 200], 200, Some(200), Some(200)))
+        );
+    }
+
     #[test]
     fn a_job_of_a_shell_is_the_agents_root() {
         assert_eq!(
@@ -218,10 +249,7 @@ mod tests {
 
     #[test]
     fn a_pane_that_runs_the_agent_is_its_own_root() {
-        assert_eq!(
-            traced(&[SHELL, (400, 200, 200, 200)], 400),
-            Some(lineage(&[400, 200], 200, Some(200), Some(200)))
-        );
+        assert_program_is_root_of_its_child(200);
     }
 
     #[test]
@@ -242,10 +270,7 @@ mod tests {
 
     #[test]
     fn a_bridge_run_from_the_prompt_makes_the_shell_the_root() {
-        assert_eq!(
-            traced(&[SHELL, (400, 200, 400, 200)], 400),
-            Some(lineage(&[400, 200], 200, Some(200), Some(200)))
-        );
+        assert_program_is_root_of_its_child(400);
     }
 
     #[test]

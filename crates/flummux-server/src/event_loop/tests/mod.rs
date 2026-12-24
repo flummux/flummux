@@ -766,6 +766,7 @@ mod buffers;
 mod cli;
 mod cli_clients;
 mod clients;
+mod command_line_access;
 mod confirm;
 mod floating;
 mod keys;

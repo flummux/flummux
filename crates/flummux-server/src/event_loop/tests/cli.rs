@@ -345,8 +345,9 @@ async fn cli_disconnecting_during_a_reload_is_harmless() {
     .expect("the reload was applied");
 }
 
-/// The command line acts as the person who owns the socket: `[agents]` does
-/// not apply, whichever pane a command names, an agent's own included.
+/// The command line of a process outside every pane acts as the person who
+/// owns the socket: the policy for agents does not apply, whichever pane a
+/// command names, an agent's own included.
 #[test]
 fn cli_runs_as_the_human_whatever_pane_it_names() {
     let (mut state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);

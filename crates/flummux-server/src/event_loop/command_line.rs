@@ -2,7 +2,9 @@
 //! keys by an attached client.
 //!
 //! They run as the human who owns the socket (`Actor::Human`), whatever pane
-//! they name. `[agents]` governs the agent interface, not the command line.
+//! they name. Of `[agents]` only `command-line` concerns them, and it is
+//! checked before a command gets here: an agent's process is refused, and
+//! nothing of it is parsed (`State::command_line_refusal`).
 
 use flummux_protocol::ServerMessage;
 

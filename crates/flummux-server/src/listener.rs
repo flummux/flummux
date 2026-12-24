@@ -736,6 +736,31 @@ mod tests {
         reader.await.expect("the reader ends");
     }
 
+    /// Runs the connection of a client that has shaken hands and sent nothing
+    /// more. Returns the client's end, the state's inbox, which holds one
+    /// message, so the reader cannot run ahead of the writer, and a channel
+    /// that closes when the connection ends.
+    async fn shaken_hands() -> (UnixStream, mpsc::Receiver<StateMsg>, mpsc::Receiver<()>) {
+        let (server, mut client) = UnixStream::pair().expect("socket pair");
+        let (inbox, state_rx) = mpsc::channel(1);
+        let (wake, _) = mpsc::channel(1);
+        let (live, ended) = mpsc::channel(1);
+        let pending = Pending::default().enter(&wake);
+        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
+        client_handshake(&mut client).await.expect("handshake");
+        (client, state_rx, ended)
+    }
+
+    /// The outbox and the process the next message registers a client with.
+    async fn registration(
+        state_rx: &mut mpsc::Receiver<StateMsg>,
+    ) -> (outbox::OutboxSender, Option<Lineage>) {
+        let Some(StateMsg::ClientConnected { tx, peer, .. }) = state_rx.recv().await else {
+            panic!("expected the client's registration");
+        };
+        (tx, peer)
+    }
+
     /// Runs the connection of a client that sends `requests` and hangs up at
     /// once, and has `offer` put a reply in its outbox before any of them
     /// has been read. Checks that the connection still passes every one on
@@ -744,18 +769,9 @@ mod tests {
         requests: &[ClientMessage],
         offer: fn(&outbox::OutboxSender, ServerMessage) -> Delivery,
     ) {
-        let (server, mut peer) = UnixStream::pair().expect("socket pair");
-        // Room for one message, so the reader cannot run ahead of the writer.
-        let (inbox, mut state_rx) = mpsc::channel(1);
-        let (wake, _wake_rx) = mpsc::channel(1);
-        let (live, mut ended) = mpsc::channel(1);
-        let pending = Pending::default().enter(&wake);
-        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
-        client_handshake(&mut peer).await.expect("handshake");
+        let (peer, mut state_rx, mut ended) = shaken_hands().await;
         send_and_hang_up(peer, requests).await;
-        let Some(StateMsg::ClientConnected { tx, .. }) = state_rx.recv().await else {
-            panic!("expected the client's registration");
-        };
+        let (tx, _) = registration(&mut state_rx).await;
         let reply = ServerMessage::Error {
             message: "x".to_owned(),
         };
@@ -774,15 +790,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_carries_its_peers_lineage() {
-        let (server, mut client) = UnixStream::pair().expect("socket pair");
-        let (inbox, mut state_rx) = mpsc::channel(1);
-        let (live, _ended) = mpsc::channel(1);
-        let pending = Pending::default().enter(&inbox);
-        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
-        client_handshake(&mut client).await.expect("handshake");
-        let Some(StateMsg::ClientConnected { peer, .. }) = state_rx.recv().await else {
-            panic!("expected the client's registration");
-        };
+        let (_client, mut state_rx, _ended) = shaken_hands().await;
+        let (_, peer) = registration(&mut state_rx).await;
         assert_eq!(peer.expect("identified").pids, [std::process::id()]);
     }
 
@@ -790,16 +799,8 @@ mod tests {
     /// at once, so the key arrives while the farewell behind it is unwritten.
     #[tokio::test]
     async fn a_key_typed_as_the_state_stops_does_not_cost_the_client_its_farewell() {
-        let (server, mut peer) = UnixStream::pair().expect("socket pair");
-        let (inbox, mut state_rx) = mpsc::channel(1);
-        let (wake, _wake_rx) = mpsc::channel(1);
-        let (live, _ended) = mpsc::channel(1);
-        let pending = Pending::default().enter(&wake);
-        tokio::spawn(connection(ClientId(3), server, inbox, pending, live));
-        client_handshake(&mut peer).await.expect("handshake");
-        let Some(StateMsg::ClientConnected { tx, .. }) = state_rx.recv().await else {
-            panic!("expected the client's registration");
-        };
+        let (mut peer, mut state_rx, _ended) = shaken_hands().await;
+        let (tx, _) = registration(&mut state_rx).await;
         drop(state_rx);
         let queued = [
             ServerMessage::SetClipboard {

@@ -87,6 +87,7 @@ mod reload;
 mod rename;
 mod respawn;
 mod respawn_check;
+mod sender;
 mod sessions;
 mod sizing;
 mod spawn;
@@ -665,6 +666,14 @@ impl State {
             .get_mut(&loc.session)?
             .windows
             .get_mut(&loc.window)
+    }
+
+    /// Every pane, session by session and window by window.
+    fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.sessions
+            .values()
+            .flat_map(|session| session.windows.values())
+            .flat_map(|window| window.panes.values())
     }
 
     /// The live pane `pane`.
