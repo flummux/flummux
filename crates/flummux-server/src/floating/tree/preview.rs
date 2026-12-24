@@ -7,7 +7,8 @@ use flummux_protocol::Size;
 
 /// The smallest panel body with a preview: a box of 40x21 without its frame.
 const MIN_BODY: Size = Size { cols: 36, rows: 19 };
-/// The narrowest a column is while several show.
+/// The columns of the preview there must be for each item shown, when several
+/// are, before the arrows and the lines take theirs.
 const MIN_COLUMN: u16 = 24;
 /// The columns an arrow takes with the line beside it.
 const ARROW_COLS: u16 = 3;
@@ -92,8 +93,10 @@ pub(crate) struct Strip {
 }
 
 /// Lays `total` items out in a preview of `cols` columns: all of them if
-/// each gets [`MIN_COLUMN`] columns, else as many as do and at least one,
-/// `shift` items to the right of where item `current` is in view.
+/// that is [`MIN_COLUMN`] for each, else as many as it is enough for and at
+/// least one, `shift` items to the right of where item `current` is in view.
+/// The arrows and the lines take their columns after that, so an item can have
+/// fewer.
 pub(crate) fn strip(total: usize, current: usize, shift: isize, cols: u16) -> Strip {
     let width = usize::from(cols);
     let narrowest = usize::from(MIN_COLUMN);
