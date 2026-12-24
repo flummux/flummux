@@ -1044,8 +1044,9 @@ exiting, a client leaving), or when a command ran, since a command can change
 what a tree draws beyond its rows (a user option its format reads). History
 sizes count only for a tree whose format reads `history_size`, and the time a
 session was last used only for one that reads `session_activity`, so output
-scrolling in a pane not on show or input in a session redraws no tree that does
-not list or preview it, whatever another client's tree shows.
+scrolling in a pane not on show or input in a session redraws no tree that shows
+neither that value nor, in its preview, that pane, whatever another client's
+tree shows.
 `pane_current_command` and `pane_current_path` are probed, not pushed, so they
 are read afresh only when the tree is drawn again for another reason, which
 includes output of a pane it previews. A tree
@@ -1058,22 +1059,22 @@ The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's
 windows. The server composes it into the box's cells, so the client and the
 protocol know nothing of it. `floating::tree::preview` shares the rows and
-columns as tmux does and is pure; `State::draw_preview` picks the panes and
-`render::preview` cuts their screens. A box under 40x21 has no preview: the
-minimum is fixed, where tmux's moves with the length of the list, and 21 rows is
-the smallest box in which tmux shows its normal preview whatever that length.
-The setting `-N` or `v` chose stays with the view, so it applies again once the
-box has grown. The preview reads each pane's live screen
+columns as tmux does and is pure; `previewed` in `state::tree::preview` picks
+the panes and `render::preview` cuts their screens. A box under 40x21 has no
+preview: the minimum is fixed, where tmux's moves with the length of the list,
+and 21 rows is the smallest box in which tmux shows its normal preview whatever
+that length. The setting `-N` or `v` chose stays with the view, so it applies
+again once the box has grown. The preview reads each pane's live screen
 (`Screen::live_row`), whatever its scroll offset, and changes nothing: it
 resizes no pane, selects none and clears no flag.
 
 A pane counts the changes to its live screen (`Pane::revision`), and a tree
 remembers the counts it drew (`Tree::previewed`). A count that has moved, or a
-pane that is gone, is the third reason to draw a tree again, after its rows and
-a command. A tree with no preview on show remembers none, so output costs it
+pane that is gone, has the tree drawn again, as a change to its rows or a
+command does. A tree with no preview on show remembers none, so output costs it
 nothing. A pane on show that prints marks its session `printed`, not `dirty`: a
 client whose tree covers the panes is sent no frame for `printed` alone, and
-closing the tree redraws that client in full.
+closing the tree has that client drawn again, with what was printed under it.
 
 **A question's box.** `Question` holds what an agent asks and the answer so far:
 a highlighted row, the options toggled and a line of text. It differs from the
@@ -1198,9 +1199,10 @@ state; each client lays the line out at its own width (`render::status_row`)
 and draws it on its own first or last row. The line is expanded only for a
 session with an attached client, and only when it may have changed: a command
 ran, a status reading arrived, the config was reloaded, a window's name
-changed outside a command (an automatic rename, a program's `ESC k`), or the
-session was going to be redrawn anyway. A changed line marks its session for
-redrawing. The window is fitted to the client's *window area*, its terminal less
+changed outside a command (an automatic rename, a program's `ESC k`), a pane on
+show printed, or the session was going to be redrawn anyway. A changed line
+marks its session for redrawing. The window is fitted to the client's
+*window area*, its terminal less
 the bar's row (a 1-row terminal keeps its row and has no bar), and the session
 is sized from its attached clients' areas under `window-size`, not their
 terminals, so the session has one size and the layout never shrinks after
