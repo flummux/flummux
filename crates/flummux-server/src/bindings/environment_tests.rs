@@ -100,6 +100,7 @@ fn a_command_line_from_a_shell_never_reads_the_environment() {
         ("$NAME", vec!["list-windows", "-F", "$NAME"]),
         ("$NAME", vec!["list-panes", "-F", "$NAME"]),
         ("$NAME", vec!["choose-tree", "-F", "$NAME"]),
+        ("/$NAME", vec!["new-window", "-c", "/$NAME"]),
         ("/$NAME", vec!["respawn-pane", "-c", "/$NAME"]),
     ];
     for (format, line) in table {
@@ -112,7 +113,7 @@ fn a_command_line_from_a_shell_never_reads_the_environment() {
 }
 
 /// The commands whose `-c` names a start directory.
-const STARTING: [&str; 1] = ["respawn-pane"];
+const STARTING: [&str; 2] = ["new-window", "respawn-pane"];
 
 #[test]
 fn a_start_directory_reads_the_environment_only_in_the_config() {
@@ -142,7 +143,7 @@ fn resolved(toml: &str) -> Result<ServerConfig, String> {
 
 #[test]
 fn a_binding_warns_once_of_each_unset_variable() {
-    let table: [(&str, &str, &str, &[&str]); 6] = [
+    let table: [(&str, &str, &str, &[&str]); 7] = [
         ("bindings", "m", "display-message '$NOPE $NOPE'", &["NOPE"]),
         (
             "root-bindings",
@@ -157,6 +158,7 @@ fn a_binding_warns_once_of_each_unset_variable() {
             &["A", "B"],
         ),
         ("bindings", "k", "send-keys $NOPE", &[]),
+        ("bindings", "c", "new-window -c '/$NOPE'", &["NOPE"]),
         ("bindings", "r", "respawn-pane -c '/$NOPE'", &["NOPE"]),
         (
             "bindings",

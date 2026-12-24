@@ -1,6 +1,6 @@
 //! The help of the commands about panes.
 
-use super::{CommandGroup, HelpText};
+use super::{CommandGroup, HelpText, START_DIRECTORY};
 
 pub(in crate::bindings) const BREAK_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
@@ -150,10 +150,7 @@ pub(in crate::bindings) const RESPAWN_PANE: HelpText = HelpText {
     usage: &["[-k] [-c DIR] [-t PANE] [COMMAND...]"],
     arguments: &[
         ("-k", "End the program that still runs in it first"),
-        (
-            "-c DIR",
-            "The directory to start in: an absolute path, or a format of one",
-        ),
+        START_DIRECTORY,
         ("-t PANE", "The pane (default: the active one)"),
         (
             "COMMAND...",

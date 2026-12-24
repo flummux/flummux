@@ -1,4 +1,5 @@
-//! The command lines that start a program in a pane: `respawn-pane`.
+//! The command lines that start a program in a pane: `new-window` and
+//! `respawn-pane`.
 
 use std::path::Path;
 
@@ -9,19 +10,32 @@ use crate::bindings::scan::Scanned;
 use crate::format::{Format, Scope};
 
 /// The commands that start a program in a pane.
-pub(super) const SPECS: [Spec; 1] = [aliased(
-    "respawnp",
-    Spec {
-        switches: &["-k"],
-        valued: &["-c", "-t"],
-        positionals: usize::MAX,
-        ..plain(
-            "respawn-pane",
-            &help::panes::RESPAWN_PANE,
-            Build::Fallible(build_respawn),
-        )
-    },
-)];
+pub(super) const SPECS: [Spec; 2] = [
+    aliased(
+        "neww",
+        Spec {
+            valued: &["-c"],
+            ..plain(
+                "new-window",
+                &help::windows::NEW_WINDOW,
+                Build::Fallible(build_new_window),
+            )
+        },
+    ),
+    aliased(
+        "respawnp",
+        Spec {
+            switches: &["-k"],
+            valued: &["-c", "-t"],
+            positionals: usize::MAX,
+            ..plain(
+                "respawn-pane",
+                &help::panes::RESPAWN_PANE,
+                Build::Fallible(build_respawn),
+            )
+        },
+    ),
+];
 
 /// The `-c DIR` given to `spec`'s command, a format of the pane it is
 /// expanded against. Fixed text must be empty or an absolute path, as the
@@ -40,6 +54,12 @@ fn start_directory(spec: &Spec, scanned: &Scanned) -> Result<Option<Format>, Com
     relative.map_or(Ok(format), Err)
 }
 
+/// `new-window [-c DIR]`.
+fn build_new_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let cwd = start_directory(spec, scanned)?;
+    Ok(Binding::NewWindow { cwd })
+}
+
 /// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`.
 fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     Ok(Binding::RespawnPane {
@@ -53,13 +73,34 @@ fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineE
 #[cfg(test)]
 mod tests {
     use super::super::super::target::PaneRef;
-    use super::super::{parse_args, parse_command, words};
+    use super::super::{CommandLineError, parse_args, parse_command, words};
     use crate::bindings::Binding;
     use crate::format::{Format, Scope};
     use crate::model::PaneId;
 
     /// The commands whose `-c` names a start directory.
-    const COMMANDS: [&str; 1] = ["respawn-pane"];
+    const COMMANDS: [&str; 2] = ["new-window", "respawn-pane"];
+
+    #[test]
+    fn new_window_takes_a_directory() {
+        let new_window = |cwd| Ok(Binding::NewWindow { cwd });
+        for plain in ["new-window", "neww"] {
+            assert_eq!(parse_command(plain), new_window(None));
+        }
+        let srv = Format::parse("/srv", Scope::Pane, "new-window").unwrap();
+        assert_eq!(parse_command("neww -c /srv"), new_window(Some(srv)));
+        assert_eq!(
+            parse_command("new-window x"),
+            Err(CommandLineError::BadArgument {
+                command: "new-window",
+                argument: "x".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse_command("new-window -d").unwrap_err().to_string(),
+            "unknown flag -d for new-window"
+        );
+    }
 
     #[test]
     fn respawn_pane_takes_a_command_and_where_to_run_it() {

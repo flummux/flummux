@@ -483,7 +483,7 @@ a command line:
 | Command line | Meaning |
 |---|---|
 | `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
-| `new-window` | Open a window |
+| `new-window [-c DIR]` | Open a window. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
 | `send-keys -X [-N COUNT] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |

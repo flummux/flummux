@@ -1,6 +1,6 @@
 //! The help of the commands about windows.
 
-use super::{CommandGroup, HelpText};
+use super::{CommandGroup, HelpText, START_DIRECTORY};
 
 /// The window that `next-layout` and `previous-layout` take.
 const WINDOW_TO_ARRANGE: (&str, &str) = (
@@ -45,8 +45,8 @@ pub(in crate::bindings) const LIST_WINDOWS: HelpText = HelpText {
 pub(in crate::bindings) const NEW_WINDOW: HelpText = HelpText {
     group: CommandGroup::Windows,
     summary: "Open a window in the current session",
-    usage: &[""],
-    arguments: &[],
+    usage: &["[-c DIR]"],
+    arguments: &[START_DIRECTORY],
     details: "",
 };
 

@@ -49,7 +49,7 @@ fn defaults_match_m2() {
     };
     check("\"", Binding::SplitPane(Axis::TopBottom));
     check("%", Binding::SplitPane(Axis::LeftRight));
-    check("c", Binding::NewWindow);
+    check("c", Binding::NewWindow { cwd: None });
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
     check("l", Binding::SelectWindow(WindowTarget::Last));
@@ -410,15 +410,6 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             },
         ),
         (Binding::SplitPane(Axis::TopBottom), open(Axis::TopBottom)),
-        (
-            Binding::NewWindow,
-            Command::NewWindow {
-                session,
-                command: None,
-                cwd: None,
-                focus: true,
-            },
-        ),
         (
             Binding::SelectWindow(WindowTarget::Last),
             Command::SelectWindow {
@@ -1089,7 +1080,7 @@ fn named_table_keys_are_bound_in_their_table() {
     let t = keys.table_named("t").expect("declared");
     assert_eq!(
         keys.get(t, &k("h")).map(|b| b.binding.clone()),
-        Some(Binding::NewWindow)
+        Some(Binding::NewWindow { cwd: None })
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
     assert!(keys.get(TableId::ROOT, &k("h")).is_none());

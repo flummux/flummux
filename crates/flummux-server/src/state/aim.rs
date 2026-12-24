@@ -191,7 +191,7 @@ mod tests {
         for binding in [
             Binding::KillPane(None),
             Binding::ZoomPane,
-            Binding::NewWindow,
+            Binding::NewWindow { cwd: None },
             respawn(None),
         ] {
             let aimed = h.state.aim(&binding, current);

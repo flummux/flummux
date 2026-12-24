@@ -22,6 +22,12 @@ impl State {
         focus: Focus,
     ) -> Result<Option<Command>, CommandError> {
         Ok(Some(match binding {
+            Binding::NewWindow { cwd } => Command::NewWindow {
+                session: focus.session,
+                command: None,
+                cwd: self.start_directory(cwd.as_ref(), focus.pane)?,
+                focus: true,
+            },
             Binding::RespawnPane {
                 kill, cwd, words, ..
             } => Command::RespawnPane {
@@ -87,11 +93,15 @@ impl State {
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::harness::{Harness, P0, P1, dead_split};
+    use flummux_protocol::Size;
+
+    use super::super::harness::{CWD, Harness, INPUT_BACKLOG, P0, P1, dead_split};
     use crate::bindings::{Binding, parse_command};
     use crate::command::Command;
     use crate::format::{Format, Scope};
     use crate::model::PaneId;
+    use crate::start_dir::StartDir;
+    use crate::testing::config_from;
 
     /// What `line`, run at `pane`, starts a process in, or the error it
     /// gives.
@@ -146,6 +156,41 @@ mod tests {
             directory(&h, "respawn-pane -c '/srv/#{pane_id}'", P1),
             Ok(Some("/srv/%1".into()))
         );
+        assert_eq!(
+            directory(&h, "new-window -c '/srv/#{pane_id}'", P0),
+            Ok(Some("/srv/%0".into()))
+        );
+    }
+
+    #[test]
+    fn a_plain_new_window_names_nothing() {
+        let (h, _rx) = Harness::viewing_pair();
+        let focus = h.state.focus_of_pane(P1).unwrap();
+        let command = h
+            .state
+            .launch_command(&Binding::NewWindow { cwd: None }, focus);
+        assert_eq!(
+            command.ok().flatten(),
+            Some(Command::NewWindow {
+                session: focus.session,
+                command: None,
+                cwd: None,
+                focus: true,
+            })
+        );
+    }
+
+    #[test]
+    fn a_key_opens_a_window_where_the_pane_is() {
+        let toml = "[options]\nstatus = \"off\"\n[bindings]\nc = 'new-window -c \"#{pane_current_path}\"'\n";
+        let (mut h, _rx) =
+            Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, Size::new(80, 24));
+        h.input(1, b"\x02c");
+        let started = h.last_spawn().1.cwd;
+        assert_eq!(started, StartDir::Remembered(Some(CWD.into())), "unread");
+        h.foreground.set_directory("/srv/www");
+        h.input(1, b"\x02c");
+        assert_eq!(h.last_spawn().1.cwd, StartDir::Named("/srv/www".into()));
     }
 
     #[test]

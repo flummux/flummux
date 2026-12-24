@@ -293,17 +293,11 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 37] = [
+const SPECS: [Spec; 36] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
             Binding::Detach
-        }),
-    ),
-    aliased(
-        "neww",
-        fixed("new-window", &help::windows::NEW_WINDOW, |_| {
-            Binding::NewWindow
         }),
     ),
     Spec {
@@ -1007,9 +1001,7 @@ mod tests {
 
     #[test]
     fn parses_every_form() {
-        use Binding::{
-            Detach, NewWindow, SelectPane, SelectWindow, SelectWindowAt, SplitPane, ZoomPane,
-        };
+        use Binding::{Detach, SelectPane, SelectWindow, SelectWindowAt, SplitPane, ZoomPane};
         let table = [
             ("split-window", SplitPane(Axis::TopBottom)),
             ("split-window -v", SplitPane(Axis::TopBottom)),
@@ -1040,7 +1032,7 @@ mod tests {
                 Binding::ResizePane(Direction::Down, 1000),
             ),
             ("resize-pane -Z", ZoomPane),
-            ("new-window", NewWindow),
+            ("new-window", Binding::NewWindow { cwd: None }),
             ("kill-pane", Binding::KillPane(None)),
             (
                 "kill-pane -t %3",

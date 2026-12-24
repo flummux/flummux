@@ -60,7 +60,11 @@ pub(crate) enum Binding {
     /// Split the active pane along an axis.
     SplitPane(Axis),
     /// Open a window in the client's session.
-    NewWindow,
+    NewWindow {
+        /// Where its pane starts (`-c`), a format of the active pane; the
+        /// session's directory when `None` or when it expands to nothing.
+        cwd: Option<Format>,
+    },
     /// Select a window of the client's session: the next, previous or last.
     SelectWindow(WindowTarget),
     /// Select the window a `-t` target names.
@@ -246,7 +250,7 @@ impl Binding {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(options.format()),
-            Binding::RespawnPane { cwd, .. } => cwd.as_ref(),
+            Binding::NewWindow { cwd } | Binding::RespawnPane { cwd, .. } => cwd.as_ref(),
             _ => self.format(),
         }
     }
@@ -660,12 +664,6 @@ pub(crate) fn command_for(
             cwd: None,
             focus: true,
         },
-        Binding::NewWindow => Command::NewWindow {
-            session: focus.session,
-            command: None,
-            cwd: None,
-            focus: true,
-        },
         Binding::SelectWindow(target) => Command::SelectWindow {
             session: focus.session,
             target,
@@ -713,6 +711,7 @@ pub(crate) fn command_for(
         | Binding::JoinPane { .. }
         | Binding::Arrange(_)
         | Binding::SwitchSession(_)
+        | Binding::NewWindow { .. }
         | Binding::RespawnPane { .. } => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }

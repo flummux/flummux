@@ -650,7 +650,9 @@ impl State {
                 focus: *select,
             }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
-            Binding::RespawnPane { .. } => self.launch_command(binding, focus)?,
+            Binding::NewWindow { .. } | Binding::RespawnPane { .. } => {
+                self.launch_command(binding, focus)?
+            }
             Binding::SwitchSession(_) => {
                 Some(Command::show_session(requester.client(), focus.session))
             }
