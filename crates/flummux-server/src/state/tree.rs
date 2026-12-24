@@ -1,6 +1,8 @@
 //! `choose-tree` on a client: opening its tree, the keys and the mouse it
 //! takes, and closing it.
 
+use flummux_protocol::Size;
+
 use crate::bindings::TableId;
 use crate::command::{
     Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
@@ -120,7 +122,7 @@ impl State {
     /// selection, folds a line, or ends the tree, quitting it or choosing a
     /// line.
     fn press_tree(&mut self, client: ClientId, key: Key) -> TreeTake {
-        let pressed = self.act_on_tree(client, |view, nodes, rows| view.press(key, nodes, rows));
+        let pressed = self.act_on_tree(client, |view, nodes, body| view.press(key, nodes, body));
         match pressed {
             None => TreeTake::Pass,
             Some(Press::Ignored | Press::Redraw) => TreeTake::Taken,
@@ -148,21 +150,21 @@ impl State {
     /// Moves the selection of the tree on `client`'s screen as `input`, the
     /// mouse in it, asks.
     pub(in crate::state) fn point_in_tree(&mut self, client: ClientId, input: BoxMouse) {
-        self.act_on_tree(client, |view, nodes, rows| view.point(input, nodes, rows));
+        self.act_on_tree(client, |view, nodes, body| view.point(input, nodes, body));
     }
 
     /// Runs `act` on the view of the tree on `client`'s screen, given the
-    /// tree's nodes as they are now and the lines it shows, and has the
+    /// tree's nodes as they are now and the size of its panel's body, and has the
     /// client redrawn if that changed the view. `None` if it shows no tree.
     fn act_on_tree(
         &mut self,
         client: ClientId,
-        act: impl FnOnce(&mut TreeView, &[Node], usize) -> Press,
+        act: impl FnOnce(&mut TreeView, &[Node], Size) -> Press,
     ) -> Option<Press> {
         let nodes = tree_nodes(&self.tree_rows(Shown::default()));
         let boxes = &mut self.clients.get_mut(&client)?.boxes;
-        let rows = usize::from(boxes.shown_tree()?.panel.body_size().rows);
-        let done = act(&mut boxes.shown_tree_mut()?.view, &nodes, rows);
+        let body = boxes.shown_tree()?.panel.body_size();
+        let done = act(&mut boxes.shown_tree_mut()?.view, &nodes, body);
         if done == Press::Redraw {
             self.redraw_client(client);
         }

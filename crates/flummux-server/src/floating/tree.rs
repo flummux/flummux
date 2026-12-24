@@ -5,6 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use flummux_protocol::Size;
+
 use crate::command::{Actor, Direction, TreeOptions};
 use crate::floating::BoxMouse;
 use crate::keys::{Key, KeyCode, Mods};
@@ -12,6 +14,8 @@ use crate::model::{PaneId, SessionId, WindowId};
 use crate::render::Glyphs;
 
 pub(crate) mod preview;
+
+use preview::{Preview, Split, Strip};
 
 /// One thing the tree lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,10 +60,14 @@ pub(crate) struct Node {
     pub(crate) last: bool,
     /// Whether any item hangs off this one.
     pub(crate) children: bool,
+    /// Whether it is the active window of its session or the active pane of
+    /// its window.
+    pub(crate) active: bool,
 }
 
 /// The nodes of `items`, each an item and its parent, given in tree order:
-/// every item after its parent and before its parent's next sibling.
+/// every item after its parent and before its parent's next sibling. None is
+/// marked active.
 pub(crate) fn nodes(items: &[(Item, Option<Item>)]) -> Vec<Node> {
     items
         .iter()
@@ -74,6 +82,7 @@ pub(crate) fn nodes(items: &[(Item, Option<Item>)]) -> Vec<Node> {
                     .take_while(|(next, _)| next.depth() >= item.depth())
                     .all(|(_, next_parent)| *next_parent != parent),
                 children: later.first().is_some_and(|(_, p)| *p == Some(item)),
+                active: false,
             }
         })
         .collect()
@@ -142,19 +151,28 @@ pub(crate) enum Press {
 /// What a key asks of the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    First,
-    Last,
+    Move(Move),
     Unfold,
     Fold,
     UnfoldAll,
     FoldAll,
     Choose,
     Shortcut(usize),
+    Preview,
+    ShiftLeft,
+    ShiftRight,
     Quit,
+}
+
+/// Where a key moves the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Move {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    First,
+    Last,
 }
 
 /// How many lines have a shortcut key.
@@ -199,22 +217,25 @@ fn action(key: Key) -> Option<Action> {
         return None;
     }
     Some(match key.code {
-        KeyCode::Arrow(Direction::Up) | KeyCode::Char('k' | '\x10') => Action::Up,
-        KeyCode::Arrow(Direction::Down) | KeyCode::Char('j' | '\x0e') => Action::Down,
-        KeyCode::PageUp => Action::PageUp,
-        KeyCode::PageDown => Action::PageDown,
-        KeyCode::Home | KeyCode::Char('g') => Action::First,
-        KeyCode::End | KeyCode::Char('G') => Action::Last,
+        KeyCode::Arrow(Direction::Up) | KeyCode::Char('k' | '\x10') => Action::Move(Move::Up),
+        KeyCode::Arrow(Direction::Down) | KeyCode::Char('j' | '\x0e') => Action::Move(Move::Down),
+        KeyCode::PageUp => Action::Move(Move::PageUp),
+        KeyCode::PageDown => Action::Move(Move::PageDown),
+        KeyCode::Home | KeyCode::Char('g') => Action::Move(Move::First),
+        KeyCode::End | KeyCode::Char('G') => Action::Move(Move::Last),
         KeyCode::Arrow(Direction::Right) | KeyCode::Char('l' | '+') => Action::Unfold,
         KeyCode::Arrow(Direction::Left) | KeyCode::Char('h' | '-') => Action::Fold,
         KeyCode::Char('\r') => Action::Choose,
+        KeyCode::Char('v') => Action::Preview,
+        KeyCode::Char('<') => Action::ShiftLeft,
+        KeyCode::Char('>') => Action::ShiftRight,
         KeyCode::Escape | KeyCode::Char('q' | '\x07') => Action::Quit,
         _ => return shortcut_index(key).map(Action::Shortcut),
     })
 }
 
 /// What the person sees of the tree: which items are folded, which is
-/// selected, and which line is at the top of the screen.
+/// selected, which line is at the top of the screen, and the preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TreeView {
     /// Which items are folded unless toggled.
@@ -228,10 +249,17 @@ pub(crate) struct TreeView {
     at: usize,
     /// The line at the top of the screen.
     top: usize,
+    /// What shows under the list while there is room for it.
+    preview: Preview,
+    /// How far the columns of the preview of this item, the selected one, are
+    /// shifted to the right. The ends that hold it back depend on the width,
+    /// so it can be past them after a resize.
+    shift: (Item, isize),
 }
 
 impl TreeView {
-    /// A view that folds by `collapsed` and selects `selected`.
+    /// A view that folds by `collapsed` and selects `selected`, with no
+    /// preview.
     pub(crate) fn new(collapsed: Collapsed, selected: Item) -> TreeView {
         TreeView {
             collapsed,
@@ -239,7 +267,45 @@ impl TreeView {
             selected,
             at: 0,
             top: 0,
+            preview: Preview::Off,
+            shift: (selected, 0),
         }
+    }
+
+    /// This view with `preview` under its list.
+    pub(crate) fn with_preview(self, preview: Preview) -> TreeView {
+        TreeView { preview, ..self }
+    }
+
+    /// The selected item.
+    pub(crate) fn selected(&self) -> Item {
+        self.selected
+    }
+
+    /// How a panel body of size `body` is shared between the list of `lines`
+    /// lines and the preview.
+    pub(crate) fn split(&self, lines: usize, body: Size) -> Split {
+        preview::split(self.preview, lines, body)
+    }
+
+    /// The columns of a preview `cols` wide: the children of the selected
+    /// session or window among `nodes`, or the selected pane alone.
+    pub(crate) fn strip(&self, nodes: &[Node], cols: u16) -> Strip {
+        self.strip_shifted(nodes, cols, self.shift.1)
+    }
+
+    /// The columns [`TreeView::strip`] would give if they were shifted by
+    /// `shift`.
+    fn strip_shifted(&self, nodes: &[Node], cols: u16, shift: isize) -> Strip {
+        if matches!(self.selected, Item::Pane(_)) {
+            return preview::strip(1, 0, 0, cols);
+        }
+        let children: Vec<&Node> = nodes
+            .iter()
+            .filter(|node| node.parent == Some(self.selected))
+            .collect();
+        let active = children.iter().position(|node| node.active).unwrap_or(0);
+        preview::strip(children.len(), active, shift, cols)
     }
 
     /// The line of the selected item.
@@ -291,12 +357,13 @@ impl TreeView {
         lines
     }
 
-    /// Settles the view on `nodes` for a screen of `rows` lines and gives
+    /// Settles the view on `nodes` for a panel body of size `body` and gives
     /// its lines. The selection stays on its item; when a fold hides it, it
     /// moves to its nearest visible ancestor, and when the item is gone, to
     /// the line it was on, or the last line. The top line moves so that the
-    /// selection shows.
-    pub(crate) fn settle(&mut self, nodes: &[Node], rows: usize) -> Vec<Line> {
+    /// selection shows in the rows of the list. The preview of a new
+    /// selection is not shifted.
+    pub(crate) fn settle(&mut self, nodes: &[Node], body: Size) -> Vec<Line> {
         self.toggled
             .retain(|item| nodes.iter().any(|node| node.item == *item));
         let lines = self.lines(nodes);
@@ -322,7 +389,10 @@ impl TreeView {
         };
         self.at = found.unwrap_or(self.at.min(last));
         self.selected = lines[self.at].node.item;
-        let rows = rows.max(1);
+        if self.shift.0 != self.selected {
+            self.shift = (self.selected, 0);
+        }
+        let rows = self.split(lines.len(), body).list.max(1);
         self.top = self
             .top
             .min(self.at)
@@ -331,10 +401,11 @@ impl TreeView {
         lines
     }
 
-    /// Acts on `key` typed in a tree of `nodes` on a screen of `rows` lines.
-    /// A shortcut chooses its line only while that line is on the screen.
-    pub(crate) fn press(&mut self, key: Key, nodes: &[Node], rows: usize) -> Press {
-        let lines = self.settle(nodes, rows);
+    /// Acts on `key` typed in a tree of `nodes` in a panel body of size `body`.
+    /// A shortcut chooses its line only while that line is on the screen. The
+    /// keys of the preview do nothing in a body too small for one.
+    pub(crate) fn press(&mut self, key: Key, nodes: &[Node], body: Size) -> Press {
+        let lines = self.settle(nodes, body);
         let Some(action) = action(key) else {
             return Press::Ignored;
         };
@@ -345,14 +416,10 @@ impl TreeView {
             return Press::Ignored;
         };
         let before = self.clone();
-        let rows = rows.max(1);
-        let target = match action {
-            Action::Up => Some(self.at.checked_sub(1).unwrap_or(last)),
-            Action::Down => Some(if self.at == last { 0 } else { self.at + 1 }),
-            Action::PageUp => Some(self.at.saturating_sub(rows)),
-            Action::PageDown => Some((self.at + rows).min(last)),
-            Action::First => Some(0),
-            Action::Last => Some(last),
+        let split = self.split(lines.len(), body);
+        let rows = split.list.max(1);
+        match action {
+            Action::Move(to) => self.select(self.line_at(to, last, rows), &lines),
             Action::Choose => return Press::Choose(self.selected),
             Action::Shortcut(index) => {
                 return lines
@@ -362,30 +429,58 @@ impl TreeView {
             }
             Action::Unfold | Action::Fold => {
                 self.fold(&lines[self.at], action == Action::Fold);
-                None
             }
             Action::UnfoldAll | Action::FoldAll => {
                 self.fold_all(action == Action::FoldAll);
-                None
             }
-            Action::Quit => None,
-        };
-        if let Some(target) = target {
-            self.select(target, &lines);
+            Action::Preview if preview::has_room(body) => self.preview = self.preview.next(),
+            Action::ShiftLeft => self.shift_by(-1, nodes, split),
+            Action::ShiftRight => self.shift_by(1, nodes, split),
+            Action::Preview | Action::Quit => {}
         }
-        self.settle(nodes, rows);
+        self.settle(nodes, body);
         self.changed_from(&before)
     }
 
-    /// Acts on `input`, the mouse in a tree of `nodes` on a screen of `rows`
-    /// lines: a turn of the wheel moves the selection a line, stopping at
-    /// the ends, and a press selects the line on its row, if there is one.
-    /// It never chooses.
-    pub(crate) fn point(&mut self, input: BoxMouse, nodes: &[Node], rows: usize) -> Press {
-        let lines = self.settle(nodes, rows);
+    /// The line the selection goes to by `to`, in a tree whose last line is
+    /// `last` and whose list has `rows` rows.
+    fn line_at(&self, to: Move, last: usize, rows: usize) -> usize {
+        match to {
+            Move::Up => self.at.checked_sub(1).unwrap_or(last),
+            Move::Down if self.at == last => 0,
+            Move::Down => self.at + 1,
+            Move::PageUp => self.at.saturating_sub(rows),
+            Move::PageDown => (self.at + rows).min(last),
+            Move::First => 0,
+            Move::Last => last,
+        }
+    }
+
+    /// Shifts the columns of the preview of `split`, if it has one, by `by`
+    /// from where they are now, unless that is an end.
+    fn shift_by(&mut self, by: isize, nodes: &[Node], split: Split) {
+        let Some(size) = split.preview else {
+            return;
+        };
+        let now = self.strip(nodes, size.cols).shift;
+        let shifted = self.strip_shifted(nodes, size.cols, now + by).shift;
+        if shifted != now {
+            self.shift.1 = shifted;
+        }
+    }
+
+    /// Acts on `input`, the mouse in a tree of `nodes` in a panel body of
+    /// size `body`: a turn of the wheel moves the selection a line, stopping at
+    /// the ends, and a press selects the line on its row of the list, if
+    /// there is one. It never chooses.
+    pub(crate) fn point(&mut self, input: BoxMouse, nodes: &[Node], body: Size) -> Press {
+        let lines = self.settle(nodes, body);
         let target = match input {
             BoxMouse::Wheel { back: true } => self.at.saturating_sub(1),
             BoxMouse::Wheel { back: false } => self.at + 1,
+            BoxMouse::Press { row } if row >= self.split(lines.len(), body).list => {
+                return Press::Ignored;
+            }
             BoxMouse::Press { row } => self.top + row,
         };
         if target >= lines.len() {
@@ -393,7 +488,7 @@ impl TreeView {
         }
         let before = self.clone();
         self.select(target, &lines);
-        self.settle(nodes, rows);
+        self.settle(nodes, body);
         self.changed_from(&before)
     }
 

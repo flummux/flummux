@@ -53,6 +53,16 @@ impl TreeRow {
         }
     }
 
+    /// Whether the row's item is the active one of its parent; never for a
+    /// session.
+    pub(crate) fn is_active(&self) -> bool {
+        match self {
+            TreeRow::Session(_) => false,
+            TreeRow::Window(row) => row.active,
+            TreeRow::Pane(row) => row.active,
+        }
+    }
+
     /// The row as a format reads it.
     pub(crate) fn fields(&self) -> &dyn SessionFields {
         match self {
@@ -83,7 +93,11 @@ impl InSession for TreeRow {
 pub(crate) fn tree_nodes(rows: &[TreeRow]) -> Vec<Node> {
     let items: Vec<(Item, Option<Item>)> =
         rows.iter().map(|row| (row.item(), row.parent())).collect();
-    nodes(&items)
+    let mut nodes = nodes(&items);
+    for (node, row) in nodes.iter_mut().zip(rows) {
+        node.active = row.is_active();
+    }
+    nodes
 }
 
 /// Which values that change on their own a tree's format may read. The others
@@ -202,7 +216,7 @@ impl State {
         let panel = boxes.shown_tree()?.panel.clone();
         let size = panel.body_size();
         let view = &mut boxes.shown_tree_mut()?.view;
-        let lines = view.settle(&nodes, usize::from(size.rows));
+        let lines = view.settle(&nodes, size);
         let (top, at) = (view.top(), view.selected_at());
         let tree = self
             .clients
