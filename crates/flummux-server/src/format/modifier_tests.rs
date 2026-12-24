@@ -17,11 +17,23 @@ fn options() -> UserOptions {
     ])
 }
 
-/// The expansion of a parsed format against [`sample`] and [`options`], or
-/// the text of the error that parsing or expanding it gives.
-fn shown(format: Result<Format, FormatError>) -> Result<String, String> {
+/// The expansion of a parsed format against [`sample`] and `user`, or the
+/// text of the error that parsing or expanding it gives.
+fn shown_with(format: Result<Format, FormatError>, user: &UserOptions) -> Result<String, String> {
     let format = format.map_err(|error| error.to_string())?;
-    expand_parsed(&format, &sample(), UserValues::new(&options(), None))
+    expand_parsed(&format, &sample(), UserValues::new(user, None))
+}
+
+/// [`shown_with`] the user options of [`options`].
+fn shown(format: Result<Format, FormatError>) -> Result<String, String> {
+    shown_with(format, &options())
+}
+
+/// `text` parsed as a pane format of the configuration, with `home` as the
+/// value of `HOME`.
+fn config(text: &str, home: Option<&str>) -> Result<Format, FormatError> {
+    let environment = home.map(|home| ("HOME", home)).into_iter().collect();
+    Format::parse_in(text, Scope::Pane, "x", Some(&environment))
 }
 
 /// `text` parsed as a pane format that is not from the configuration.
@@ -183,8 +195,7 @@ fn a_status_format_writes_a_percent_twice() {
 #[test]
 fn a_character_the_format_reads_is_no_delimiter() {
     let dollar = "#{s$a$b$:@v}";
-    let config = Format::parse_in(dollar, Scope::Pane, "x", Some(&Environment::default()));
-    assert_eq!(shown(config), unsupported(dollar));
+    assert_eq!(shown(config(dollar, None)), unsupported(dollar));
     for text in [dollar, "#{s%a%b%:@v}"] {
         assert_eq!(shown(status(text)), unsupported(text));
     }
@@ -268,4 +279,87 @@ fn no_short_substitution_panics() {
         }
     }
     assert_ne!(expanded, 0);
+}
+
+#[test]
+fn a_variable_matches_as_literal_text() {
+    let path = r"#{s!^$HOME(/|$)!~\1!:@p}";
+    for (home, text, searched, expected) in [
+        ("/home/a.b", path, "/home/a.b/src", "~/src"),
+        ("/home/a.b", path, "/home/axb/src", "/home/axb/src"),
+        ("/h/a b+(c", r"#{s!^${HOME}(/|$)!~\1!:@p}", "/h/a b+(c", "~"),
+        ("a b", "#{s/(?x) $HOME $/X/:@p}", "a b", "X"),
+        ("ab", "#{s/^$HOME*$/X/:@p}", "ababab", "X"),
+        (r"\1", "#{s/(a)/$HOME/:@p}", "a", r"\1341"),
+        ("x", "#{s/a$$/X/:@p}", "aa", "aX"),
+        ("", "#{s/$HOME/X/:@p}", "ab", "ab"),
+    ] {
+        let user = user_options(&[("p", searched)]);
+        let shown = shown_with(config(text, Some(home)), &user);
+        assert_eq!(shown.as_deref(), Ok(expected), "{text} in {searched}");
+    }
+    let user = user_options(&[("p", "/home/a.b/src")]);
+    assert_eq!(
+        shown_with(listed(path), &user),
+        Ok("/home/a.b/src".into()),
+        "not from the configuration"
+    );
+}
+
+#[test]
+fn a_variable_that_cannot_be_literal_is_refused() {
+    let of_pattern = |pattern: &str| format!("#{{s/{pattern}/x/:@v}}");
+    for home in [Some("ab"), Some("("), None] {
+        let error = |text: &str| config(text, home).unwrap_err().to_string();
+        let reference = |written: &str| {
+            format!(
+                r"in an s, an environment variable cannot follow a \ or stand in [...]: {written}"
+            )
+        };
+        for pattern in [
+            r"\$HOME",
+            "[$HOME]",
+            "[^a$HOME]",
+            "[[#:alpha#:]$HOME]",
+            r"a\$HOME(b)",
+            r"\$HOME\$HOME",
+        ] {
+            assert_eq!(
+                error(&of_pattern(pattern)),
+                reference(pattern),
+                "{pattern} with {home:?}"
+            );
+        }
+        assert_eq!(error(r"#{s/a/\$HOME/:@v}"), reference(r"\$HOME"));
+        for pattern in [r"\\$HOME", "[a]$HOME", "($HOME)"] {
+            assert!(
+                config(&of_pattern(pattern), home).is_ok(),
+                "{pattern} with {home:?}"
+            );
+        }
+        assert_eq!(
+            error(&of_pattern(r"(\$HOME")),
+            r"invalid pattern in format: (\$HOME: found open group without closing ')'"
+        );
+        let flags = error(&of_pattern("(?i${HOME}s)a"));
+        assert!(
+            flags.starts_with("invalid pattern in format: (?i${HOME}s)a: "),
+            "{flags}"
+        );
+    }
+}
+
+#[test]
+fn a_variable_too_large_for_a_pattern_fails_the_expansion() {
+    let long = "v".repeat(100_000);
+    let format = || config("#{s/$HOME/x/:@p}", Some(&long));
+    let error = "the pattern of an s is too large with its environment variables";
+    assert_eq!(
+        shown_with(format(), &user_options(&[("p", "v")])),
+        Err(error.into())
+    );
+    assert_eq!(
+        shown_with(format(), &user_options(&[("p", "")])),
+        Ok(String::new())
+    );
 }

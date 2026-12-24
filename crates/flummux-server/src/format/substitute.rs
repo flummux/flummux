@@ -37,14 +37,31 @@ pub(super) struct Argument<'t> {
 }
 
 impl Argument<'_> {
-    /// The text of the parts together.
-    fn text(&self) -> String {
+    /// The text of the parts together, with what `stand_in` gives for the
+    /// index and the text of each value in its place.
+    fn source(&self, stand_in: impl Fn(usize, &str) -> String) -> String {
         self.parts
             .iter()
-            .map(|part| match part {
-                Part::Own(text) | Part::Value(text) => text.as_str(),
+            .enumerate()
+            .map(|(at, part)| match part {
+                Part::Own(text) => text.clone(),
+                Part::Value(value) => stand_in(at, value),
             })
             .collect()
+    }
+
+    /// The indices of the values among the parts.
+    fn values(&self) -> impl Iterator<Item = usize> {
+        self.parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| matches!(part, Part::Value(_)))
+            .map(|(at, _)| at)
+    }
+
+    /// Whether the text of every part is empty.
+    fn is_empty(&self) -> bool {
+        self.source(|_, value| value.to_owned()).is_empty()
     }
 }
 
@@ -64,6 +81,87 @@ enum Pattern {
     Empty,
     /// The matches of a regular expression.
     Compiled(Compiled),
+    /// Nothing can be: the values of environment variables make the pattern
+    /// too large. The format still loads, since whether it does never
+    /// depends on a value.
+    TooLarge,
+}
+
+impl Pattern {
+    /// Compiles `written`, each environment variable's value in it as
+    /// literal text, and gives how many groups it has, the whole match
+    /// included.
+    ///
+    /// # Errors
+    ///
+    /// [`FormatError::Pattern`] if it does not compile or is too large as
+    /// the format writes it, and those of [`groups_around_values`].
+    fn new(written: &Argument<'_>, ignore_case: bool) -> Result<(Pattern, usize), FormatError> {
+        let groups = match written.values().next() {
+            Some(_) => Some(groups_around_values(written, ignore_case)?),
+            None => None,
+        };
+        if written.is_empty() {
+            return Ok((Pattern::Empty, groups.unwrap_or(1)));
+        }
+        let source = written.source(|_, value| literal(value));
+        match (Compiled::new(&source, ignore_case), groups) {
+            (Ok(compiled), groups) => {
+                let groups = groups.unwrap_or_else(|| compiled.regex.captures_len());
+                Ok((Pattern::Compiled(compiled), groups))
+            }
+            (Err(_), Some(groups)) => Ok((Pattern::TooLarge, groups)),
+            (Err(error), None) => Err(invalid(written, &error)),
+        }
+    }
+}
+
+/// The error for the pattern `written`, which `regex-lite` refuses with
+/// `error`.
+fn invalid(written: &Argument<'_>, error: &regex_lite::Error) -> FormatError {
+    FormatError::Pattern {
+        pattern: written.written.to_owned(),
+        reason: error.to_string(),
+    }
+}
+
+/// How many groups the pattern `written`, which names environment
+/// variables, has, the whole match included. It looks at no variable's
+/// value, only at where the values stand, by compiling the pattern with
+/// other text in their places:
+///
+/// - `-` is one plain character everywhere, so what this refuses is wrong
+///   whatever the values are.
+/// - `(` is a plain character after a `\` that escapes it and inside `[…]`,
+///   where a value could not be literal text; anywhere else it opens a group
+///   that nothing closes. So a pattern that compiles with it is refused.
+/// - `(?:)` is what an empty value gives. This refuses a value inside the
+///   flags of a group, `(?i${NAME}s)`, which the other two let through.
+///
+/// # Errors
+///
+/// [`FormatError::Pattern`] if the pattern is wrong or too large whatever
+/// the values are, and [`FormatError::Reference`] if one of them cannot be
+/// literal text.
+fn groups_around_values(written: &Argument<'_>, ignore_case: bool) -> Result<usize, FormatError> {
+    let compiled = |stand_in: &dyn Fn(usize) -> &'static str| {
+        let source = written.source(|at, _| stand_in(at).to_owned());
+        compile(&source, ignore_case, MAX_WEIGHT).map_err(|error| invalid(written, &error))
+    };
+    compiled(&|_| "-")?;
+    for value in written.values() {
+        if compiled(&|at| if at == value { "(" } else { "-" }).is_ok() {
+            return Err(FormatError::Reference(written.written.to_owned()));
+        }
+    }
+    Ok(compiled(&|_| "(?:)")?.captures_len())
+}
+
+/// A pattern that matches the text `value`, as one unit to a quantifier.
+/// Each character is written as its number, which no flag of the pattern
+/// around it gives another meaning.
+fn literal(value: &str) -> String {
+    format!("(?:{})", value.escape_unicode())
 }
 
 /// One piece of what is written for a match.
@@ -138,33 +236,25 @@ fn compile(source: &str, ignore_case: bool, weight: usize) -> Result<Regex, rege
 
 impl Substitution {
     /// The substitution of `replacement` for each match of `pattern`,
-    /// ignoring case when `ignore_case` is set.
+    /// ignoring case when `ignore_case` is set. The value of an environment
+    /// variable is literal text in both.
     ///
     /// # Errors
     ///
     /// [`FormatError::Pattern`] for a pattern that does not compile or is
-    /// too large, and [`FormatError::NoGroup`] for a replacement that names
-    /// a group the pattern does not have.
+    /// too large as the format writes it, [`FormatError::Reference`] for an
+    /// environment variable where it cannot be literal text, and
+    /// [`FormatError::NoGroup`] for a replacement that names a group the
+    /// pattern does not have.
     pub(super) fn new(
         pattern: &Argument<'_>,
         replacement: &Argument<'_>,
         ignore_case: bool,
     ) -> Result<Substitution, FormatError> {
-        let source = pattern.text();
-        let (pattern, groups) = if source.is_empty() {
-            (Pattern::Empty, 1)
-        } else {
-            let compiled =
-                Compiled::new(&source, ignore_case).map_err(|error| FormatError::Pattern {
-                    pattern: pattern.written.to_owned(),
-                    reason: error.to_string(),
-                })?;
-            let groups = compiled.regex.captures_len();
-            (Pattern::Compiled(compiled), groups)
-        };
+        let (pattern, groups) = Pattern::new(pattern, ignore_case)?;
         Ok(Substitution {
             pattern,
-            replacement: inserts(&replacement.text(), groups)?,
+            replacement: inserts(replacement, groups)?,
         })
     }
 
@@ -174,12 +264,15 @@ impl Substitution {
     ///
     /// # Errors
     ///
-    /// [`ExpandError::ValueTooLong`] for a text of more than
-    /// [`MAX_VALUE_BYTES`], else the error of the limit that runs out.
+    /// [`ExpandError::PatternTooLarge`] for a pattern that environment
+    /// variables make too large, [`ExpandError::ValueTooLong`] for a text of
+    /// more than [`MAX_VALUE_BYTES`], else the error of the limit that runs
+    /// out.
     pub(super) fn apply(&self, text: &str, limits: &mut Limits) -> Result<String, ExpandError> {
         let compiled = match &self.pattern {
             _ if text.is_empty() => return Ok(String::new()),
             Pattern::Empty => return Ok(text.to_owned()),
+            Pattern::TooLarge => return Err(ExpandError::PatternTooLarge),
             Pattern::Compiled(compiled) => compiled,
         };
         if text.len() > MAX_VALUE_BYTES {
@@ -231,34 +324,59 @@ fn write(out: &mut String, text: &str, limits: &mut Limits) -> Result<(), Expand
     Ok(())
 }
 
-/// What the replacement `text` writes for a match of a pattern with `groups`
-/// groups, the whole match included: `\0` to `\9` are groups, a `\` before
-/// any other character is that character, and one at the end is itself.
-fn inserts(text: &str, groups: usize) -> Result<Vec<Insert>, FormatError> {
+/// What `replacement` writes for a match of a pattern with `groups` groups,
+/// the whole match included: `\0` to `\9` are groups, a `\` before any other
+/// character is that character, and one at the end is itself. The value of
+/// an environment variable is written as it is.
+///
+/// # Errors
+///
+/// [`FormatError::NoGroup`] for a group the pattern does not have, and
+/// [`FormatError::Reference`] for a value after a `\` that escapes it.
+fn inserts(replacement: &Argument<'_>, groups: usize) -> Result<Vec<Insert>, FormatError> {
     let mut inserts = Vec::new();
-    let mut chars = text.chars();
-    while let Some(first) = chars.next() {
-        let escaped = if first == '\\' { chars.next() } else { None };
-        match escaped.and_then(|c| c.to_digit(10)) {
-            Some(digit) => {
-                let group = digit as usize;
-                if group >= groups {
-                    return Err(FormatError::NoGroup(group));
-                }
-                inserts.push(Insert::Group(group));
+    let mut parts = replacement.parts.iter().peekable();
+    while let Some(part) = parts.next() {
+        let text = match part {
+            Part::Own(text) => text,
+            Part::Value(value) => {
+                push_text(&mut inserts, value);
+                continue;
             }
-            None => push_char(&mut inserts, escaped.unwrap_or(first)),
+        };
+        let mut rest = text.as_str();
+        while let Some((before, after)) = rest.split_once('\\') {
+            push_text(&mut inserts, before);
+            let mut chars = after.chars();
+            match chars.next() {
+                None if parts.peek().is_some() => {
+                    return Err(FormatError::Reference(replacement.written.to_owned()));
+                }
+                None => push_text(&mut inserts, "\\"),
+                Some(escaped) => match escaped.to_digit(10) {
+                    Some(digit) if digit as usize >= groups => {
+                        return Err(FormatError::NoGroup(digit as usize));
+                    }
+                    Some(digit) => inserts.push(Insert::Group(digit as usize)),
+                    None => push_text(&mut inserts, escaped.encode_utf8(&mut [0; 4])),
+                },
+            }
+            rest = chars.as_str();
         }
+        push_text(&mut inserts, rest);
     }
     Ok(inserts)
 }
 
-/// Appends `c` to the text that ends `inserts`, or as a new one.
-fn push_char(inserts: &mut Vec<Insert>, c: char) {
+/// Appends `text` to the text that ends `inserts`, or as a new one.
+fn push_text(inserts: &mut Vec<Insert>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
     if let Some(Insert::Text(last)) = inserts.last_mut() {
-        last.push(c);
+        last.push_str(text);
     } else {
-        inserts.push(Insert::Text(c.into()));
+        inserts.push(Insert::Text(text.to_owned()));
     }
 }
 

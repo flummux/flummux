@@ -39,7 +39,8 @@
 //! [`Format::parse_status`], which only the options of the configuration
 //! use, read them; for any other format `$` is a character like the rest. A
 //! variable's value is a value like any other: it is never read as a format,
-//! and it is escaped as below.
+//! and it is escaped as below. In the pattern of an `s` it matches as literal
+//! text.
 //!
 //! # Using it
 //!
@@ -301,6 +302,11 @@ pub(crate) enum FormatError {
     /// have; the group's number.
     #[error("the replacement names \\{0}, a group the pattern does not have")]
     NoGroup(usize),
+    /// An environment variable stands in the pattern or the replacement of
+    /// an `s` where its value could not be literal text; the pattern or the
+    /// replacement as written.
+    #[error("in an s, an environment variable cannot follow a \\ or stand in [...]: {0}")]
+    Reference(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -354,6 +360,10 @@ pub enum ExpandError {
     /// The value an `s` would search is longer than it may be.
     #[error("a value of more than {MAX_VALUE_BYTES} bytes is too long for an s")]
     ValueTooLong,
+    /// The values of environment variables make the pattern of an `s` too
+    /// large.
+    #[error("the pattern of an s is too large with its environment variables")]
+    PatternTooLarge,
 }
 
 /// Steps, and bytes if a consumer bounds them, that several expansions
