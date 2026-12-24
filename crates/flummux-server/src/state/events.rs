@@ -145,6 +145,17 @@ impl State {
         })
     }
 
+    /// Whether `client`'s screen has a place for `pane`: it is in the active
+    /// window of the session `client` is attached to, and no other pane is
+    /// zoomed over it. What is drawn over the panes, and a client too small to
+    /// show the whole window, do not count.
+    pub(crate) fn has_on_show(&self, client: ClientId, pane: PaneId) -> bool {
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        attached
+            .and_then(|session| self.sessions.get(&session)?.active_window())
+            .is_some_and(|window| window.panes.contains_key(&pane) && window.shows(pane))
+    }
+
     /// The clients attached to `session`, in id order. Agents are never
     /// attached, so are never listed.
     pub(crate) fn clients_attached_to(&self, session: SessionId) -> Vec<ClientId> {

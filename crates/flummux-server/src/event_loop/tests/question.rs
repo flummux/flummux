@@ -4,6 +4,7 @@
 mod gap;
 mod outlive;
 mod summary;
+mod visible;
 mod withdraw;
 
 use flummux_protocol::{AgentReply, AgentRequest, PromptEnd, PromptOption};
@@ -108,10 +109,32 @@ impl Scene {
     /// The scene under [`ALLOW`] with agent 0's request 1, the question `a`,
     /// on the person's screen.
     fn questioned() -> Scene {
-        let mut s = Scene::new(ALLOW);
+        let mut s = Scene::outside(ALLOW);
         s.send(AGENT, 1, prompt("a"));
         s.assert_shows(&["a?"]);
         s
+    }
+
+    /// The scene under the `[agents]` lines `agents` with agent 0, started in
+    /// `%0`, having asked `a` with request 1 after the person left that pane.
+    fn asked_out_of_view(agents: &str) -> Scene {
+        let mut s = Scene::new(agents);
+        s.person_leaves();
+        s.send(AGENT, 1, prompt("a"));
+        s
+    }
+
+    /// Has the person open window 1, which hides `%0`.
+    fn person_leaves(&mut self) {
+        self.input(PERSON, b"\x02c");
+        self.wire.state.start_queued_panes();
+    }
+
+    /// Brings `%0` back to the person's screen from a command line, which
+    /// works also while a box has their keys.
+    fn person_returns(&mut self) {
+        self.wire
+            .command_line(OTHER, &["select-window", "-t", "w:0"]);
     }
 
     /// [`Scene::questioned`] with request 2, the question `b`, waiting.
@@ -125,7 +148,7 @@ impl Scene {
     /// The scene under [`REQUEST`] with agent 0's questions `ids`, asked from
     /// request 1 on, of which the person has allowed the first four.
     fn four_allowed_of(ids: &[&str]) -> Scene {
-        let mut s = Scene::new(REQUEST);
+        let mut s = Scene::outside(REQUEST);
         for (request, id) in (1..).zip(ids) {
             s.send(AGENT, request, prompt(id));
         }
@@ -207,11 +230,11 @@ impl Scene {
         }
     }
 
-    /// Has the other client choose the first option of its question, and
-    /// asserts that it answers agent 0's request `id` and ends the last one.
+    /// Has client `n` choose the first option of its question, and asserts
+    /// that it answers agent 0's request `id` and ends the last one.
     #[track_caller]
-    fn other_answers(&mut self, id: u64) {
-        self.press(OTHER, &[b"1", b"\r"]);
+    fn chooses_first(&mut self, n: u64, id: u64) {
+        self.press(n, &[b"1", b"\r"]);
         self.assert_over(&[answered(id, &[0], None)]);
     }
 
@@ -267,7 +290,7 @@ fn an_answer_is_the_reply() {
 
 #[test]
 fn several_options_and_text_are_one_answer() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let asks = Ask {
         multiple: true,
         allow_text: true,
@@ -282,7 +305,7 @@ fn several_options_and_text_are_one_answer() {
 
 #[test]
 fn a_question_without_options_takes_text() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let asks = Ask {
         labels: Vec::new(),
         ..Ask::new("a")
@@ -301,7 +324,7 @@ fn an_emoji_typed_or_pasted_reaches_the_agent_as_its_box_shows_it() {
         ("👨\u{200d}👩\u{200d}👧", "👨👩👧"),
     ] {
         for multiple in [false, true] {
-            let mut s = Scene::new(ALLOW);
+            let mut s = Scene::outside(ALLOW);
             let asks = Ask {
                 multiple,
                 allow_text: true,
@@ -358,7 +381,7 @@ fn a_question_goes_with_its_client() {
 #[test]
 fn a_killed_session_ends_its_question_and_the_waiting_one_goes_on_or_ends() {
     for other_is_left in [true, false] {
-        let mut s = Scene::new(ALLOW);
+        let mut s = Scene::outside(ALLOW);
         s.other_in_its_own_session();
         if !other_is_left {
             s.detach(OTHER);
@@ -375,7 +398,7 @@ fn a_killed_session_ends_its_question_and_the_waiting_one_goes_on_or_ends() {
         assert_eq!(s.replies(AGENT), replies);
         assert_eq!(s.questions(OTHER).len(), usize::from(other_is_left));
         if other_is_left {
-            s.other_answers(2);
+            s.chooses_first(OTHER, 2);
         }
         s.assert_over(&[]);
     }
@@ -395,7 +418,7 @@ fn with_nobody_attached_a_question_ends_at_once_waiting_or_not() {
 
 #[test]
 fn the_next_question_goes_to_the_client_in_use() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     s.other_in_its_own_session();
     s.input(PERSON, b"x");
     s.send(AGENT, 1, prompt("a"));
@@ -404,7 +427,7 @@ fn the_next_question_goes_to_the_client_in_use() {
     s.detach_person();
     assert_eq!(s.replies(AGENT), [ended(1, PromptEnd::ClientGone)]);
     assert_eq!(s.questions(OTHER), ["b?"]);
-    s.other_answers(2);
+    s.chooses_first(OTHER, 2);
 }
 
 #[test]
@@ -458,7 +481,7 @@ fn text_over_a_limit_cannot_show_nor_is_the_person_asked_about_it() {
         },
     ];
     for agents in [ALLOW, REQUEST] {
-        let mut s = Scene::new(agents);
+        let mut s = Scene::outside(agents);
         for asks in too_long.clone() {
             s.send(AGENT, 1, asks.request());
             s.assert_over(&[ended(1, PromptEnd::CannotShow)]);
@@ -533,7 +556,7 @@ fn invalid_asks() -> Vec<(Ask, &'static str)> {
 #[test]
 fn an_invalid_question_is_an_error_whoever_asks() {
     for agents in [ALLOW, REQUEST, ""] {
-        let mut s = Scene::new(agents);
+        let mut s = Scene::outside(agents);
         for (asks, expected) in invalid_asks() {
             s.send(AGENT, 1, asks.request());
             let replies = s.replies(AGENT);
@@ -548,7 +571,7 @@ fn an_invalid_question_is_an_error_whoever_asks() {
 
 #[test]
 fn the_limits_themselves_are_allowed() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     for timeout_ms in [1_000, 86_400_000] {
         let asks = Ask {
             id: "é".repeat(32),
@@ -600,7 +623,7 @@ fn a_denied_agent_learns_nothing_but_the_denial() {
 
 #[test]
 fn the_title_says_where_the_agent_is_when_its_question_shows() {
-    let mut s = Scene::questioned();
+    let mut s = Scene::asked_out_of_view(ALLOW);
     assert_eq!(s.title(), "agent 0 test agent in w:0.0 asks");
     s.send(AGENT, 2, prompt("b"));
     let rename = ["rename-session", "-t", "w", "work"];
@@ -623,7 +646,7 @@ fn the_title_names_no_place_once_the_agents_pane_has_gone() {
 
 #[test]
 fn a_question_marks_hidden_characters() {
-    let mut s = Scene::new(ALLOW);
+    let mut s = Scene::outside(ALLOW);
     let asks = Ask {
         text: "a\u{202e}\x1b[31mb".to_owned(),
         ..Ask::new("a")
@@ -640,7 +663,7 @@ fn may_it_ask_a() -> String {
 
 #[test]
 fn a_question_in_request_is_asked_about_first() {
-    let mut s = Scene::new(REQUEST);
+    let mut s = Scene::outside(REQUEST);
     s.send(AGENT, 1, timed("a"));
     assert_eq!(s.prompts(PERSON), [may_it_ask_a()]);
     assert_eq!(s.questions(PERSON), [] as [&str; 0]);
@@ -670,7 +693,7 @@ fn questions_still_being_confirmed_count_once_they_are_allowed() {
 
 #[test]
 fn a_question_the_person_refuses_is_denied() {
-    let mut s = Scene::new(REQUEST);
+    let mut s = Scene::outside(REQUEST);
     s.send(AGENT, 1, prompt("a"));
     s.answer(PERSON, b"n");
     s.assert_over(&[denied(1, "client.prompt denied: the user refused it")]);
@@ -678,7 +701,7 @@ fn a_question_the_person_refuses_is_denied() {
 
 #[test]
 fn a_question_too_long_to_confirm_whole_is_denied() {
-    let mut s = Scene::new(REQUEST);
+    let mut s = Scene::outside(REQUEST);
     let asks = Ask {
         text: "x".repeat(1_500),
         ..Ask::new("a")

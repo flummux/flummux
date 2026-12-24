@@ -118,6 +118,10 @@ fn wait_end(ended: WaitEnd) -> &'static str {
     }
 }
 
+/// What an agent whose pane the person can see is told to do.
+const PANE_VISIBLE: &str =
+    "The person can see your pane: ask the question there, in your own session.";
+
 /// How a question ended, with the answer if it was answered, or that it is
 /// still open.
 fn prompt_end(end: PromptEnd) -> Value {
@@ -126,6 +130,13 @@ fn prompt_end(end: PromptEnd) -> Value {
             return json!({ "result": "answered", "chosen": chosen, "text": text });
         }
         PromptEnd::Pending => return json!({ "result": "pending" }),
+        PromptEnd::PaneVisible => {
+            return json!({
+                "result": "unanswered",
+                "reason": "pane-visible",
+                "message": PANE_VISIBLE,
+            });
+        }
         PromptEnd::Dismissed => "dismissed",
         PromptEnd::Timeout => "timeout",
         PromptEnd::Withdrawn => "withdrawn",
@@ -229,6 +240,14 @@ mod tests {
             (PromptEnd::NoClient, unanswered("no-client")),
             (PromptEnd::CannotShow, unanswered("cannot-show")),
             (PromptEnd::TooMany, unanswered("too-many")),
+            (
+                PromptEnd::PaneVisible,
+                json!({
+                    "result": "unanswered",
+                    "reason": "pane-visible",
+                    "message": "The person can see your pane: ask the question there, in your own session.",
+                }),
+            ),
         ];
         for (end, expected) in table {
             assert_eq!(result(AgentReply::Prompted { end }), expected);

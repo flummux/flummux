@@ -431,6 +431,8 @@ else its default.
 Each of your tools is named after its command, plus `zoom-pane`,
 `scroll-pane`, `wait-for-output` (a `pane.read`), `prompt-user` (a
 `client.prompt`), and `await-prompt` and `withdraw-prompt` (always allowed).
+While the user can see your pane, `prompt-user` shows nothing and returns
+`unanswered` with the reason `pane-visible`: ask in your own session then.
 `source-file` always needs the user's confirmation.
 
 `pane.zoom` is judged by the panes the zoom hides or reveals, not by the pane

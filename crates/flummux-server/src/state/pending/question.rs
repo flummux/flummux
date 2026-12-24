@@ -4,7 +4,10 @@
 //! client, in a floating box on the attached client used most recently, and
 //! the others wait, in the order they came or were allowed, also for the gap
 //! after one that was not answered
-//! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)).
+//! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)). None shows on a client
+//! that has the agent's pane on show, judged when it is asked and again when
+//! its turn comes: it ends, and the agent is told to ask in that pane. A box
+//! that is up stays.
 //!
 //! However a question ends, one call is answered with how: the one that waits
 //! for it, or else the next, for which the result is kept. Only a cancel, a
@@ -128,7 +131,8 @@ impl State {
     }
 
     /// How `actor`'s question `id`, which asks `asks`, is over before it can
-    /// wait, if it is: it was withdrawn beforehand, which is then forgotten, a
+    /// wait, if it is: it was withdrawn beforehand, which is then forgotten,
+    /// the client it would go to [shows `actor`'s pane](State::sees_asker), a
     /// part of it is over its limit, or the agent has [`MAX_QUESTIONS`]
     /// already, those the person is still to allow not counted.
     fn question_over_already(
@@ -140,12 +144,30 @@ impl State {
         if self.was_withdrawn(actor, id) {
             return Some(PromptEnd::Withdrawn);
         }
+        if self
+            .most_recent_client()
+            .is_some_and(|client| self.sees_asker(client, actor))
+        {
+            return Some(PromptEnd::PaneVisible);
+        }
         if Question::new(asks).is_err() {
             return Some(PromptEnd::CannotShow);
         }
         let allowed = |q: &&OpenQuestion| q.asking.actor == *actor && q.stage != Stage::Confirming;
         let too_many = self.questions.each().filter(allowed).count() >= MAX_QUESTIONS;
         too_many.then_some(PromptEnd::TooMany)
+    }
+
+    /// Whether `client` [has on show](State::has_on_show) the pane `actor`
+    /// was started in, where that is now. Not for an agent started outside
+    /// any pane, nor once its pane has closed.
+    fn sees_asker(&self, client: ClientId, actor: &Actor) -> bool {
+        match *actor {
+            Actor::Agent { origin_pane, .. } => {
+                origin_pane.is_some_and(|pane| self.has_on_show(client, pane))
+            }
+            Actor::Human { .. } => false,
+        }
     }
 
     /// How the question `asking`, which is allowed, is over before it can
@@ -303,8 +325,8 @@ impl State {
     /// most recently, unless that client shows one or still has the gap that
     /// [`Boxes::questions_from`](crate::floating::Boxes::questions_from) ends.
     /// With no client attached, every waiting question ends; one that ends as
-    /// it is put up, because it cannot show, is followed by the next. It does
-    /// nothing while the server is stopping.
+    /// its turn comes, because its agent's pane is visible or it cannot show,
+    /// is followed by the next. It does nothing while the server is stopping.
     pub(crate) fn ask_next_question(&mut self) {
         while self.has_waiting_question() {
             let Some(client) = self.most_recent_client() else {
@@ -450,18 +472,26 @@ impl State {
         }
     }
 
-    /// Shows the oldest question waiting its turn on `client`.
+    /// Shows the oldest question waiting its turn on `client`, or ends it if
+    /// `client` [shows its agent's pane](State::sees_asker) or it cannot show.
     fn put_question_up(&mut self, client: ClientId) {
-        let waiting = self.questions.find_mut(|q| q.stage == Stage::Waiting);
-        let Some(waiting) = waiting else {
+        let is_waiting = |q: &&OpenQuestion| q.stage == Stage::Waiting;
+        let Some(waiting) = self.questions.each().find(is_waiting) else {
             return;
         };
-        let Ok(question) = Question::new(&waiting.asking.asks) else {
+        let (number, lasts, actor) = (waiting.number, waiting.asking.lasts, waiting.asking.actor);
+        let question = Question::new(&waiting.asking.asks);
+        if self.sees_asker(client, &actor) {
+            self.end_waiting_question(PromptEnd::PaneVisible, "its pane is visible");
+            return;
+        }
+        let Ok(question) = question else {
             self.end_waiting_question(PromptEnd::CannotShow, "too long");
             return;
         };
-        waiting.stage = Stage::Shown(client);
-        let (number, lasts, actor) = (waiting.number, waiting.asking.lasts, waiting.asking.actor);
+        if let Some(waiting) = self.questions.find_mut(|q| q.number == number) {
+            waiting.stage = Stage::Shown(client);
+        }
         let asker = self.asker(&actor);
         tracing::info!(
             agent = actor.agent().map(tracing::field::display),

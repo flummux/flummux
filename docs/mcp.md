@@ -449,12 +449,20 @@ your answer. It is denied until you allow it:
 allow = ["client.prompt"]
 ```
 
+The box shows only while you cannot see the pane the agent runs in. If you can,
+the agent is told at once to ask in its own session instead, with the reason
+`pane-visible` below. You can see the pane when it is in the current window of
+the client you used last and no other pane is zoomed over it. It need not be the
+active pane. An agent that was not started in a pane, or whose pane has closed,
+always gets the box. A box that is up stays up when you go to the pane.
+
 Allowing it lets the agent's model ask whatever it likes whenever it likes, not
 only a plugin of the agent's host, and what you answer goes to that agent. Under
 `request = ["client.prompt"]` a confirmation shows you each question first, and
 the question itself follows your `y`. A question too long for that confirmation,
 or asked with no client attached, is then refused with an error rather than
-ending `cannot-show` or `no-client`. [SECURITY.md](../SECURITY.md) says what
+ending `cannot-show` or `no-client`. No confirmation shows for a question asked
+while you can see the agent's pane. [SECURITY.md](../SECURITY.md) says what
 you can trust in the box.
 
 ```json
@@ -511,6 +519,15 @@ where `reason` is one of:
 | `no-client` | No client is attached |
 | `cannot-show` | A part of it is over its limit, or it does not fit your terminal. Nothing is ever cut |
 | `too-many` | The agent already has 4 unfinished questions |
+| `pane-visible` | You can see the agent's pane, so no box shows. The agent asks in its own session instead |
+
+`pane-visible` comes with a `message` that tells the agent what to do:
+
+```json
+{"result": "unanswered", "reason": "pane-visible", "message": "The person can see your pane: ask the question there, in your own session."}
+```
+
+Such a question is over: it does not show later if you leave the pane.
 
 These are tool errors instead:
 
@@ -539,8 +556,10 @@ time, and the others wait their turn in the order they reached the server or,
 under `request`, in which you allowed them. Calls sent back to back can swap on
 the way, so an agent that cares about the order waits for one call to end before
 it makes the next. After one that ended in any way but an answer, the next shows
-on that client only 5 seconds later, whichever agent asks. A `timeout` does not
-run while a question waits.
+on that client only 5 seconds later, whichever agent asks. Whether you can see
+the agent's pane is judged again when a waiting question's turn comes. One that
+then ends `pane-visible` was never on your screen, so it starts no 5 seconds. A
+`timeout` does not run while a question waits.
 
 The box takes your keys, the prefix included, but ignores them until you have
 typed nothing for 0.5 s, so that what you were typing answers nothing.
@@ -815,3 +834,8 @@ sandbox keeps a shell off the socket. See
   the host writes the request's `id` or `method` after its arguments. The bridge
   goes on.
 - The policy is not a sandbox.
+- An agent is told `pane-visible` also when it has no way to ask in its pane,
+  such as one that runs without a terminal interface: flummux cannot tell.
+- A pane counts as visible also when your terminal is smaller than the window
+  and shows another part of it, which `window-size` `largest` and `manual`
+  allow, or when a box or a tree covers it.

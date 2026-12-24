@@ -22,7 +22,7 @@ use crate::testing::{config_from, load_error, loaded_config};
 
 /// The person's client, attached to session `w`.
 pub(super) const PERSON: u64 = 1;
-/// Agent 0's client, started in `%0`.
+/// Agent 0's client, started where the [`Scene`] says.
 pub(super) const AGENT: u64 = 2;
 /// A second client, connected and silent until a test uses it.
 pub(super) const OTHER: u64 = 3;
@@ -52,28 +52,43 @@ const UNANSWERED: &str = "pane.kill denied: the prompt closed before the user an
 const NO_ROOM: &str = "pane.kill denied: the prompt does not fit the user's screen";
 
 /// A state run step by step with client 1, a person attached to session `w`
-/// at [`BIG`] whose `%0` runs `zsh`, client 2, agent 0, started in `%0`, and
-/// clients 3 and 4 connected and silent.
+/// at [`BIG`] whose `%0` runs `zsh`, client 2, agent 0, started in `%0` or
+/// outside any pane, and clients 3 and 4 connected and silent.
 pub(super) struct Scene {
     /// The state and its clients.
     pub(super) wire: Wire,
     /// The writer end of `%0`.
     pane: FakePane,
+    /// The pane its agents are started in, if any.
+    origin: Option<u32>,
 }
 
 impl Scene {
-    /// Sets the scene under the `[agents]` lines `agents`.
+    /// Sets the scene under the `[agents]` lines `agents`, with agents
+    /// started in `%0`.
     pub(super) fn new(agents: &str) -> Scene {
-        Scene::configured(&format!("[agents]\n{agents}\n"))
+        Scene::started(&agents_config(agents), Some(0))
     }
 
-    /// Sets the scene under the config `toml`.
+    /// Sets the scene under the `[agents]` lines `agents`, with agents
+    /// started outside any pane.
+    pub(super) fn outside(agents: &str) -> Scene {
+        Scene::started(&agents_config(agents), None)
+    }
+
+    /// Sets the scene under the config `toml`, with agents started in `%0`.
     fn configured(toml: &str) -> Scene {
+        Scene::started(toml, Some(0))
+    }
+
+    /// Sets the scene under the config `toml`, with agents started in
+    /// `origin`.
+    fn started(toml: &str, origin: Option<u32>) -> Scene {
         let mut wire = Wire::connect(config_from(toml), INPUT_BACKLOG, 4);
         wire.run_in_every_pane("zsh");
         wire.request(PERSON, session("w", true));
         wire.state.start_queued_panes();
-        wire.hello(AGENT, Some(0));
+        wire.hello(AGENT, origin);
         let pane = wire
             .receivers
             .lock()
@@ -83,7 +98,7 @@ impl Scene {
         for n in 1..=4 {
             wire.queued(n);
         }
-        Scene { wire, pane }
+        Scene { wire, pane, origin }
     }
 
     /// Asserts that the prompt for the agent's request `id`, to kill `%0`,
@@ -220,11 +235,17 @@ impl Scene {
         self.wire.queued(OTHER);
     }
 
-    /// Has client [`SECOND_AGENT`] say hello as agent 1, started in `%0`.
+    /// Has client [`SECOND_AGENT`] say hello as agent 1, started where
+    /// agent 0 is.
     pub(super) fn second_agent(&mut self) {
-        self.wire.hello(SECOND_AGENT, Some(0));
+        self.wire.hello(SECOND_AGENT, self.origin);
         self.wire.queued(SECOND_AGENT);
     }
+}
+
+/// A config of the `[agents]` lines `agents`.
+fn agents_config(agents: &str) -> String {
+    format!("[agents]\n{agents}\n")
 }
 
 /// A person's new session named `name` at [`BIG`].

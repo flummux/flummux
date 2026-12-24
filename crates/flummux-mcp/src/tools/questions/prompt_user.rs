@@ -64,7 +64,9 @@ impl Tool for PromptUser {
     const DESCRIPTION: &'static str = "Asks the person a question in a box over their flummux \
         panes, on the attached terminal used most recently, and returns their answer. The call \
         stays pending until the person answers or the question ends otherwise, which can take \
-        as long as they like; make other calls meanwhile, as it blocks none. If your host ends \
+        as long as they like; make other calls meanwhile, as it blocks none. If the person can \
+        see the pane you run in, no box shows and the call returns at once with reason \
+        `pane-visible`: ask the question in your own session instead. If your host ends \
         long calls or moves them to the background, set `wait`: a question still open after \
         that many seconds makes the call return {\"result\": \"pending\"}. The question stays, so \
         call `await-prompt` with its `id` straight away, and again after every `pending`: a \
@@ -80,13 +82,16 @@ impl Tool for PromptUser {
         to. `timeout`: its time ran out. `withdrawn`: you took it back. `client-gone`: the \
         terminal it was on detached. `no-client`: no terminal is attached. `cannot-show`: a part \
         is over its limit or the terminal is too small; nothing is ever cut. `too-many`: you \
-        have 4 unfinished questions already. One question shows at a time on a terminal and the \
-        others wait their turn. After a question that was not answered, the next one on that \
-        terminal shows only 5 seconds later, whoever asks it. `timeout` counts only from when \
-        the question shows, not from the call. The box names you and the pane you run in, so \
-        the person knows who asks. Kind client.prompt: denied by default; the person's [agents] \
-        policy must allow it, or list it in `request` to be asked first each time. A refusal is \
-        an error that starts with `client.prompt denied: `.";
+        have 4 unfinished questions already. `pane-visible`: the person can see the pane you \
+        run in, also if they came to it while the question waited its turn; ask there, as you \
+        would without this tool, since the question will not show later. One question \
+        shows at a time on a terminal and the others wait their turn. After a question that \
+        showed and was not answered, the next one on that terminal shows only 5 seconds later, \
+        whoever asks it. `timeout` counts only from when the question shows, not from the call. \
+        The box names you and the pane you run in, so the person knows who asks. Kind \
+        client.prompt: denied by default; the person's [agents] policy must allow it, or list it \
+        in `request` to be asked first each time. A refusal is an error that starts with \
+        `client.prompt denied: `.";
     const REPLY: ReplyKind = ReplyKind::Prompted;
     const INVALID_IS_TOOL_ERROR: bool = true;
     type Params = Params;
@@ -286,6 +291,8 @@ mod tests {
             "client.prompt: denied by default",
             "call `await-prompt` with its `id` straight away",
             "no call has waited for 30 seconds",
+            "no box shows and the call returns at once with reason `pane-visible`",
+            "ask the question in your own session instead",
         ] {
             let says = PromptUser::DESCRIPTION;
             assert!(says.contains(part), "{part}: {says}");

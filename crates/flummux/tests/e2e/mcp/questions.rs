@@ -297,6 +297,19 @@ async fn cancelling_the_call_takes_the_question_down() {
 }
 
 #[tokio::test]
+async fn an_agent_in_view_is_told_to_ask_in_its_own_session() {
+    let h = Harness::new("mcp-q-visible");
+    h.write_default_config(MAY_ASK);
+    let mut term = super::attached_session(&h).await;
+    let mut bridge = h.bridge_in_pane("%0");
+    bridge.initialize().await;
+    let told = r#"{"message":"The person can see your pane: ask the question there, in your own session.","reason":"pane-visible","result":"unanswered"}"#;
+    assert_result(&bridge.call("prompt-user", QUESTION).await, told);
+    h.script_ok(&["new-window"]).await;
+    ask(&mut bridge, &mut term).await;
+}
+
+#[tokio::test]
 async fn the_box_says_which_agent_asks_and_from_which_pane() {
     let h = Harness::new("mcp-q-title");
     let counting = "default-command = \"printf 'second-%s' pane; exec cat\"\n\
@@ -306,8 +319,8 @@ async fn the_box_says_which_agent_asks_and_from_which_pane() {
     h.new_detached_session("work", READY_THEN_CAT).await;
     let (status, stderr) = h.run_in_pane_env(&["split-window"], Some("%0")).await;
     assert!(status.success(), "{stderr}");
+    h.script_ok(&["new-window"]).await;
     let mut term = h.run(&["attach"], &[]);
-    term.read_until("READY").await;
     term.read_until("second-pane").await;
     let mut bridge = h.bridge_in_pane("%1");
     bridge.initialize().await;
