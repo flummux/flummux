@@ -128,7 +128,8 @@ impl State {
     }
 
     /// How `actor`'s question `id`, which asks `asks`, is over before it can
-    /// wait, if it is: it was withdrawn beforehand, which is then forgotten, a
+    /// wait, if it is: it was withdrawn beforehand, which is then forgotten,
+    /// the client it would go to [shows `actor`'s pane](State::sees_asker), a
     /// part of it is over its limit, or the agent has [`MAX_QUESTIONS`]
     /// already, those the person is still to allow not counted.
     fn question_over_already(
@@ -140,12 +141,30 @@ impl State {
         if self.was_withdrawn(actor, id) {
             return Some(PromptEnd::Withdrawn);
         }
+        if self
+            .most_recent_client()
+            .is_some_and(|client| self.sees_asker(client, actor))
+        {
+            return Some(PromptEnd::PaneVisible);
+        }
         if Question::new(asks).is_err() {
             return Some(PromptEnd::CannotShow);
         }
         let allowed = |q: &&OpenQuestion| q.asking.actor == *actor && q.stage != Stage::Confirming;
         let too_many = self.questions.each().filter(allowed).count() >= MAX_QUESTIONS;
         too_many.then_some(PromptEnd::TooMany)
+    }
+
+    /// Whether `client` [has on show](State::has_on_show) the pane `actor`
+    /// was started in, where that is now. Not for an agent started outside
+    /// any pane, nor once its pane has closed.
+    fn sees_asker(&self, client: ClientId, actor: &Actor) -> bool {
+        match *actor {
+            Actor::Agent { origin_pane, .. } => {
+                origin_pane.is_some_and(|pane| self.has_on_show(client, pane))
+            }
+            Actor::Human { .. } => false,
+        }
     }
 
     /// How the question `asking`, which is allowed, is over before it can

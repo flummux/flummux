@@ -4,6 +4,7 @@
 mod gap;
 mod outlive;
 mod summary;
+mod visible;
 mod withdraw;
 
 use flummux_protocol::{AgentReply, AgentRequest, PromptEnd, PromptOption};
@@ -127,6 +128,13 @@ impl Scene {
     fn person_leaves(&mut self) {
         self.input(PERSON, b"\x02c");
         self.wire.state.start_queued_panes();
+    }
+
+    /// Brings `%0` back to the person's screen from a command line, which
+    /// works also while a box has their keys.
+    fn person_returns(&mut self) {
+        self.wire
+            .command_line(OTHER, &["select-window", "-t", "w:0"]);
     }
 
     /// [`Scene::questioned`] with request 2, the question `b`, waiting.
