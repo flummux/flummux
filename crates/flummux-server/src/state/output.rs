@@ -214,8 +214,9 @@ impl State {
             Some(since) if !began => Some(since),
             _ => Some(self.clock.now()),
         };
-        if shown && (began || !held) {
-            session.dirty = true;
+        if began || !held {
+            target.screen_changed();
+            session.printed |= shown;
         }
         if !fed.replies.is_empty() {
             let len = fed.replies.len();

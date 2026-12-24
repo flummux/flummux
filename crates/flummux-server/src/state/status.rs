@@ -340,16 +340,19 @@ impl State {
     }
 
     /// Expands again the line of each session with an attached client whose
-    /// line may have changed (the lines are stale, the session is dirty, or
-    /// a client of it needs a full redraw), and marks dirty each session
-    /// whose line did change. Forgets the lines of sessions no client is
-    /// attached to.
+    /// line may have changed (the lines are stale, the session is dirty, a
+    /// pane of it on show printed, or a client of it needs a full redraw), and
+    /// marks dirty each session whose line did change. Forgets the lines of
+    /// sessions no client is attached to.
     pub(crate) fn refresh_status(&mut self) {
         let attached: HashSet<SessionId> = self.viewed_sessions().collect();
         self.status.lines.retain(|id, _| attached.contains(id));
         let stale = std::mem::take(&mut self.status.stale);
         for session in attached {
-            let dirty = self.sessions.get(&session).is_some_and(|s| s.dirty);
+            let dirty = self
+                .sessions
+                .get(&session)
+                .is_some_and(|s| s.dirty || s.printed);
             let full = self
                 .clients
                 .values()

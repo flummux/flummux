@@ -4,6 +4,7 @@ use flummux_protocol::Color;
 
 use super::*;
 use crate::floating::tree::preview::Preview;
+use crate::state::events::SYNC_TIMEOUT;
 use crate::state::harness::select_window;
 use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, WHEEL_DOWN, report};
 
@@ -108,10 +109,7 @@ fn a_session_shows_the_active_pane_of_each_window() {
 
 #[test]
 fn the_active_window_is_among_the_columns() {
-    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
-    for _ in 0..6 {
-        h.new_window(0, false);
-    }
+    let (mut h, mut rx) = with_windows(7, Size::new(80, 24));
     h.run(human(1), select_window(WindowId(6))).unwrap();
     let screen = painted_on(&mut h, &mut rx, &[], Item::Session(SessionId(0)));
     let lines = body(&screen);
@@ -170,10 +168,7 @@ fn a_click_in_the_preview_does_nothing() {
 
 #[test]
 fn n_starts_without_it_and_v_brings_the_big_one() {
-    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
-    for _ in 0..15 {
-        h.new_window(0, false);
-    }
+    let (mut h, mut rx) = with_windows(16, Size::new(80, 24));
     open_showing(&mut h, 1, &["-N"]);
     let mut screen = paint(&mut h, &mut rx);
     assert_eq!(divider(&screen), None);
@@ -287,9 +282,7 @@ fn looking_changes_nothing() {
 
 #[test]
 fn two_clients_have_their_own_previews() {
-    let (mut h, mut rx) = two_sessions();
-    let mut rx2 = h.client(2, 80, 24);
-    h.attach(2, Some("a")).unwrap();
+    let (mut h, [mut rx, mut rx2]) = with_client_2_on("a");
     open_showing(&mut h, 1, &[]);
     open_showing(&mut h, 2, &[]);
     let mut screen = paint(&mut h, &mut rx);
@@ -310,4 +303,187 @@ fn a_second_tree_starts_with_its_own_preview() {
     let boxes = &h.state.clients[&ClientId(1)].boxes;
     let tree = boxes.shown_tree().unwrap().float.tree().unwrap();
     assert_eq!(tree.options.preview(), Preview::Normal);
+}
+
+/// The panes the last frame of client 1's tree previewed.
+fn previewed(h: &Harness) -> Vec<PaneId> {
+    let boxes = &h.state.clients[&ClientId(1)].boxes;
+    let tree = boxes.shown_tree().unwrap().float.tree().unwrap();
+    tree.previewed.iter().map(|&(pane, _)| pane).collect()
+}
+
+/// [`two_sessions`] under a tree with a preview on `item`, and the screen
+/// painted.
+fn previewing(item: Item) -> (Harness, OutboxReceiver, Painted) {
+    let (mut h, mut rx) = two_sessions();
+    let screen = painted_on(&mut h, &mut rx, &[], item);
+    (h, rx, screen)
+}
+
+#[test]
+fn output_of_a_previewed_pane_is_drawn() {
+    for pane in [2, 3] {
+        let (mut h, mut rx, mut screen) = previewing(Item::Pane(PaneId(pane)));
+        assert_eq!(body(&screen)[12], "");
+        assert_eq!(previewed(&h), [PaneId(pane)]);
+        for text in ["one", " two"] {
+            print(&mut h, pane, text);
+            screen.take(&mut rx, &mut h);
+        }
+        assert_eq!(body(&screen)[12], "one two", "%{pane}");
+    }
+}
+
+#[test]
+fn output_of_another_pane_sends_no_frame() {
+    for (selected, others) in [(2, [0, 3]), (0, [1, 2])] {
+        let (mut h, mut rx, _) = previewing(Item::Pane(PaneId(selected)));
+        for pane in others {
+            print(&mut h, pane, "x");
+            assert_no_frame(&mut h, &mut rx);
+        }
+    }
+}
+
+#[test]
+fn output_of_a_window_scrolled_out_of_the_preview_sends_no_frame() {
+    let (mut h, mut rx) = with_windows(7, Size::new(80, 24));
+    let mut screen = painted_on(&mut h, &mut rx, &[], Item::Session(SessionId(0)));
+    assert_eq!(previewed(&h), [PaneId(0), PaneId(1), PaneId(2)]);
+    print(&mut h, 5, "x");
+    assert_no_frame(&mut h, &mut rx);
+    print(&mut h, 1, "one");
+    screen.take(&mut rx, &mut h);
+    assert!(body(&screen)[15].contains("│one"), "{:?}", body(&screen));
+}
+
+#[test]
+fn another_client_still_gets_the_output() {
+    let (mut h, [mut rx, mut rx2]) = with_client_2_on("a");
+    painted_on(&mut h, &mut rx, &[], Item::Pane(PaneId(2)));
+    let mut screen2 = Painted::new(Size::new(80, 24));
+    screen2.take(&mut rx2, &mut h);
+    drain(&mut rx);
+    print(&mut h, 0, "zero");
+    screen2.take(&mut rx2, &mut h);
+    assert!(screen2.row_text(0).starts_with("zero"));
+    assert_no_frame(&mut h, &mut rx);
+}
+
+#[test]
+fn a_tree_without_a_preview_ignores_output() {
+    for (args, size) in [(vec!["-N"], Size::new(80, 24)), (vec![], Size::new(80, 20))] {
+        let (mut h, mut rx) = two_sessions();
+        h.resize(1, size).unwrap();
+        painted_on(&mut h, &mut rx, &args, Item::Pane(PaneId(0)));
+        assert_eq!(previewed(&h), [], "{size:?}");
+        print(&mut h, 0, "x");
+        assert_no_frame(&mut h, &mut rx);
+    }
+}
+
+#[test]
+fn a_preview_that_goes_away_forgets_its_panes() {
+    let (mut h, mut rx, mut screen) = previewing(Item::Pane(PaneId(2)));
+    h.resize(1, Size::new(80, 20)).unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(previewed(&h), []);
+    print(&mut h, 2, "x");
+    assert_no_frame(&mut h, &mut rx);
+}
+
+#[test]
+fn a_held_update_is_previewed_when_it_ends() {
+    let held = "\x1b[?2026hnew";
+    let (mut h, mut rx, mut screen) = previewing(Item::Pane(PaneId(2)));
+    print(&mut h, 2, held);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[12], "");
+    print(&mut h, 2, "er");
+    assert_no_frame(&mut h, &mut rx);
+    print(&mut h, 2, "\x1b[?2026l");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[12], "newer");
+
+    let (mut h, mut rx, mut screen) = previewing(Item::Pane(PaneId(2)));
+    print(&mut h, 2, held);
+    screen.take(&mut rx, &mut h);
+    h.clock.advance(SYNC_TIMEOUT);
+    h.state.expire_pane_timers();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[12], "new");
+}
+
+/// Whether a preview's rows on `screen`, under a list of 11 rows, hold
+/// `text`.
+fn preview_holds(screen: &Painted, text: &str) -> bool {
+    body(screen)[12..].iter().any(|line| line.contains(text))
+}
+
+#[test]
+fn a_previewed_pane_that_exits_or_respawns_is_drawn_again() {
+    let (mut h, mut rx) = two_sessions_with("[options]\nremain-on-exit = \"on\"\n");
+    print(&mut h, 2, "two");
+    let mut screen = painted_on(&mut h, &mut rx, &[], Item::Pane(PaneId(2)));
+    h.state.process_exited(PaneId(2), PaneExit::Status(1));
+    screen.take(&mut rx, &mut h);
+    assert!(preview_holds(&screen, "Pane is dead (status 1)"));
+    let respawn = Command::RespawnPane {
+        pane: PaneId(2),
+        kill: false,
+        command: None,
+        cwd: None,
+    };
+    h.run(human(1), respawn).unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[12..], vec![String::new(); 10]);
+
+    let (mut h, mut rx) = two_sessions();
+    print(&mut h, 3, "three");
+    let mut screen = painted_on(&mut h, &mut rx, &[], Item::Pane(PaneId(2)));
+    h.state.process_exited(PaneId(2), PaneExit::Status(0));
+    screen.take(&mut rx, &mut h);
+    assert_eq!(selected_at(&mut h), 5, "the same line, now @2's");
+    assert!(preview_holds(&screen, "three"));
+}
+
+#[test]
+fn a_previewed_pane_that_is_resized_is_drawn_again() {
+    let (mut h, [mut rx, _rx2]) = with_client_2_on("b");
+    print(&mut h, 3, &format!("\x1b[?25l{}", "x".repeat(70)));
+    let mut screen = painted_on(&mut h, &mut rx, &[], Item::Pane(PaneId(3)));
+    assert_eq!(body(&screen)[12].len(), 70);
+    h.resize(2, Size::new(60, 24)).unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_ne!(h.row0(3).len(), 70, "the line was wrapped again");
+    assert_eq!(body(&screen)[12], h.row0(3));
+}
+
+#[test]
+fn closing_the_tree_shows_what_was_printed_under_it() {
+    let (mut h, mut rx, mut screen) = previewing(Item::Pane(PaneId(2)));
+    print(&mut h, 0, "new\x1b[?1h");
+    assert_no_frame(&mut h, &mut rx);
+    h.input(1, b"q");
+    screen.take(&mut rx, &mut h);
+    assert!(screen.row_text(0).starts_with("new"));
+    let frame = h.state.clients[&ClientId(1)].last_frame.as_ref().unwrap();
+    assert!(frame.modes.app_cursor);
+}
+
+#[test]
+fn the_bar_is_still_drawn_under_a_tree() {
+    let toml = "[options]\nstatus-right = \"#{pane_title} #{history_size}\"\n";
+    let (mut h, mut rx) =
+        Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, Size::new(80, 24));
+    h.new_window(0, false);
+    let mut screen = painted_on(&mut h, &mut rx, &[], Item::Pane(PaneId(1)));
+    let bar = |screen: &Painted| screen.row_text(23).trim_end().to_owned();
+    assert!(bar(&screen).ends_with(" 0"), "{:?}", bar(&screen));
+    print(&mut h, 0, "\x1b]2;build\x07");
+    screen.take(&mut rx, &mut h);
+    assert!(bar(&screen).ends_with("build 0"), "{:?}", bar(&screen));
+    h.print_lines(0, 30);
+    screen.take(&mut rx, &mut h);
+    assert!(bar(&screen).ends_with("build 8"), "{:?}", bar(&screen));
 }

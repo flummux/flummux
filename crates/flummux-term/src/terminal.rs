@@ -838,7 +838,7 @@ mod tests {
 
     #[test]
     fn a_live_row_past_the_bottom_is_empty() {
-        assert!(term(4, 2, b"").live_row(2).is_empty());
+        assert_eq!(term(4, 2, b"").live_row(2).len(), 0);
     }
 
     #[test]

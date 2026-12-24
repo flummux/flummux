@@ -1,5 +1,7 @@
 //! Tests of the preview's sizes and columns.
 
+use std::slice;
+
 use super::*;
 
 /// The rows of the list and of the preview for a box of 80 columns whose
@@ -67,7 +69,7 @@ fn items_that_fit_share_the_width() {
 fn one_item_takes_it_all() {
     let strip = strip(1, 0, 0, 76);
     assert_eq!(strip.items, 0..1);
-    assert_eq!(strip.columns, vec![0..76]);
+    assert_eq!(strip.columns, slice::from_ref(&(0..76)));
 }
 
 #[test]
@@ -106,7 +108,7 @@ fn a_narrow_preview_shows_one() {
     let strip = strip(3, 1, 0, 36);
     assert_eq!(strip.items, 1..2);
     assert_eq!(arrows(&strip), (true, true));
-    assert_eq!(strip.columns, vec![3..33]);
+    assert_eq!(strip.columns, slice::from_ref(&(3..33)));
 }
 
 #[test]

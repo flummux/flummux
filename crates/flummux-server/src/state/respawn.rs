@@ -139,6 +139,7 @@ impl State {
         let (handle, io) = PaneHandle::starting(found.size, backlog);
         found.handle = handle;
         found.screen = found.screen.renewed(found.size, history);
+        found.screen_changed();
         found.copy = None;
         found.sync_since = None;
         found.life = Life::Live;

@@ -543,6 +543,10 @@ pub(crate) struct Tree {
     pub(crate) options: TreeOptions,
     /// Who opened it.
     pub(crate) actor: Actor,
+    /// The panes the last frame previewed, each with its
+    /// [`Pane::revision`](crate::model::Pane::revision) then; none while no
+    /// preview is on show.
+    pub(crate) previewed: Vec<(PaneId, u64)>,
 }
 
 impl Tree {
@@ -552,6 +556,7 @@ impl Tree {
             view: TreeView::new(options.collapsed(), selected).with_preview(options.preview()),
             options,
             actor,
+            previewed: Vec::new(),
         }
     }
 }

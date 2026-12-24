@@ -85,6 +85,12 @@ impl State {
         Ok(Outcome::TreeShown)
     }
 
+    /// The tree on `client`'s screen, if it shows one.
+    fn tree_on(&self, client: ClientId) -> Option<&Tree> {
+        let shown = self.clients.get(&client)?.boxes.shown_tree()?;
+        shown.float.tree()
+    }
+
     /// What the tree on `client`'s screen does with `action`, one of the
     /// actions of `read`, when it is the one to take the client's keys
     /// ([`State::tree_has_keys`]). Keys after the prefix, and in a key table,
@@ -128,9 +134,7 @@ impl State {
                 TreeTake::Taken
             }
             Some(Press::Choose(item)) => {
-                let shown = self.clients.get(&client);
-                let Some(tree) = shown.and_then(|entry| entry.boxes.shown_tree()?.float.tree())
-                else {
+                let Some(tree) = self.tree_on(client) else {
                     return TreeTake::Pass;
                 };
                 let choice = Choice {

@@ -1,5 +1,7 @@
 //! Tests of `choose-tree`'s tree model.
 
+use std::slice;
+
 use flummux_config::BorderLines;
 
 use super::preview::{Preview, Split};
@@ -448,13 +450,20 @@ fn v_goes_through_the_previews() {
     assert_eq!(view, previewing(Preview::Big, &nodes, p(0)));
 }
 
+/// A session of 7 windows, and a view with `preview` on it, whose columns
+/// each of `shift` presses of `>` in a body of size `body` moved.
+fn seven_windows(preview: Preview, body: Size, shift: usize) -> (Vec<Node>, TreeView) {
+    let nodes = wide(7);
+    let mut view = previewing(preview, &nodes, s(0));
+    for _ in 0..shift {
+        assert_eq!(view.press(key(">"), &nodes, body), Press::Redraw);
+    }
+    (nodes, view)
+}
+
 #[test]
 fn a_small_box_hides_the_preview_and_keeps_its_setting() {
-    let nodes = wide(7);
-    let mut view = previewing(Preview::Big, &nodes, s(0));
-    for _ in 0..2 {
-        assert_eq!(view.press(key(">"), &nodes, body_of(21)), Press::Redraw);
-    }
+    let (nodes, mut view) = seven_windows(Preview::Big, body_of(21), 2);
     let before = view.clone();
     for name in ["v", "<", ">"] {
         let pressed = view.press(key(name), &nodes, body_of(18));
@@ -472,32 +481,28 @@ fn a_small_box_hides_the_preview_and_keeps_its_setting() {
     assert_eq!(view.strip(&nodes, 80).shift, 2);
 }
 
+/// Asserts that one `<` brings the shift of `view`, 80 columns wide, from 4
+/// to 3.
+fn assert_goes_back_from_4_to_3(view: &mut TreeView, nodes: &[Node]) {
+    assert_eq!(view.strip(nodes, 80).shift, 4);
+    assert_eq!(view.press(key("<"), nodes, body_of(21)), Press::Redraw);
+    assert_eq!(view.strip(nodes, 80).shift, 3);
+}
+
 #[test]
 fn arrows_shift_the_columns_and_store_nothing_past_an_end() {
-    let nodes = wide(7);
-    let mut view = previewing(Preview::Normal, &nodes, s(0));
+    let (nodes, mut view) = seven_windows(Preview::Normal, body_of(21), 0);
     assert_eq!(view.press(key("<"), &nodes, body_of(21)), Press::Ignored);
-    for _ in 0..4 {
-        assert_eq!(view.press(key(">"), &nodes, body_of(21)), Press::Redraw);
-    }
+    let (nodes, mut view) = seven_windows(Preview::Normal, body_of(21), 4);
     assert_eq!(view.press(key(">"), &nodes, body_of(21)), Press::Ignored);
-    assert_eq!(view.strip(&nodes, 80).shift, 4);
-    assert_eq!(view.press(key("<"), &nodes, body_of(21)), Press::Redraw);
-    assert_eq!(view.strip(&nodes, 80).shift, 3);
+    assert_goes_back_from_4_to_3(&mut view, &nodes);
 }
 
 #[test]
 fn an_arrow_acts_at_once_after_a_resize_brought_the_shift_in() {
-    let nodes = wide(7);
-    let mut view = previewing(Preview::Normal, &nodes, s(0));
-    let narrow = Size::new(48, 21);
-    for _ in 0..5 {
-        view.press(key(">"), &nodes, narrow);
-    }
+    let (nodes, mut view) = seven_windows(Preview::Normal, Size::new(48, 21), 5);
     assert_eq!(view.strip(&nodes, 48).shift, 5);
-    assert_eq!(view.strip(&nodes, 80).shift, 4);
-    assert_eq!(view.press(key("<"), &nodes, body_of(21)), Press::Redraw);
-    assert_eq!(view.strip(&nodes, 80).shift, 3);
+    assert_goes_back_from_4_to_3(&mut view, &nodes);
 }
 
 #[test]
@@ -516,7 +521,8 @@ fn arrows_do_nothing_when_all_fits() {
         }
     }
     let strip = previewing(Preview::Normal, &nodes, p(0)).strip(&nodes, 76);
-    assert_eq!((strip.items, strip.columns), (0..1, vec![0..76]));
+    assert_eq!(strip.items, 0..1);
+    assert_eq!(strip.columns, slice::from_ref(&(0..76)));
     assert!(!strip.left && !strip.right);
 }
 
@@ -531,9 +537,7 @@ fn the_active_child_is_in_view() {
 
 #[test]
 fn a_new_selection_starts_unshifted() {
-    let nodes = wide(7);
-    let mut view = previewing(Preview::Normal, &nodes, s(0));
-    view.press(key(">"), &nodes, body_of(21));
+    let (nodes, mut view) = seven_windows(Preview::Normal, body_of(21), 1);
     assert_eq!(view.strip(&nodes, 80).shift, 1);
     for name in ["j", "k"] {
         view.press(key(name), &nodes, body_of(21));

@@ -174,6 +174,9 @@ pub(crate) struct Pane {
     pub(crate) handle: PaneHandle,
     /// What the pane currently shows.
     pub(crate) screen: Box<dyn Screen>,
+    /// How many times what its live screen shows may have changed, wrapping:
+    /// [`Pane::screen_changed`] counts them.
+    pub(crate) revision: u64,
     /// The size its screen, and its PTY while it has one, last accepted; it
     /// catches up with the layout at the next render while its window is on
     /// show, and when the window is next shown otherwise.
@@ -346,6 +349,12 @@ impl Pane {
     /// to it is dropped.
     pub(crate) fn let_go(&mut self) {
         self.handle = PaneHandle::unconnected(self.size);
+    }
+
+    /// Counts a change to what its live screen shows, so that a tree that
+    /// previews the pane is drawn again.
+    pub(crate) fn screen_changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Whether its process exited and the pane was kept.
@@ -571,8 +580,13 @@ pub(crate) struct Session {
     /// client last attached or moved to it, or sent input while attached to
     /// it, else when it was created.
     pub(crate) activity: u64,
-    /// Whether the screen changed since frames were last sent.
+    /// Whether the screen changed since frames were last sent, other than as
+    /// [`Session::printed`] says.
     pub(crate) dirty: bool,
+    /// Whether a pane on show printed, or an update one held ended, since
+    /// frames were last sent. A client whose tree covers the panes is sent no
+    /// frame for it.
+    pub(crate) printed: bool,
 }
 
 impl Session {

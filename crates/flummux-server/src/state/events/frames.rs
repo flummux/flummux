@@ -19,6 +19,7 @@ use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
 use crate::state::State;
 use crate::state::status::bar_of;
+use crate::state::tree::Listings;
 
 impl State {
     /// Removes the clients marked gone during this event. Removal can mark
@@ -139,6 +140,28 @@ impl State {
         }
     }
 
+    /// The clients owed a frame, each with its session, where the trees on
+    /// show now have the rows `listings`: those whose session changed or who
+    /// need a full redraw, those a pane on show printed for, unless a tree
+    /// covers it, and those whose tree lists or previews something that
+    /// changed.
+    fn clients_to_draw(&self, listings: &Listings) -> Vec<(ClientId, SessionId)> {
+        let drawn_from = &self.trees_drawn_from;
+        self.clients
+            .iter()
+            .filter_map(|(&id, client)| {
+                let session = self.sessions.get(&client.attached?)?;
+                let tree = self.tree_reads(id).map(|shown| {
+                    self.trees_stale
+                        || listings.get(&shown) != drawn_from.get(&shown)
+                        || self.preview_is_stale(id)
+                });
+                let changed = session.dirty || tree.unwrap_or(session.printed);
+                (changed || client.needs_full).then_some((id, session.id))
+            })
+            .collect()
+    }
+
     /// Alerts the clients of each session a bell rang in since the last
     /// pass, clears the highlight flag of every window a client shows, fits
     /// every pane on show to its layout, then sends one round of
@@ -167,18 +190,7 @@ impl State {
         }
         self.send_titles();
         let listings = self.rows_on_show();
-        let wanted: Vec<(ClientId, SessionId)> = self
-            .clients
-            .iter()
-            .filter_map(|(&id, client)| {
-                let session = client.attached?;
-                let dirty = self.sessions.get(&session)?.dirty;
-                let tree = self.tree_reads(id).is_some_and(|shown| {
-                    self.trees_stale || listings.get(&shown) != self.trees_drawn_from.get(&shown)
-                });
-                (dirty || client.needs_full || tree).then_some((id, session))
-            })
-            .collect();
+        let wanted = self.clients_to_draw(&listings);
         // One view per session per pass, shared by all its viewers.
         let mut views: HashMap<SessionId, Option<View>> = HashMap::new();
         let (look, picker) = (self.config.look, self.config.picker);
@@ -211,6 +223,7 @@ impl State {
         }
         for session in self.sessions.values_mut() {
             session.dirty = false;
+            session.printed = false;
         }
         self.trees_stale = false;
         self.trees_drawn_from = listings;

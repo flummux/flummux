@@ -6,14 +6,14 @@ use flummux_protocol::{Cell, Size};
 use super::rows::TreeRow;
 use crate::floating::tree::Item;
 use crate::floating::tree::preview::Strip;
-use crate::model::PaneId;
+use crate::model::{ClientId, PaneId};
 use crate::render::{Column, preview_rows};
 use crate::state::State;
 
 /// A pane a tree previews, with its label.
 pub(super) struct Previewed {
     /// The pane.
-    pub(super) pane: PaneId,
+    pane: PaneId,
     /// What its label says; `None` for a selected pane, which has none.
     label: Option<String>,
     /// Whether it stands for the active one among those beside it.
@@ -59,7 +59,31 @@ fn numbered(index: u32, name: &str) -> String {
     }
 }
 
+/// Those of `items` that `strip` shows.
+fn shown_of<'a>(strip: &Strip, items: &'a [Previewed]) -> &'a [Previewed] {
+    items.get(strip.items.clone()).unwrap_or_default()
+}
+
 impl State {
+    /// Whether a pane that the tree on `client`'s screen last previewed has
+    /// changed since, or is gone. Never while it shows no preview.
+    pub(in crate::state) fn preview_is_stale(&self, client: ClientId) -> bool {
+        self.tree_on(client).is_some_and(|tree| {
+            tree.previewed.iter().any(|&(pane, revision)| {
+                self.pane(pane)
+                    .is_none_or(|found| found.revision != revision)
+            })
+        })
+    }
+
+    /// The panes of `items` that `strip` shows, each with its revision now.
+    pub(super) fn revisions(&self, strip: &Strip, items: &[Previewed]) -> Vec<(PaneId, u64)> {
+        shown_of(strip, items)
+            .iter()
+            .filter_map(|item| Some((item.pane, self.pane(item.pane)?.revision)))
+            .collect()
+    }
+
     /// The rows of a preview of `size` showing those of `items` that `strip`
     /// does, each pane's live screen as it is now.
     pub(super) fn draw_preview(
@@ -68,8 +92,7 @@ impl State {
         strip: &Strip,
         items: &[Previewed],
     ) -> Vec<Vec<Cell>> {
-        let shown = items.get(strip.items.clone()).unwrap_or_default();
-        let columns: Vec<Column<'_>> = shown
+        let columns: Vec<Column<'_>> = shown_of(strip, items)
             .iter()
             .filter_map(|item| {
                 Some(Column {

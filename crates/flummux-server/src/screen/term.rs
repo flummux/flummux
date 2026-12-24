@@ -216,7 +216,7 @@ mod tests {
         assert_eq!((s.live_row(0)[0].ch, s.live_row(1)[0].ch), ('b', 'c'));
         let live = s.live_cursor();
         assert_eq!((live.row, live.col, live.visible), (1, 1, true));
-        assert!(s.live_row(2).is_empty());
+        assert_eq!(s.live_row(2).len(), 0);
     }
 
     #[test]

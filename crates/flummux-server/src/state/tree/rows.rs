@@ -169,13 +169,7 @@ impl State {
     /// What the format of the tree on `client`'s screen may read, `None` if
     /// it shows none.
     pub(in crate::state) fn tree_reads(&self, client: ClientId) -> Option<Shown> {
-        let tree = self
-            .clients
-            .get(&client)?
-            .boxes
-            .shown_tree()?
-            .float
-            .tree()?;
+        let tree = self.tree_on(client)?;
         Some(Shown::by(tree.options.format()))
     }
 
@@ -223,33 +217,37 @@ impl State {
         let panel = self.clients.get(&client)?.boxes.shown_tree()?.panel.clone();
         let nodes = tree_nodes(rows);
         let settled = self.settle_tree(client, &nodes, panel.body_size())?;
-        let tree = self
-            .clients
-            .get(&client)?
-            .boxes
-            .shown_tree()?
-            .float
-            .tree()?;
+        let tree = self.tree_on(client)?;
         let mut body = self.tree_lines(tree, rows, &settled, panel.body_size().cols);
         let Some(size) = settled.split.preview else {
             return Some(panel.with_body(body));
         };
         let selected = tree.view.selected();
         let strip = tree.view.strip(&nodes, size.cols);
-        let preview = self.draw_preview(size, &strip, &previewed(rows, selected));
+        let items = previewed(rows, selected);
+        let preview = self.draw_preview(size, &strip, &items);
+        let revisions = self.revisions(&strip, &items);
         let row = rows.iter().find(|row| row.item() == selected);
         let name = row.map(TreeRow::name).unwrap_or_default();
         let divider = settled.split.list;
         body.resize(divider + 1, Vec::new());
         body.extend(preview);
+        self.clients
+            .get_mut(&client)?
+            .boxes
+            .shown_tree_mut()?
+            .previewed = revisions;
         Some(panel.with_body(body).with_divider(divider, &name))
     }
 
     /// Settles the view of the tree on `client`'s screen on `nodes` in a
-    /// panel body of size `body`. `None` if it shows no tree.
+    /// panel body of size `body`, with no pane previewed yet. `None` if it
+    /// shows no tree.
     fn settle_tree(&mut self, client: ClientId, nodes: &[Node], body: Size) -> Option<Settled> {
         let boxes = &mut self.clients.get_mut(&client)?.boxes;
-        let view = &mut boxes.shown_tree_mut()?.view;
+        let tree = boxes.shown_tree_mut()?;
+        tree.previewed.clear();
+        let view = &mut tree.view;
         let lines = view.settle(nodes, body);
         let split = view.split(lines.len(), body);
         Some(Settled { lines, split })

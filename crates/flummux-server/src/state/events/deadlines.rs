@@ -36,7 +36,8 @@ impl State {
                     if let Some(pane) = window.panes.get_mut(&pane_id) {
                         pane.screen.release_sync();
                         pane.sync_since = None;
-                        session.dirty |= shown;
+                        pane.screen_changed();
+                        session.printed |= shown;
                     }
                 }
             }
