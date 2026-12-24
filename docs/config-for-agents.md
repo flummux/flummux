@@ -153,6 +153,13 @@ Every format also takes `#{=N:NAME}`/`#{=-N:NAME}` (first/last `N` cells) and
 `#{pN:NAME}`/`#{p-N:NAME}` (pad on the right/left), `N` from 1 to 65535, on a
 variable's full name or a `@name`.
 
+In every format of the config, `$NAME` and `${NAME}` are the value of a variable
+of the server's environment, inserted as text; an unset one gives nothing and a
+warning. `$$` is a `$`, a `$` before anything but a letter, `_`, `{` or `$` is a
+plain `$`, and a `${` that is not a whole `${NAME}` is a config error. They are
+not read in a `#(command)`, in the rest of a binding's command line, in other
+options, or in any format given on the command line or by an agent.
+
 ### `[actions]`
 
 A value is one key (string) or a list of keys. `[]` unbinds.
@@ -278,7 +285,9 @@ Escape = { command = "switch-client -T root", repeat = true }
 
 A name is 1 to 64 ASCII letters, digits, `-` or `_`. A value is at most 1024
 bytes. At most 256 entries. Breaking a rule is a config error. A value that is
-not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails.
+not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails. `$NAME`
+and `${NAME}` in a value are replaced from the server's environment, and `$$` is
+a `$`.
 
 `set-option` overrides an entry for one session while the server runs. That
 value is not in the file: a reload keeps it, and `set-option -u` brings the

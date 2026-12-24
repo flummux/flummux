@@ -473,8 +473,10 @@ a command line:
 - `\;` is a literal semicolon, not a command separator, so tmux's
   `send-keys foo \; send-keys Enter` does not chain: it is one `send-keys`
   that types `foo`, `;`, `send-keys` and `Enter`.
-- `$VAR`, `~`, `#` comments, `{ }` blocks, line continuation, `%if` and `;`
-  sequences are not supported, and `$ ~ # { } %` are ordinary characters.
+- `~`, `#` comments, `{ }` blocks, line continuation, `%if` and `;`
+  sequences are not supported, and `~ # { } %` are ordinary characters. `$` is
+  an ordinary character too, except in a format, such as the text of
+  `display-message`: see [Environment variables](#environment-variables).
 - `join-pane` and `move-pane` take no `-b`, `-f`, `-l` or `-p`, and `-s`
   defaults to the active pane, as there are no marked panes.
 
@@ -1117,6 +1119,76 @@ command. Its output is not read for styles. Before its first run it shows
 nothing, where tmux shows a placeholder. tmux passes on a `$TMUX_PANE` that its
 server was started with, which names a pane of another server.
 
+#### Environment variables
+
+In a format of the config, `$NAME` and `${NAME}` are the value of an
+environment variable:
+
+```toml
+[options]
+status-left = "#[fg=green]${USER}#[default] [#S] "
+status-left-length = 30
+
+[bindings]
+"m" = "display-message '#{?#{==:#{pane_current_path},$HOME},at home,#{pane_current_path}}'"
+```
+
+**Where.** They are read in:
+
+- `set-titles-string`, `status-left`, `status-right`, `window-status-format`,
+  `window-status-current-format` and `window-status-separator`;
+- each value of [`[user-options]`](#user-options);
+- in a command line of `[bindings]`, `[root-bindings]` or `[key-tables.NAME]`,
+  the text of `display-message` and the `-F` of `choose-tree`, also inside a
+  branch of `if-pane-command` or a template of `choose-tree`.
+
+No other text is expanded: not the rest of a command line, nor a path, a style
+option or a command in `[options]`. A format given to `flummux` on the command
+line or by an agent, and a value given to a session with `set-option`, keep
+every `$` as it is and never read the server's environment.
+
+**Names.** A name is an ASCII letter or `_`, then letters, digits and `_`, and
+`$NAME` takes the longest one: write `${USER}x` for the value followed by an
+`x`. `$$` is a `$`, so `$$NAME` is the text `$NAME`. A `$` before anything else
+is a `$` too, as in `$5` or `(/|$)`. A `${` that is not a whole `${NAME}` is a
+config error: `invalid environment variable ${NAME:-x}: write ${NAME}, or $$
+for a $`. In a binding, single quotes and `\$` do not protect a `$`: only `$$`
+does.
+
+**The value is text.** Nothing in it starts or ends anything: a `#`, `%`, `,`,
+`}` or `$` in a value is shown as it is. It is escaped where every value is
+(see "Escaping" under [Formats](#formats)). In a `#[STYLE]` it may hold style
+words and a plain `#rrggbb`, and a value that makes no style there is an error
+when the format is expanded. The 1024 bytes a format may have are those of its
+text as written.
+
+**What is not text.** Names are not expanded, such as the variable or the
+condition of a `#{…}`: `#{?$NAME,a,b}` is `unknown format variable: $NAME`. To
+test a variable, compare it: `#{?#{!=:$NAME,},a,b}` is `a` when `NAME` has a
+value. The command of a `#(command)` is left as written, `$$` included, since
+the shell that runs it expands its own variables.
+
+**Unset variables.** A variable that is not set gives nothing, and the config
+loads with a warning that names the place: `[options] status-left: environment
+variable NOPE is not set`. One that is set to nothing gives no warning. A
+variable whose value is not UTF-8 counts as unset.
+
+**Whose environment.** The values are those of the server, whose environment is
+that of the command that started it. A reload reads the same ones: it does not
+see a variable you set later, nor those of the shell that asked for it. Anyone
+who can run `flummux` can read a value the config puts in a user option, so
+keep secrets out of the config's formats.
+
+**Differences from tmux.**
+
+- `$$NAME` is the text `$NAME`. In tmux it is a `$` and then the value.
+- `$$` is the only way to protect a `$`. In tmux single quotes and `\$` do it;
+  here they cannot, since TOML does not tell flummux which quotes a string had.
+- A value is never read as a format. tmux reads one that holds
+  `#{session_name}` as a format.
+- The command of a `#(…)` is never expanded before its shell runs it. tmux
+  expands it with the rest of the string.
+
 ### Capturing a pane
 
 `capture-pane -p` prints lines of a pane, each followed by a newline. Lines are
@@ -1714,8 +1786,10 @@ letters, digits, `-` or `_`; a value is a string of at most 1024 bytes; there
 are at most 256. Breaking a rule is a config error at `[user-options] NAME`
 (`a user option name is 1 to 64 letters, digits, - or _`, `longer than 1024
 bytes`), or at `[user-options]` for `at most 256 user options`. A value need
-not be a valid format (`#1e1e2e` is a colour); only an `E:` of it fails. A
-reload replaces the table whole.
+not be a valid format (`#1e1e2e` is a colour); only an `E:` of it fails.
+`$NAME` in a value is replaced when the config is read (see [Environment
+variables](#environment-variables)); the 1024 bytes are those of the value as
+written. A reload replaces the table whole.
 
 ```toml
 [user-options]
@@ -2377,7 +2451,9 @@ every client is redrawn. New options affect new windows and panes; existing
 windows keep their indices, and agents keep the panes they own. The options a
 session was given with `set-option` are state of the session, not
 configuration, so a reload leaves them (see
-[A session's own options](#a-sessions-own-options)). If the file is
+[A session's own options](#a-sessions-own-options)). [Environment
+variables](#environment-variables) in formats keep the values the server
+started with. If the file is
 bad, nothing changes, and the error is shown to whoever asked for the reload
 and logged.
 

@@ -73,7 +73,8 @@ Before it starts a server, the client loads the configuration as the server
 will, so that an error in the file, or what the file warns about, reaches the
 user's terminal: a server has none. The server then loads it again for itself.
 Both, and `source-file`, use the server crate's `ConfigLoader`, which holds
-where to look, the home directory and `$SHELL`. The binary fills it in once in
+where to look, the home directory, `$SHELL` and the environment that the
+formats of the config may name. The binary fills it in once in
 each process, from `-f` and that process's environment, and the server keeps its
 own for later reloads. The server is started without the client's `FLUMMUX` and
 `FLUMMUX_PANE`, because they name a pane of another server.
@@ -1910,6 +1911,15 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   program controls as a format. For the same reason `E:` expands only what the
   config holds: a session's own value may come from an agent or a script, so
   `E:` inserts it as text.
+- **Only the config reads the environment.** `$NAME` in a format of the config
+  is an environment variable's value. `Format::parse` has no environment to
+  read; the config's readers use `Format::parse_in` or `Format::parse_status`
+  and give it the snapshot `ConfigLoader` holds, and a binding passes it on to
+  its branches and its `choose-tree` template. The value is a node of its own
+  in the tree, so it is never parsed and is escaped as every value is. The
+  environment can hold secrets, so a format from a command line or an agent
+  never reaches it, and the `Debug` output of the snapshot (`Environment`)
+  shows only how many variables it holds.
 - **Bounds by count, not time.** A format is at most 1024 bytes and nests at
   most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
   16,384 steps (each piece of the format it visits, each condition it tests
