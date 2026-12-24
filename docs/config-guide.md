@@ -319,6 +319,18 @@ last row, so you can read what it printed; one that exits with status 0
 closes as before. `C-b R` starts the pane's program again in the same place,
 hanging up whatever still runs there first.
 
+### Open windows and splits where you are
+
+```toml
+[bindings]
+"c" = 'new-window -c "#{pane_current_path}"'
+"%" = 'split-window -h -c "#{pane_current_path}"'
+'"' = 'split-window -c "#{pane_current_path}"'
+```
+
+A new window or split starts in the directory the active pane is in now.
+Without `-c` they start in the directory the session was created in.
+
 ### Unbind a key
 
 To take a key away from an action, set the action to `[]`:
@@ -936,6 +948,8 @@ These are deliberately not built yet.
   session has no client, where tmux takes a client of another session.
 - `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
+- `split-window` has only `-c`, `-d`, `-h`, `-t` and `-v` (no `-b`, `-e`, `-F`,
+  `-f`, `-I`, `-l`, `-P`, `-p`, `-Z`), and `new-window` only `-c` and no command.
 - `new-session` has only `-A`, `-d`, `-F`, `-P` and `-s` (no `-c`, `-D`, `-E`,
   `-e`, `-f`, `-n`, `-t`, `-X`, `-x`, `-y`), and cannot be bound to a key.
 - Hyperlinks (`OSC 8`) are shown as plain text, and a program cannot save and

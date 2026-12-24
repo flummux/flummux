@@ -72,6 +72,58 @@ async fn a_format_shows_the_directory_a_pane_is_in_now() {
     end(&h, term).await;
 }
 
+#[tokio::test]
+async fn a_pane_and_a_window_open_where_another_pane_is() {
+    let h = Harness::new("where");
+    h.write_default_config("");
+    fs::create_dir(h.dir.path().join(r"a b#c\d")).expect("create the pane's directory");
+    let script = r"read _; cd 'a b#c\d'; printf moved; exec cat";
+    let new = ["new", "-d", "-s", "work", "--", "/bin/sh", "-c", script];
+    assert_eq!(h.script_ok_in(h.dir.path(), &new).await, "");
+    let mut term = h.run_held(&["attach-session", "-t", "work"]);
+    h.script_ok(&["send-keys", "x", "Enter"]).await;
+    term.read_until("moved").await;
+
+    let here = "#{pane_current_path}";
+    let split = [
+        "split-window",
+        "-d",
+        "-t",
+        "%0",
+        "-c",
+        here,
+        "/bin/cat",
+        "-u",
+    ];
+    h.script_ok(&split).await;
+    h.script_ok(&["new-window", "-c", here]).await;
+    let format = "#{pane_id} #{pane_active} #{pane_current_path}";
+    let panes = h.script_ok(&["list-panes", "-a", "-F", format]).await;
+    let path = panes
+        .lines()
+        .next()
+        .and_then(|row| row.strip_prefix("%0 1 "));
+    let path = path.expect("%0 is listed first, as the active pane");
+    assert!(path.ends_with(r"/a b#c\134d"), "{path}");
+    assert_eq!(panes, format!("%0 1 {path}\n%1 0 {path}\n%2 1 {path}\n"));
+
+    let missing = "cannot use the directory \"/nonexistent\": No such file or directory";
+    for (line, why) in [
+        (
+            ["split-window", "-c", "src/#{pane_id}"],
+            "not an absolute path",
+        ),
+        (["new-window", "-c", "/nonexistent"], missing),
+    ] {
+        let (status, stderr) = h.run_to_end(&line).await;
+        assert_eq!(status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(why), "{stderr}");
+    }
+    let left = h.script_ok(&["list-panes", "-a", "-F", "#{pane_id}"]).await;
+    assert_eq!(left, "%0\n%1\n%2\n");
+    end(&h, term).await;
+}
+
 /// Stops the server and checks that the client on `term` says so.
 async fn end(h: &Harness, mut term: Terminal) {
     h.script_ok(&["kill-server"]).await;

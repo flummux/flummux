@@ -130,12 +130,8 @@ Consequences:
   `if-pane-command`). These differences remain.
 
   Only an agent can:
-  - split a pane it names, choose the new pane's command and directory, and
-    leave the focus alone (#313): a person's `split-window` takes only `-h`
-    and `-v`;
   - open a window in a session it names, with a command, without selecting it
-    (#314), and in a directory it names (#294): a person's `new-window` takes
-    no arguments;
+    (#314): a person's `new-window` takes only `-c`;
   - scroll a pane it names by a number of lines (#315): a person's wheel
     scrolls the pane under the pointer, and `send-keys -X` the current one;
   - name the pane that `resize-pane`, `break-pane`, `select-pane` and
@@ -159,7 +155,7 @@ Consequences:
   - go back to the window used before (`last-window`): an agent's listing does
     not say which it was;
   - apply a window's last preset layout again (`select-layout` with no name);
-  - use formats in `display-message`;
+  - use formats in `display-message` and in a start directory (`-c`);
   - read the directory a pane is in (`pane_current_path`), which an agent's
     `list-panes` does not give;
   - read a session's user options, which an agent can set but not read,
@@ -1523,7 +1519,8 @@ or audit line an agent gets holds search text it did not supply.
   told why: with a message or, when that ends the session, with an error
   just before they are detached.
 - A start carries the directory it is to happen in, and whether it was named
-  for that start (an agent's `cwd`, `respawn-pane -c`) or is one the session or
+  for that start (an agent's `cwd`, or the `-c` of `new-window`, `split-window`
+  and `respawn-pane`) or is one the session or
   the pane remembers. Whether it can be used is found out on the blocking
   pool, just before the process starts: a remembered one that cannot be used
   gives way to the home directory and then `/`, and a named one fails the
@@ -1699,7 +1696,9 @@ or audit line an agent gets holds search text it did not supply.
   a procfs link, which waits on nothing. macOS asks the directory's file system
   for its attributes first, so a network mount that does not answer holds the
   state task, as it holds tmux. A listing, a message, a tree and the line
-  `new-session -P` prints count an `E:` as showing the variable. The status bar
+  `new-session -P` prints count an `E:` as showing the variable. So does the
+  `-c` of `new-window`, `split-window` and `respawn-pane`, which reads only the
+  pane it is expanded against. The status bar
   does not, because it is expanded without anybody asking: someone who never
   named the variable must not be held by it. Reading it elsewhere would make
   every listing and message a late reply.
@@ -1888,7 +1887,8 @@ stderr or a file. This is enforced by lint (see `AGENTS.md`).
 The server has one engine for tmux's `#{…}` format language, in
 `crates/flummux-server/src/format.rs`. Every place that takes a format uses
 it: the `-F` of the listings, `display-message` and `display-message -p`,
-`new-session -P`, `choose-tree`'s line format, and the status bar. `choose-tree` expands
+`new-session -P`, `choose-tree`'s line format, the `-c` of `new-window`,
+`split-window` and `respawn-pane`, and the status bar. `choose-tree` expands
 each line against the listings' own rows (`SessionRow`, `WindowRow`,
 `PaneRow`), and every row answers `session_format`, `window_format` and
 `pane_format`, which say which kind of row it is.
@@ -1907,7 +1907,8 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   `render::styled_cells` lays them out on a row. A row of cells already shows
   control characters as spaces and bidi characters as U+FFFD, so styled
   output is not escaped; escaping is a property of the output, not of the
-  expansion, and comparisons see raw values.
+  expansion, and comparisons see raw values. `expand_plain` uses the first sink
+  with values as they are, for a path that no terminal reads.
 - **Values are never parsed.** Styles are found in the format's own text when
   it is parsed. A pane title that holds `#[fg=red]` or `#{pane_id}` is
   inserted as text. tmux parses expanded output for styles, so a program that

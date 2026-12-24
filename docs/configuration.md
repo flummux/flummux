@@ -476,7 +476,7 @@ a command line:
 - `~`, `#` comments, `{ }` blocks, line continuation, `%if` and `;`
   sequences are not supported, and `~ # { } %` are ordinary characters. `$` is
   an ordinary character too, except in a format, such as the text of
-  `display-message`: see [Environment variables](#environment-variables).
+  `display-message` or a `-c`: see [Environment variables](#environment-variables).
 - `join-pane` and `move-pane` take no `-b`, `-f`, `-l` or `-p`, and `-s`
   defaults to the active pane, as there are no marked panes.
 
@@ -543,9 +543,20 @@ directory cannot be used any more, because it was deleted for example, the pane
 starts in your home directory (the server's `$HOME`), or in `/` if that cannot
 be used either, as in tmux. The session and the pane still remember their own
 directory and use it again once it is back. A directory named for one start
-(`respawn-pane -c`, an agent's `cwd`) is different: if it cannot be used, the
+(`new-window -c`, `split-window -c`, `respawn-pane -c`, an agent's `cwd`) is
+different: if it cannot be used, the
 start fails with an error that names it, where tmux would start in the home
 directory. `PWD` in a pane is the directory it really started in.
+
+`-c DIR` of `new-window`, `split-window` and `respawn-pane` is a
+[format](#formats), read when the command runs: `-c "#{pane_current_path}"`
+starts in the directory the pane is in now. It is expanded against the pane that
+is split or respawned, and for `new-window` against the active pane; tmux uses
+the active pane for all three. The result must be an absolute path, since the
+server does not know the directory you typed the command in. If it is empty, as
+when the pane's directory cannot be read, the command starts where it would
+without `-c`. Values are used as they are, without the escapes a listing prints.
+A `#` in a path is written `##`, and in the config a `$` before a name `$$`.
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
@@ -795,6 +806,8 @@ is used in these places:
   `display-message -p` prints it.
 - `choose-tree -F FORMAT` sets the text after each line's name in the
   tree, expanded against that line's session, window or pane.
+- `-c DIR` of `new-window`, `split-window` and `respawn-pane` names the
+  directory to start in.
 - `flummux new -P -F FORMAT` prints the session, as a format of its pane: the
   first one of a new session, the active one of a session `-A` found.
 - The five format options of the [status bar](#status-bar) are [status
@@ -1056,8 +1069,9 @@ build). These times were measured without session options, which add a lookup
 to each step that reads a user option.
 
 On macOS, reading a directory on a network mount that does not answer holds the
-server until it does. This can happen to a listing, a message, a tree or the
-line `new-session -P` prints when its format may show `pane_current_path`, and
+server until it does. This can happen to a listing, a message, a tree, the
+line `new-session -P` prints or a start directory (the `-c` of `new-window`,
+`split-window` and `respawn-pane`) when its format may show `pane_current_path`, and
 to a [status bar](#status-bar) whose formats reach it. On Linux the read does
 not wait.
 
@@ -1218,10 +1232,11 @@ status-left-length = 30
   `window-status-current-format` and `window-status-separator`;
 - each value of [`[user-options]`](#user-options);
 - in a command line of `[bindings]`, `[root-bindings]` or `[key-tables.NAME]`,
-  the text of `display-message` and the `-F` of `choose-tree`, also inside a
+  the text of `display-message`, the `-F` of `choose-tree` and the `-c` of
+  `new-window`, `split-window` and `respawn-pane`, also inside a
   branch of `if-pane-command` or a template of `choose-tree`.
 
-No other text is expanded: not the rest of a command line, nor a path, a style
+No other text is expanded: not the rest of a command line, nor any other path, a style
 option or a command in `[options]`. A format given to `flummux` on the command
 line or by an agent, and a value given to a session with `set-option`, keep
 every `$` as it is and never read the server's environment.
