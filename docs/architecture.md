@@ -1045,13 +1045,35 @@ what a tree draws beyond its rows (a user option its format reads). History
 sizes count only for a tree whose format reads `history_size`, and the time a
 session was last used only for one that reads `session_activity`, so output
 scrolling in a pane not on show or input in a session redraws no tree that does
-not show it, whatever another client's tree shows.
+not list or preview it, whatever another client's tree shows.
 `pane_current_command` and `pane_current_path` are probed, not pushed, so they
-are read afresh only when the tree is drawn again for another reason. A tree
+are read afresh only when the tree is drawn again for another reason, which
+includes output of a pane it previews. A tree
 expands its line format only for the lines on screen. A choice runs as whoever
 opened the tree: the person on that client, or the agent, through the policy, so
 a tree never lends an agent a person's authority. Keys after the key that closes
 the tree act on what is there then.
+
+The tree's box holds its list and, under a divider, a preview of the selected
+item: a pane's screen, a window's panes or the active panes of a session's
+windows. The server composes it into the box's cells, so the client and the
+protocol know nothing of it. `floating::tree::preview` shares the rows and
+columns as tmux does and is pure; `State::draw_preview` picks the panes and
+`render::preview` cuts their screens. A box under 40x21 has no preview: the
+minimum is fixed, where tmux's moves with the length of the list, and 21 rows is
+the smallest box in which tmux shows its normal preview whatever that length.
+The setting `-N` or `v` chose stays with the view, so it applies again once the
+box has grown. The preview reads each pane's live screen
+(`Screen::live_row`), whatever its scroll offset, and changes nothing: it
+resizes no pane, selects none and clears no flag.
+
+A pane counts the changes to its live screen (`Pane::revision`), and a tree
+remembers the counts it drew (`Tree::previewed`). A count that has moved, or a
+pane that is gone, is the third reason to draw a tree again, after its rows and
+a command. A tree with no preview on show remembers none, so output costs it
+nothing. A pane on show that prints marks its session `printed`, not `dirty`: a
+client whose tree covers the panes is sent no frame for `printed` alone, and
+closing the tree redraws that client in full.
 
 **A question's box.** `Question` holds what an agent asks and the answer so far:
 a highlighted row, the options toggled and a line of text. It differs from the

@@ -10,7 +10,10 @@ pub(in crate::bindings) const CHOOSE_TREE: HelpText = HelpText {
         ("-s", "Start with the sessions folded"),
         ("-w", "Start with the windows folded"),
         ("-Z", "Accepted as tmux's flag; does nothing"),
-        ("-N", "Accepted as tmux's flag; does nothing"),
+        (
+            "-N",
+            "Start without the preview; given twice, with the larger one",
+        ),
         ("-F FORMAT", "The text after each line's name, as a format"),
         (
             "TEMPLATE",
@@ -18,7 +21,9 @@ pub(in crate::bindings) const CHOOSE_TREE: HelpText = HelpText {
         ),
     ],
     details: "Without TEMPLATE, the client goes to what is chosen. The tree opens on an\n\
-        attached client.",
+        attached client. Under its list is a preview of the selected item.\n\
+        Keys v, < and > change and scroll the preview, which needs a tree of at least\n\
+        40 columns and 21 rows.",
 };
 
 pub(in crate::bindings) const DETACH_CLIENT: HelpText = HelpText {
