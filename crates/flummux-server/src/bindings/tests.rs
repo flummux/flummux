@@ -1165,12 +1165,12 @@ fn a_spec_for_an_undeclared_table_is_refused() {
 fn switch_client_parses_with_its_alias_and_needs_a_flag() {
     for line in ["switch-client -T t", "switchc -Tt"] {
         assert_eq!(
-            parse::parse_command(line),
+            parse_command(line),
             Ok(Binding::SwitchClient("t".into())),
             "{line}"
         );
     }
-    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    let message = |line: &str| parse_command(line).unwrap_err().to_string();
     assert_eq!(message("switch-client"), "switch-client needs -t|-T");
     assert_eq!(
         message("switch-client -c x -T t"),
@@ -1185,7 +1185,7 @@ fn switch_client_t_names_a_session() {
         ("switchc -t=work", "=work"),
         ("switch-client -t '$1'", "$1"),
     ] {
-        let binding = parse::parse_command(line).unwrap();
+        let binding = parse_command(line).unwrap();
         assert_eq!(
             binding,
             Binding::SwitchSession(name.parse().unwrap()),
@@ -1193,7 +1193,7 @@ fn switch_client_t_names_a_session() {
         );
         assert!(matches!(binding.target(), Some(BindingTarget::Session(_))));
     }
-    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    let message = |line: &str| parse_command(line).unwrap_err().to_string();
     assert_eq!(
         message("switch-client -T root -t work"),
         "-t cannot be combined with -T for switch-client"
@@ -1220,7 +1220,7 @@ fn a_switch_to_an_undeclared_table_is_a_config_error() {
 /// What `choose-tree` parses to: how it folds, its line format's text and
 /// its template's text.
 fn tree_parts(line: &str) -> (Collapsed, String, Option<String>) {
-    let Ok(Binding::ChooseTree(options)) = parse::parse_command(line) else {
+    let Ok(Binding::ChooseTree(options)) = parse_command(line) else {
         panic!("{line} is not a choose-tree");
     };
     let template = options.template().map(|t| t.source().to_owned());
@@ -1252,7 +1252,7 @@ fn choose_tree_parses_its_flags() {
 
 #[test]
 fn choose_tree_refuses_s_with_w() {
-    let err = parse::parse_command("choose-tree -w -s").unwrap_err();
+    let err = parse_command("choose-tree -w -s").unwrap_err();
     assert_eq!(
         err.to_string(),
         "-s cannot be combined with -w for choose-tree"
@@ -1261,24 +1261,24 @@ fn choose_tree_refuses_s_with_w() {
 
 #[test]
 fn choose_tree_refuses_a_bad_format() {
-    let err = parse::parse_command("choose-tree -F '#{nope}'").unwrap_err();
+    let err = parse_command("choose-tree -F '#{nope}'").unwrap_err();
     assert_eq!(err.to_string(), "unknown format variable: nope");
 }
 
 #[test]
 fn choose_tree_refuses_a_second_template() {
-    let err = parse::parse_command("choose-tree 'kill-pane' 'kill-window'").unwrap_err();
+    let err = parse_command("choose-tree 'kill-pane' 'kill-window'").unwrap_err();
     assert_eq!(
         err.to_string(),
         "invalid argument \"kill-window\" for choose-tree"
     );
-    let err = parse::parse_command("choose-tree 'nope %%'").unwrap_err();
+    let err = parse_command("choose-tree 'nope %%'").unwrap_err();
     assert!(err.to_string().starts_with("invalid template"), "{err}");
 }
 
 #[test]
 fn choose_tree_prints_nothing_and_has_no_target() {
-    let binding = parse::parse_command("choose-tree").unwrap();
+    let binding = parse_command("choose-tree").unwrap();
     assert_eq!(binding.prints(), None);
     assert_eq!(binding.format(), None);
     assert!(binding.target().is_none());
@@ -1296,7 +1296,7 @@ fn choose_tree_is_bindable() {
         window: WindowId(2),
         pane: PaneId(3),
     };
-    let binding = parse::parse_command("choose-tree").unwrap();
+    let binding = parse_command("choose-tree").unwrap();
     let command = command_for(&binding, ATTACHED, focus);
     assert!(matches!(
         command,

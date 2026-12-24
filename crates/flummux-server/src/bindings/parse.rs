@@ -21,6 +21,7 @@ use crate::session_options::OptionError;
 
 mod arrange;
 mod highlight;
+mod launch;
 mod message;
 mod option;
 
@@ -292,7 +293,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 38] = [
+const SPECS: [Spec; 37] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
@@ -594,19 +595,6 @@ const SPECS: [Spec; 38] = [
         },
     ),
     aliased(
-        "respawnp",
-        Spec {
-            switches: &["-k"],
-            valued: &["-c", "-t"],
-            positionals: usize::MAX,
-            ..plain(
-                "respawn-pane",
-                &help::panes::RESPAWN_PANE,
-                Build::Fallible(build_respawn),
-            )
-        },
-    ),
-    aliased(
         "displayp",
         fixed("display-panes", &help::panes::DISPLAY_PANES, |_| {
             Binding::DisplayPanes
@@ -639,6 +627,7 @@ pub(super) fn specs() -> impl Iterator<Item = &'static Spec> {
         .iter()
         .chain(&arrange::SPECS)
         .chain(&highlight::SPECS)
+        .chain(&launch::SPECS)
         .chain(&option::SPECS)
 }
 
@@ -853,8 +842,19 @@ fn build_source(scanned: &Scanned) -> Binding {
 
 /// The `-F` format given to `spec`'s command, parsed for rows of `scope`.
 fn format_of(spec: &Spec, scanned: &Scanned, scope: Scope) -> Result<Option<Format>, FormatError> {
+    format_at(spec, scanned, "-F", scope)
+}
+
+/// The format given to `spec`'s command as the value of `flag`, parsed for
+/// rows of `scope`.
+fn format_at(
+    spec: &Spec,
+    scanned: &Scanned,
+    flag: &str,
+    scope: Scope,
+) -> Result<Option<Format>, FormatError> {
     scanned
-        .value("-F")
+        .value(flag)
         .map(|text| Format::parse_in(text, scope, spec.name, scanned.environment.as_ref()))
         .transpose()
 }
@@ -915,22 +915,6 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
             end: bound("-E", defaults.end)?,
         },
         escapes: scanned.has("-e"),
-    })
-}
-
-/// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`: `DIR` must be
-/// absolute, as the server has no directory of the caller's to resolve it
-/// against.
-fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let cwd = scanned.value("-c").map(PathBuf::from);
-    if let Some(dir) = cwd.as_deref().filter(|dir| !dir.is_absolute()) {
-        return Err(spec.bad(&dir.to_string_lossy()));
-    }
-    Ok(Binding::RespawnPane {
-        target: target(scanned)?,
-        kill: scanned.has("-k"),
-        cwd,
-        words: scanned.positional.clone(),
     })
 }
 
@@ -1607,34 +1591,5 @@ mod tests {
             ("capturep -p -t %1", "capture-pane -p -t %1"),
         ];
         assert_aliases(&pairs);
-    }
-
-    #[test]
-    fn respawn_pane_takes_a_command_and_where_to_run_it() {
-        assert_eq!(
-            parse_command("respawn-pane"),
-            Ok(Binding::RespawnPane {
-                target: None,
-                kill: false,
-                cwd: None,
-                words: Vec::new(),
-            })
-        );
-        assert_eq!(
-            parse_command("respawnp -k -c /srv -t %2 make test"),
-            Ok(Binding::RespawnPane {
-                target: Some(PaneRef::Id(PaneId(2))),
-                kill: true,
-                cwd: Some(path("/srv")),
-                words: vec!["make".to_owned(), "test".to_owned()],
-            })
-        );
-        assert_eq!(
-            parse_command("respawn-pane -c srv"),
-            Err(CommandLineError::BadArgument {
-                command: "respawn-pane",
-                argument: "srv".to_owned(),
-            })
-        );
     }
 }

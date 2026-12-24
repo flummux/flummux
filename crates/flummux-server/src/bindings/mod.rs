@@ -43,6 +43,8 @@ pub(crate) use copy::{CopyBinding, SearchBinding};
 pub use help::{CommandGroup, CommandHelp, HelpText, asks_for_help, command_help, command_helps};
 pub(crate) use highlight::HighlightBinding;
 pub(crate) use option::SetOptionBinding;
+#[cfg(test)]
+pub(crate) use parse::parse_command;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -86,9 +88,9 @@ pub(crate) enum Binding {
         target: Option<PaneRef>,
         /// Whether a process still running there is hung up first (`-k`).
         kill: bool,
-        /// Where the process starts (`-c`); the pane's last directory when
-        /// `None`.
-        cwd: Option<PathBuf>,
+        /// Where the process starts (`-c`), a format of the pane; the pane's
+        /// last directory when `None` or when it expands to nothing.
+        cwd: Option<Format>,
         /// The command's words: none for the pane's last command, one for a
         /// shell command line, more for a program and its arguments.
         words: Vec<String>,
@@ -238,11 +240,13 @@ impl Binding {
         }
     }
 
-    /// The format the binding shows or prints with, if it has one.
+    /// The format the binding shows, prints or finds its directory with, if
+    /// it has one.
     pub(super) fn own_format(&self) -> Option<&Format> {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(options.format()),
+            Binding::RespawnPane { cwd, .. } => cwd.as_ref(),
             _ => self.format(),
         }
     }

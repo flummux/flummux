@@ -1,5 +1,6 @@
 //! The format engine: tmux's `#{…}` format language, for listings,
-//! `display-message`, `choose-tree` and the status bar.
+//! `display-message`, `choose-tree`, the status bar and the directory a
+//! command starts a program in.
 //!
 //! # The language
 //!
@@ -60,8 +61,10 @@
 //!   with values as they are: for cells, which show control characters as
 //!   spaces. [`render::styled_cells`](crate::render::styled_cells) lays them
 //!   out on a row.
+//! - [`Format::expand_plain`] gives the expansion as one string, with values
+//!   as they are: for a path, which no terminal reads.
 //!
-//! Both expand against a [`Context`]: a row that answers variables (any
+//! All three expand against a [`Context`]: a row that answers variables (any
 //! [`Fields`]; a new consumer implements it for its own row, and answers
 //! `None` for what it cannot give) and the user options. [`Format::uses`]
 //! tells whether a format may show a variable, so a costly value is looked
@@ -95,6 +98,8 @@
 //!
 //! # Escaping
 //!
+//! These are the rules of [`Format::expand_text`].
+//!
 //! In text, each control character in a value (`char::is_control`: C0, DEL
 //! and C1) is written as `\ooo`, the octal of each of its UTF-8 bytes, and a
 //! backslash is written as `\134`, so that a script can tell an escape from
@@ -112,8 +117,8 @@
 //! its directory can have any name a program gave one, and renames and pane
 //! titles add more outside text. Escaping in the engine
 //! covers them all. Values with no outside text (numbers, ids) are written
-//! as they are. Styled spans are not escaped: comparisons and conditions see
-//! raw values too.
+//! as they are. Neither styled spans nor a plain expansion are escaped:
+//! comparisons and conditions see raw values too.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -513,6 +518,16 @@ impl Format {
         &self.source
     }
 
+    /// The format's text when all of it is literal text, which every row
+    /// expands to; `None` when it holds anything to expand.
+    pub(crate) fn fixed_text(&self) -> Option<&str> {
+        match self.nodes.as_slice() {
+            [] => Some(""),
+            [Node::Literal(text)] => Some(text),
+            _ => None,
+        }
+    }
+
     /// Whether the format names `variable`, in any branch. A format with an
     /// `E:` counts as naming every variable: the user option it expands can
     /// name any, and can change on a reload.
@@ -559,10 +574,35 @@ impl Format {
         out: &mut String,
         budget: &mut Budget,
     ) -> Result<(), ExpandError> {
+        self.append_text(ctx, out, budget, true)
+    }
+
+    /// The format's expansion for `ctx` as one string, with values as they
+    /// are: for a path, which no terminal reads.
+    ///
+    /// # Errors
+    ///
+    /// [`ExpandError`] if the expansion passes a bound.
+    pub(crate) fn expand_plain(&self, ctx: &Context<'_>) -> Result<String, ExpandError> {
+        let mut text = String::new();
+        self.append_text(ctx, &mut text, &mut Budget::new(MAX_STEPS), false)?;
+        Ok(text)
+    }
+
+    /// Appends the format's expansion for `ctx` to `out`, within `budget`,
+    /// with values escaped when `escape` is set. On an error `out` is left
+    /// as it was.
+    fn append_text(
+        &self,
+        ctx: &Context<'_>,
+        out: &mut String,
+        budget: &mut Budget,
+        escape: bool,
+    ) -> Result<(), ExpandError> {
         let start = out.len();
         let mut sink = TextSink {
             out: &mut *out,
-            escape: true,
+            escape,
         };
         let expanded = budget.run(|limits| expand::expand(&self.nodes, ctx, limits, &mut sink));
         if expanded.is_err() {

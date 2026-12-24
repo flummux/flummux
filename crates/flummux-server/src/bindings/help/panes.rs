@@ -150,7 +150,10 @@ pub(in crate::bindings) const RESPAWN_PANE: HelpText = HelpText {
     usage: &["[-k] [-c DIR] [-t PANE] [COMMAND...]"],
     arguments: &[
         ("-k", "End the program that still runs in it first"),
-        ("-c DIR", "The directory to start in, as an absolute path"),
+        (
+            "-c DIR",
+            "The directory to start in: an absolute path, or a format of one",
+        ),
         ("-t PANE", "The pane (default: the active one)"),
         (
             "COMMAND...",

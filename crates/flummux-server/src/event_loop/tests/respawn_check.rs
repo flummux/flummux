@@ -41,19 +41,35 @@ impl Viewed {
         let line = ["respawn-pane", "-k", "-c", dir, "-t", "%0"];
         self.rig.request(2, command(&line, None)).await;
     }
+
+    /// Why a [`Viewed::kill_respawn`] into `dir` was refused, having checked
+    /// that `%0`'s program still runs and reads its input.
+    async fn refused(mut self, dir: &Path) -> String {
+        self.kill_respawn(dir).await;
+        let why = result(&mut self.cli).await;
+        self.rig.input(1, b"x").await;
+        assert_eq!(next_write(&mut self.first).await, b"x");
+        assert_eq!(self.rig.spawns(1).await.len(), 1);
+        why.expect("the respawn is refused")
+    }
 }
 
 #[tokio::test]
 async fn a_kill_respawn_into_a_missing_directory_stops_nothing() {
-    let mut v = Viewed::start().await;
+    let v = Viewed::start().await;
     let missing = v.dir.path().join("missing");
-    v.kill_respawn(&missing).await;
-    let why = result(&mut v.cli).await.expect("the respawn is refused");
+    let why = v.refused(&missing).await;
     let expected = format!("%0 was not respawned: cannot use the directory {missing:?}: ");
     assert!(why.starts_with(&expected), "{why}");
-    v.rig.input(1, b"x").await;
-    assert_eq!(next_write(&mut v.first).await, b"x");
-    assert_eq!(v.rig.spawns(1).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_relative_result_stops_nothing() {
+    let v = Viewed::start().await;
+    assert_eq!(
+        v.refused(Path::new("src/#{pane_id}")).await,
+        "cannot use the directory \"src/%0\": not an absolute path"
+    );
 }
 
 #[tokio::test]

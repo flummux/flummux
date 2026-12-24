@@ -1,7 +1,7 @@
 //! Tests of how formats expand references to environment variables.
 
 use super::status_tests::Timed;
-use super::tests::{expand_parsed, sample};
+use super::tests::{expand_parsed, expand_plainly, sample};
 use super::*;
 
 /// The expansion of a parsed format against [`sample`] with a reading of
@@ -153,4 +153,14 @@ fn a_sessions_own_value_is_never_expanded() {
         let shown = expand_parsed(&format, &sample(), UserValues::new(&config, own));
         assert_eq!(shown, Ok(expected.into()));
     }
+}
+
+#[test]
+fn a_reference_is_not_fixed_text_and_expands_plainly_to_its_value() {
+    let environment: Environment = [("NAME", "a\\b c")].into_iter().collect();
+    let parse = |text| Format::parse_in(text, Scope::Pane, "x", Some(&environment)).unwrap();
+    let format = parse("/srv/$NAME");
+    assert_eq!(format.fixed_text(), None);
+    assert_eq!(expand_plainly(&format, &sample()), Ok("/srv/a\\b c".into()));
+    assert_eq!(parse("/srv/$$NAME").fixed_text(), Some("/srv/$NAME"));
 }

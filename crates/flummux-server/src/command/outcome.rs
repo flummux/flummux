@@ -14,6 +14,7 @@ use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
 use crate::session_options::OptionError;
+use crate::start_dir;
 use flummux_protocol::{HIGHLIGHT_MS_RANGE, MAX_WAIT_PATTERN, WAIT_MS_RANGE, WaitEnd, excerpt};
 
 /// The most bytes of text one read may print: a quarter of
@@ -330,6 +331,10 @@ pub enum CommandError {
     /// way.
     #[error("pane {0} has not started yet")]
     PaneStarting(PaneId),
+    /// The `-c` directory of a command that starts a program expanded to a
+    /// path that is not absolute.
+    #[error("cannot use the directory {}: not an absolute path", start_dir::quoted(.0))]
+    RelativeDirectory(PathBuf),
     /// `source-file` named no file and the server has none of its own.
     #[error("no config file to reload")]
     NoConfigFile,
