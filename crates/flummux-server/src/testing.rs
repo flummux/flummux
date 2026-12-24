@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LockResult, Mutex, MutexGuard};
+use std::sync::{Arc, LockResult, Mutex, MutexGuard, OnceLock};
 
 use flummux_config::{BindingSpec, Config, MessageType, Origin, Status, Table};
 use flummux_protocol::Size;
@@ -419,19 +419,26 @@ pub(crate) fn key_table(
         .expect("valid configuration")
 }
 
+/// A dispatcher that is current on no thread, kept so that a capture's own is
+/// never the only one. While there is just one, `tracing` asks the thread that
+/// logs an event first whether anyone wants it, and keeps the answer: another
+/// test's thread, which captures nothing, would turn the event off for the
+/// test that captures it. With two it asks them all.
+static SECOND_DISPATCHER: OnceLock<tracing::Dispatch> = OnceLock::new();
+
 /// Runs `f` and returns its result with every INFO event it logged, one line
 /// each: the message, then `name=value` for each other field.
 pub(crate) fn capture_info<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let capture = Capture {
-        lines: Arc::clone(&lines),
-    };
+    SECOND_DISPATCHER.get_or_init(|| tracing::Dispatch::new(Capture::default()));
+    let capture = Capture::default();
+    let lines = Arc::clone(&capture.lines);
     let result = tracing::subscriber::with_default(capture, f);
     let lines = std::mem::take(&mut *lines.lock().unwrap());
     (result, lines)
 }
 
 /// A subscriber that keeps INFO events as text and ignores spans.
+#[derive(Default)]
 struct Capture {
     lines: Arc<Mutex<Vec<String>>>,
 }
@@ -498,4 +505,22 @@ pub(crate) fn row_text(grid: &Grid, row: u16) -> String {
         .iter()
         .map(|c| c.ch)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note() {
+        tracing::info!("noted");
+    }
+
+    #[test]
+    fn an_event_first_logged_on_another_thread_is_still_captured() {
+        let ((), lines) = capture_info(|| {
+            std::thread::spawn(note).join().expect("no panic");
+            note();
+        });
+        assert_eq!(lines, ["noted"]);
+    }
 }
