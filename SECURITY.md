@@ -227,7 +227,9 @@ when you stop typing, and longer if you type on. That is bounded by a gap: after
 a question that was not answered, none shows on that client for 5 s, whichever
 agent asks and however often it reconnects. An answer starts no gap. A question
 may outlive the call that asked it, but one that no call has waited for in 30
-seconds is taken down.
+seconds is taken down. No box shows while you can see the agent's pane, but that
+is a convenience and no protection: the bridge takes the pane from
+`$FLUMMUX_PANE`, and a program running as you can start it without one.
 
 Neither a key typed before that pause nor a paste ever answers a question. The
 server logs that a question was put up and how it ended. Neither the server nor

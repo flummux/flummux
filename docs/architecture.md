@@ -1120,6 +1120,17 @@ withdrawing one long over makes the next with that id end `withdrawn`. A reload
 judges the questions again as it does waits, and ends those it would refuse or
 ask about.
 
+A question whose agent's origin pane is on show on the client it would go to
+ends `PromptEnd::PaneVisible` with no box, and the bridge tells the agent to ask
+in its own session. `State::has_on_show` decides it, by where the pane is now:
+in the active window of the client's session, and not under another pane's zoom.
+It is judged when the question is asked, before any confirmation, again after
+the `y`, and when a waiting question's turn comes. It comes after a withdrawal
+and before the limits, since the agent's own session has none. Nothing was on
+the screen, so no gap follows, and a box already up stays. Boxes, trees and a
+client smaller than the window are left out on purpose, so that the answer does
+not change with them.
+
 **A question outlives its call.** Hosts move or end calls that take minutes, so
 `prompt-user` may say how long it waits (`wait_ms`), from when it reaches the
 server, the time in the queue or at the permission included. When that runs out
