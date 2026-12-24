@@ -639,17 +639,25 @@ fn a_style_expanded_from_a_user_option_prints_its_separators_as_spaces() {
     );
 }
 
+/// The user options of a configuration that holds each name and value of
+/// `table`.
+pub(super) fn user_options(table: &[(&str, &str)]) -> UserOptions {
+    let table = table
+        .iter()
+        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+    UserOptions::resolve(&table, &mut Reading::default()).unwrap()
+}
+
 /// The user options of the tests of `@` and `E:`.
 fn options() -> UserOptions {
-    let table = [
+    user_options(&[
         ("accent", "#1e1e2e"),
         ("fmt", "#[fg=#{@accent}]#S"),
         ("flag", "0"),
         ("p", "#{pane_id}"),
         ("loop", "#{E:@loop}"),
-    ]
-    .map(|(name, value)| (name.to_owned(), value.to_owned()));
-    UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap()
+    ])
 }
 
 #[test]

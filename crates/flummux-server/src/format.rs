@@ -15,7 +15,13 @@
 //! (a session's own value is inserted as text). `#{=N:name}`
 //! is the first `N` cells of a variable's or user option's value and
 //! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
-//! `N` cells and `#{p-N:name}` on the left. In a status format
+//! `N` cells and `#{p-N:name}` on the left. `#{s/PATTERN/REPLACEMENT/:name}`
+//! replaces each match of a regular expression in the value, ignoring case
+//! with an `i` after the last delimiter, and inserts the groups of the match
+//! for `\0` to `\9`; both texts are fixed, so the pattern is compiled when the
+//! format is parsed. A `;` chains modifiers (`#{=9;s/a/b/:name}`): the
+//! substitutions run first, in order, then the last cut, then the last
+//! padding. In a status format
 //! ([`Format::parse_status`]), `%` starts a strftime time conversion of the
 //! row's [`Fields::local_time`] and `%%` is a `%`; `#(command)` inserts
 //! the row's [`Fields::job_output`] for the command, which is the text up to
@@ -66,7 +72,12 @@
 //! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits,
 //! each condition it tests and each operand it judges is one) and writes at
 //! most [`MAX_EXPANDED_BYTES`] bytes, operands included, or fails whole with
-//! an [`ExpandError`] and writes nothing. A format is at most
+//! an [`ExpandError`] and writes nothing. A substitution takes a step, one
+//! for each piece of the replacement at each match, and, before each search,
+//! those of the longest that search could be: for each byte left and one
+//! more, a step for each 256 bytes of the compiled pattern. The bytes it
+//! writes count too, its pattern is at most 8,192 bytes compiled, and the
+//! value it searches at most [`MAX_VALUE_BYTES`]. A format is at most
 //! [`MAX_FORMAT_BYTES`] long and nests at most [`MAX_NESTING`] deep.
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
@@ -139,10 +150,12 @@ pub(crate) const MAX_FORMAT_BYTES: usize = 1024;
 const MAX_NESTING: usize = 16;
 
 /// The most steps one expansion takes: each piece of the format it visits,
-/// each condition it tests and each operand it judges is one.
+/// each condition it tests and each operand it judges is one, and a
+/// substitution takes more for what it searches.
 pub(crate) const MAX_STEPS: usize = 16_384;
 
-/// The most bytes one expansion writes.
+/// The most bytes one expansion writes, those its substitutions write
+/// included.
 pub(crate) const MAX_EXPANDED_BYTES: usize = 65_536;
 
 /// The deepest an `E:` may sit inside the expansions of others.
@@ -585,6 +598,8 @@ impl Format {
 
 #[cfg(test)]
 mod environment_tests;
+#[cfg(test)]
+mod modifier_tests;
 #[cfg(test)]
 mod status_tests;
 #[cfg(test)]

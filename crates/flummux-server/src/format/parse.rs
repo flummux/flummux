@@ -1,12 +1,13 @@
 //! The parser: format text into a tree of [`Node`]s.
 
+pub(super) mod modifiers;
 pub(super) mod parens;
 
 use super::environment::{Environment, Piece, dollar, pieces};
-use super::fit::Fit;
 use super::user::is_user_option_name;
 use super::{Conversion, FormatError, MAX_NESTING, Scope, Variable};
 use crate::render::{StyleWord, parse_style_words};
+use modifiers::Modifiers;
 
 /// One piece of a parsed format.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,11 +58,12 @@ pub(super) enum Node {
     /// A `%` conversion of a status format: the local time, written as it
     /// says.
     Time(Conversion),
-    /// `#{=N:…}` and `#{pN:…}`: the value of `inner` cut or padded.
-    Fit {
-        /// How the value is fitted.
-        fit: Fit,
-        /// The variable or user option whose value is fitted.
+    /// `#{s/…/…/:…}`, `#{=N:…}`, `#{pN:…}` and chains of them: the value of
+    /// `inner`, modified.
+    Modified {
+        /// What is done to the value.
+        modifiers: Modifiers,
+        /// The variable or user option whose value is modified.
         inner: Box<Node>,
     },
 }
@@ -322,56 +324,10 @@ fn parse_braced(body: &str, rules: Rules<'_>, depth: usize) -> Result<Node, Form
     if let Some((operator, operands)) = operator {
         return parse_operator(operator, operands, rules, depth);
     }
-    if let Some(fitted) = parse_fit(body, rules) {
-        return fitted;
+    if let Some(modified) = modifiers::parse(body, rules) {
+        return modified;
     }
     variable_named(body, rules).map(Node::Variable)
-}
-
-/// Parses a `#{=N:NAME}`, `#{=-N:NAME}`, `#{pN:NAME}` or `#{p-N:NAME}`
-/// whose `body` is the text between the braces, or gives `None` when the
-/// body starts no modifier.
-fn parse_fit(body: &str, rules: Rules<'_>) -> Option<Result<Node, FormatError>> {
-    if let Some(spec) = body.strip_prefix('=') {
-        return Some(fitted(body, false, spec, rules));
-    }
-    let spec = body.strip_prefix('p')?;
-    spec.starts_with(|c: char| c == '-' || c.is_ascii_digit())
-        .then(|| fitted(body, true, spec, rules))
-}
-
-/// The modifier of the `#{body}` whose text after its `=` or `p` is `spec`:
-/// padding when `pad`, else a cut.
-fn fitted(body: &str, pad: bool, spec: &str, rules: Rules<'_>) -> Result<Node, FormatError> {
-    let unsupported = || FormatError::Unsupported(format!("#{{{body}}}"));
-    let (from_end, spec) = spec.strip_prefix('-').map_or((false, spec), |s| (true, s));
-    let digits = spec.bytes().take_while(u8::is_ascii_digit).count();
-    let name = spec[digits..]
-        .strip_prefix(':')
-        .filter(|_| digits > 0)
-        .ok_or_else(unsupported)?;
-    let width = spec[..digits]
-        .parse::<u16>()
-        .ok()
-        .filter(|&width| width > 0)
-        .ok_or_else(|| FormatError::Width(format!("#{{{body}}}")))?;
-    let inner = match name.strip_prefix('@') {
-        Some(user) => Node::User(user_option_named(user)?),
-        None => Node::Variable(variable_named(name, rules).map_err(|error| match error {
-            FormatError::Unsupported(_) => unsupported(),
-            other => other,
-        })?),
-    };
-    let fit = match (pad, from_end) {
-        (false, false) => Fit::First(width),
-        (false, true) => Fit::Last(width),
-        (true, false) => Fit::PadRight(width),
-        (true, true) => Fit::PadLeft(width),
-    };
-    Ok(Node::Fit {
-        fit,
-        inner: Box::new(inner),
-    })
 }
 
 /// Parses the `target` of a `#{E:target}`, which only a user option can be.
@@ -556,7 +512,7 @@ fn push_literal(nodes: &mut Vec<Node>, text: &str) {
 /// The byte index in `text` of the first `close` that is not escaped and not
 /// inside a nested `#{…}`: the end of a construct whose body starts at
 /// `text`.
-pub(super) fn closing(text: &str, close: u8, rules: Rules<'_>) -> Option<usize> {
+fn closing(text: &str, close: u8, rules: Rules<'_>) -> Option<usize> {
     TopLevel::new(text, rules)
         .find(|&(_, byte)| byte == close)
         .map(|(at, _)| at)
@@ -688,7 +644,7 @@ impl Node {
                 .iter()
                 .any(|operand| uses(operand, variable, expand)),
             Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable, expand),
-            Node::Fit { inner, .. } => inner.uses(variable, expand),
+            Node::Modified { inner, .. } => inner.uses(variable, expand),
         }
     }
 }
@@ -720,7 +676,7 @@ pub(super) fn commands<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             | Node::Environment(_)
             | Node::Expand(_)
             | Node::Time(_)
-            | Node::Fit { .. } => {}
+            | Node::Modified { .. } => {}
         }
     }
 }

@@ -50,11 +50,7 @@ fn a_width_is_one_to_65535() {
 
 #[test]
 fn other_modifier_forms_are_not_supported() {
-    for text in [
-        "#{=/5/...:session_name}",
-        "#{=5;p5:session_name}",
-        "#{=5:#S}",
-    ] {
+    for text in ["#{=/5/...:session_name}", "#{=5;E:@x}", "#{=5:#S}"] {
         assert_eq!(
             plain(text),
             Err(format!("not supported in a format: {text}")),
