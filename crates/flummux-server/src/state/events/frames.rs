@@ -41,8 +41,8 @@ impl State {
     }
 
     /// Fits the panes on show to the sizes commands gave their layouts since
-    /// the last render, sends a frame to every attached client whose session
-    /// changed or who needs a full redraw, then removes the clients found gone
+    /// the last render, sends a frame to every client owed one
+    /// ([`State::clients_to_draw`]), then removes the clients found gone
     /// during this event (closed outboxes, undeliverable `Detached`). Returns
     /// whether any were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {

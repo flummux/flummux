@@ -38,7 +38,7 @@ pub(super) struct StatusState {
     /// The latest line of each session with an attached client.
     pub(super) lines: HashMap<SessionId, SessionLine>,
     /// Whether something that any line may show has changed since the
-    /// lines were expanded, beyond what marks a session dirty.
+    /// lines were expanded, beyond what marks a session dirty or printed.
     pub(super) stale: bool,
     /// The latest reading of the local time.
     pub(super) time: Option<LocalTime>,
