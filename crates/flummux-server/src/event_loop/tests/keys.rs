@@ -249,7 +249,7 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
 pub(super) fn attach_client(state: &mut State) -> (ClientId, OutboxReceiver) {
     let (tx, rx) = outbox::recording(OUTBOX);
     let client = ClientId(1);
-    state.handle(StateMsg::ClientConnected { client, tx });
+    state.handle(connected(client, tx));
     let msg = new_session(true);
     state.handle(StateMsg::ClientRequest { client, msg });
     state.start_queued_panes();

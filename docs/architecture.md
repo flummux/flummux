@@ -45,7 +45,7 @@ socket protocol.
 |---|---|---|
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
-| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
+| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket, and is refused to an agent's processes unless `[agents] command-line` allows them. Writes what the command outputs to stdout, as it is, and its error to stderr. |
 | **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question, waiting for it again and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
@@ -108,7 +108,10 @@ Consequences:
 
 - **Policy is enforced in exactly one place.** No front end can skip the check.
   It restricts only the `Agent` actor: key bindings and the command line
-  dispatch as `Human`, MCP tools as `Agent`. `Command::checks` lists everything
+  dispatch as `Human`, MCP tools as `Agent`. One question comes before any
+  `Command`: whether the process behind a command line may use it at all,
+  which `State::authorize_command_line` asks the same policy module (see
+  the CLI under [Safety](#1-multiplexer-actions)). `Command::checks` lists everything
   the policy is asked about a command: its own kind, and whatever else it does
   (moving focus, unzooming a window, touching a paste buffer, ending a session,
   adding a pane). It names every command, so a new one does not compile until
@@ -615,12 +618,13 @@ confined to eight small blocks: six in `src/spawn.rs` and two in
    the only call that names an arbitrary pid there, and it is a C function. The
    block hands it a live, writable stack buffer and its length. Linux reads
    `/proc/<pid>/comm` with `std::fs`.
-6. Reading the working directory of a PTY's foreground process, on macOS alone:
-   `proc_pidinfo` with `PROC_PIDVNODEPATHINFO` is the only call that gives
-   another process's directory there. The block hands it a live, writable byte
-   buffer the size of the structure it fills, and the path is taken from those
-   bytes, so nothing uninitialised is read. Linux reads the link
-   `/proc/<pid>/cwd` with `std::fs`.
+6. Reading the working directory of a PTY's foreground process, or the parent
+   of any process, on macOS alone: `proc_pidinfo` is the only call that gives
+   either there, with `PROC_PIDVNODEPATHINFO` or `PROC_PIDT_SHORTBSDINFO`. Both
+   go through one block, which hands it a live, writable byte buffer the size
+   of the structure it fills. The path or the pid is taken from those bytes, so
+   nothing uninitialised is read. Linux reads the link `/proc/<pid>/cwd` and
+   the file `/proc/<pid>/stat` with `std::fs`.
 
 Everything else (opening the PTY, `termios`, sizes) uses `rustix`'s safe
 wrappers. `scripts/check-unsafe-confinement.sh`, run by CI, checks the
@@ -2053,7 +2057,7 @@ killing a session.
   agent could turn it on in its own session, wait for a person to open a pane
   there, and end that pane when they detach, and a stricter policy after a
   reload counts too. `State::authorize` is still the only place that asks the
-  policy. A confirmed setting is the person's, since nobody can be asked once
+  policy about a command. A confirmed setting is the person's, since nobody can be asked once
   the last client has left. A detach a person is asked about records the
   session it takes each client off, and is refused if that client shows
   another session by the time the person answers: their yes to ending one
@@ -2174,17 +2178,43 @@ killing a session.
   drawn, so it names the buffer `y` would delete even if that buffer was
   renamed away and back while the prompt waited its turn. A program in a pane sets the clipboard
   only under `set-clipboard = "on"`; that is not checked against `[agents]`,
-  as the program could run `flummux set-buffer -w` as the person anyway.
+  which judges requests and not what a pane prints: any text the pane shows
+  can hold OSC 52, whoever wrote it.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
-  socket, whatever pane it names, so it is not subject to `[agents]`. Every
-  pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a process in a
-  pane, an agent's shell tool or a program an agent's split started included,
-  can run `flummux kill-pane` or name another pane through `FLUMMUX_PANE`.
-  `[agents]` governs the MCP bridge's requests, not the programs they start;
-  what an agent's shell may run is the agent's own permission system's job.
-  See [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
-- Allowing a dangerous action produces a warning whenever the config is loaded,
-  unless `warning = false`. The server shows it to whoever reloaded the config
+  socket, whatever pane it names, so the kinds never apply to it. Instead
+  `[agents] command-line = "deny"`, the default, refuses it whole to an
+  agent's processes: every command, `new` and `attach`, so that agents go
+  through the MCP bridge. `"allow"` lets them run any command as the person.
+  - *Who sends it.* When a connection is accepted the server records its
+    **lineage** (`peer.rs`): the peer's pid from the socket's credentials, its
+    session, and its parents up to the server or init. The server's child in
+    that chain, if it leads a session, is a pane's program. `State::sender`
+    matches this to the panes agents own and to each agent's **root**, the
+    process its own processes descend from, which comes from the bridge's
+    lineage: the job of the pane's shell that the bridge is in, or the pane's
+    program when that is no shell with job control. So the person's own shell
+    beside an agent still works. `$FLUMMUX_PANE` only chooses the target: a
+    program can change it, so it never says who is asking.
+  - *When it cannot tell.* A peer that could not be read, or one under a pane
+    program the state has not heard of yet while an agent's pane is starting,
+    is refused if an agent owns a pane or runs in one, and is a person's
+    otherwise. A parent the server may not read only ends the chain, since
+    some Linux systems hide other users' processes.
+  - *Where it is asked.* Once for each request, before it is parsed, so the
+    error tells nothing about panes or sessions. Not in `State::dispatch`: a
+    command line looks things up before it dispatches, and dispatch also serves
+    keys and a client's leaving, which are never refused. A refusal is logged
+    with the request's name and never its arguments.
+  - *What it is not.* A sandbox: a process cut off from the agent, because a
+    parent between them exited, passes for a person's, and so does one started
+    from outside, or one that asks another server than its pane's, as each
+    server knows only its own panes and agents. The session still gives an
+    orphan away where it is matched to a pane's program: in a pane an agent
+    owns, or where the root is that program. Where the root is a job, it does not, as a background job of the
+    person's shell looks the same. See
+    [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
+- Allowing a dangerous action, `input = "any"` or `command-line = "allow"`
+  produces a warning whenever the config is loaded, unless `warning = false`. The server shows it to whoever reloaded the config
   (for an agent's reload, the person who confirmed it; from the command line,
   on stderr) and, at start, to the first client that attaches; on screen it
   stays until a key. `request` asks for the user's confirmation: a
@@ -2208,6 +2238,11 @@ This is a separate permission, `input` in `[agents]`:
 - `"confirm"`: own panes, and others after the user confirms at the prompt
 - `"any"`: unrestricted (produces the warning)
 
+Typing into a person's shell gets round `command-line = "deny"`: a `flummux`
+command typed there is that shell's, and so the person's. The warning for
+`"any"` says so. Under `"confirm"` the person sees the text before they allow
+it.
+
 Typing tells an agent nothing of what the pane printed: `send-keys` and
 `paste-buffer` return its output cursor only where the agent may also read the
 pane outright, asked of `State::authorize` as a capture of it, and `null`
@@ -2227,6 +2262,7 @@ allow = ["pane.focus"]             # dangerous kinds here trigger the warning
 request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"
+command-line = "deny"              # "deny" | "allow" flummux commands from agents' processes
 pane-limit = 32                    # panes one agent may own at once
 confirm-timeout = 30000            # ms to answer a confirmation prompt
 warning = true                     # warn when agents are granted dangerous actions

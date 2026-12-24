@@ -139,8 +139,9 @@ impl State {
     /// stop is left to [`State::handle`], which sees it in the state.
     fn handle_message(&mut self, msg: StateMsg) -> Flow {
         match msg {
-            StateMsg::ClientConnected { client, tx } => {
+            StateMsg::ClientConnected { client, tx, peer } => {
                 self.add_client(client, tx, UNATTACHED_SIZE);
+                self.set_peer(client, peer);
                 Flow::Continue
             }
             StateMsg::ClientRequest { client, msg } => {
@@ -218,7 +219,9 @@ impl State {
             return;
         }
         let answered = outbox::is_answered(&msg);
+        let refusal = self.command_line_refusal(client, &msg);
         let result = match msg {
+            _ if refusal.is_some() => Ok(refusal),
             ClientMessage::AgentHello { origin_pane, name } => {
                 Ok(Some(self.agent_hello(client, origin_pane, name)))
             }
@@ -268,6 +271,35 @@ impl State {
             Some(msg) => self.send_to(client, msg),
             None => {}
         }
+    }
+
+    /// The reply that refuses `msg`, if it is a command line of `client`'s, or
+    /// asks for a session as one does, and `client` may not use the command
+    /// line. It is worked out before `msg` is parsed, so it tells nothing
+    /// about what `msg` names. `None` for an agent's connection, which may
+    /// send none of these anyway.
+    fn command_line_refusal(&self, client: ClientId, msg: &ClientMessage) -> Option<ServerMessage> {
+        if self.agent_actor(client).is_some() {
+            return None;
+        }
+        let request = match msg {
+            ClientMessage::Command { args, .. } => args
+                .first()
+                .and_then(|word| word.split_whitespace().next())
+                .unwrap_or_default(),
+            ClientMessage::NewSession(_) => "new-session",
+            ClientMessage::AttachSession { .. } => "attach-session",
+            _ => return None,
+        };
+        let refused = self.authorize_command_line(client, request).err()?;
+        let message = refused.to_string();
+        Some(match msg {
+            ClientMessage::Command { .. } => ServerMessage::CommandResult {
+                error: Some(message),
+                output: String::new(),
+            },
+            _ => ServerMessage::Error { message },
+        })
     }
 
     /// Records the client's real size, then attaches it, so the session is

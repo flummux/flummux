@@ -145,7 +145,7 @@ async fn typing_into_a_persons_pane_asks_with_the_whole_text_and_y_types_it() {
     prompt_shows(&mut term, &["send-keys", "%0", &whole]).await;
     term.write(b"y").await;
     assert_ok(&bridge.response(typing).await);
-    capture_showing(&h, TYPED).await;
+    capture_showing(&h, "%0", TYPED).await;
 }
 
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn a_paste_never_answers_the_prompt_or_reaches_the_pane() {
     // What the person types once the prompt is down reaches the pane after
     // anything the paste could have put there.
     term.write(b"typed-after\r").await;
-    let capture = capture_showing(&h, "typed-after").await;
+    let capture = capture_showing(&h, "%0", "typed-after").await;
     assert!(!capture.contains("pasted"), "{capture}");
     assert!(!capture.contains("agent-typed"), "{capture}");
 }
@@ -218,7 +218,7 @@ async fn a_message_shows_in_a_box_that_a_key_closes_on_its_way_to_the_pane() {
     term.write(b"Z").await;
     term.read_until_next("==========").await;
     term.write(b"typed-after\r").await;
-    let capture = capture_showing(&h, "typed-after").await;
+    let capture = capture_showing(&h, "%0", "typed-after").await;
     assert!(
         capture.lines().any(|line| line == "READYZtyped-after"),
         "{capture}"

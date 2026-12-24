@@ -110,14 +110,17 @@ Add flummux to your agent host's MCP servers:
 
 What the agent may do through these tools is the `[agents]` table in your
 config. By default it may open sessions, windows and panes, but not read, type
-into or close panes it did not create. [docs/mcp.md](docs/mcp.md) has the
-tools, the policy and examples.
+into or close panes it did not create. So that the agent keeps to these tools,
+`flummux` commands are refused by default to programs in panes it created, and
+to its own shell when it runs in a flummux pane. [docs/mcp.md](docs/mcp.md) has
+the tools, the policy and examples.
 
-The policy is a precaution, not a sandbox. It does not limit what the agent's
-own shell runs, or a program the agent starts in a pane. A real boundary has to
-come from outside flummux, such as your agent host's sandbox denying the
-agent's shell the flummux socket. Even that does not cover programs in panes,
-which the server starts as you. See
+The policy is a precaution, not a sandbox. A process can get around that
+refusal, and flummux does not otherwise limit what the agent's own shell runs,
+or a program the agent starts in a pane. A real boundary has to come from
+outside flummux, such as your agent host's sandbox denying the agent's shell the
+flummux socket. Even that does not cover programs in panes, which the server
+starts as you. See
 [what the policy does not cover](docs/configuration.md#what-the-policy-does-not-cover).
 
 ## Documentation

@@ -19,6 +19,7 @@ mod local_time;
 mod lone_pane;
 mod model;
 mod outbox;
+mod peer;
 mod plain;
 mod policy;
 mod pty;

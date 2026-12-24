@@ -18,6 +18,7 @@ use crate::model::{
     Window, WindowId,
 };
 use crate::outbox::OutboxSender;
+use crate::peer::Lineage;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::{FEED_BUDGET, MouseReport};
 use crate::settings::{ConfigLoader, ServerConfig};
@@ -86,6 +87,7 @@ mod reload;
 mod rename;
 mod respawn;
 mod respawn_check;
+mod sender;
 mod sessions;
 mod sizing;
 mod spawn;
@@ -488,9 +490,18 @@ impl State {
                 host_focused: true,
                 paste_taker: Taker::default(),
                 agent: None,
+                peer: None,
                 touched: 0,
             },
         );
+    }
+
+    /// Records the process behind a client's connection, which decides
+    /// whether its command line is an agent's.
+    pub(crate) fn set_peer(&mut self, client: ClientId, peer: Option<Lineage>) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.peer = peer;
+        }
     }
 
     /// Forgets a client, detaching it first so its session's size is
@@ -655,6 +666,14 @@ impl State {
             .get_mut(&loc.session)?
             .windows
             .get_mut(&loc.window)
+    }
+
+    /// Every pane, session by session and window by window.
+    fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.sessions
+            .values()
+            .flat_map(|session| session.windows.values())
+            .flat_map(|window| window.panes.values())
     }
 
     /// The live pane `pane`.

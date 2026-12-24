@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LockResult, Mutex, MutexGuard};
+use std::sync::{Arc, LockResult, Mutex, MutexGuard, OnceLock};
 
 use flummux_config::{BindingSpec, Config, MessageType, Origin, Status, Table};
 use flummux_protocol::Size;
@@ -12,7 +12,10 @@ use tokio::sync::watch;
 
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
-use crate::model::PaneId;
+use crate::event_loop::StateMsg;
+use crate::model::{ClientId, PaneId};
+use crate::outbox::OutboxSender;
+use crate::peer::Lineage;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::Grid;
@@ -136,36 +139,67 @@ impl Foreground {
     }
 }
 
-/// The process id every fake pane reports once it has started.
-pub(crate) const FIXED_PID: u32 = 4242;
+/// The process id of the first fake pane, `%0`.
+const FIXED_PID: u32 = 4242;
+
+/// The process id the fake pane `pane` reports once it has started.
+pub(crate) const fn fixed_pid(pane: PaneId) -> u32 {
+    FIXED_PID + pane.0
+}
 
 /// A probe that reports the name, directory, group and living group its
-/// test last set, and [`FIXED_PID`].
-#[derive(Debug, Default)]
-pub(crate) struct FixedProbe(pub(crate) Foreground);
+/// test last set, and the [`fixed_pid`] of its pane.
+#[derive(Debug)]
+struct FixedProbe {
+    foreground: Foreground,
+    pane: PaneId,
+}
 
 impl ProcessProbe for FixedProbe {
     fn command(&self) -> Option<String> {
-        self.0.lookups.fetch_add(1, Ordering::Relaxed);
-        self.0.lock().unwrap().clone()
+        self.foreground.lookups.fetch_add(1, Ordering::Relaxed);
+        self.foreground.lock().unwrap().clone()
     }
 
     fn directory(&self) -> Option<String> {
-        self.0.directory_lookups.fetch_add(1, Ordering::Relaxed);
-        self.0.directory.lock().unwrap().clone()
+        self.foreground
+            .directory_lookups
+            .fetch_add(1, Ordering::Relaxed);
+        self.foreground.directory.lock().unwrap().clone()
     }
 
     fn group(&self) -> Option<u32> {
-        self.0.group_lookups.fetch_add(1, Ordering::Relaxed);
-        *self.0.group.lock().unwrap()
+        self.foreground
+            .group_lookups
+            .fetch_add(1, Ordering::Relaxed);
+        *self.foreground.group.lock().unwrap()
     }
 
     fn group_exists(&self, group: u32) -> bool {
-        *self.0.alive.lock().unwrap() == Some(group)
+        *self.foreground.alive.lock().unwrap() == Some(group)
     }
 
     fn pid(&self) -> Option<u32> {
-        Some(FIXED_PID)
+        Some(fixed_pid(self.pane))
+    }
+}
+
+/// The process of a person's client in no pane: no child of the server.
+pub(crate) fn outsider() -> Lineage {
+    Lineage {
+        pids: vec![9001],
+        session: Some(9001),
+        child: None,
+        root: None,
+    }
+}
+
+/// The registration of `client`, whose process is an [`outsider`].
+pub(crate) fn connected(client: ClientId, tx: OutboxSender) -> StateMsg {
+    StateMsg::ClientConnected {
+        client,
+        tx,
+        peer: Some(outsider()),
     }
 }
 
@@ -242,7 +276,10 @@ impl PaneSpawner for FakeSpawner {
         };
         self.receivers.lock().unwrap().insert(pane, fake);
         self.control.recorded.send_modify(|count| *count += 1);
-        Ok(Box::new(FixedProbe(self.foreground.clone())))
+        Ok(Box::new(FixedProbe {
+            foreground: self.foreground.clone(),
+            pane,
+        }))
     }
 }
 
@@ -382,19 +419,26 @@ pub(crate) fn key_table(
         .expect("valid configuration")
 }
 
+/// A dispatcher that is current on no thread, kept so that a capture's own is
+/// never the only one. While there is just one, `tracing` asks the thread that
+/// logs an event first whether anyone wants it, and keeps the answer: another
+/// test's thread, which captures nothing, would turn the event off for the
+/// test that captures it. With two it asks them all.
+static SECOND_DISPATCHER: OnceLock<tracing::Dispatch> = OnceLock::new();
+
 /// Runs `f` and returns its result with every INFO event it logged, one line
 /// each: the message, then `name=value` for each other field.
 pub(crate) fn capture_info<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let capture = Capture {
-        lines: Arc::clone(&lines),
-    };
+    SECOND_DISPATCHER.get_or_init(|| tracing::Dispatch::new(Capture::default()));
+    let capture = Capture::default();
+    let lines = Arc::clone(&capture.lines);
     let result = tracing::subscriber::with_default(capture, f);
     let lines = std::mem::take(&mut *lines.lock().unwrap());
     (result, lines)
 }
 
 /// A subscriber that keeps INFO events as text and ignores spans.
+#[derive(Default)]
 struct Capture {
     lines: Arc<Mutex<Vec<String>>>,
 }
@@ -461,4 +505,22 @@ pub(crate) fn row_text(grid: &Grid, row: u16) -> String {
         .iter()
         .map(|c| c.ch)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note() {
+        tracing::info!("noted");
+    }
+
+    #[test]
+    fn an_event_first_logged_on_another_thread_is_still_captured() {
+        let ((), lines) = capture_info(|| {
+            std::thread::spawn(note).join().expect("no panic");
+            note();
+        });
+        assert_eq!(lines, ["noted"]);
+    }
 }
