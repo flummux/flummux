@@ -1,5 +1,6 @@
 //! What loads the configuration: where to look for the file (the one `-f`
-//! names, or the default locations), and what of the environment it needs.
+//! names, or the default locations), and what of the environment it needs,
+//! the variables that the formats of the file may name included.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,22 +11,28 @@ use flummux_server::ConfigLoader;
 
 /// What loads the configuration: `explicit` (made absolute against the
 /// current directory, which the server does not share) or the default
-/// locations, with the home directory and `$SHELL` of this process.
+/// locations, with the home directory, `$SHELL` and every environment
+/// variable of this process.
 pub(crate) fn config_loader(explicit: Option<&Path>) -> anyhow::Result<ConfigLoader> {
     let explicit = explicit
         .map(std::path::absolute)
         .transpose()
         .context("cannot make the config file path absolute")?;
-    Ok(loader_from(explicit, |key| std::env::var_os(key)))
+    Ok(ConfigLoader {
+        environment: std::env::vars_os().collect(),
+        ..loader_from(explicit, |key| std::env::var_os(key))
+    })
 }
 
 /// What loads `explicit`, else the default locations, in the environment
-/// `env`. A `$SHELL` that is not UTF-8 counts as unset.
+/// `env`, with no variable for its formats. A `$SHELL` that is not UTF-8
+/// counts as unset.
 fn loader_from(explicit: Option<PathBuf>, env: impl Fn(&str) -> Option<OsString>) -> ConfigLoader {
     ConfigLoader {
         home: env("HOME").map(PathBuf::from),
         shell: env("SHELL").and_then(|shell| shell.into_string().ok()),
         source: config_source(explicit, env),
+        ..ConfigLoader::default()
     }
 }
 
@@ -147,6 +154,7 @@ mod tests {
             source: Some(under_home()),
             home: Some("/h".into()),
             shell: Some("/bin/zsh".to_owned()),
+            ..ConfigLoader::default()
         };
         assert_eq!(got, expected);
     }

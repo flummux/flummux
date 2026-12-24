@@ -552,6 +552,7 @@ mod tests {
             source: Some(ConfigSource::Explicit(file)),
             home: Some("/h".into()),
             shell: Some("/bin/zsh".to_owned()),
+            ..ConfigLoader::default()
         };
         let options = ServeOptions::load(paths_in(&dir), loader.clone()).expect("a valid file");
         assert_eq!(options.config, loader.load().expect("a valid file").config);

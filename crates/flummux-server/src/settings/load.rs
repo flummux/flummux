@@ -6,9 +6,11 @@ use flummux_config::{ConfigError, ConfigFile, ConfigSource, FileError};
 
 use super::{ServerConfig, SettingsError};
 use crate::command::CommandError;
+use crate::format::Environment;
 
 /// Where the server's configuration is looked for, and what of the
-/// environment turning it into settings needs.
+/// environment turning it into settings needs. It is filled once, so a
+/// reload reads the same environment as the start did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigLoader {
     /// Where to look: the file `-f` named, else the default locations, or
@@ -19,6 +21,8 @@ pub struct ConfigLoader {
     pub home: Option<PathBuf>,
     /// `$SHELL`, which an empty `default-shell` means.
     pub shell: Option<String>,
+    /// The variables the formats of the file may name.
+    pub environment: Environment,
 }
 
 impl ConfigLoader {
@@ -45,7 +49,7 @@ impl ConfigLoader {
                 file: None,
             });
         };
-        match ServerConfig::resolve(&config, shell) {
+        match ServerConfig::resolve_in(&config, shell, &self.environment) {
             Ok(config) => Ok(LoadedConfig {
                 config,
                 file: Some(path),
@@ -118,6 +122,7 @@ mod tests {
             source: Some(source),
             home: None,
             shell: Some("/bin/sh".to_owned()),
+            ..ConfigLoader::default()
         };
         loader.load()
     }
@@ -208,6 +213,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_read_in_the_loaders_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[user-options]\nx = \"$NAME\"\n").unwrap();
+        let loader = ConfigLoader {
+            source: Some(ConfigSource::Explicit(path)),
+            environment: [("NAME", "a secret value")].into_iter().collect(),
+            ..ConfigLoader::default()
+        };
+        let config = loader.load().unwrap().config;
+        assert_eq!(config.user_options.text("x"), Some("a secret value"));
+        assert!(!format!("{loader:?}").contains("a secret value"));
+    }
+
+    #[test]
     fn a_file_without_a_default_shell_gets_the_loaders() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -216,6 +236,7 @@ mod tests {
             source: Some(ConfigSource::Explicit(path.clone())),
             home: None,
             shell: Some("/bin/zsh".to_owned()),
+            ..ConfigLoader::default()
         };
         let LoadedConfig { config, file } = loader.load().unwrap();
         assert_eq!(config.windows.base_index, 1);
