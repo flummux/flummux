@@ -127,10 +127,17 @@ mod tests {
         loader.load()
     }
 
-    fn load_text(text: &str) -> (String, Result<LoadedConfig, LoadError>) {
+    /// A file that holds `text`, in a directory that lasts as long as the
+    /// first value.
+    fn config_file(text: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
+        (dir, path)
+    }
+
+    fn load_text(text: &str) -> (String, Result<LoadedConfig, LoadError>) {
+        let (_dir, path) = config_file(text);
         let loaded = load_from(ConfigSource::Explicit(path.clone()));
         (path.display().to_string(), loaded)
     }
@@ -214,9 +221,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_in_the_loaders_environment() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[user-options]\nx = \"$NAME\"\n").unwrap();
+        let (_dir, path) = config_file("[user-options]\nx = \"$NAME\"\n");
         let loader = ConfigLoader {
             source: Some(ConfigSource::Explicit(path)),
             environment: [("NAME", "a secret value")].into_iter().collect(),
@@ -229,9 +234,7 @@ mod tests {
 
     #[test]
     fn a_file_without_a_default_shell_gets_the_loaders() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "[options]\nbase-index = 1\n").unwrap();
+        let (_dir, path) = config_file("[options]\nbase-index = 1\n");
         let loader = ConfigLoader {
             source: Some(ConfigSource::Explicit(path.clone())),
             home: None,
