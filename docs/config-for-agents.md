@@ -544,7 +544,9 @@ flummux -f path/to/config.toml -L cfgcheck-$$ new -d -- true
 ```
 
 - Exit code 0 and no error: the file is valid. Anything printed as
-  `flummux: warning: ...` is a policy warning. Show it to the user.
+  `flummux: warning: ...` is about what the config grants to agents, a default
+  key the prefix took, or an environment variable that is not set where you ran
+  the check, which may be a typo. Show it to the user.
 - Exit code 1: the error is printed. It names the file, the table and the key.
   Fix that and run it again.
 
