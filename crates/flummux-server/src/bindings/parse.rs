@@ -133,7 +133,8 @@ pub(crate) enum CommandLineError {
     /// An option's name or value is one a session cannot be given.
     #[error(transparent)]
     Option(#[from] OptionError),
-    /// A `-F` value is not a format the command's rows can answer.
+    /// A `-F` or `-c` value, or the text of `display-message`, does not parse
+    /// as a format, or names a variable the command's rows cannot answer.
     #[error(transparent)]
     Format(#[from] FormatError),
     /// A `choose-tree` template is not a command line once an id is put in
