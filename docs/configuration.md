@@ -2103,10 +2103,11 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
   arguments. A process the server cannot identify is refused while an agent
   has a pane or runs in one. Which process asks decides it, not
   `$FLUMMUX_PANE`. Keys work in every pane, and so does
-  `flummux mcp`. If you start your agent from a shell inside a shell, or run
-  `flummux mcp` at a prompt by hand, the shell it was started from counts as
-  the agent's while it is connected. `"allow"` lets those processes run any
-  command as you, and produces a warning.
+  `flummux mcp`. If you start your agent from a shell inside a shell, or from
+  inside another program such as an editor, that shell or program counts as the
+  agent's while it is connected, and so do the commands an editor's plugins run.
+  So does the shell where you run `flummux mcp` at a prompt by hand. `"allow"`
+  lets those processes run any command as you, and produces a warning.
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
   unconfirmed. Listing it in `allow` is an error. In `request` it is
