@@ -14,7 +14,12 @@ use super::{ExpandError, FormatError};
 const STEP_BYTES: usize = 256;
 
 /// The most a compiled pattern takes, in units of [`STEP_BYTES`].
-const MAX_WEIGHT: usize = 32;
+const MAX_SIZE: usize = 32;
+
+/// The groups that cost a search as much again as the size of the pattern:
+/// for each state it is in, `regex-lite` copies where every group starts and
+/// ends, whether the group can match or not.
+const SIZE_GROUPS: usize = 16;
 
 /// The longest value searched, in bytes: Linux's longest path.
 pub(super) const MAX_VALUE_BYTES: usize = 4096;
@@ -147,7 +152,7 @@ fn invalid(written: &Argument<'_>, error: &regex_lite::Error) -> FormatError {
 fn groups_around_values(written: &Argument<'_>, ignore_case: bool) -> Result<usize, FormatError> {
     let compiled = |stand_in: &dyn Fn(usize) -> &'static str| {
         let source = written.source(|at, _| stand_in(at).to_owned());
-        compile(&source, ignore_case, MAX_WEIGHT).map_err(|error| invalid(written, &error))
+        compile(&source, ignore_case, MAX_SIZE).map_err(|error| invalid(written, &error))
     };
     compiled(&|_| "-")?;
     for value in written.values() {
@@ -181,8 +186,9 @@ struct Compiled {
     regex: Regex,
     /// Whether it ignores case.
     ignore_case: bool,
-    /// The bytes it takes, in units of [`STEP_BYTES`] and rounded up: the
-    /// steps a search costs for each byte it could read.
+    /// The steps a search costs for each byte it could read: the bytes the
+    /// expression takes, in units of [`STEP_BYTES`] and rounded up, and in
+    /// proportion to its groups as much again for each [`SIZE_GROUPS`].
     weight: usize,
 }
 
@@ -196,24 +202,26 @@ impl Eq for Compiled {}
 
 impl Compiled {
     /// Compiles `source`. `regex-lite` does not tell how many bytes an
-    /// expression takes, so the weight is the smallest limit it compiles
+    /// expression takes, so its size is the smallest limit it compiles
     /// within, found by bisection.
     fn new(source: &str, ignore_case: bool) -> Result<Compiled, regex_lite::Error> {
-        let mut regex = compile(source, ignore_case, MAX_WEIGHT)?;
-        let (mut least, mut weight) = (1, MAX_WEIGHT);
-        while least < weight {
-            let middle = usize::midpoint(least, weight);
+        let mut regex = compile(source, ignore_case, MAX_SIZE)?;
+        let (mut least, mut size) = (1, MAX_SIZE);
+        while least < size {
+            let middle = usize::midpoint(least, size);
             if let Ok(within) = compile(source, ignore_case, middle) {
                 regex = within;
-                weight = middle;
+                size = middle;
             } else {
                 least = middle + 1;
             }
         }
+        // The whole match is a group that every pattern has.
+        let groups = regex.captures_len() - 1;
         Ok(Compiled {
             regex,
             ignore_case,
-            weight,
+            weight: size + size * groups / SIZE_GROUPS,
         })
     }
 
@@ -226,12 +234,12 @@ impl Compiled {
     }
 }
 
-/// Compiles `source` if it takes at most `weight` units of [`STEP_BYTES`].
-fn compile(source: &str, ignore_case: bool, weight: usize) -> Result<Regex, regex_lite::Error> {
+/// Compiles `source` if it takes at most `size` units of [`STEP_BYTES`].
+fn compile(source: &str, ignore_case: bool, size: usize) -> Result<Regex, regex_lite::Error> {
     RegexBuilder::new(source)
         .case_insensitive(ignore_case)
         .dot_matches_new_line(true)
-        .size_limit(weight * STEP_BYTES)
+        .size_limit(size * STEP_BYTES)
         .build()
 }
 
@@ -459,18 +467,25 @@ mod tests {
         );
     }
 
+    /// [`sub`] with `steps` steps to take, and how many of them are left.
+    fn within(
+        pattern: &str,
+        replacement: &str,
+        text: &str,
+        steps: usize,
+    ) -> Result<(String, usize), ExpandError> {
+        let mut limits = Limits {
+            steps,
+            ..Limits::DEFAULT
+        };
+        Substitution::new(&own(pattern), &own(replacement), false)
+            .unwrap()
+            .apply(text, &mut limits)
+            .map(|text| (text, limits.steps))
+    }
+
     #[test]
     fn work_is_paid_for_in_steps() {
-        let within = |pattern, replacement, text: &str, steps| {
-            let mut limits = Limits {
-                steps,
-                ..Limits::DEFAULT
-            };
-            Substitution::new(&own(pattern), &own(replacement), false)
-                .unwrap()
-                .apply(text, &mut limits)
-                .map(|text| (text, limits.steps))
-        };
         assert_eq!(within("k", "x", "work", 7), Ok(("worx".into(), 0)));
         assert_eq!(within("k", "x", "work", 6), Err(ExpandError::TooManySteps));
         let title = "a".repeat(1024);
@@ -483,6 +498,24 @@ mod tests {
             within("^vim: ", "", &title, whole).map(|(text, _)| text),
             Ok(title)
         );
+    }
+
+    #[test]
+    fn the_groups_of_a_pattern_are_paid_for() {
+        let text = "a".repeat(509);
+        let whole = Limits::DEFAULT.steps;
+        let groups = format!("({}){{0}}()", "()".repeat(255));
+        let left = |pattern: &str| within(pattern, "x", &text, whole).map(|(_, steps)| steps);
+        assert!(left("a{100}b").is_ok());
+        assert_eq!(
+            left(&format!("{groups}a{{100}}b")),
+            Err(ExpandError::TooManySteps)
+        );
+        let used = |groups| {
+            let (_, left) = within(&format!("{}b", "()".repeat(groups)), "x", "a", whole).unwrap();
+            whole - left
+        };
+        assert_eq!([0, 2, 16, 32].map(used), [2, 4, 32, 90]);
     }
 
     #[test]

@@ -76,10 +76,11 @@
 //! an [`ExpandError`] and writes nothing. A substitution takes a step, one
 //! for each piece of the replacement at each match, and, before each search,
 //! those of the longest that search could be: for each byte left and one
-//! more, a step for each 256 bytes of the compiled pattern. The bytes it
-//! writes count too, its pattern is at most 8,192 bytes compiled, and the
-//! value it searches at most [`MAX_VALUE_BYTES`]. A format is at most
-//! [`MAX_FORMAT_BYTES`] long and nests at most [`MAX_NESTING`] deep.
+//! more, a step for each 256 bytes of the compiled pattern, and as many again
+//! for each 16 groups it has. The bytes it writes count too, its pattern is
+//! at most 8,192 bytes compiled, and the value it searches at most
+//! [`MAX_VALUE_BYTES`]. A format is at most [`MAX_FORMAT_BYTES`] long and
+//! nests at most [`MAX_NESTING`] deep.
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
 //! program that sets its pane's title cannot restyle or rewrite what shows
