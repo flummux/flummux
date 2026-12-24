@@ -16,7 +16,9 @@ impl State {
     }
 
     /// Releases every held update that has lasted [`SYNC_TIMEOUT`], so its
-    /// pane shows what has arrived, and has the sessions showing them redrawn.
+    /// pane shows what has arrived. That counts as a change to the pane's
+    /// screen, for the trees that preview it, and marks the session showing
+    /// it printed.
     fn expire_syncs(&mut self) {
         let now = self.clock.now();
         for session in self.sessions.values_mut() {

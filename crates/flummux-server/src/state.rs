@@ -245,7 +245,8 @@ pub(crate) struct State {
     /// format reads.
     pub(crate) trees_stale: bool,
     /// The rows the trees on show were last drawn from. A tree is drawn again
-    /// when its own rows differ, whatever changed them.
+    /// when its own rows differ, whatever changed them, as it is when a pane
+    /// it previews has changed ([`State::preview_is_stale`]).
     trees_drawn_from: Listings,
     /// What the status bar keeps between renders.
     status: status::StatusState,
