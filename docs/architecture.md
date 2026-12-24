@@ -1062,11 +1062,11 @@ protocol know nothing of it. `floating::tree::preview` shares the rows and
 columns as tmux does and is pure; `previewed` in `state::tree::preview` picks
 the panes and `render::preview` cuts their screens. A box under 40x21 has no
 preview: the minimum is fixed, where tmux's moves with the length of the list,
-and 21 rows is the smallest box in which tmux shows its normal preview whatever
-that length. The setting `-N` or `v` chose stays with the view, so it applies
-again once the box has grown. The preview reads each pane's live screen
-(`Screen::live_row`), whatever its scroll offset, and changes nothing: it
-resizes no pane, selects none and clears no flag.
+and 21 rows are the box's top edge and the 20 rows from which tmux shows its
+normal preview whatever that length. The setting `-N` or `v` chose stays with
+the view, so it applies again once the box has grown. The preview reads each
+pane's live screen (`Screen::live_row`), whatever its scroll offset, and changes
+nothing: it resizes no pane, selects none and clears no flag.
 
 A pane counts the changes to its live screen (`Pane::revision`), and a tree
 remembers the counts it drew (`Tree::previewed`). A count that has moved, or a
