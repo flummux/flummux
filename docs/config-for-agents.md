@@ -348,9 +348,10 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 
 | Command line | Notes |
 |---|---|
-| `detach-client`, `new-window`, `send-prefix` | |
+| `detach-client`, `send-prefix` | |
+| `new-window [-c DIR]` (`neww`) | Opens a window. `DIR` as in `respawn-pane`, a format of the active pane |
 | `next-window`, `previous-window`, `last-window`, `last-pane` | |
-| `split-window [-h\|-v]` | `-v` is the default. `-h` is side by side. |
+| `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` (`splitw`) | Splits `PANE` or the active pane. `-v` is the default. `-h` is side by side. `-d` leaves the focus where it is. No word runs `default-command`, one word runs through `default-shell -c`, several run as they are. `DIR` as in `respawn-pane`, a format of the pane split |
 | `select-window -t WINDOW` | `WINDOW` is a window target: see Targets in `docs/configuration.md`. `:=N` is window `N` of the current session |
 | `select-pane -U\|-D\|-L\|-R\|-l` | `-l` is the last pane |
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
@@ -367,7 +368,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Moves `-s` (default the active pane) beside `-t` (default the active pane); `-d` keeps the selection; unbound by default. Kind `pane.join` |
 | `display-message [-p] [-d MS] [-P POSITION] [-T TYPE] [-t PANE] TEXT...` (`display`) | The words are joined by single spaces; a binding needs at least one. The text is a format (see Formats in `docs/configuration.md`) of `PANE` or the active pane: `##` is a `#`, and any other unknown `#x` is a config error. `-T`, `-P` and `-d` set `type`, `position` and `display-time` of `[options.message]` for this message, with the same values; they come before `TEXT`. `-p` prints it to the command line instead, and ignores those three; it cannot be bound. Kind `client.message`, or `server.list` with `-p` |
-| `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Starts a new program in a pane, on a fresh screen; one word runs through `default-shell -c`; `DIR` is absolute and must exist (else an error, and nothing is stopped); a running pane needs `-k`, and then also `pane.kill`. Kind `pane.respawn` |
+| `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Starts a new program in a pane, on a fresh screen; one word runs through `default-shell -c`; `DIR` is a format that gives an absolute path that exists, or nothing (else an error, and nothing is stopped); a running pane needs `-k`, and then also `pane.kill`. Kind `pane.respawn` |
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulses the border of a pane and ripples from its edge, inward across its cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so, for `DURATION` milliseconds (100 to 10000, default 3000) to draw the person's eye to it, in `highlight-pane-colour`. A pane in a window other than its session's active one also flags that window in the status bar (`^`) until a client shows it. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Kind `pane.highlight` |
 | `display-panes` (`displayp`) | Shows each pane's number until a key; a digit typed then selects that pane. Kind `client.message` |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |

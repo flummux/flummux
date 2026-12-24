@@ -21,6 +21,7 @@ use crate::session_options::OptionError;
 
 mod arrange;
 mod highlight;
+mod launch;
 mod message;
 mod option;
 
@@ -132,7 +133,8 @@ pub(crate) enum CommandLineError {
     /// An option's name or value is one a session cannot be given.
     #[error(transparent)]
     Option(#[from] OptionError),
-    /// A `-F` value is not a format the command's rows can answer.
+    /// A `-F` or `-c` value, or the text of `display-message`, does not parse
+    /// as a format, or names a variable the command's rows cannot answer.
     #[error(transparent)]
     Format(#[from] FormatError),
     /// A `choose-tree` template is not a command line once an id is put in
@@ -292,17 +294,11 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 38] = [
+const SPECS: [Spec; 35] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
             Binding::Detach
-        }),
-    ),
-    aliased(
-        "neww",
-        fixed("new-window", &help::windows::NEW_WINDOW, |_| {
-            Binding::NewWindow
         }),
     ),
     Spec {
@@ -332,17 +328,6 @@ const SPECS: [Spec; 38] = [
         fixed("last-pane", &help::panes::LAST_PANE, |_| {
             Binding::SelectPane(PaneTarget::Last)
         }),
-    ),
-    aliased(
-        "splitw",
-        Spec {
-            switches: &["-h", "-v"],
-            ..plain(
-                "split-window",
-                &help::panes::SPLIT_WINDOW,
-                Build::Fallible(build_split),
-            )
-        },
     ),
     aliased(
         "selectw",
@@ -594,19 +579,6 @@ const SPECS: [Spec; 38] = [
         },
     ),
     aliased(
-        "respawnp",
-        Spec {
-            switches: &["-k"],
-            valued: &["-c", "-t"],
-            positionals: usize::MAX,
-            ..plain(
-                "respawn-pane",
-                &help::panes::RESPAWN_PANE,
-                Build::Fallible(build_respawn),
-            )
-        },
-    ),
-    aliased(
         "displayp",
         fixed("display-panes", &help::panes::DISPLAY_PANES, |_| {
             Binding::DisplayPanes
@@ -639,6 +611,7 @@ pub(super) fn specs() -> impl Iterator<Item = &'static Spec> {
         .iter()
         .chain(&arrange::SPECS)
         .chain(&highlight::SPECS)
+        .chain(&launch::SPECS)
         .chain(&option::SPECS)
 }
 
@@ -668,11 +641,6 @@ fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
         Some("-h") => Axis::LeftRight,
         _ => Axis::TopBottom,
     })
-}
-
-/// `split-window [-h|-v]`.
-fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    Ok(Binding::SplitPane(axis_of(spec, scanned)?))
 }
 
 /// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
@@ -853,8 +821,19 @@ fn build_source(scanned: &Scanned) -> Binding {
 
 /// The `-F` format given to `spec`'s command, parsed for rows of `scope`.
 fn format_of(spec: &Spec, scanned: &Scanned, scope: Scope) -> Result<Option<Format>, FormatError> {
+    format_at(spec, scanned, "-F", scope)
+}
+
+/// The format given to `spec`'s command as the value of `flag`, parsed for
+/// rows of `scope`.
+fn format_at(
+    spec: &Spec,
+    scanned: &Scanned,
+    flag: &str,
+    scope: Scope,
+) -> Result<Option<Format>, FormatError> {
     scanned
-        .value("-F")
+        .value(flag)
         .map(|text| Format::parse_in(text, scope, spec.name, scanned.environment.as_ref()))
         .transpose()
 }
@@ -915,22 +894,6 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
             end: bound("-E", defaults.end)?,
         },
         escapes: scanned.has("-e"),
-    })
-}
-
-/// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`: `DIR` must be
-/// absolute, as the server has no directory of the caller's to resolve it
-/// against.
-fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let cwd = scanned.value("-c").map(PathBuf::from);
-    if let Some(dir) = cwd.as_deref().filter(|dir| !dir.is_absolute()) {
-        return Err(spec.bad(&dir.to_string_lossy()));
-    }
-    Ok(Binding::RespawnPane {
-        target: target(scanned)?,
-        kill: scanned.has("-k"),
-        cwd,
-        words: scanned.positional.clone(),
     })
 }
 
@@ -1023,13 +986,11 @@ mod tests {
 
     #[test]
     fn parses_every_form() {
-        use Binding::{
-            Detach, NewWindow, SelectPane, SelectWindow, SelectWindowAt, SplitPane, ZoomPane,
-        };
+        use Binding::{Detach, SelectPane, SelectWindow, SelectWindowAt, ZoomPane};
         let table = [
-            ("split-window", SplitPane(Axis::TopBottom)),
-            ("split-window -v", SplitPane(Axis::TopBottom)),
-            ("split-window -h", SplitPane(Axis::LeftRight)),
+            ("split-window", Binding::split(Axis::TopBottom)),
+            ("split-window -v", Binding::split(Axis::TopBottom)),
+            ("split-window -h", Binding::split(Axis::LeftRight)),
             ("select-window -t :=3", SelectWindowAt(current_index(3))),
             ("select-window -t :3", SelectWindowAt(current_index(3))),
             ("select-window -t 3", SelectWindowAt(bare_three())),
@@ -1056,7 +1017,7 @@ mod tests {
                 Binding::ResizePane(Direction::Down, 1000),
             ),
             ("resize-pane -Z", ZoomPane),
-            ("new-window", NewWindow),
+            ("new-window", Binding::NewWindow { cwd: None }),
             ("kill-pane", Binding::KillPane(None)),
             (
                 "kill-pane -t %3",
@@ -1607,34 +1568,5 @@ mod tests {
             ("capturep -p -t %1", "capture-pane -p -t %1"),
         ];
         assert_aliases(&pairs);
-    }
-
-    #[test]
-    fn respawn_pane_takes_a_command_and_where_to_run_it() {
-        assert_eq!(
-            parse_command("respawn-pane"),
-            Ok(Binding::RespawnPane {
-                target: None,
-                kill: false,
-                cwd: None,
-                words: Vec::new(),
-            })
-        );
-        assert_eq!(
-            parse_command("respawnp -k -c /srv -t %2 make test"),
-            Ok(Binding::RespawnPane {
-                target: Some(PaneRef::Id(PaneId(2))),
-                kill: true,
-                cwd: Some(path("/srv")),
-                words: vec!["make".to_owned(), "test".to_owned()],
-            })
-        );
-        assert_eq!(
-            parse_command("respawn-pane -c srv"),
-            Err(CommandLineError::BadArgument {
-                command: "respawn-pane",
-                argument: "srv".to_owned(),
-            })
-        );
     }
 }

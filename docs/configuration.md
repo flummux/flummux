@@ -476,20 +476,20 @@ a command line:
 - `~`, `#` comments, `{ }` blocks, line continuation, `%if` and `;`
   sequences are not supported, and `~ # { } %` are ordinary characters. `$` is
   an ordinary character too, except in a format, such as the text of
-  `display-message`: see [Environment variables](#environment-variables).
+  `display-message` or a `-c`: see [Environment variables](#environment-variables).
 - `join-pane` and `move-pane` take no `-b`, `-f`, `-l` or `-p`, and `-s`
   defaults to the active pane, as there are no marked panes.
 
 | Command line | Meaning |
 |---|---|
 | `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
-| `new-window` | Open a window |
+| `new-window [-c DIR]` | Open a window. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
 | `send-keys -X [-N COUNT] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows. `last-window` goes to the window used before this one; once that one has closed, to the one used before it |
 | `last-pane` | Select the pane active before this one; once that one has closed or left the window, the one active before it |
-| `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |
+| `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` | Split `PANE`, or the active pane; `-v` (the default) stacks panes, `-h` puts them side by side. The new pane becomes its window's active pane unless `-d`; the current window stays the same, also when `PANE` is in another one. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `select-window -t WINDOW` | Select the window `WINDOW` names: see [Targets](#targets). `-t :=N` (or `-t N`) is window number `N` of the current session |
 | `select-pane -U\|-D\|-L\|-R\|-l` | Select the pane above, below, left, right, or the last one |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
@@ -502,7 +502,7 @@ a command line:
 | `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. If it was the active pane, the one active before it takes over, or with none the pane before it in layout order, else the one after it. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
-| `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the pane's own directory (see below); one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` (absolute) sets the working directory; if it cannot be used the command fails with an error that names it, and a program still running in the pane is left running, even with `-k`. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
+| `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the pane's own directory (see below); one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the working directory (see below); if it cannot be used the command fails with an error that names it, and a program still running in the pane is left running, even with `-k`. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`, while a ripple moves from its edge, inward across the pane's cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so (see `highlight-ripple-depth`). A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or text, and prints nothing from the command line. A pane in a window other than its session's active one also flags that window (`window_highlight_flag`, `^` in `window_flags`) until a client shows it; the flag stays with the window when the highlight ends or the pane moves to another window. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Unbound by default |
 | `display-message [-p] [-d MS] [-P POSITION] [-T TYPE] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, as a [message](#messages): by default in a box at the top right for 750 ms. `-T` (`box` or `line`), `-P` (a position, such as `bottom-left`) and `-d` (milliseconds, from 0 to 4294967295; `0` keeps it until a key) take the place of `type`, `position` and `display-time` under `[options.message]` for this message; each one left out comes from there. Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to the message's own style. The flags come before `TEXT`. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read, and `-d`, `-P` and `-T` then change nothing. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. While a `choose-tree` tree, a prompt or a warning's box is up, keys go to that instead, and a chord typed under a tree runs its binding; the numbers take a key once it has closed, if they are still up. A bracketed paste begun at them also takes them down, and is swallowed; one begun before they came up goes on to the pane and leaves them up. From the command line it shows on the client used most recently of those attached to the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
@@ -543,9 +543,23 @@ directory cannot be used any more, because it was deleted for example, the pane
 starts in your home directory (the server's `$HOME`), or in `/` if that cannot
 be used either, as in tmux. The session and the pane still remember their own
 directory and use it again once it is back. A directory named for one start
-(`respawn-pane -c`, an agent's `cwd`) is different: if it cannot be used, the
+(`new-window -c`, `split-window -c`, `respawn-pane -c`, an agent's `cwd`) is
+different: if it cannot be used, the
 start fails with an error that names it, where tmux would start in the home
 directory. `PWD` in a pane is the directory it really started in.
+
+`-c DIR` of `new-window`, `split-window` and `respawn-pane` is a
+[format](#formats), expanded when the command runs: `-c "#{pane_current_path}"`
+starts in the directory the pane is in now. It is expanded against the pane that
+is split or respawned, and for `new-window` against the active pane; tmux uses
+the active pane for all three. The result must be an absolute path, since the
+server does not know the directory you typed the command in. If it is empty, as
+when the pane's directory cannot be read, the command starts where it would
+without `-c`. Values are used as they are, without the escapes a listing prints.
+A `#` in a path is written `##`, and in the config a `$` before a name `$$`.
+A bad format, such as `/a#b`, is an error when the command line is read, and so
+is a relative path with nothing in it to expand, such as `src` or `~/src`: in a
+binding, either is a config error.
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
@@ -795,6 +809,8 @@ is used in these places:
   `display-message -p` prints it.
 - `choose-tree -F FORMAT` sets the text after each line's name in the
   tree, expanded against that line's session, window or pane.
+- `-c DIR` of `new-window`, `split-window` and `respawn-pane` names the
+  directory to start in.
 - `flummux new -P -F FORMAT` prints the session, as a format of its pane: the
   first one of a new session, the active one of a session `-A` found.
 - The five format options of the [status bar](#status-bar) are [status
@@ -1056,8 +1072,9 @@ build). These times were measured without session options, which add a lookup
 to each step that reads a user option.
 
 On macOS, reading a directory on a network mount that does not answer holds the
-server until it does. This can happen to a listing, a message, a tree or the
-line `new-session -P` prints when its format may show `pane_current_path`, and
+server until it does. This can happen to a listing, a message, a tree, the
+line `new-session -P` prints or a start directory (the `-c` of `new-window`,
+`split-window` and `respawn-pane`) when its format may show `pane_current_path`, and
 to a [status bar](#status-bar) whose formats reach it. On Linux the read does
 not wait.
 
@@ -1218,10 +1235,11 @@ status-left-length = 30
   `window-status-current-format` and `window-status-separator`;
 - each value of [`[user-options]`](#user-options);
 - in a command line of `[bindings]`, `[root-bindings]` or `[key-tables.NAME]`,
-  the text of `display-message` and the `-F` of `choose-tree`, also inside a
+  the text of `display-message`, the `-F` of `choose-tree` and the `-c` of
+  `new-window`, `split-window` and `respawn-pane`, also inside a
   branch of `if-pane-command` or a template of `choose-tree`.
 
-No other text is expanded: not the rest of a command line, nor a path, a style
+No other text is expanded: not the rest of a command line, nor any other path, a style
 option or a command in `[options]`. A format given to `flummux` on the command
 line or by an agent, and a value given to a session with `set-option`, keep
 every `$` as it is and never read the server's environment.

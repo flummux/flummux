@@ -565,7 +565,7 @@ impl State {
     /// # Errors
     ///
     /// The [`CommandError`] of a bound key whose `-t` or `-s` target names
-    /// nothing.
+    /// nothing, or whose `-c` directory cannot be told or is relative.
     fn command_for_action(
         &self,
         client: ClientId,
@@ -610,7 +610,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a `-t` or `-s` target that names nothing.
+    /// The [`CommandError`] of a `-t` or `-s` target that names nothing, or
+    /// of a `-c` directory that cannot be told or is relative
+    /// ([`State::launch_command`]).
     pub(crate) fn command_for_binding(
         &self,
         binding: &Binding,
@@ -648,7 +650,9 @@ impl State {
                 focus: *select,
             }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
-            Binding::RespawnPane { .. } => self.respawn_command(binding, focus),
+            Binding::NewWindow { .. } | Binding::RespawnPane { .. } | Binding::SplitPane { .. } => {
+                self.launch_command(binding, focus)?
+            }
             Binding::SwitchSession(_) => {
                 Some(Command::show_session(requester.client(), focus.session))
             }

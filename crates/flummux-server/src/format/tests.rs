@@ -903,3 +903,42 @@ fn styled_expansion_within_a_budget_takes_its_steps() {
         Err(ExpandError::BudgetSpent)
     );
 }
+
+/// The plain expansion of `format` against `row`, with no user options.
+pub(super) fn expand_plainly(format: &Format, row: &PaneRow) -> Result<String, ExpandError> {
+    let user = UserOptions::default();
+    format.expand_plain(&Context {
+        row,
+        user: UserValues::new(&user, None),
+    })
+}
+
+#[test]
+fn a_plain_expansion_keeps_values_as_they_are() {
+    let row = PaneRow {
+        path: Some("/a b\\c\n#d".into()),
+        ..sample()
+    };
+    let plain = |text| expand_plainly(&Format::parse(text, Scope::Pane, "x").unwrap(), &row);
+    assert_eq!(
+        plain("#{pane_current_path}/##e"),
+        Ok("/a b\\c\n#d/#e".into())
+    );
+    assert_eq!(plain(""), Ok(String::new()));
+}
+
+#[test]
+fn only_literal_text_is_fixed() {
+    let table = [
+        ("", Some("")),
+        ("/srv/a##b", Some("/srv/a#b")),
+        ("src", Some("src")),
+        ("/srv/#S", None),
+        ("#{@dir}", None),
+        ("#{?pane_active,a,b}", None),
+    ];
+    for (text, fixed) in table {
+        let format = Format::parse(text, Scope::Pane, "x").unwrap();
+        assert_eq!(format.fixed_text(), fixed, "{text:?}");
+    }
+}

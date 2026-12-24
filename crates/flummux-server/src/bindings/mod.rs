@@ -43,6 +43,8 @@ pub(crate) use copy::{CopyBinding, SearchBinding};
 pub use help::{CommandGroup, CommandHelp, HelpText, asks_for_help, command_help, command_helps};
 pub(crate) use highlight::HighlightBinding;
 pub(crate) use option::SetOptionBinding;
+#[cfg(test)]
+pub(crate) use parse::parse_command;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -55,10 +57,27 @@ pub(crate) use template::Template;
 pub(crate) enum Binding {
     /// Detach the client.
     Detach,
-    /// Split the active pane along an axis.
-    SplitPane(Axis),
+    /// Split the pane a `-t` target names, or the active pane.
+    SplitPane {
+        /// The pane; the active one when `None`.
+        target: Option<PaneRef>,
+        /// Whether the new pane goes right of or below it.
+        axis: Axis,
+        /// Whether the new pane becomes its window's active pane.
+        focus: bool,
+        /// Where the new pane starts (`-c`), a format of the pane split; the
+        /// session's directory when `None` or when it expands to nothing.
+        cwd: Option<Format>,
+        /// The command's words: none for the default command, one for a shell
+        /// command line, more for a program and its arguments.
+        words: Vec<String>,
+    },
     /// Open a window in the client's session.
-    NewWindow,
+    NewWindow {
+        /// Where its pane starts (`-c`), a format of the active pane; the
+        /// session's directory when `None` or when it expands to nothing.
+        cwd: Option<Format>,
+    },
     /// Select a window of the client's session: the next, previous or last.
     SelectWindow(WindowTarget),
     /// Select the window a `-t` target names.
@@ -86,9 +105,9 @@ pub(crate) enum Binding {
         target: Option<PaneRef>,
         /// Whether a process still running there is hung up first (`-k`).
         kill: bool,
-        /// Where the process starts (`-c`); the pane's last directory when
-        /// `None`.
-        cwd: Option<PathBuf>,
+        /// Where the process starts (`-c`), a format of the pane; the pane's
+        /// last directory when `None` or when it expands to nothing.
+        cwd: Option<Format>,
         /// The command's words: none for the pane's last command, one for a
         /// shell command line, more for a program and its arguments.
         words: Vec<String>,
@@ -238,11 +257,15 @@ impl Binding {
         }
     }
 
-    /// The format the binding shows or prints with, if it has one.
+    /// The format the binding shows, prints or finds its directory with, if
+    /// it has one.
     pub(super) fn own_format(&self) -> Option<&Format> {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(options.format()),
+            Binding::NewWindow { cwd }
+            | Binding::RespawnPane { cwd, .. }
+            | Binding::SplitPane { cwd, .. } => cwd.as_ref(),
             _ => self.format(),
         }
     }
@@ -254,6 +277,7 @@ impl Binding {
             Binding::CapturePane { target, .. }
             | Binding::JoinPane { target, .. }
             | Binding::RespawnPane { target, .. }
+            | Binding::SplitPane { target, .. }
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Buffer(BufferBinding::Paste { target, .. })
@@ -649,19 +673,6 @@ pub(crate) fn command_for(
     let client = requester.client();
     let command = match *binding {
         Binding::Detach => Command::DetachClient { client, from: None },
-        Binding::SplitPane(axis) => Command::SplitPane {
-            pane: focus.pane,
-            axis,
-            command: None,
-            cwd: None,
-            focus: true,
-        },
-        Binding::NewWindow => Command::NewWindow {
-            session: focus.session,
-            command: None,
-            cwd: None,
-            focus: true,
-        },
         Binding::SelectWindow(target) => Command::SelectWindow {
             session: focus.session,
             target,
@@ -709,7 +720,9 @@ pub(crate) fn command_for(
         | Binding::JoinPane { .. }
         | Binding::Arrange(_)
         | Binding::SwitchSession(_)
-        | Binding::RespawnPane { .. } => return None,
+        | Binding::NewWindow { .. }
+        | Binding::RespawnPane { .. }
+        | Binding::SplitPane { .. } => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }

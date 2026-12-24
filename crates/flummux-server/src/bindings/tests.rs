@@ -27,6 +27,19 @@ fn user(key: &str, command: Option<&str>) -> BindingSpec {
     }
 }
 
+impl Binding {
+    /// A `split-window` along `axis` with nothing else given.
+    pub(super) fn split(axis: Axis) -> Binding {
+        Binding::SplitPane {
+            target: None,
+            axis,
+            focus: true,
+            cwd: None,
+            words: Vec::new(),
+        }
+    }
+}
+
 /// The default bindings with `extra` applied over them, under `prefix`.
 fn build(prefix: &str, extra: Vec<BindingSpec>) -> Result<KeyTable, SettingsError> {
     build_with(prefix, "none", extra)
@@ -47,9 +60,9 @@ fn defaults_match_m2() {
     let check = |name: &str, binding: Binding| {
         assert_eq!(bound(&keys, name), Some(binding), "{name:?}");
     };
-    check("\"", Binding::SplitPane(Axis::TopBottom));
-    check("%", Binding::SplitPane(Axis::LeftRight));
-    check("c", Binding::NewWindow);
+    check("\"", Binding::split(Axis::TopBottom));
+    check("%", Binding::split(Axis::LeftRight));
+    check("c", Binding::NewWindow { cwd: None });
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
     check("l", Binding::SelectWindow(WindowTarget::Last));
@@ -185,7 +198,7 @@ fn deferred_keys_are_unbound() {
 #[test]
 fn user_spec_overrides_default_key() {
     let keys = with(vec![user("c", Some("split-window -h"))]);
-    assert_eq!(bound(&keys, "c"), Some(Binding::SplitPane(Axis::LeftRight)));
+    assert_eq!(bound(&keys, "c"), Some(Binding::split(Axis::LeftRight)));
 }
 
 #[test]
@@ -394,29 +407,12 @@ fn message(pane: PaneId) -> (Binding, Command) {
 /// and looking at session `s`, window `w` and pane `p`.
 fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
-    let open = |axis| Command::SplitPane {
-        pane,
-        axis,
-        command: None,
-        cwd: None,
-        focus: true,
-    };
     let mut table = vec![
         (
             Binding::Detach,
             Command::DetachClient {
                 client: ClientId(9),
                 from: None,
-            },
-        ),
-        (Binding::SplitPane(Axis::TopBottom), open(Axis::TopBottom)),
-        (
-            Binding::NewWindow,
-            Command::NewWindow {
-                session,
-                command: None,
-                cwd: None,
-                focus: true,
             },
         ),
         (
@@ -1089,7 +1085,7 @@ fn named_table_keys_are_bound_in_their_table() {
     let t = keys.table_named("t").expect("declared");
     assert_eq!(
         keys.get(t, &k("h")).map(|b| b.binding.clone()),
-        Some(Binding::NewWindow)
+        Some(Binding::NewWindow { cwd: None })
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
     assert!(keys.get(TableId::ROOT, &k("h")).is_none());
@@ -1165,12 +1161,12 @@ fn a_spec_for_an_undeclared_table_is_refused() {
 fn switch_client_parses_with_its_alias_and_needs_a_flag() {
     for line in ["switch-client -T t", "switchc -Tt"] {
         assert_eq!(
-            parse::parse_command(line),
+            parse_command(line),
             Ok(Binding::SwitchClient("t".into())),
             "{line}"
         );
     }
-    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    let message = |line: &str| parse_command(line).unwrap_err().to_string();
     assert_eq!(message("switch-client"), "switch-client needs -t|-T");
     assert_eq!(
         message("switch-client -c x -T t"),
@@ -1185,7 +1181,7 @@ fn switch_client_t_names_a_session() {
         ("switchc -t=work", "=work"),
         ("switch-client -t '$1'", "$1"),
     ] {
-        let binding = parse::parse_command(line).unwrap();
+        let binding = parse_command(line).unwrap();
         assert_eq!(
             binding,
             Binding::SwitchSession(name.parse().unwrap()),
@@ -1193,7 +1189,7 @@ fn switch_client_t_names_a_session() {
         );
         assert!(matches!(binding.target(), Some(BindingTarget::Session(_))));
     }
-    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    let message = |line: &str| parse_command(line).unwrap_err().to_string();
     assert_eq!(
         message("switch-client -T root -t work"),
         "-t cannot be combined with -T for switch-client"
@@ -1220,7 +1216,7 @@ fn a_switch_to_an_undeclared_table_is_a_config_error() {
 /// What `choose-tree` parses to: how it folds, its line format's text and
 /// its template's text.
 fn tree_parts(line: &str) -> (Collapsed, String, Option<String>) {
-    let Ok(Binding::ChooseTree(options)) = parse::parse_command(line) else {
+    let Ok(Binding::ChooseTree(options)) = parse_command(line) else {
         panic!("{line} is not a choose-tree");
     };
     let template = options.template().map(|t| t.source().to_owned());
@@ -1252,7 +1248,7 @@ fn choose_tree_parses_its_flags() {
 
 #[test]
 fn choose_tree_refuses_s_with_w() {
-    let err = parse::parse_command("choose-tree -w -s").unwrap_err();
+    let err = parse_command("choose-tree -w -s").unwrap_err();
     assert_eq!(
         err.to_string(),
         "-s cannot be combined with -w for choose-tree"
@@ -1261,24 +1257,24 @@ fn choose_tree_refuses_s_with_w() {
 
 #[test]
 fn choose_tree_refuses_a_bad_format() {
-    let err = parse::parse_command("choose-tree -F '#{nope}'").unwrap_err();
+    let err = parse_command("choose-tree -F '#{nope}'").unwrap_err();
     assert_eq!(err.to_string(), "unknown format variable: nope");
 }
 
 #[test]
 fn choose_tree_refuses_a_second_template() {
-    let err = parse::parse_command("choose-tree 'kill-pane' 'kill-window'").unwrap_err();
+    let err = parse_command("choose-tree 'kill-pane' 'kill-window'").unwrap_err();
     assert_eq!(
         err.to_string(),
         "invalid argument \"kill-window\" for choose-tree"
     );
-    let err = parse::parse_command("choose-tree 'nope %%'").unwrap_err();
+    let err = parse_command("choose-tree 'nope %%'").unwrap_err();
     assert!(err.to_string().starts_with("invalid template"), "{err}");
 }
 
 #[test]
 fn choose_tree_prints_nothing_and_has_no_target() {
-    let binding = parse::parse_command("choose-tree").unwrap();
+    let binding = parse_command("choose-tree").unwrap();
     assert_eq!(binding.prints(), None);
     assert_eq!(binding.format(), None);
     assert!(binding.target().is_none());
@@ -1296,7 +1292,7 @@ fn choose_tree_is_bindable() {
         window: WindowId(2),
         pane: PaneId(3),
     };
-    let binding = parse::parse_command("choose-tree").unwrap();
+    let binding = parse_command("choose-tree").unwrap();
     let command = command_for(&binding, ATTACHED, focus);
     assert!(matches!(
         command,

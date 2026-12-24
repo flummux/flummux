@@ -72,6 +72,7 @@ mod harness;
 mod highlight;
 mod join;
 mod kill;
+mod launch;
 mod layouts;
 mod mouse;
 mod naming;

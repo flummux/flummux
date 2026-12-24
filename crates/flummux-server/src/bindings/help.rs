@@ -13,6 +13,12 @@ pub(super) mod windows;
 #[cfg(test)]
 mod tests;
 
+/// The `-c` of a command that starts a program in a pane.
+const START_DIRECTORY: (&str, &str) = (
+    "-c DIR",
+    "The directory to start in: an absolute path, or a format of one",
+);
+
 /// What a command is about, which is how a list of commands is divided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandGroup {
