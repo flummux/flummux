@@ -152,7 +152,7 @@ read the local time of each tick, in the system's time zone (`TZ` if set).
 Every format also takes `#{=N:NAME}`/`#{=-N:NAME}` (first/last `N` cells) and
 `#{pN:NAME}`/`#{p-N:NAME}` (pad on the right/left), `N` from 1 to 65535, on a
 variable's full name or a `@name`. `#{s/PATTERN/REPLACEMENT/:NAME}` (`/i:` to
-ignore case; another ASCII punctuation character can take the place of `/`)
+ignore case; most other ASCII punctuation can take the place of `/`)
 replaces every match of a `regex-lite` pattern, with `\1` to `\9` for its groups,
 and `;` joins modifiers: `#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path}`. The two
 texts are fixed, with `#}` for a `}`, `##` for a `#`, `#:` for a `:` in the

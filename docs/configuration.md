@@ -946,7 +946,7 @@ status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
 - **Quoting.** In a TOML string in double quotes a `\1` is written `\\1`; in one
   in single quotes, as above, it is written as it is.
 - **The delimiter** is the character after the `s`: any ASCII punctuation but
-  `-`, `:`, `;` and `#`, nor `$` in the config, nor `%` in a [status
+  `-`, `:`, `;`, `#` and `}`, nor `$` in the config, nor `%` in a [status
   format](#status-formats). It cannot appear in the pattern or the replacement,
   so the example uses `!`, since its pattern holds a `/` and a `|`. The last one
   may be left out when no `i` follows: `#{s/a/b:NAME}`.
