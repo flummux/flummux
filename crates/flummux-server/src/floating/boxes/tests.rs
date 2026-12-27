@@ -8,14 +8,14 @@ use flummux_protocol::Size;
 mod question;
 
 use super::*;
-use crate::command::{Actor, QuestionText, TreeOptions};
+use crate::command::{Actor, QuestionText, tree_options};
 use crate::floating::question::tests::{asks, question_box};
 use crate::floating::tests::{
     CENTER, MODES, N, SIZE, Y, float, forward, line_box, mouse_press, prefix_key, root_key,
 };
-use crate::floating::tree::{Collapsed, Item, Tree};
+use crate::floating::tree::{Item, Tree};
 use crate::floating::{ANSWER_GUARD, Body, BoxSize, Content, NOTICE_TITLE};
-use crate::format::{Format, Scope, Span};
+use crate::format::Span;
 use crate::keys::BoxKind;
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId};
@@ -633,8 +633,7 @@ fn a_confirmation_too_tall_is_still_refused() {
 
 /// A tree that opens on `%0`.
 fn tree_box() -> Float {
-    let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree").unwrap();
-    let options = TreeOptions::new(Collapsed::Nothing, format, None);
+    let options = tree_options(None);
     let person = Actor::Human {
         client: ClientId(1),
     };

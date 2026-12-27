@@ -4,12 +4,10 @@ use std::time::Duration;
 
 use flummux_protocol::Size;
 
-use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
+use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, tree_options};
 use crate::floating::tests::{Y, float, line_box};
-use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
 use crate::floating::{ANSWER_GUARD, Body, Renaming};
-use crate::format::{Format, Scope};
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
@@ -17,18 +15,11 @@ use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, agent, denied_kind, human};
 use crate::testing::{config_from, test_config};
 
-/// The options of a tree with nothing folded, a plain line format and no
-/// template.
-pub(super) fn options(collapsed: Collapsed) -> TreeOptions {
-    let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree").unwrap();
-    TreeOptions::new(collapsed, format, None)
-}
-
 /// Opens a tree with nothing folded on client 1 as `actor`.
 pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandError> {
     let cmd = Command::ChooseTree {
         client: ClientId(1),
-        options: options(Collapsed::Nothing),
+        options: tree_options(None),
     };
     h.run(actor, cmd)
 }
@@ -201,7 +192,7 @@ fn an_unattached_client_cannot_open_a_tree() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     let cmd = |client| Command::ChooseTree {
         client: ClientId(client),
-        options: options(Collapsed::Nothing),
+        options: tree_options(None),
     };
     assert!(matches!(
         h.run(human(9), cmd(9)),

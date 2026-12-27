@@ -218,7 +218,6 @@ mod tests {
     use crate::command::{Axis, Command, CommandKind, PaneTarget};
     use crate::model::ClientId;
     use crate::policy::Policy;
-    use crate::settings::ServerConfig;
     use crate::testing::{config_from, load_error, loaded_config};
 
     fn source(path: &str) -> ConfigSource {
@@ -518,9 +517,8 @@ mod tests {
     fn reload_clears_a_message_when_it_forwards_a_half_typed_key() {
         let text =
             "[options.message]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
-        let resolved =
-            ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
-        let (mut h, _rx) = Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) =
+            Harness::viewing_configured(config_from(text), INPUT_BACKLOG, Size::new(80, 24));
         h.show_message(1, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b[1;"), []);
         assert_eq!(h.shown(1).as_deref(), Some("hi"));

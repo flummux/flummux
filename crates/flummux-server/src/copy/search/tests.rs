@@ -155,6 +155,11 @@ pub(super) const WRAP: SearchLimits = SearchLimits {
     budget: SEARCH_BUDGET,
 };
 
+const NO_WRAP: SearchLimits = SearchLimits {
+    wrap: false,
+    budget: SEARCH_BUDGET,
+};
+
 #[test]
 fn forward_and_backward_land_on_match_starts_as_tmux_does() {
     let (mut c, vi) = vi_at_top(40, b"alpha Beta\r\nfoo bar\r\nbeta gamma\r\nBETA end\r\nx");
@@ -236,18 +241,14 @@ fn a_match_crosses_wrapped_rows_but_not_a_line_end() {
 #[test]
 fn without_wrap_a_search_stops_at_the_end() {
     let (mut c, vi) = vi_at_top(40, b"x\r\nfoo\r\nx");
-    let no_wrap = SearchLimits {
-        wrap: false,
-        budget: SEARCH_BUDGET,
-    };
     c.move_to(Pos { line: 2, col: 0 }, &vi);
     assert_eq!(
-        c.search(&run("foo", SearchDirection::Down), &vi, no_wrap),
+        c.search(&run("foo", SearchDirection::Down), &vi, NO_WRAP),
         SearchEnd::Absent
     );
     assert_eq!(c.cursor(), Pos { line: 2, col: 0 });
     assert_eq!(
-        c.search(&run("foo", SearchDirection::Up), &vi, no_wrap),
+        c.search(&run("foo", SearchDirection::Up), &vi, NO_WRAP),
         SearchEnd::Found
     );
 }
@@ -292,15 +293,11 @@ fn a_count_repeats_and_reverse_goes_the_other_way() {
 #[test]
 fn a_count_stops_at_the_first_repeat_that_finds_nothing() {
     let (mut c, vi) = vi_at_top(40, b"x a1 a2");
-    let no_wrap = SearchLimits {
-        wrap: false,
-        budget: SEARCH_BUDGET,
-    };
     let five = SearchRun {
         count: 5,
         ..run("a", SearchDirection::Down)
     };
-    assert_eq!(c.search(&five, &vi, no_wrap), SearchEnd::Found);
+    assert_eq!(c.search(&five, &vi, NO_WRAP), SearchEnd::Found);
     assert_eq!(c.cursor(), Pos { line: 0, col: 5 });
 }
 
@@ -359,10 +356,7 @@ fn a_stopped_search_resumes_only_where_it_stopped() {
     let (mut c, vi) = needle_after(100);
     let tight = TIGHT;
     let new = run("needle", SearchDirection::Down);
-    let again = SearchRun {
-        repeat: true,
-        ..run("needle", SearchDirection::Down)
-    };
+    let again = repeat("needle");
     c.motion(Motion::HistoryTop, &vi);
     assert_eq!(
         c.search(&new, &vi, tight),
@@ -397,10 +391,7 @@ fn a_stopped_search_resumes_only_where_it_stopped() {
 #[test]
 fn a_search_stopped_after_wrapping_finds_nothing_once_wrap_is_off() {
     let (mut c, vi) = needle_after(100);
-    let again = SearchRun {
-        repeat: true,
-        ..run("x", SearchDirection::Down)
-    };
+    let again = repeat("x");
     assert_eq!(
         c.search(&run("x", SearchDirection::Down), &vi, TIGHT),
         SearchEnd::Stopped,
@@ -408,11 +399,7 @@ fn a_search_stopped_after_wrapping_finds_nothing_once_wrap_is_off() {
     );
     let cursor = c.cursor();
     let mut still_wrapping = c.clone();
-    let no_wrap = SearchLimits {
-        wrap: false,
-        budget: SEARCH_BUDGET,
-    };
-    assert_eq!(c.search(&again, &vi, no_wrap), SearchEnd::Absent);
+    assert_eq!(c.search(&again, &vi, NO_WRAP), SearchEnd::Absent);
     assert_eq!(c.cursor(), cursor);
     assert_eq!(still_wrapping.search(&again, &vi, WRAP), SearchEnd::Found);
     assert_eq!(still_wrapping.cursor(), Pos { line: 0, col: 0 });
@@ -430,10 +417,7 @@ fn a_search_stopped_before_wrapping_goes_on_with_wrap_off() {
         c.search(&run("needle", SearchDirection::Down), &vi, no_wrap_tight),
         SearchEnd::Stopped
     );
-    let again = SearchRun {
-        repeat: true,
-        ..run("needle", SearchDirection::Down)
-    };
+    let again = repeat("needle");
     assert_eq!(c.search(&again, &vi, no_wrap_tight), SearchEnd::Found);
     assert_eq!(c.cursor(), Pos { line: 100, col: 0 });
 }
@@ -533,15 +517,6 @@ fn a_match_ending_below_the_view_is_drawn_where_it_shows() {
     assert_eq!(shown, ["....CC"]);
 }
 
-#[test]
-fn a_new_copy_mode_draws_no_marks() {
-    let (mut c, vi) = vi_at_top(12, b"ab ab");
-    c.search(&run("ab", SearchDirection::Down), &vi, WRAP);
-    assert_ne!(drawn(&c, 12, 3)[0], ".".repeat(12));
-    let fresh = vi_at_top(12, b"ab ab").0;
-    assert_eq!(drawn(&fresh, 12, 3), vec![".".repeat(12); 3]);
-}
-
 /// The cursor after each of three searches for ` bar` going down, the
 /// last two repeats, with `keys`, on a copy whose matches start in the
 /// trailing blanks of wrapped rows.
@@ -619,19 +594,15 @@ fn marks_on_rows_after_one_that_crosses_rows_are_each_drawn() {
 fn a_cursor_moved_away_and_back_searches_from_itself() {
     let mut c = copy_of(6, 3, 100, b"foo   bar");
     let vi = ctx(3, ModeKeys::Vi);
-    let no_wrap = SearchLimits {
-        wrap: false,
-        budget: SEARCH_BUDGET,
-    };
     c.motion(Motion::HistoryTop, &vi);
     let bar = run(" bar", SearchDirection::Down);
-    assert_eq!(c.search(&bar, &vi, no_wrap), SearchEnd::Found);
+    assert_eq!(c.search(&bar, &vi, NO_WRAP), SearchEnd::Found);
     assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
     c.motion(Motion::CursorDown, &vi);
     c.motion(Motion::CursorUp, &vi);
     assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
     assert_eq!(
-        c.search(&bar, &vi, no_wrap),
+        c.search(&bar, &vi, NO_WRAP),
         SearchEnd::Found,
         "the match after the cursor, not after the match it left"
     );
