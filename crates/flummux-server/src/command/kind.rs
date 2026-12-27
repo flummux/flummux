@@ -295,7 +295,7 @@ mod tests {
             (
                 Command::AttachClient {
                     client,
-                    target: None,
+                    session: SessionId(0),
                 },
                 CommandKind::AttachClient,
             ),

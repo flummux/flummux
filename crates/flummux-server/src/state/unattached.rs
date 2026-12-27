@@ -79,10 +79,10 @@ impl State {
                 from.is_none_or(|from| from == shown)
                     .then_some((*client, shown))
             }
-            Command::AttachClient { client, target } => {
+            Command::AttachClient { client, session } => {
                 let shown = shown_by(*client)?;
-                let to = self.find_session(target.clone()).ok()?;
-                (to != shown).then_some((*client, shown))
+                (*session != shown && self.sessions.contains_key(session))
+                    .then_some((*client, shown))
             }
             _ => None,
         }
@@ -97,17 +97,12 @@ impl State {
         Some(self.session_owner(shown))
     }
 
-    /// [`State::left_owner`] for a client that is to show the session
-    /// `target` names, or the one a person created or attached to last when it
-    /// is `None`. Showing a client the session it is already on takes it off
-    /// nothing, but a target that is given and cannot be resolved to a session
-    /// is judged like a move away.
-    pub(super) fn moved_owner(&self, client: ClientId, target: Option<&str>) -> Option<PaneOwner> {
+    /// [`State::left_owner`] for a client that is to show session `to`.
+    /// Showing a client the session it is already on takes it off nothing,
+    /// but a session that does not exist is judged like a move away.
+    pub(super) fn moved_owner(&self, client: ClientId, to: SessionId) -> Option<PaneOwner> {
         let shown = self.ephemeral_shown_by(client)?;
-        let stays = self
-            .find_session(target.map(str::to_owned))
-            .is_ok_and(|to| to == shown);
-        (!stays).then(|| self.session_owner(shown))
+        (to != shown).then(|| self.session_owner(shown))
     }
 
     /// The session `client` shows, if `destroy-unattached` is on for it.
@@ -184,10 +179,9 @@ mod tests {
     /// The commands that take client 1 off `$0`.
     fn leaving() -> [Command; 2] {
         let client = ClientId(1);
-        let target = Some("$1".into());
         [
             Command::DetachClient { client, from: None },
-            Command::AttachClient { client, target },
+            Command::show_session(client, SessionId(1)),
         ]
     }
 
@@ -545,32 +539,19 @@ mod tests {
         h
     }
 
-    /// Shows the session `target` on client 1.
-    fn show_on_client_1(target: Option<&str>) -> Command {
-        Command::AttachClient {
-            client: ClientId(1),
-            target: target.map(str::to_owned),
-        }
+    /// Shows session `$session` on client 1.
+    fn show_on_client_1(session: u32) -> Command {
+        Command::show_session(ClientId(1), SessionId(session))
     }
 
     #[test]
     fn showing_a_client_the_session_it_is_on_is_no_kill() {
         let kill = Some(CommandKind::KillSession);
-        for (used_last, target, denied) in [
-            (2, Some("a"), None),
-            (2, Some("=a"), None),
-            (2, Some("$0"), None),
-            (1, None, None),
-            (2, None, kill),
-            (1, Some("b"), kill),
-            (1, Some("gone"), kill),
-        ] {
+        for (session, denied) in [(0, None), (1, kill), (9, kill)] {
             let mut h = both_ephemeral();
-            let shown = if used_last == 1 { "a" } else { "b" };
-            h.attach(used_last, Some(shown)).unwrap();
             allow(&mut h, &[CommandKind::AttachClient]);
-            let result = h.run(agent(7), show_on_client_1(target));
-            let row = format!("{target:?}, {shown} used last: {result:?}");
+            let result = h.run(agent(7), show_on_client_1(session));
+            let row = format!("${session}: {result:?}");
             assert_eq!(denied_kind(&result), denied, "{row}");
             assert_eq!(result.is_ok(), denied.is_none(), "{row}");
             assert_eq!((alive(&h, 0), alive(&h, 1)), (true, true), "{row}");
@@ -584,7 +565,7 @@ mod tests {
         let mut h = both_ephemeral();
         let request = "[agents]\nrequest = [\"client.attach\", \"session.kill\"]";
         h.state.config.policy = config_from(request).policy;
-        let ask = asked(h.run(agent(7), show_on_client_1(Some("a"))));
+        let ask = asked(h.run(agent(7), show_on_client_1(0)));
         (h, ask)
     }
 
@@ -643,12 +624,9 @@ mod tests {
             (detach(1, Some(1)), false),
             (detach(9, None), false),
             (detach(3, None), false),
-            (show_on_client_1(Some("b")), true),
-            (show_on_client_1(None), true),
-            (show_on_client_1(Some("a")), false),
-            (show_on_client_1(Some("=a")), false),
-            (show_on_client_1(Some("$0")), false),
-            (show_on_client_1(Some("gone")), false),
+            (show_on_client_1(1), true),
+            (show_on_client_1(0), false),
+            (show_on_client_1(9), false),
         ] {
             let alone = std::slice::from_ref(&cmd);
             assert_eq!(said(&h, alone, &own), [ends], "{cmd:?}");
@@ -664,8 +642,8 @@ mod tests {
         }
 
         h.detach(3);
-        let stay = show_on_client_1(None);
-        assert_eq!(said(&h, &[stay], &own), [false], "`a` was used last");
+        let stay = show_on_client_1(0);
+        assert_eq!(said(&h, &[stay], &own), [false], "already on `a`");
         h.run(human(1), destroy_unattached(0, None)).unwrap();
         for cmd in leaving() {
             let alone = std::slice::from_ref(&cmd);

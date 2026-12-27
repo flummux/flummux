@@ -136,6 +136,7 @@ mod tests {
     use super::super::harness::{Harness, INPUT_BACKLOG, agent, drain, human, row_message};
     use super::*;
     use crate::command::{Command, CommandKind};
+    use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::policy::Policy;
     use crate::settings::LoadedConfig;
@@ -509,7 +510,8 @@ mod tests {
         let mut h = Harness::safe();
         let _rx = h.client(1, 200, 24);
         h.state.hold_start_warnings(vec![H.to_owned()]);
-        assert!(h.attach(1, None).is_err(), "no session yet");
+        let attach = Command::show_session(ClientId(1), SessionId(0));
+        assert!(h.run(human(1), attach).is_err(), "no session yet");
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
         assert_eq!(message(&h, 1), Some((format!("warning: {H}"), None)));

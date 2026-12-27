@@ -298,7 +298,8 @@ impl State {
         size: Size,
     ) -> Result<Option<ServerMessage>, CommandError> {
         self.dispatch(&human(client), Command::ResizeClient { client, size })?;
-        let outcome = self.dispatch(&human(client), Command::AttachClient { client, target })?;
+        let session = self.find_session(target)?;
+        let outcome = self.dispatch(&human(client), Command::show_session(client, session))?;
         Ok(reply(outcome))
     }
 

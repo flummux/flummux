@@ -370,7 +370,7 @@ impl State {
                 cwd,
                 size,
             } => self.new_session(actor, name, command, cwd, size),
-            Command::AttachClient { client, target } => self.attach_client(client, target),
+            Command::AttachClient { client, session } => self.attach_client(client, session),
             Command::DetachClient { client, .. } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
             Command::SendInput { pane, bytes, typed } => self.type_into(actor, pane, bytes, typed),

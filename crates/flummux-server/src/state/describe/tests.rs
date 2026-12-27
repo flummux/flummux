@@ -74,20 +74,9 @@ fn rows_creating() -> Vec<Row> {
             "new-session \"b\" 80x24",
         ),
         (
-            Command::AttachClient {
-                client,
-                target: None,
-            },
+            Command::show_session(client, SessionId(0)),
             vec![],
-            "attach-client client 3",
-        ),
-        (
-            Command::AttachClient {
-                client,
-                target: Some("a".into()),
-            },
-            vec![],
-            "attach-client client 3 to \"a\"",
+            "attach-client client 3 to \"$0\"",
         ),
         (
             Command::DetachClient { client, from: None },
@@ -770,10 +759,7 @@ fn rows_ending_a_session_later() -> Vec<Row> {
             "detach-client client 3, and ends its session if no other client shows it",
         ),
         (
-            Command::AttachClient {
-                client,
-                target: Some("$1".into()),
-            },
+            Command::show_session(client, SessionId(1)),
             vec![CommandKind::KillSession],
             "attach-client client 3 to \"$1\", and ends the session it leaves if no other \
              client shows it",

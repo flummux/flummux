@@ -84,10 +84,7 @@ mod tests {
         let (mut h, _rx) = in_table("");
         h.create(Some("b"));
         let moved = |n| h.state.move_to_session(ClientId(1), SessionId(n));
-        let attach = Command::AttachClient {
-            client: ClientId(1),
-            target: Some("$1".into()),
-        };
+        let attach = Command::show_session(ClientId(1), SessionId(1));
         assert_eq!(moved(1), Some(attach));
         assert_eq!(moved(0), None);
     }

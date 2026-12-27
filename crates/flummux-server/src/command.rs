@@ -231,9 +231,8 @@ pub enum Command {
     AttachClient {
         /// The client to attach.
         client: ClientId,
-        /// The session's target (`$N`, `NAME` or `=NAME`); the session a
-        /// person created or attached to last when `None`.
-        target: Option<String>,
+        /// The session.
+        session: SessionId,
     },
     /// Stop showing a session on a client.
     DetachClient {
@@ -648,11 +647,8 @@ pub enum Command {
 }
 
 impl Command {
-    /// The attach that shows `session`, named by its id, on `client`.
+    /// The attach that shows `session` on `client`.
     pub(crate) fn show_session(client: ClientId, session: SessionId) -> Command {
-        Command::AttachClient {
-            client,
-            target: Some(session.to_string()),
-        }
+        Command::AttachClient { client, session }
     }
 }

@@ -80,11 +80,8 @@ fn copy(name: &str, clipboard: Option<ClientId>) -> Command {
     }
 }
 
-fn attach(target: &str) -> Command {
-    Command::AttachClient {
-        client: C1,
-        target: Some(target.into()),
-    }
+fn attach(session: u32) -> Command {
+    Command::show_session(C1, SessionId(session))
 }
 
 fn join(beside: PaneId, focus: bool) -> Command {
@@ -160,9 +157,9 @@ fn client_and_session_cases() -> Cases {
     vec![
         (Command::PromptUser(question(&["a"])), &[Kind::PromptUser]),
         (new_session(None), &[Kind::NewSession]),
-        (attach("b"), &[Kind::AttachClient, Kind::KillSession]),
-        (attach("gone"), &[Kind::AttachClient, Kind::KillSession]),
-        (attach("a"), &[Kind::AttachClient]),
+        (attach(1), &[Kind::AttachClient, Kind::KillSession]),
+        (attach(9), &[Kind::AttachClient, Kind::KillSession]),
+        (attach(0), &[Kind::AttachClient]),
         (detach, &[Kind::DetachClient, Kind::KillSession]),
         (resize, &[Kind::ResizeClient]),
         (switch, &[Kind::SwitchClient]),
