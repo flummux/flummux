@@ -616,7 +616,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   the cursor, under emacs keys it stops before it, as in tmux.
   `select-line` selects whole lines, a wrapped line counting as one, and
   `rectangle-toggle` makes the selection the rectangle between the anchor and
-  the cursor; that setting lasts until copy mode ends. Under emacs keys a
+  the cursor; that setting lasts until copy mode ends, or until `select-line`,
+  `select-word`, a double or a triple click turns it off. Under emacs keys a
   rectangle leaves out the cursor's column only when the cursor is to the right
   of the anchor, as in tmux, so one made leftward keeps the column it began in.
   `other-end` swaps the anchor and the cursor.
