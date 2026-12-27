@@ -9,7 +9,6 @@ use flummux_protocol::ServerMessage;
 use super::warnings::{log_unshown, reload_text};
 use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
-use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
 use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig};
 
@@ -192,10 +191,6 @@ impl State {
             }
         }
         for (id, actions) in held {
-            let taker = self.taker(id, self.now());
-            let used = actions.iter().any(InputAction::is_use);
-            self.note_input(id, taker, used, &actions);
-            self.clear_message_on_keys(id, &actions);
             if let Err(err) = self.act_on(id, actions) {
                 tracing::warn!(client = %id, "typed input lost on reload: {err}");
             }

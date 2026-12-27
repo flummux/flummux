@@ -13,6 +13,9 @@
 //!    its command ([`State::command_for_binding`]), or it is typed into the
 //!    pane.
 //! 5. `failures` picks which failure of the whole read is shown.
+//!
+//! A reload resets the decoders. The keys one gives back are decoded already,
+//! so [`State::act_on`] takes them from there.
 
 use std::time::Instant;
 
@@ -80,13 +83,12 @@ impl State {
         client: ClientId,
         bytes: &[u8],
     ) -> Result<(), CommandError> {
-        let now = self.now();
-        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes), now);
+        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes), self.now());
         let mut failures = Failures::default();
         let mut typed_before = false;
         let mut rest = bytes;
         loop {
-            let step = self.decode_step(client, rest, now, &mut read);
+            let step = self.decode_step(client, rest, &mut read);
             read.pasted |= holds_paste_action(&step.actions);
             let typed = ReadSoFar {
                 at: step.typed_at,
@@ -103,14 +105,27 @@ impl State {
         self.show_failures(client, failures)
     }
 
-    /// Acts on what `client`'s input decoded to, in order, as one read.
-    /// See [`State::act_on_read`].
+    /// Acts on `actions`, which a reset of `client`'s decoder gave back, as
+    /// one read that arrived now, with nothing left to decode. As the decoder
+    /// has started over, the actions alone say whether the client was used,
+    /// and no question's pause starts again. The caller fits the session to
+    /// the client afterwards, as [`State::client_input`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`State::run_read`].
     pub(in crate::state) fn act_on(
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
-        let read = ReadSoFar::new(holds_paste_action(&actions), self.now());
+        let mut read = ReadSoFar::new(holds_paste_action(&actions), self.now());
+        let taker = self.taker(client, read.at);
+        let activity = Activity {
+            prefix_pressed: false,
+            used: actions.iter().any(InputAction::is_use),
+        };
+        self.note_decoded(client, taker, &actions, activity, &mut read);
         let mut failures = Failures::default();
         self.act_on_read(client, actions, read, &mut failures);
         self.show_failures(client, failures)
@@ -168,31 +183,19 @@ impl State {
             .is_some_and(|entry| entry.keys.holds_paste(bytes))
     }
 
-    /// Decodes the next action of `bytes`, the rest of a read of `client`'s
-    /// that arrived at `now`, as
+    /// Decodes the next action of `bytes`, the rest of `client`'s `read`, as
     /// [`PrefixDecoder::decode_next`](crate::keys::PrefixDecoder::decode_next)
     /// does; the caller acts on it, then decodes the next. The base table
     /// and what is on the client's screen are those of this moment, so each
     /// action is decoded under what the one before it left.
     ///
-    /// The client is marked the one used most recently if the step says it was
-    /// used, as [`Activity::used`] does, but its session is not fitted to it
-    /// here: [`State::client_input`] does that once the whole read has been
-    /// acted on. The session is marked used as [`State::note_input`] says. The
-    /// first step of `read` that types something no warning's box takes, as
-    /// [`State::typed_past_warnings`] says, takes down what
-    /// [`State::clear_message`] does; no later one does, so a message the read
-    /// itself shows stays. Whatever it shows to be typed, an action or not,
-    /// restarts the pause of a question that has the keys or just had them, as
+    /// What the step says of the client is noted as [`State::note_decoded`]
+    /// does. Whatever it shows to be typed, an action or not, restarts the
+    /// pause of a question that has the keys or just had them, as
     /// [`Boxes::note_typed`] says. An unknown client gets no actions and its
     /// read is done.
-    fn decode_step(
-        &mut self,
-        client: ClientId,
-        bytes: &[u8],
-        now: Instant,
-        read: &mut ReadSoFar,
-    ) -> Decoded {
+    fn decode_step(&mut self, client: ClientId, bytes: &[u8], read: &mut ReadSoFar) -> Decoded {
+        let now = read.at;
         self.drop_stale_picker(client);
         let base = self.base_table(client, now);
         let taker = self.taker(client, now);
@@ -209,17 +212,35 @@ impl State {
         let under = Under { base, taker };
         let step = entry.keys.decode_next(bytes, now, &self.config.keys, under);
         entry.boxes.note_typed(&step.typed);
-        let Activity {
-            prefix_pressed,
-            used,
-        } = step.activity;
-        self.note_input(client, taker, used, &step.actions);
-        let typed = self.typed_past_warnings(client, &step.actions, prefix_pressed, now);
+        self.note_decoded(client, taker, &step.actions, step.activity, read);
+        step
+    }
+
+    /// Notes what a part of `client`'s `read` came to, before any of it is
+    /// acted on: `actions`, decoded while `taker` took the keys, and
+    /// `activity`.
+    ///
+    /// The client is marked the one used most recently if it was used, but its
+    /// session is not fitted to it here: that waits until the whole read has
+    /// been acted on. The session is marked used as [`State::note_input`]
+    /// says. The first part of `read` that types something no warning's box
+    /// takes, as [`State::typed_past_warnings`] says, takes down what
+    /// [`State::clear_message`] does; no later one does, so a message the read
+    /// itself shows stays.
+    fn note_decoded(
+        &mut self,
+        client: ClientId,
+        taker: Taker,
+        actions: &[InputAction],
+        activity: Activity,
+        read: &mut ReadSoFar,
+    ) {
+        self.note_input(client, taker, activity.used, actions);
+        let typed = self.typed_past_warnings(client, actions, activity.prefix_pressed, read.at);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
         }
-        step
     }
 
     /// What takes a key `client` typed `at`: the topmost box on its screen
@@ -255,20 +276,6 @@ impl State {
             Taker::ClosingPane
         } else {
             Taker::Pane
-        }
-    }
-
-    /// Takes `client`'s messages down as [`State::clear_message`] does if
-    /// `actions`, which a reset of its decoder gave back, hold a key typed that
-    /// no warning's box takes, as [`State::typed_past_warnings`] says.
-    pub(in crate::state) fn clear_message_on_keys(
-        &mut self,
-        client: ClientId,
-        actions: &[InputAction],
-    ) {
-        let now = self.now();
-        if self.typed_past_warnings(client, actions, false, now) {
-            self.clear_message(client);
         }
     }
 
@@ -318,7 +325,7 @@ impl State {
         let mut actions = Vec::new();
         let mut used = 0;
         loop {
-            let step = self.decode_step(client, &bytes[used..], now, &mut read);
+            let step = self.decode_step(client, &bytes[used..], &mut read);
             if let Some(entry) = self.clients.get_mut(&client) {
                 entry.keys.keys_ran(&step.actions, now, &self.config.keys);
             }
