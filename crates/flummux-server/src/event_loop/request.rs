@@ -236,7 +236,6 @@ impl State {
                 Ok(None)
             }
             ClientMessage::Resize(size) => {
-                let size = Size::new(size.cols, size.rows);
                 let cmd = Command::ResizeClient { client, size };
                 self.dispatch(&human(client), cmd).map(reply)
             }
@@ -298,7 +297,6 @@ impl State {
         target: Option<String>,
         size: Size,
     ) -> Result<Option<ServerMessage>, CommandError> {
-        let size = Size::new(size.cols, size.rows);
         self.dispatch(&human(client), Command::ResizeClient { client, size })?;
         let outcome = self.dispatch(&human(client), Command::AttachClient { client, target })?;
         Ok(reply(outcome))
