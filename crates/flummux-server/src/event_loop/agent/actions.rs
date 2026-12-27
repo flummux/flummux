@@ -341,7 +341,7 @@ fn reply_to(
             | CommandKind::SetOption,
             _,
         ) => Reply::Now(Ok(AgentReply::Done)),
-        (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),
+        (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Box::new(Reload)),
         _ => return None,
     };
     Some(reply)

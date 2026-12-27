@@ -213,17 +213,11 @@ impl State {
     }
 
     /// Runs `change` on `client`'s messages and has its session redrawn if
-    /// it says it changed one, which is also what this returns.
-    fn change_messages(
-        &mut self,
-        client: ClientId,
-        change: impl FnOnce(&mut ClientEntry) -> bool,
-    ) -> bool {
-        let changed = self.clients.get_mut(&client).is_some_and(change);
-        if changed {
+    /// it says it changed one.
+    fn change_messages(&mut self, client: ClientId, change: impl FnOnce(&mut ClientEntry) -> bool) {
+        if self.clients.get_mut(&client).is_some_and(change) {
             self.redraw_client(client);
         }
-        changed
     }
 }
 
