@@ -48,12 +48,9 @@ pub(crate) fn osc(emu: &mut Emulator, params: &[&[u8]]) {
 #[cfg(test)]
 mod tests {
     use super::MAX_TITLE_BYTES;
+    use crate::Terminal;
     use crate::terminal::OSC_LIMIT;
-    use crate::{Config, Size, Terminal};
-
-    fn terminal() -> Terminal {
-        Terminal::new(Size::new(20, 4), Config { history: 10 })
-    }
+    use crate::testing::term;
 
     fn title_after(t: &mut Terminal, bytes: &[u8]) -> String {
         t.feed(bytes);
@@ -62,7 +59,7 @@ mod tests {
 
     #[test]
     fn osc_0_and_2_set_the_title() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         assert_eq!(t.title(), "");
         assert_eq!(title_after(&mut t, b"\x1b]2;build\x07"), "build");
         assert_eq!(title_after(&mut t, b"\x1b]0;edit\x1b\\"), "edit");
@@ -86,7 +83,7 @@ mod tests {
 
     #[test]
     fn a_hostile_title_is_bounded_or_ignored() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         assert_eq!(title_after(&mut t, b"\x1b]2;ok\x07"), "ok");
         assert_eq!(title_after(&mut t, b"\x1b]2;a\xffb\x07"), "ok");
 
@@ -111,7 +108,7 @@ mod tests {
 
     #[test]
     fn a_title_cut_by_the_osc_limit_keeps_its_whole_characters() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         let mut cut = vec![b'a'; OSC_LIMIT - b"2".len() - 1];
         cut.extend("é".as_bytes());
         let kept = "a".repeat((OSC_LIMIT - 2).min(MAX_TITLE_BYTES));
@@ -127,7 +124,7 @@ mod tests {
 
     #[test]
     fn a_title_keeps_its_first_15_parts() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         let parts: Vec<String> = (1..=16).map(|n| n.to_string()).collect();
         let fifteen = parts[..15].join(";");
         let set = |text: &str| format!("\x1b]2;{text}\x07").into_bytes();
@@ -137,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_reset_and_the_alternate_screen_keep_the_title() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         assert_eq!(title_after(&mut t, b"\x1b]2;t\x07"), "t");
         assert_eq!(title_after(&mut t, b"\x1bc"), "t");
         assert_eq!(title_after(&mut t, b"\x1b[?1049h"), "t");

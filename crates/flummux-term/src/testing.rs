@@ -2,7 +2,7 @@
 
 use flummux_protocol::Cell;
 
-use crate::grid::End;
+use crate::grid::Row;
 use crate::{Config, Size, Terminal};
 
 /// The configuration tests use unless they test a limit.
@@ -51,10 +51,7 @@ pub(crate) fn cell(t: &Terminal, row: u16, col: u16) -> &Cell {
 /// Whether the last cell of screen row `row` of `t` is padding for a
 /// wide character on the row below.
 pub(crate) fn pads(t: &Terminal, row: u16) -> bool {
-    let last = t.size().cols - 1;
-    let grid = &t.emulator().grid;
-    grid.row(row)
-        .is_some_and(|line| line.has(last, End::Padding))
+    t.emulator().grid.row(row).is_some_and(Row::pads_last)
 }
 
 /// The cursor's (row, column).
