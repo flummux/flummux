@@ -13,6 +13,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 use crate::model::PANE_VAR;
+use crate::peer::to_pid;
 
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,11 +159,8 @@ async fn read_bounded(mut stdout: ChildStdout, bound: usize, deadline: Instant) 
 
 /// The process id of `child`, which leads its process group, while it is
 /// not reaped.
-fn leader_of(child: &Child) -> Option<Pid> {
-    child
-        .id()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(Pid::from_raw)
+pub(crate) fn leader_of(child: &Child) -> Option<Pid> {
+    child.id().and_then(to_pid)
 }
 
 /// Sends `SIGKILL` to the process group `child` leads. `child` is not reaped
@@ -210,24 +208,14 @@ impl Drop for GroupGuard {
 /// output ended (`at_end`), as lossy UTF-8 cut to `kept` bytes at a
 /// character boundary. `None` when there is no such line.
 fn last_line(read: &[u8], at_end: bool, kept: usize) -> Option<String> {
-    let lines = if at_end {
-        read
+    let mut lines = read.rsplit(|&b| b == b'\n');
+    let tail = lines.next()?;
+    let line = if at_end && !tail.is_empty() {
+        tail
     } else {
-        let end = read
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |at| at + 1);
-        &read[..end]
+        lines.next()?
     };
-    if lines.is_empty() {
-        return None;
-    }
-    let body = lines.strip_suffix(b"\n").unwrap_or(lines);
-    let start = body
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |at| at + 1);
-    let mut line = String::from_utf8_lossy(&body[start..]).into_owned();
+    let mut line = String::from_utf8_lossy(line).into_owned();
     let mut end = kept.min(line.len());
     while !line.is_char_boundary(end) {
         end -= 1;
@@ -240,10 +228,10 @@ fn last_line(read: &[u8], at_end: bool, kept: usize) -> Option<String> {
 mod tests {
     use std::io::Read;
 
-    use rustix::fs::{Mode, OFlags, fcntl_setfl, open};
     use tokio::time::timeout;
 
     use super::*;
+    use crate::pty::fifo::{fifo, reading_end};
 
     /// How long a test waits for what must happen well before it.
     const GUARD: Duration = Duration::from_secs(10);
@@ -302,44 +290,19 @@ mod tests {
         assert_eq!(run_with("yes", &[], limits).await.as_deref(), Some("y"));
     }
 
-    /// A new fifo in `dir`.
-    fn make_fifo(dir: &std::path::Path) -> std::path::PathBuf {
-        let path = dir.join("held");
-        let made = std::process::Command::new("mkfifo")
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(made.success());
-        path
-    }
-
-    /// A fifo in `dir` and its read end, blocking, opened before any
-    /// writer has it.
-    fn fifo_in(dir: &std::path::Path) -> (String, std::fs::File) {
-        let path = make_fifo(dir);
-        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let fd = open(&path, flags, Mode::empty()).unwrap();
-        fcntl_setfl(&fd, OFlags::empty()).unwrap();
-        (path.to_str().unwrap().to_owned(), fd.into())
-    }
-
     #[tokio::test]
     async fn a_run_that_hangs_is_killed_with_its_group() {
         let dir = tempfile::tempdir().unwrap();
-        let (fifo, mut held) = fifo_in(dir.path());
+        let path = fifo(dir.path());
+        let held = reading_end(&path).into();
         let limits = JobLimits {
             timeout: Duration::from_secs(1),
             ..JobLimits::DEFAULT
         };
         let command = "exec 3>\"$HELD\"; sleep 30 & echo up; wait";
-        let output = run_with(command, &[("HELD", &fifo)], limits).await;
+        let output = run_with(command, &[("HELD", path.to_str().unwrap())], limits).await;
         assert_eq!(output.as_deref(), Some("up"), "the fifo is held");
-        let closed = tokio::task::spawn_blocking(move || held.read_to_end(&mut Vec::new()));
-        timeout(GUARD, closed)
-            .await
-            .expect("every process of the group that held the fifo is gone")
-            .unwrap()
-            .unwrap();
+        assert_closed(held).await;
     }
 
     /// A run of a command that forks a process which keeps `fifo` open,
@@ -379,7 +342,7 @@ mod tests {
     #[should_panic(expected = "the command did not start")]
     async fn a_command_that_never_starts_fails_the_wait() {
         let dir = tempfile::tempdir().unwrap();
-        when_up(make_fifo(dir.path()), Duration::from_millis(50)).await;
+        when_up(fifo(dir.path()), Duration::from_millis(50)).await;
     }
 
     /// Waits for every writer of `held` to be gone.
@@ -395,7 +358,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_dropped_midway_has_its_group_killed() {
         let dir = tempfile::tempdir().unwrap();
-        let fifo = make_fifo(dir.path());
+        let fifo = fifo(dir.path());
         let run = tokio::spawn(run_job(holding(&fifo), JobLimits::DEFAULT));
         let held = when_up(fifo, GUARD).await;
         run.abort();
@@ -406,7 +369,7 @@ mod tests {
     #[tokio::test]
     async fn stopping_the_runs_waits_until_each_is_dropped() {
         let dir = tempfile::tempdir().unwrap();
-        let fifo = make_fifo(dir.path());
+        let fifo = fifo(dir.path());
         let (stop, runs) = runs();
         let run = tokio::spawn(runs.run(holding(&fifo), JobLimits::DEFAULT));
         let held = when_up(fifo, GUARD).await;

@@ -10,12 +10,13 @@ use flummux_protocol::Size;
 use flummux_pty::{
     ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter, process_group_exists,
 };
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use rustix::process::{Signal, kill_process, kill_process_group};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::job::leader_of;
 use crate::model::{PaneExit, PaneId};
 use crate::start_dir::{self, StartDir};
 
@@ -770,11 +771,7 @@ fn hang_up(child: &Child) {
 /// are not the pane's and are left alone. If the group cannot be signalled,
 /// the leader alone is.
 fn signal_group(child: &Child, signal: Signal) -> std::io::Result<()> {
-    let Some(leader) = child
-        .id()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(Pid::from_raw)
-    else {
+    let Some(leader) = leader_of(child) else {
         return Ok(());
     };
     if let Err(err) = kill_process_group(leader, signal) {
@@ -786,7 +783,7 @@ fn signal_group(child: &Child, signal: Signal) -> std::io::Result<()> {
 
 #[cfg(test)]
 #[path = "../tests/fifo/mod.rs"]
-mod fifo;
+pub(crate) mod fifo;
 
 #[cfg(test)]
 mod tests {
@@ -946,29 +943,12 @@ mod tests {
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 
-    /// Starts `spec` with the ends of a fresh pane after `before` has had its
-    /// handle, which it returns to keep the pane open or drops to close it.
-    fn started_after(
-        spec: SpawnSpec,
-        before: impl FnOnce(PaneHandle) -> Option<PaneHandle>,
-    ) -> (
-        Option<PaneHandle>,
-        Box<dyn ProcessProbe>,
-        mpsc::Receiver<PaneEvent>,
-    ) {
-        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
-        let handle = before(handle);
-        let (probe, rx) = spawn_with(spec, io);
-        (handle, probe, rx)
-    }
-
     #[tokio::test]
     async fn a_size_sent_before_the_process_starts_is_the_size_it_starts_at() {
-        let (_handle, _probe, mut rx) = started_after(sh("stty size"), |handle| {
-            let sent = handle.size.send(Size::new(100, 30));
-            sent.expect("the ends are alive");
-            Some(handle)
-        });
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        let sent = handle.size.send(Size::new(100, 30));
+        sent.expect("the ends are alive");
+        let (_probe, mut rx) = spawn_with(sh("stty size"), io);
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 
