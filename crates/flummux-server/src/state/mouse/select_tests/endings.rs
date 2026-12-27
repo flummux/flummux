@@ -7,20 +7,17 @@ use super::{
     double_clicked_on_world, drag, drag_from_row_10_to, enter, later, mouse, newest, offset,
     respawn_restarted, selecting_hello, two_lines, with_history,
 };
-use crate::command::{Command, TreeOptions};
+use crate::command::{Command, tree_options};
 use crate::floating::Ending;
 use crate::floating::tests::{Y, float};
-use crate::floating::tree::Collapsed;
-use crate::format::{Format, Scope};
 use crate::model::ClientId;
 use crate::state::harness::{Harness, P0, human};
 
 /// Opens `choose-tree` on client 1.
 fn choose_tree(h: &mut Harness) {
-    let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree").unwrap();
     let cmd = Command::ChooseTree {
         client: ClientId(1),
-        options: TreeOptions::new(Collapsed::Nothing, format, None),
+        options: tree_options(None),
     };
     h.run(human(1), cmd).unwrap();
 }

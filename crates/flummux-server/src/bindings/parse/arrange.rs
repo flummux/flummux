@@ -1,7 +1,7 @@
 //! The command lines that arrange the panes of a window: `select-layout`,
 //! `next-layout`, `previous-layout`, `swap-pane` and `rotate-window`.
 
-use super::{Build, CommandLineError, Spec, aliased, optional_target, plain};
+use super::{Build, CommandLineError, Spec, aliased, plain, target};
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Arrange, Binding, PaneRef, SwapSource, WindowRef};
@@ -91,14 +91,14 @@ fn build_select_layout(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
         (None, None) => LayoutChoice::Reapply,
     };
     Ok(Binding::Arrange(Arrange::Layout {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         choice,
     }))
 }
 
 /// `next-layout` and `previous-layout`, `[-t WINDOW]`.
 fn stepped(scanned: &Scanned, choice: LayoutChoice) -> Result<Binding, CommandLineError> {
-    let window: Option<WindowRef> = optional_target(scanned)?;
+    let window: Option<WindowRef> = target(scanned)?;
     Ok(Binding::Arrange(Arrange::Layout {
         target: window.map(PaneRef::Window),
         choice,
@@ -117,7 +117,7 @@ fn build_swap(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineErro
         None => SwapSource::Current,
     };
     Ok(Binding::Arrange(Arrange::Swap {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         source,
         focus: !scanned.has("-d"),
     }))
@@ -127,7 +127,7 @@ fn build_swap(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineErro
 fn build_rotate(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let down = scanned.one_of(spec.name, &["-U", "-D"])? == Some("-D");
     Ok(Binding::Arrange(Arrange::Rotate {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         down,
     }))
 }

@@ -26,7 +26,7 @@ impl State {
             Actor::Human { .. } => human(client),
             agent @ Actor::Agent { .. } => agent,
         };
-        if let Some(template) = choice.options.template() {
+        if let Some(template) = &choice.options.template {
             return self.run_template(&actor, client, template, choice.item);
         }
         for cmd in self.steps_to(client, choice.item)? {

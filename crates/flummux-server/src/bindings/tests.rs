@@ -133,7 +133,7 @@ fn defaults_open_trees_and_copy_mode() {
     for (key, collapsed) in [("s", Collapsed::Sessions), ("w", Collapsed::Windows)] {
         let tree = bound(&keys, key);
         assert!(
-            matches!(&tree, Some(Binding::ChooseTree(options)) if options.collapsed() == collapsed),
+            matches!(&tree, Some(Binding::ChooseTree(options)) if options.collapsed == collapsed),
             "{key}: {tree:?}"
         );
     }
@@ -1165,10 +1165,10 @@ fn tree_parts(line: &str) -> (Collapsed, String, Option<String>) {
     let Ok(Binding::ChooseTree(options)) = parse_command(line) else {
         panic!("{line} is not a choose-tree");
     };
-    let template = options.template().map(|t| t.source().to_owned());
+    let template = options.template.as_ref().map(|t| t.source().to_owned());
     (
-        options.collapsed(),
-        options.format().source().to_owned(),
+        options.collapsed,
+        options.format.source().to_owned(),
         template,
     )
 }
@@ -1195,7 +1195,7 @@ fn choose_tree_parses_its_flags() {
 #[test]
 fn choose_tree_counts_its_n_flags() {
     let preview = |line: &str| match parse_command(line) {
-        Ok(Binding::ChooseTree(options)) => options.preview(),
+        Ok(Binding::ChooseTree(options)) => options.preview,
         other => panic!("{line}: {other:?}"),
     };
     assert_eq!(preview("choose-tree"), Preview::Normal);

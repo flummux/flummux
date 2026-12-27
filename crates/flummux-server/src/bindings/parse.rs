@@ -377,7 +377,7 @@ const SPECS: [Spec; 35] = [
             ..plain(
                 "kill-pane",
                 &help::panes::KILL_PANE,
-                Build::Fallible(|_, s| Ok(Binding::KillPane(optional_target(s)?))),
+                Build::Fallible(|_, s| Ok(Binding::KillPane(target(s)?))),
             )
         },
     ),
@@ -386,7 +386,7 @@ const SPECS: [Spec; 35] = [
         ..plain(
             "kill-session",
             &help::sessions::KILL_SESSION,
-            Build::Fallible(|_, s| Ok(Binding::KillSession(optional_target(s)?))),
+            Build::Fallible(|_, s| Ok(Binding::KillSession(target(s)?))),
         )
     },
     aliased(
@@ -396,7 +396,7 @@ const SPECS: [Spec; 35] = [
             ..plain(
                 "kill-window",
                 &help::windows::KILL_WINDOW,
-                Build::Fallible(|_, s| Ok(Binding::KillWindow(optional_target(s)?))),
+                Build::Fallible(|_, s| Ok(Binding::KillWindow(target(s)?))),
             )
         },
     ),
@@ -671,21 +671,11 @@ fn build_select_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
     Ok(Binding::SelectWindowAt(target.parse()?))
 }
 
-/// The target the `-t` flag names, if it is given.
-fn optional_target<T: FromStr<Err = TargetError>>(
-    scanned: &Scanned,
-) -> Result<Option<T>, CommandLineError> {
-    Ok(scanned.value("-t").map(str::parse).transpose()?)
-}
-
 /// The `-t` target and the `NAME`, each if given, of a rename command.
 fn rename_arguments<T: FromStr<Err = TargetError>>(
     scanned: &Scanned,
 ) -> Result<(Option<T>, Option<String>), CommandLineError> {
-    Ok((
-        optional_target(scanned)?,
-        scanned.positional.first().cloned(),
-    ))
+    Ok((target(scanned)?, scanned.positional.first().cloned()))
 }
 
 /// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
@@ -820,8 +810,12 @@ fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
         1 => Preview::Off,
         _ => Preview::Big,
     };
-    let options = TreeOptions::new(collapsed, format, template).with_preview(preview);
-    Ok(Binding::ChooseTree(options))
+    Ok(Binding::ChooseTree(TreeOptions {
+        collapsed,
+        format,
+        template,
+        preview,
+    }))
 }
 
 /// `source-file [PATH]`.

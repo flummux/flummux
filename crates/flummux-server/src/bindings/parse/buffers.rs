@@ -3,7 +3,7 @@
 
 use super::super::scan::Scanned;
 use super::super::{Binding, BufferBinding};
-use super::{CommandLineError, Spec, optional_target};
+use super::{CommandLineError, Spec, target};
 
 /// The buffer `-b` names, if it is given.
 fn buffer_name(scanned: &Scanned) -> Option<String> {
@@ -61,7 +61,7 @@ pub(super) fn build_paste_buffer(
         delete: scanned.has("-d"),
         bracket: scanned.has("-p"),
         separator,
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
     }))
 }
 

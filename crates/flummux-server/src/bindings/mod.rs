@@ -51,7 +51,7 @@ pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
-pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef};
+pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef, decimal};
 pub(crate) use template::Template;
 
 /// What a bound key does, before it is aimed at where a client is looking.
@@ -264,7 +264,7 @@ impl Binding {
     pub(super) fn own_format(&self) -> Option<&Format> {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
-            Binding::ChooseTree(options) => Some(options.format()),
+            Binding::ChooseTree(options) => Some(&options.format),
             Binding::NewWindow { cwd }
             | Binding::RespawnPane { cwd, .. }
             | Binding::SplitPane { cwd, .. } => cwd.as_ref(),
@@ -342,7 +342,7 @@ impl Binding {
 
     /// Whether it is a `choose-tree` that runs a template on its choice.
     pub(crate) fn opens_a_tree_with_a_template(&self) -> bool {
-        matches!(self, Binding::ChooseTree(options) if options.template().is_some())
+        matches!(self, Binding::ChooseTree(options) if options.template.is_some())
     }
 
     /// Every binding that can run: this one, or the branches of an

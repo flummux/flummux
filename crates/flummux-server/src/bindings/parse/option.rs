@@ -1,6 +1,6 @@
 //! The command line that sets an option of a session: `set-option`.
 
-use super::{Build, CommandLineError, Spec, optional_target};
+use super::{Build, CommandLineError, Spec, target};
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Binding, SetOptionBinding};
@@ -41,7 +41,7 @@ fn build_set_option(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLi
         Some(given.ok_or_else(|| spec.needs("VALUE"))?.clone())
     };
     Ok(Binding::SetOption(SetOptionBinding {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         name: name.clone(),
         value,
     }))

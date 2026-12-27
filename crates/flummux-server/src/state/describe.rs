@@ -213,7 +213,8 @@ impl State {
                 text, overrides, ..
             } => format!("{}: {}", message_flags(overrides), quoted(text.source())),
             Command::ChooseTree { options, .. } => options
-                .template()
+                .template
+                .as_ref()
                 .map(|template| format!(": runs {}", quoted(template.source())))
                 .unwrap_or_default(),
             Command::SourceFile { path, .. } => self.reload_path(path.as_deref()),

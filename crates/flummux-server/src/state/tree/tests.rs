@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use flummux_protocol::Size;
 
-use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
+use crate::command::{
+    Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions, tree_options,
+};
 use crate::floating::tests::{Y, float, line_box};
 use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
 use crate::floating::{ANSWER_GUARD, Body, Renaming};
-use crate::format::{Format, Scope};
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
@@ -20,8 +21,10 @@ use crate::testing::{config_from, test_config};
 /// The options of a tree with nothing folded, a plain line format and no
 /// template.
 pub(super) fn options(collapsed: Collapsed) -> TreeOptions {
-    let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree").unwrap();
-    TreeOptions::new(collapsed, format, None)
+    TreeOptions {
+        collapsed,
+        ..tree_options(None)
+    }
 }
 
 /// Opens a tree with nothing folded on client 1 as `actor`.
@@ -77,7 +80,7 @@ fn prefix_s_shows_the_preview() {
     h.input(1, b"\x02s");
     let shown = h.state.clients[&ClientId(1)].boxes.shown_tree().unwrap();
     let tree = shown.float.tree().unwrap();
-    assert_eq!(tree.options.preview(), Preview::Normal);
+    assert_eq!(tree.options.preview, Preview::Normal);
     let split = tree.view.split(3, shown.panel.body_size());
     assert!(split.preview.is_some());
 }

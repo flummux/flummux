@@ -2,6 +2,7 @@
 //! tables shared with the encoder, and the parsers for a finished sequence.
 
 use super::super::{Key, KeyCode, Mods};
+use crate::bindings::decimal;
 use crate::command::Direction;
 
 /// The escape byte, which starts every control sequence and Meta key.
@@ -78,15 +79,6 @@ pub(super) fn with_meta(code: KeyCode, mods: Mods, meta: bool) -> Key {
     }
 }
 
-/// A parameter made only of digits.
-fn parse_digits(field: &str) -> Option<u32> {
-    field
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| field.parse().ok())
-        .flatten()
-}
-
 /// The number and modifiers of `ESC [ number ; modifier`. The xterm modifier
 /// parameter is one more than the bits shift 1, meta 2 and ctrl 4.
 fn csi_params(params: &[u8]) -> Option<(Option<u32>, Mods)> {
@@ -100,11 +92,11 @@ fn csi_params(params: &[u8]) -> Option<(Option<u32>, Mods)> {
         return None;
     }
     let number = match first {
-        Some(field) => Some(parse_digits(field)?),
+        Some(field) => Some(decimal(field)?),
         None => None,
     };
     let modifier = match second {
-        Some(field) => parse_digits(field)?,
+        Some(field) => decimal(field)?,
         None => 1,
     };
     let bits = modifier.checked_sub(1).filter(|bits| *bits < 8)?;

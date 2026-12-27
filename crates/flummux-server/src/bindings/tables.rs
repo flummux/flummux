@@ -68,7 +68,7 @@ fn each_runnable(
     for leaf in binding.leaves() {
         visit(leaf)?;
         if let Binding::ChooseTree(options) = leaf
-            && let Some(template) = options.template()
+            && let Some(template) = &options.template
         {
             for sample in template.sample_bindings() {
                 each_runnable(&sample.map_err(|error| error.to_string())?, visit)?;
