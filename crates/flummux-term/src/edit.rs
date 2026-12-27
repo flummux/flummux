@@ -116,9 +116,9 @@ pub(crate) fn reverse_index(emu: &mut Emulator) {
 }
 
 /// DECSTBM: sets the scroll region to rows `top` to `bottom`, counted from
-/// 1 and inclusive, and homes the cursor. Rows past the screen are cut to it, and a region that, once cut, spans
-/// fewer than two rows is ignored, leaving the margins and the cursor as
-/// they are (X23).
+/// 1 and inclusive, and homes the cursor. Rows past the screen are cut to
+/// it, and a region that, once cut, spans fewer than two rows is ignored,
+/// leaving the margins and the cursor as they are (X23).
 pub(crate) fn set_region(emu: &mut Emulator, top: u16, bottom: u16) {
     let rows = emu.grid.rows();
     let region = Region {
