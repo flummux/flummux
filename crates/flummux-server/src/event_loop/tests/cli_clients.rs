@@ -21,15 +21,6 @@ fn viewers() -> Wire {
     wire
 }
 
-/// Runs `line` as client 4 from `pane` and returns its error, if any.
-fn run(wire: &mut Wire, line: &[&str], pane: Option<u32>) -> Option<String> {
-    wire.request(4, command(line, pane));
-    match wire.queued(4).as_slice() {
-        [ServerMessage::CommandResult { error, .. }] => error.clone(),
-        told => panic!("{line:?}: {told:?}"),
-    }
-}
-
 /// The sessions clients 1, 2 and 3 show.
 fn shown_sessions(wire: &Wire) -> [Option<u32>; 3] {
     [1, 2, 3].map(|n| wire.state.focus(ClientId(n)).map(|focus| focus.session.0))
@@ -39,21 +30,21 @@ fn shown_sessions(wire: &Wire) -> [Option<u32>; 3] {
 fn switch_client_moves_the_client_used_last_on_the_panes_session() {
     let mut wire = viewers();
     let to_b = ["switch-client", "-t", "b"];
-    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(wire.run(4, &to_b, Some(0)), None);
     assert_eq!(shown_sessions(&wire), [Some(1), Some(0), Some(1)]);
     wire.state.render_dirty();
     let told = wire.queued(3);
     assert!(told.is_empty(), "client 3 was on b already: {told:?}");
-    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(wire.run(4, &to_b, Some(0)), None);
     assert_eq!(shown_sessions(&wire), [Some(1), Some(1), Some(1)]);
-    let none_left = run(&mut wire, &to_b, Some(0));
+    let none_left = wire.run(4, &to_b, Some(0));
     assert_eq!(none_left.as_deref(), Some("no client attached"));
 }
 
 #[test]
 fn switch_client_without_a_pane_moves_a_client_of_the_latest_session() {
     let mut wire = viewers();
-    assert_eq!(run(&mut wire, &["switchc", "-t", "w"], None), None);
+    assert_eq!(wire.run(4, &["switchc", "-t", "w"], None), None);
     assert_eq!(
         shown_sessions(&wire),
         [Some(0); 3],
@@ -64,7 +55,7 @@ fn switch_client_without_a_pane_moves_a_client_of_the_latest_session() {
 #[test]
 fn switch_client_to_the_session_shown_draws_nothing() {
     let mut wire = viewers();
-    assert_eq!(run(&mut wire, &["switch-client", "-t", "w"], Some(0)), None);
+    assert_eq!(wire.run(4, &["switch-client", "-t", "w"], Some(0)), None);
     wire.state.render_dirty();
     assert_eq!(shown_sessions(&wire), [Some(0), Some(0), Some(1)]);
     for n in [1, 2] {
@@ -76,8 +67,8 @@ fn switch_client_to_the_session_shown_draws_nothing() {
 #[test]
 fn switch_client_to_the_session_shown_makes_it_the_session_used_last() {
     let mut wire = viewers();
-    assert_eq!(run(&mut wire, &["switch-client", "-t", "w"], Some(0)), None);
-    assert_eq!(run(&mut wire, &["switch-client", "-t", "b"], None), None);
+    assert_eq!(wire.run(4, &["switch-client", "-t", "w"], Some(0)), None);
+    assert_eq!(wire.run(4, &["switch-client", "-t", "b"], None), None);
     let shown = [Some(1), Some(0), Some(1)];
     assert_eq!(shown_sessions(&wire), shown, "a client of w moved");
 }
@@ -92,9 +83,9 @@ fn switch_client_names_a_missing_session_before_a_missing_client() {
         ("w", "no client attached"),
     ] {
         let line = ["switch-client", "-t", target];
-        assert_eq!(run(&mut wire, &line, Some(1)).as_deref(), Some(error));
+        assert_eq!(wire.run(4, &line, Some(1)).as_deref(), Some(error));
     }
-    let missing = run(&mut wire, &["switch-client", "-t", "zz"], Some(0));
+    let missing = wire.run(4, &["switch-client", "-t", "zz"], Some(0));
     assert_eq!(missing.as_deref(), Some("can't find session: zz"));
     assert_eq!(shown_sessions(&wire), [Some(0), Some(0), None]);
 }
@@ -103,17 +94,17 @@ fn switch_client_names_a_missing_session_before_a_missing_client() {
 fn switch_client_ends_a_destroy_unattached_session_when_its_last_client_leaves() {
     let mut wire = viewers();
     let on = ["set-option", "destroy-unattached", "on"];
-    assert_eq!(run(&mut wire, &on, Some(0)), None);
+    assert_eq!(wire.run(4, &on, Some(0)), None);
     let w_alive = |wire: &Wire| wire.state.focus_of_pane(PaneId(0)).is_some();
     let to_b = ["switch-client", "-t", "b"];
-    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(wire.run(4, &to_b, Some(0)), None);
     assert!(w_alive(&wire), "client 2 still shows w");
-    assert_eq!(run(&mut wire, &["switch-client", "-t", "w"], Some(0)), None);
+    assert_eq!(wire.run(4, &["switch-client", "-t", "w"], Some(0)), None);
     assert!(
         w_alive(&wire),
         "switching to the session shown ends nothing"
     );
-    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(wire.run(4, &to_b, Some(0)), None);
     assert!(!w_alive(&wire));
     assert_eq!(shown_sessions(&wire), [Some(1); 3]);
     wire.state.render_dirty();
@@ -147,7 +138,7 @@ fn command_lines_act_on_the_client_used_last() {
     ] {
         let mut wire = viewers();
         wire.request(3, ClientMessage::Input(b"x".to_vec()));
-        assert_eq!(run(&mut wire, line, Some(0)), None);
+        assert_eq!(wire.run(4, line, Some(0)), None);
         let first = drawn(&mut wire, 1);
         assert!(
             !first.is_empty() && first.contains(wanted),
@@ -162,11 +153,11 @@ fn command_lines_act_on_the_client_used_last() {
 fn a_new_client_is_picked_until_it_leaves() {
     let mut wire = viewers();
     wire.attach(5, "w");
-    assert_eq!(run(&mut wire, &["display-message", "hello"], Some(0)), None);
+    assert_eq!(wire.run(4, &["display-message", "hello"], Some(0)), None);
     assert!(drawn(&mut wire, 5).contains("hello"));
     wire.request(5, ClientMessage::Input(b"\x02d".to_vec()));
     drawn(&mut wire, 1);
-    assert_eq!(run(&mut wire, &["display-message", "again"], Some(0)), None);
+    assert_eq!(wire.run(4, &["display-message", "again"], Some(0)), None);
     assert!(drawn(&mut wire, 1).contains("again"));
 }
 
@@ -175,10 +166,10 @@ fn a_moved_client_is_the_one_used_last_where_it_goes() {
     let mut wire = viewers();
     wire.request(3, ClientMessage::Input(b"x".to_vec()));
     let to_b = ["switch-client", "-t", "b"];
-    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(wire.run(4, &to_b, Some(0)), None);
     drawn(&mut wire, 1);
     drawn(&mut wire, 3);
-    assert_eq!(run(&mut wire, &["display-message", "hello"], Some(1)), None);
+    assert_eq!(wire.run(4, &["display-message", "hello"], Some(1)), None);
     assert!(drawn(&mut wire, 1).contains("hello"));
     assert_eq!(drawn(&mut wire, 3), "");
 }

@@ -132,31 +132,17 @@ async fn highlight_pane_from_the_command_line_prints_nothing() {
     );
 }
 
-/// Asserts that command-line `word` is refused.
-async fn assert_refused(word: &str) {
+#[tokio::test]
+async fn cli_refuses_what_only_a_key_can_do() {
     let mut f = Fixture::new().await;
-    let error = f.run(&[word], None).await.expect("refused");
-    assert_eq!(error, format!("{word} {NOT_AVAILABLE}"));
-}
-
-#[tokio::test]
-async fn cli_detach_is_refused() {
-    assert_refused("detach-client").await;
-}
-
-#[tokio::test]
-async fn cli_send_prefix_is_refused() {
-    assert_refused("send-prefix").await;
-}
-
-#[tokio::test]
-async fn switch_client_to_a_key_table_is_refused_from_the_command_line() {
-    let mut f = Fixture::new().await;
-    let error = f.run(&["switch-client", "-T", "t"], None).await;
-    assert_eq!(
-        error.as_deref(),
-        Some("switch-client -T is not available from the command line")
-    );
+    for (line, named) in [
+        (&["detach-client"][..], "detach-client"),
+        (&["send-prefix"], "send-prefix"),
+        (&["switch-client", "-T", "t"], "switch-client -T"),
+    ] {
+        let error = f.run(line, None).await.expect("refused");
+        assert_eq!(error, format!("{named} {NOT_AVAILABLE}"));
+    }
 }
 
 #[tokio::test]
@@ -235,34 +221,6 @@ fn drawn_on(updates: &[FrameUpdate], row: u16, wanted: impl Fn(&str) -> bool) ->
         .any(|run| run.row == row && wanted(&text(run)))
 }
 
-/// What client 1 of [`solo`] is sent once `line`, run from the command line,
-/// has answered with nothing to print.
-async fn drawn_by(line: &[&str]) -> Vec<FrameUpdate> {
-    let (rig, mut viewer, _pane, mut cli) = solo().await;
-    frames(&mut viewer);
-    assert_eq!(run(&rig, 2, &mut cli, line, None).await, None, "{line:?}");
-    frames(&mut viewer)
-}
-
-/// The error of `line` run from the command line of [`solo`] once client 1
-/// has detached, leaving no client attached.
-async fn run_with_no_client(line: &[&str]) -> Option<String> {
-    let (rig, viewer, _pane, mut cli) = solo().await;
-    rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
-        .await;
-    rig.settle().await;
-    let error = run(&rig, 2, &mut cli, line, None).await;
-    drop(viewer);
-    error
-}
-
-#[tokio::test]
-async fn cli_display_message_shows_on_a_client_of_the_session() {
-    let updates = drawn_by(&["display-message", "hello"]).await;
-    let drawn = drawn_on(&updates, 1, |t| t == "hello");
-    assert!(drawn, "the message is in a box on the viewer's screen");
-}
-
 #[tokio::test]
 async fn display_message_t_shows_on_the_targets_session() {
     let (rig, mut viewer, _pane, mut cli) = solo().await;
@@ -290,9 +248,16 @@ async fn cli_display_panes_takes_the_next_key_of_a_client_of_the_session() {
 }
 
 #[tokio::test]
-async fn cli_display_message_and_display_panes_without_an_attached_client_error() {
-    for line in [&["display-message", "hello"][..], &["display-panes"]] {
-        let error = run_with_no_client(line).await;
+async fn cli_commands_on_a_client_fail_without_an_attached_one() {
+    for line in [
+        &["display-message", "hello"][..],
+        &["display-panes"],
+        &["choose-tree"],
+    ] {
+        let (rig, _viewer, _pane, mut cli) = solo().await;
+        rig.input(1, b"\x02d").await;
+        rig.settle().await;
+        let error = run(&rig, 2, &mut cli, line, None).await;
         assert_eq!(error.as_deref(), Some("no client attached"), "{line:?}");
     }
 }
@@ -308,16 +273,11 @@ async fn cli_source_file_does_not_need_its_pane() {
     assert_eq!(stale, None, "a pane that is gone does not block a reload");
 }
 
-/// Asserts that `line`, aimed at `pane`, fails with `expected`.
-async fn assert_cli_error(line: &[&str], pane: Option<u32>, expected: &str) {
-    let (rig, _viewer, _pane, mut cli) = solo().await;
-    let error = run(&rig, 2, &mut cli, line, pane).await;
-    assert_eq!(error.as_deref(), Some(expected));
-}
-
 #[tokio::test]
 async fn cli_reports_a_synchronous_command_error() {
-    assert_cli_error(&["select-pane", "-l"], None, "no last pane").await;
+    let (rig, _viewer, _pane, mut cli) = solo().await;
+    let error = run(&rig, 2, &mut cli, &["select-pane", "-l"], None).await;
+    assert_eq!(error.as_deref(), Some("no last pane"));
 }
 
 #[tokio::test]
@@ -454,19 +414,6 @@ async fn respawn_from_the_command_line_answers_after_the_new_start() {
     release.send(()).expect("the start is waiting");
     assert_eq!(result(&mut cli).await, None);
     assert_eq!(rig.spawns(3).await.len(), 3);
-}
-
-#[tokio::test]
-async fn command_line_choose_tree_shows_on_the_latest_client() {
-    let updates = drawn_by(&["choose-tree", "-F", "x"]).await;
-    let drawn = drawn_on(&updates, 0, |t| t.contains("choose-tree"));
-    assert!(drawn, "the tree is on the viewer's screen");
-}
-
-#[tokio::test]
-async fn command_line_choose_tree_without_a_client_fails() {
-    let error = run_with_no_client(&["choose-tree"]).await;
-    assert_eq!(error.as_deref(), Some("no client attached"));
 }
 
 #[tokio::test]

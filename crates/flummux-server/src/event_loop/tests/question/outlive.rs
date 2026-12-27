@@ -10,8 +10,6 @@ const WAIT_MS: u64 = 2_000;
 /// [`WAIT_MS`].
 const WAIT: Duration = Duration::from_millis(WAIT_MS);
 const NONE: [(u64, Result<AgentReply, String>); 0] = [];
-const DENIED: &str = "client.prompt denied: agents may not ask a person questions unless allowed \
-                      in [agents] allow";
 
 /// [`Ask::new`] of `id`, whose call waits for [`WAIT`].
 fn asks(id: &str) -> Ask {
@@ -489,18 +487,6 @@ fn a_question_of_another_agent_is_unknown() {
     s.send(SECOND_AGENT, 2, awaiting("a"));
     assert_eq!(s.replies(SECOND_AGENT), [unknown(2, "a")]);
     s.assert_awaited(2, "a", answered(2, &[0], None));
-}
-
-/// A wait for `%0` that lasts longer than any test.
-fn long_wait() -> AgentRequest {
-    AgentRequest::WaitPane {
-        pane: Some(0),
-        pattern: None,
-        quiet_ms: None,
-        until_exit: false,
-        timeout_ms: 600_000,
-        after: None,
-    }
 }
 
 #[test]

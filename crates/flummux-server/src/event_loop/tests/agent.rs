@@ -24,6 +24,16 @@ const ATTACHED: &str = "a client attached to a session cannot become an agent";
 /// What an agent gets for a request meant for a person.
 const AGENT_ONLY: &str = "an agent connection sends only agent requests";
 
+/// What an agent started outside any pane is told when it names no target.
+pub(super) const NO_ORIGIN: &str = "no target pane: this agent was not started inside a pane";
+/// What an agent is told when it may not read a pane.
+pub(super) const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
+     unless allowed in [agents] allow";
+/// What an agent with 32 replies waiting is told for any request but
+/// `Cancel`.
+pub(super) const FULL: &str = "too many requests waiting for a reply, at most 32 at once: \
+                               cancel one or wait for one to be answered";
+
 /// An agent's hello, from a bridge started in `origin` by an MCP client
 /// called `name`.
 pub(super) fn hello(origin: Option<u32>, name: Option<&str>) -> ClientMessage {
@@ -168,11 +178,10 @@ async fn failed_start_is_an_error_reply() {
 
 #[tokio::test]
 async fn split_without_an_origin_pane_names_the_reason() {
-    let no_target = "no target pane: this agent was not started inside a pane";
     for origin in [None, Some(99)] {
         let mut s = Scene::new(origin).await;
         let answer = s.ask(split(5, None, false)).await;
-        assert_eq!(answer, reply(5, Err(no_target.into())), "{origin:?}");
+        assert_eq!(answer, reply(5, Err(NO_ORIGIN.into())), "{origin:?}");
         s.rig.settle().await;
         assert_eq!(s.rig.spawned.lock().unwrap().len(), 1, "{origin:?}");
     }

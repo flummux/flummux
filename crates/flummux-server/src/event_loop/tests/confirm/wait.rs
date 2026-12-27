@@ -131,20 +131,10 @@ fn waiting_on_both() -> Scene {
     s
 }
 
-/// Has the state reload the `[agents]` lines `agents`.
-fn reload(s: &mut Scene, agents: &str) {
-    s.wire.state.handle(StateMsg::ConfigLoaded {
-        seq: 0,
-        result: Box::new(Ok(loaded_config(config_from(&format!(
-            "[agents]\n{agents}\n"
-        ))))),
-    });
-}
-
 #[test]
 fn a_reload_that_would_ask_ends_running_waits_without_asking() {
     let mut s = waiting_on_both();
-    reload(&mut s, REQUEST_READ);
+    s.reload(REQUEST_READ);
     let told = s.replies(AGENT);
     assert_eq!(told, [denied(2, NOW_ASKS), denied(3, NOW_ASKS)]);
     assert!(
@@ -165,7 +155,7 @@ fn a_reload_that_would_ask_ends_running_waits_without_asking() {
 #[test]
 fn a_reload_that_asks_about_something_else_keeps_a_wait_on_the_agents_own_pane() {
     let mut s = waiting_on_both();
-    reload(&mut s, REQUEST_KILL);
+    s.reload(REQUEST_KILL);
     let not_yours = "pane.read denied: agents may not read a pane they did not create \
                      unless allowed in [agents] allow";
     assert_eq!(s.replies(AGENT), [denied(2, not_yours)]);

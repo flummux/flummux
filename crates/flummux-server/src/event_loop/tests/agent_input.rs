@@ -3,7 +3,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
 
-use super::agent::{CURSOR_ROWS, split};
+use super::agent::{CURSOR_ROWS, NO_ORIGIN, split};
 use super::wire::Wire;
 use super::*;
 use crate::testing::PaneRequest;
@@ -19,8 +19,6 @@ const CONFIRM: &str =
 const NOTHING: &str = "nothing to type: send-keys needs at least one key or some text";
 /// The most items one call may type: pins the server's bound.
 const MAX_ITEMS: usize = 1024;
-/// How an agent started outside any pane is refused a call without a pane.
-const NO_TARGET: &str = "no target pane: this agent was not started inside a pane";
 
 /// A state under `[agents]` lines `agents`, with input backlogs of `backlog`
 /// bytes: client 1 made session `w` (`%0`, a person's pane), client 2 is
@@ -41,12 +39,8 @@ impl Desk {
         wire.hello(2, origin);
         wire.request(2, split(1, Some(0), false));
         wire.state.start_queued_panes();
-        let created = ServerMessage::AgentReply {
-            id: 1,
-            result: Ok(AgentReply::PaneCreated { pane: 1 }),
-        };
         let welcome = ServerMessage::AgentWelcome { agent: 0 };
-        assert_eq!(wire.queued(2), [welcome, created]);
+        assert_eq!(wire.queued(2), [welcome, agent::created(1, 1)]);
         for _ in 0..PULSE_TICKS {
             wire.state.tick();
         }
@@ -329,7 +323,7 @@ fn without_an_origin_pane_a_missing_target_names_the_reason() {
         let mut d = Desk::new("input = \"any\"", INPUT_BACKLOG, origin);
         assert_eq!(
             d.send(None, vec![text("a")]),
-            Err(NO_TARGET.into()),
+            Err(NO_ORIGIN.into()),
             "{origin:?}"
         );
         assert_eq!((d.typed(0), d.typed(1)), (vec![], vec![]));

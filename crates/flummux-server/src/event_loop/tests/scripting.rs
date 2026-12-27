@@ -384,11 +384,7 @@ async fn every_reply_to_a_command_settles_it() {
         "a result owed until the pane starts"
     );
     let mut agent = rig.connect_real(3, OUTBOX).await;
-    let hello = ClientMessage::AgentHello {
-        origin_pane: None,
-        name: None,
-    };
-    rig.request(3, hello).await;
+    rig.request(3, agent::hello(None, None)).await;
     assert!(matches!(
         recv(&mut agent).await,
         ServerMessage::AgentWelcome { .. }

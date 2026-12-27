@@ -11,6 +11,7 @@ use flummux_protocol::{AgentReply, AgentRequest, KeyInput, MessageKind, MessageP
 
 use super::agent::{hello, split};
 use super::keys::cell_at;
+use super::reload::loaded;
 use super::wire::Wire;
 use super::*;
 use crate::floating::tests::line_box;
@@ -99,6 +100,12 @@ impl Scene {
             wire.queued(n);
         }
         Scene { wire, pane, origin }
+    }
+
+    /// Reloads the configuration with the `[agents]` lines `agents`.
+    pub(super) fn reload(&mut self, agents: &str) {
+        let config = config_from(&format!("[agents]\n{agents}\n"));
+        self.wire.state.handle(loaded(Ok(config)));
     }
 
     /// Asserts that the prompt for the agent's request `id`, to kill `%0`,
@@ -333,11 +340,8 @@ fn no_client_attached_is_denied_at_once() {
 #[test]
 fn the_timeout_denies_and_takes_the_prompt_down() {
     let mut s = Scene::asking_to_kill_p0();
-    s.after(JUST_BEFORE);
-    assert_eq!(s.replies(AGENT), []);
-    assert_eq!(s.prompts(PERSON), [killing(0)]);
-    s.after(Duration::from_millis(1));
-    s.assert_settled(denied(1, TIMED_OUT), true);
+    s.assert_times_out(1, JUST_BEFORE, Duration::from_millis(1));
+    assert!(s.alive(0));
 }
 
 /// A request to show `hi` to the clients of session `$0`, as configured.
@@ -719,22 +723,11 @@ fn a_detach_prompt_that_waited_counts_a_client_that_attached_meanwhile() {
 #[test]
 fn a_reload_while_asked_is_judged_when_answered() {
     let mut s = Scene::asking_to_kill_p0();
-    let config = config_from("[agents]\ndeny = [\"pane.kill\"]\n");
-    s.wire.state.handle(StateMsg::ConfigLoaded {
-        seq: 0,
-        result: Box::new(Ok(loaded_config(config))),
-    });
+    s.reload("deny = [\"pane.kill\"]");
     assert_eq!(s.prompts(PERSON), [killing(0)], "still asked");
     s.answer(PERSON, b"y");
     let deny = "pane.kill denied: agents may not run this command: denied in [agents] deny";
     s.assert_settled(denied(1, deny), true);
-}
-
-/// Whether `effects` queue a reload.
-fn reloads(effects: &[Effect]) -> bool {
-    effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::LoadConfig { .. }))
 }
 
 /// The `[agents]` lines that ask about `config.reload`.
@@ -776,7 +769,7 @@ fn config_reload_runs_only_after_y() {
     let mut s = Scene::new(REQUEST_RELOAD);
     s.send(AGENT, 1, reload_c());
     assert_eq!(s.prompts(PERSON), [body("source-file \"/c.toml\"", 0)]);
-    assert!(!reloads(&s.wire.state.take_effects()));
+    assert_eq!(reload_queued(&s.wire.state.take_effects()), None);
     s.answer(PERSON, b"y");
     let seq = reload_queued(&s.wire.state.take_effects()).expect("y queues the reload");
     load(
@@ -791,7 +784,7 @@ fn config_reload_runs_only_after_y() {
     let nobody = "config.reload denied: needs the user's confirmation, and no client is \
                   attached to ask";
     assert_eq!(s.replies(AGENT), [denied(2, nobody)]);
-    assert!(!reloads(&s.wire.state.take_effects()));
+    assert_eq!(reload_queued(&s.wire.state.take_effects()), None);
     s.assert_no_prompt();
 }
 
