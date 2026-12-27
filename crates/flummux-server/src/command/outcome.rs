@@ -31,7 +31,9 @@ pub enum Outcome {
         session: SessionId,
         /// Its name.
         name: String,
-        /// Its first pane.
+        /// Its first window.
+        window: WindowId,
+        /// That window's pane.
         pane: PaneId,
     },
     /// A client now shows a session.
@@ -89,6 +91,8 @@ pub enum Outcome {
     PaneBroken {
         /// The new window.
         window: WindowId,
+        /// The pane.
+        pane: PaneId,
     },
     /// A pane was moved beside another.
     PaneJoined,
@@ -189,7 +193,10 @@ pub enum Outcome {
         clipboard: bool,
     },
     /// A paste buffer was renamed.
-    BufferRenamed,
+    BufferRenamed {
+        /// Its new name.
+        name: String,
+    },
     /// A paste buffer was deleted.
     BufferDeleted,
     /// The paste buffers.

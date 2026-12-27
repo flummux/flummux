@@ -75,6 +75,7 @@ impl State {
         Ok(Outcome::SessionCreated {
             session: id,
             name,
+            window,
             pane: pane_id,
         })
     }

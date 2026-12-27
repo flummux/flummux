@@ -62,7 +62,7 @@ pub(super) fn output<'u>(
         | Outcome::QuestionAllowed
         | Outcome::WaitEnded { .. }
         | Outcome::BufferSet { .. }
-        | Outcome::BufferRenamed
+        | Outcome::BufferRenamed { .. }
         | Outcome::BufferDeleted
         | Outcome::Pasted { .. }
         | Outcome::CopyModeEntered

@@ -9,10 +9,7 @@
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
 use super::{Reply, unmapped};
-use crate::command::{
-    Actor, Command, CommandError, CommandKind, CommandTarget, Direction, Outcome, PaneTarget,
-    WindowTarget,
-};
+use crate::command::{Actor, Command, CommandError, Direction, Outcome, PaneTarget, WindowTarget};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::state::{Reload, Start, State};
 use flummux_protocol::excerpt;
@@ -97,10 +94,7 @@ pub(super) fn answer(
         Ok(cmd) => cmd,
         Err(answered) => return answered,
     };
-    let made = cmd.as_ref().ok().map(|cmd| (cmd.kind(), cmd.target()));
-    state.run(actor, cmd, move |state, outcome| {
-        reply(state, made, outcome)
-    })
+    state.run(actor, cmd, |_, outcome| reply(outcome))
 }
 
 /// The command `request` stands for, or, as the error, the reply to a
@@ -263,88 +257,62 @@ same_variants! {
     fn towards(PaneDirection => Direction) { Up, Down, Left, Right }
 }
 
-/// The reply to `outcome`, made by a command of the kind and target `made`
-/// holds. An outcome [`reply_to`] does not answer is handed back.
-fn reply(
-    state: &State,
-    made: Option<(CommandKind, Option<CommandTarget>)>,
-    outcome: Outcome,
-) -> Result<Reply, Outcome> {
-    made.and_then(|(kind, target)| reply_to(state, kind, target, &outcome))
-        .ok_or(outcome)
+/// The reply to an action's `outcome`.
+///
+/// A pane that is started, by a split, a new session, a new window or a
+/// respawn, is answered only once its process has started, and a
+/// source-file, which runs only once the user confirms it, only once the file
+/// has been applied or has failed. The other actions are answered at once. An
+/// outcome that no action has is handed back. The per-client actions
+/// (display-message, detach-client) do not come through here.
+fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
+    let (pane, started) = match outcome {
+        Outcome::PaneCreated { pane } => (pane, AgentReply::PaneCreated { pane: pane.0 }),
+        Outcome::SessionCreated {
+            session,
+            window,
+            pane,
+            ..
+        } => {
+            let created = AgentReply::SessionCreated {
+                session: session.0,
+                window: window.0,
+                pane: pane.0,
+            };
+            (pane, created)
+        }
+        Outcome::WindowCreated { window, pane } => (pane, window_created(window, pane)),
+        Outcome::PaneRespawned { pane } => (pane, AgentReply::Done),
+        Outcome::PaneBroken { window, pane } => {
+            return Ok(Reply::Now(Ok(window_created(window, pane))));
+        }
+        Outcome::ReloadQueued => return Ok(Reply::Later(Box::new(Reload))),
+        Outcome::PaneSelected { .. }
+        | Outcome::WindowSelected { .. }
+        | Outcome::PaneResized
+        | Outcome::ZoomToggled { .. }
+        | Outcome::PaneScrolled
+        | Outcome::PaneKilled
+        | Outcome::SessionKilled
+        | Outcome::WindowKilled
+        | Outcome::SessionRenamed
+        | Outcome::WindowRenamed
+        | Outcome::ServerKilled
+        | Outcome::PaneJoined
+        | Outcome::PanesArranged
+        | Outcome::PaneHighlighted
+        | Outcome::OptionSet => return Ok(Reply::Now(Ok(AgentReply::Done))),
+        other => return Err(other),
+    };
+    Ok(Reply::Later(Start::agent(pane, started)))
 }
 
-/// The reply to `outcome` from a command of `kind` on `target`.
-///
-/// A creating kind (split, new session, new window, break) is answered only
-/// with the outcome that carries its ids, a respawn only once its pane's new
-/// process has started, and a source-file, which runs only once the user
-/// confirms it, only once its reload is queued, and then late,
-/// when the file has been applied or has failed; any other outcome gets
-/// `None`. The other actions have nothing to tell but that they
-/// happened, so any outcome of theirs is answered `Done`. A kind that is not
-/// an action's gets `None`. The per-client actions (display-message,
-/// detach-client) do not come through here.
-fn reply_to(
-    state: &State,
-    kind: CommandKind,
-    target: Option<CommandTarget>,
-    outcome: &Outcome,
-) -> Option<Reply> {
-    let reply = match (kind, outcome) {
-        (CommandKind::SplitPane, &Outcome::PaneCreated { pane }) => {
-            Reply::Later(Start::agent(pane, AgentReply::PaneCreated { pane: pane.0 }))
-        }
-        (CommandKind::NewSession, &Outcome::SessionCreated { session, pane, .. }) => {
-            let reply = AgentReply::SessionCreated {
-                session: session.0,
-                window: state.focus_of_pane(pane)?.window.0,
-                pane: pane.0,
-            };
-            Reply::Later(Start::agent(pane, reply))
-        }
-        (CommandKind::NewWindow, &Outcome::WindowCreated { window, pane }) => {
-            let reply = AgentReply::WindowCreated {
-                window: window.0,
-                pane: pane.0,
-            };
-            Reply::Later(Start::agent(pane, reply))
-        }
-        (CommandKind::RespawnPane, &Outcome::PaneRespawned { pane }) => {
-            Reply::Later(Start::agent(pane, AgentReply::Done))
-        }
-        (CommandKind::BreakPane, &Outcome::PaneBroken { window }) => {
-            let Some(CommandTarget::Pane(pane)) = target else {
-                return None;
-            };
-            Reply::Now(Ok(AgentReply::WindowCreated {
-                window: window.0,
-                pane: pane.0,
-            }))
-        }
-        (
-            CommandKind::SelectPane
-            | CommandKind::SelectWindow
-            | CommandKind::ResizePane
-            | CommandKind::ZoomPane
-            | CommandKind::ScrollPane
-            | CommandKind::KillPane
-            | CommandKind::KillSession
-            | CommandKind::KillWindow
-            | CommandKind::RenameSession
-            | CommandKind::RenameWindow
-            | CommandKind::KillServer
-            | CommandKind::JoinPane
-            | CommandKind::WindowLayout
-            | CommandKind::SwapPane
-            | CommandKind::HighlightPane
-            | CommandKind::SetOption,
-            _,
-        ) => Reply::Now(Ok(AgentReply::Done)),
-        (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Box::new(Reload)),
-        _ => return None,
-    };
-    Some(reply)
+/// The reply that names `window`, just made, and its pane, `pane`.
+fn window_created(window: WindowId, pane: PaneId) -> AgentReply {
+    AgentReply::WindowCreated {
+        window: window.0,
+        pane: pane.0,
+    }
 }
 
 #[cfg(test)]
@@ -373,46 +341,10 @@ mod tests {
         assert!(spawned.lock().unwrap().is_empty(), "nothing was run");
     }
 
-    /// The reply to `outcome` from a command of `kind` on pane 0.
-    fn reply_on_pane(kind: CommandKind, outcome: Outcome) -> Result<Reply, Outcome> {
-        let (state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
-        let made = Some((kind, Some(CommandTarget::Pane(PaneId(0)))));
-        reply(&state, made, outcome)
-    }
-
     #[test]
-    fn a_mismatched_outcome_is_not_answered() {
-        let killed = reply_on_pane(CommandKind::SplitPane, Outcome::PaneKilled);
-        assert!(matches!(killed, Err(Outcome::PaneKilled)));
-        let pane = PaneId(0);
-        let created = reply_on_pane(CommandKind::SplitPane, Outcome::PaneCreated { pane });
+    fn an_outcome_that_no_action_has_is_not_answered() {
+        assert!(matches!(reply(Outcome::Detached), Err(Outcome::Detached)));
+        let created = reply(Outcome::PaneCreated { pane: PaneId(0) });
         assert!(matches!(created, Ok(Reply::Later(_))));
-    }
-
-    #[test]
-    fn a_new_session_whose_pane_has_gone_is_not_answered() {
-        let outcome = Outcome::SessionCreated {
-            session: SessionId(0),
-            name: "s".to_owned(),
-            pane: PaneId(0),
-        };
-        let gone = reply_on_pane(CommandKind::NewSession, outcome);
-        assert!(matches!(gone, Err(Outcome::SessionCreated { .. })));
-    }
-
-    #[test]
-    fn a_done_kind_is_answered_done_whatever_its_outcome() {
-        let pane = PaneId(0);
-        for outcome in [Outcome::PaneKilled, Outcome::PaneSelected { pane }] {
-            let done = reply_on_pane(CommandKind::KillPane, outcome);
-            assert!(matches!(done, Ok(Reply::Now(Ok(AgentReply::Done)))));
-        }
-    }
-
-    #[test]
-    fn a_kind_that_no_action_has_is_not_answered() {
-        let pane = PaneId(0);
-        let selected = reply_on_pane(CommandKind::SendInput, Outcome::PaneSelected { pane });
-        assert!(matches!(selected, Err(Outcome::PaneSelected { .. })));
     }
 }

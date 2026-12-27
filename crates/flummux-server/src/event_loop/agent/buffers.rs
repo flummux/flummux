@@ -25,10 +25,6 @@ pub(super) fn answer(
     origin: Option<PaneId>,
     request: AgentRequest,
 ) -> Reply {
-    let renamed = match &request {
-        AgentRequest::RenameBuffer { new_name, .. } => Some(new_name.clone()),
-        _ => None,
-    };
     let cmd = match request {
         AgentRequest::SetBuffer {
             name,
@@ -69,7 +65,7 @@ pub(super) fn answer(
         AgentRequest::ListBuffers => Ok(Command::ListBuffers),
         request => return unmapped(state, actor, origin, request),
     };
-    state.run(actor, cmd, move |_, outcome| reply(outcome, renamed))
+    state.run(actor, cmd, |_, outcome| reply(outcome))
 }
 
 /// The client whose host clipboard a `set-buffer` with `clipboard` sets:
@@ -90,13 +86,13 @@ fn clipboard_client(state: &State, clipboard: bool) -> Result<Option<ClientId>, 
 }
 
 /// The reply to a buffer command's `outcome`. A rename answers as a write
-/// of the buffer by its new name, `renamed`, so `set-buffer` has one reply
-/// whether it writes or renames.
-fn reply(outcome: Outcome, renamed: Option<String>) -> Result<Reply, Outcome> {
+/// of the buffer by its new name, so `set-buffer` has one reply whether it
+/// writes or renames.
+fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
     let reply = match outcome {
         Outcome::BufferSet { name, clipboard } => AgentReply::BufferSet { name, clipboard },
-        Outcome::BufferRenamed => AgentReply::BufferSet {
-            name: renamed,
+        Outcome::BufferRenamed { name } => AgentReply::BufferSet {
+            name: Some(name),
             clipboard: false,
         },
         Outcome::BufferDeleted => AgentReply::Done,
