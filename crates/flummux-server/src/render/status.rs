@@ -92,13 +92,7 @@ pub(crate) fn status_row(bar: &Bar<'_>, cols: u16) -> StatusRow {
         .into_iter()
         .map(|cols| cols.start + list_start..cols.end + list_start)
         .collect();
-    let blank = Cell {
-        fg: bar.style.fg,
-        bg: bar.style.bg,
-        attrs: bar.style.attrs,
-        ..Cell::blank()
-    };
-    row.resize(usize::from(cols) - right.len(), blank);
+    row.resize(usize::from(cols) - right.len(), bar.style.cell(' '));
     row.extend(right);
     StatusRow {
         cells: row,

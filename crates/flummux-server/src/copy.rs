@@ -28,7 +28,7 @@ pub(crate) use search::{
 pub(crate) use select::Selection;
 
 use self::select::Span;
-use crate::render::{BorderStyle, Look};
+use crate::render::{BorderStyle, Look, restyle};
 use crate::screen::{FrozenLines, Snapshot, push_row};
 
 /// A place in the copy: a line, numbered from the oldest line of history,
@@ -74,13 +74,6 @@ fn is_blank(cell: &Cell) -> bool {
     cell.width != CellWidth::WideSpacer
         && matches!(cell.ch, ' ' | '\t' | '\0')
         && cell.zerowidth.is_empty()
-}
-
-/// Gives `cell` the colours and attributes of `style`.
-fn restyle(cell: &mut Cell, style: &BorderStyle) {
-    cell.fg = style.fg;
-    cell.bg = style.bg;
-    cell.attrs = style.attrs;
 }
 
 impl CopyMode {
@@ -206,7 +199,7 @@ impl CopyMode {
             push_row(&mut cells, self.lines.cells(line), size.cols);
             search::paint_marks(&mut cells[start..], line, &mut marks, look);
             if let Some(span) = &span {
-                self.paint(&mut cells[start..], line, span, &look.mode);
+                self.paint(&mut cells[start..], line, span, look.mode);
             }
         }
         let row = self.cursor.line.checked_sub(self.top);
@@ -229,7 +222,7 @@ impl CopyMode {
     /// Draws the cells of `row`, line `line` of the copy, that `span`
     /// selects in `style`. The right half of a wide character goes with its
     /// left half.
-    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: &BorderStyle) {
+    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: BorderStyle) {
         for (col, cell) in (0..=u16::MAX).zip(row.iter_mut()) {
             let col = self.off_spacer(line, col);
             if span.contains(Pos { line, col }) {

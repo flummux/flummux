@@ -168,7 +168,7 @@ pub(crate) fn fit_to_client(
     if window.size == client && offset == (0, 0) {
         return window;
     }
-    let outside = outside_cell(look);
+    let outside = look.border.cell(OUTSIDE);
     let mut cells = Vec::with_capacity(client.area());
     for row in 0..client.rows {
         let start = cells.len();
@@ -189,17 +189,6 @@ pub(crate) fn fit_to_client(
         cells,
         cursor: shifted_cursor(window.cursor, client, offset),
         modes: window.modes,
-    }
-}
-
-/// A cell outside the window.
-fn outside_cell(look: &Look) -> Cell {
-    Cell {
-        ch: OUTSIDE,
-        fg: look.border.fg,
-        bg: look.border.bg,
-        attrs: look.border.attrs,
-        ..Cell::blank()
     }
 }
 
@@ -296,8 +285,6 @@ fn draw_borders(cells: &mut [Cell], window: Size, view: &View, look: &Look) {
         for row in sep.rect.row..sep.rect.bottom().min(window.rows) {
             for col in sep.rect.col..sep.rect.right().min(window.cols) {
                 let index = usize::from(row) * usize::from(window.cols) + usize::from(col);
-                let mut cell = Cell::blank();
-                cell.ch = border_glyph(&view.separators, look, sep.axis, col, row);
                 let mut style = if is_active_border(view, sep.axis, col, row) {
                     look.active_border
                 } else {
@@ -306,10 +293,8 @@ fn draw_borders(cells: &mut [Cell], window: Size, view: &View, look: &Look) {
                 if let Some(pulse) = highlight_at(&view.panes, col, row) {
                     style = pulse.style(style);
                 }
-                cell.fg = style.fg;
-                cell.bg = style.bg;
-                cell.attrs = style.attrs;
-                cells[index] = cell;
+                let ch = border_glyph(&view.separators, look, sep.axis, col, row);
+                cells[index] = style.cell(ch);
             }
         }
     }

@@ -58,13 +58,7 @@ pub(crate) fn line_cells(prefix: &str, spans: Vec<Span>, cols: u16, selected: bo
         text: prefix.to_owned(),
     };
     let mut cells = styled_cells(&[vec![head], spans].concat(), cols);
-    let pad = Cell {
-        fg: base.fg,
-        bg: base.bg,
-        attrs: base.attrs,
-        ..Cell::blank()
-    };
-    cells.resize(usize::from(cols), pad);
+    cells.resize(usize::from(cols), base.cell(' '));
     cells
 }
 

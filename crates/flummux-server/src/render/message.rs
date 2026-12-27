@@ -109,12 +109,7 @@ pub(crate) fn overlay_message_at(frame: &mut [Cell], size: Size, row: u16, cells
     let Some(row) = frame.get_mut(first..first + cols) else {
         return;
     };
-    let pad = Cell {
-        fg: MESSAGE_STYLE.fg,
-        bg: MESSAGE_STYLE.bg,
-        attrs: MESSAGE_STYLE.attrs,
-        ..Cell::blank()
-    };
+    let pad = MESSAGE_STYLE.cell(' ');
     let mut laid_out = cells.iter();
     for cell in row {
         *cell = laid_out.next().cloned().unwrap_or_else(|| pad.clone());

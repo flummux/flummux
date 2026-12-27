@@ -9,7 +9,7 @@ use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size};
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
 use super::message::{joined_text, spans_of, styled_chars, wrap_spans};
-use super::style::{BorderStyle, Look};
+use super::style::{BorderStyle, Look, restyle};
 use super::text::{Wrap, padded_row, text_width, wrap};
 use crate::floating::{Content, Screen, Scroll};
 use crate::format::Span;
@@ -377,7 +377,7 @@ pub(super) fn label_box(text: &str, style: BorderStyle, within: Rect) -> Option<
     }
     let mut cells = label(text, within.cols - SIDES);
     for cell in &mut cells {
-        (cell.fg, cell.bg, cell.attrs) = (style.fg, style.bg, style.attrs);
+        restyle(cell, style);
     }
     let cols = u16::try_from(cells.len()).ok()?;
     let rect = Rect {
@@ -517,18 +517,17 @@ fn draw_label(
         return;
     }
     let first = usize::from(rect.col) + LABEL_COL - 1;
-    let styled_cell = |cell: &Cell| Cell {
-        fg: style.fg,
-        bg: style.bg,
+    let style = BorderStyle {
         attrs: style.attrs | extra,
-        ..cell.clone()
+        ..style
     };
     let spaced = std::iter::once(Cell::blank())
         .chain(cells.iter().cloned())
         .chain(std::iter::once(Cell::blank()));
-    for (offset, cell) in spaced.enumerate() {
+    for (offset, mut cell) in spaced.enumerate() {
+        restyle(&mut cell, style);
         let i = index(grid, usize::from(rect.row) + row, first + offset);
-        grid.cells[i] = styled_cell(&cell);
+        grid.cells[i] = cell;
     }
 }
 

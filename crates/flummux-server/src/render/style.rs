@@ -39,6 +39,13 @@ impl BorderStyle {
     }
 }
 
+/// Gives `cell` the colours and attributes of `style`.
+pub(crate) fn restyle(cell: &mut Cell, style: BorderStyle) {
+    cell.fg = style.fg;
+    cell.bg = style.bg;
+    cell.attrs = style.attrs;
+}
+
 impl Default for BorderStyle {
     fn default() -> Self {
         Self::PLAIN
