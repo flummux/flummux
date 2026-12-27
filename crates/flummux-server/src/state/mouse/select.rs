@@ -9,7 +9,8 @@ use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction, Motion, Pos};
 use crate::keys::{Button, MouseEvent};
 use crate::model::{
-    Buttons, Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting, WaitingCopy,
+    Buttons, Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting, SelectionRun,
+    WaitingCopy,
 };
 use crate::screen::MouseReport;
 use crate::state::State;
@@ -160,7 +161,7 @@ impl State {
             entry.clicks = None;
         }
         if !triple && let Some(waiting) = entry.waiting_copy.take() {
-            self.click_copy(client, waiting);
+            self.copy_selected(client, waiting.pane, waiting.run);
         }
     }
 
@@ -174,7 +175,7 @@ impl State {
                 .get_mut(&client)
                 .and_then(|entry| entry.waiting_copy.take());
             if let Some(waiting) = waiting {
-                self.click_copy(client, waiting);
+                self.copy_selected(client, waiting.pane, waiting.run);
             }
         }
         for client in self.clients_due(now, |entry| Some(edge_of(entry.grab?)?.next)) {
@@ -245,15 +246,6 @@ impl State {
             .values()
             .filter_map(|entry| Some(edge_of(entry.grab?)?.next));
         copies.chain(edges).min()
-    }
-
-    /// Makes `client`'s `waiting` copy, unless its pane is no longer on
-    /// show to the client or the selection the click made ended.
-    fn click_copy(&mut self, client: ClientId, waiting: WaitingCopy) {
-        let pane = waiting.pane;
-        if self.on_show_to(client, pane) && self.selection_run(pane) == Some(waiting.run) {
-            self.mouse_copy(client, pane);
-        }
     }
 
     fn set_clicks(&mut self, client: ClientId, clicks: Option<Clicks>) {
@@ -422,14 +414,11 @@ impl State {
         Some((copy.cursor(), copy.top()))
     }
 
-    /// Copies what a drag selected, as `copy-selection-and-cancel`, once
-    /// the button comes up. A press with no drag copies nothing, nor does a
-    /// selection whose pane is no longer on show or that ended before the
-    /// release.
-    pub(super) fn release_select(&mut self, client: ClientId, focus: Focus, selecting: Selecting) {
-        let pane = selecting.pane;
-        let shown = self.shown_rect(focus, pane).is_some();
-        if selecting.run.is_some() && shown && self.selection_run(pane) == selecting.run {
+    /// Copies what a drag or a click of `client` selected on `pane`, as
+    /// `copy-selection-and-cancel`, unless the pane is no longer on show to
+    /// the client or `run`, the selection it made, ended.
+    pub(super) fn copy_selected(&mut self, client: ClientId, pane: PaneId, run: SelectionRun) {
+        if self.has_on_show(client, pane) && self.selection_run(pane) == Some(run) {
             self.mouse_copy(client, pane);
         }
     }

@@ -188,12 +188,7 @@ mod tests {
         cols: SIDE,
         rows: SIDE,
     };
-    const PANE: Rect = Rect {
-        col: 0,
-        row: 0,
-        cols: SIDE,
-        rows: SIDE,
-    };
+    const PANE: Rect = Rect::at_origin(WINDOW);
 
     fn ripple(depth: u16, width: u16, colour: Color) -> Ripple {
         Ripple {
@@ -325,12 +320,7 @@ mod tests {
     #[test]
     fn a_tiny_pane_ripples_without_overflow() {
         let window = Size { cols: 3, rows: 1 };
-        let pane = Rect {
-            col: 0,
-            row: 0,
-            cols: 3,
-            rows: 1,
-        };
+        let pane = Rect::at_origin(window);
         let ripple = ripple(4, 4, ORANGE);
         let expected = [
             ORANGE,
@@ -567,12 +557,7 @@ mod tests {
 
     #[test]
     fn outward_with_nothing_beyond_is_a_no_op() {
-        let whole = Rect {
-            col: 0,
-            row: 0,
-            cols: BIG,
-            rows: BIG,
-        };
+        let whole = Rect::at_origin(Size::new(BIG, BIG));
         for colour in [ORANGE, Color::Indexed(5)] {
             for age in 0..PULSE_PERIOD {
                 assert_eq!(
@@ -598,12 +583,7 @@ mod tests {
             assert_eq!(big_at(&cells, col, row).bg, ORANGE, "({col},{row})");
         }
         assert_eq!(big_at(&cells, BIG - 3, BIG - 3).bg, BLACK);
-        let origin = Rect {
-            col: 0,
-            row: 0,
-            cols: 2,
-            rows: 2,
-        };
+        let origin = Rect::at_origin(Size::new(2, 2));
         let cells = tinted_outward(ripple, origin, 0, BLACK);
         for (col, row) in [(3, 0), (0, 3), (3, 3)] {
             assert_eq!(big_at(&cells, col, row).bg, ORANGE, "({col},{row})");

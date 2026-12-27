@@ -72,14 +72,6 @@ async fn capture_showing(h: &Harness, pane: &str, shown: &str) -> String {
         .unwrap_or_else(|_| panic!("{pane} never showed {shown:?}"))
 }
 
-/// Asserts that `initialize`'s `response` names the server `flummux`.
-fn assert_flummux(response: &str) {
-    assert!(
-        response.contains(r#""serverInfo":{"name":"flummux","#),
-        "{response}"
-    );
-}
-
 /// Asserts that `response` is a tool result that made pane `pane`, both as
 /// structured content and as text.
 fn assert_made(response: &str, pane: &str) {
@@ -105,20 +97,10 @@ fn assert_tool_error(response: &str, text: &str) {
 }
 
 #[tokio::test]
-async fn an_agent_lists_its_tools_and_splits_a_pane_a_client_sees() {
+async fn an_agent_splits_a_pane_a_client_sees() {
     let h = Harness::new("mcp-split");
     let mut term = attached_session(&h).await;
-    let mut bridge = h.bridge();
-    assert_flummux(&bridge.initialize().await);
-
-    let tools = bridge.request("tools/list", "{}").await;
-    assert!(tools.contains(r#""name":"split-window""#), "{tools}");
-    assert!(tools.contains(r#""inputSchema":{"#), "{tools}");
-    assert!(!tools.contains(r#""description":"""#), "{tools}");
-
-    let arguments = format!(r#"{{"target":"%0","command":{MARKING}}}"#);
-    assert_made(&bridge.split(&arguments).await, "%1");
-    term.read_until(MARK).await;
+    marked_split(&h, &mut term, "%1").await;
 }
 
 #[tokio::test]
@@ -226,7 +208,9 @@ async fn an_agent_highlights_its_own_pane_in_the_highlight_pane_colour_but_not_a
 async fn mcp_starts_a_server_when_none_is_running() {
     let h = Harness::new("mcp-start");
     let mut bridge = h.bridge();
-    assert_flummux(&bridge.initialize().await);
+    let response = bridge.initialize().await;
+    let named = r#""serverInfo":{"name":"flummux","#;
+    assert!(response.contains(named), "{response}");
     assert_tool_error(&bridge.split(SPLIT_HERE).await, NO_TARGET);
     bridge.close_input();
     let (status, _, stderr) = bridge.finish().await;

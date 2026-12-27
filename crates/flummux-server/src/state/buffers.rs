@@ -264,6 +264,21 @@ pub(super) mod tests {
         writing(name, text, false, Some(client))
     }
 
+    pub(super) fn rename(name: Option<&str>, new_name: &str) -> Command {
+        Command::RenameBuffer {
+            name: name.map(str::to_owned),
+            new_name: new_name.to_owned(),
+            pin: None,
+        }
+    }
+
+    pub(super) fn delete(name: Option<&str>) -> Command {
+        Command::DeleteBuffer {
+            name: name.map(str::to_owned),
+            pin: None,
+        }
+    }
+
     /// `paste-buffer` into `%pane`, each linefeed typed as a carriage return.
     pub(super) fn pasting(pane: u32, name: Option<&str>, delete: bool, bracket: bool) -> Command {
         Command::PasteBuffer {
@@ -682,7 +697,14 @@ pub(super) mod tests {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         drain(&mut rx);
         h.run(human(1), set(Some("buffer0"), "taken")).unwrap();
-        let copy = Command::copy(Some(ClientId(1)), "yank".into(), false);
+        let copy = Command::SetBuffer {
+            name: None,
+            text: "yank".into(),
+            append: false,
+            clipboard: Some(ClientId(1)),
+            shown: None,
+            pin: None,
+        };
         assert_set(&mut h, copy, Some("buffer1"), true);
         assert_eq!(clipboards(drain(&mut rx)), ["yank"]);
         let rows = list(&mut h);

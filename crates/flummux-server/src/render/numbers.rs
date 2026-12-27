@@ -202,12 +202,7 @@ mod tests {
     fn the_active_pane_uses_the_active_colour() {
         let mut grid = blank_grid(Size::new(20, 9));
         let left = Numbered {
-            rect: Rect {
-                col: 0,
-                row: 0,
-                cols: 10,
-                rows: 9,
-            },
+            rect: Rect::at_origin(Size::new(10, 9)),
             number: 0,
             active: true,
         };

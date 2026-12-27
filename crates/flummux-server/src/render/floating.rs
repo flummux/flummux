@@ -9,7 +9,7 @@ use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size};
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
 use super::message::{joined_text, spans_of, styled_chars, wrap_spans};
-use super::style::{BorderStyle, Look};
+use super::style::{BorderStyle, Look, restyle};
 use super::text::{Wrap, padded_row, text_width, wrap};
 use crate::floating::{Content, Screen, Scroll};
 use crate::format::Span;
@@ -218,23 +218,17 @@ fn caret_after(lines: &[String]) -> Option<(usize, u16)> {
     Some((lines.len() - 1, u16::try_from(text_width(last)).ok()?))
 }
 
-/// The smallest screen a full-screen box is laid out on.
+/// The smallest area a box that fills it is laid out on.
 const MIN_FULL: Size = Size { cols: 12, rows: 3 };
 
-/// Lays `content`'s title and footer out on a frame over the whole of a
-/// client of `size`, with an empty body for [`Panel::with_body`] to fill.
-/// `None` below [`MIN_FULL`].
-pub(crate) fn full_panel(content: &Content, client: Size) -> Option<Panel> {
-    if client.cols < MIN_FULL.cols || client.rows < MIN_FULL.rows {
+/// Lays `content`'s title and footer out on a frame over the whole of
+/// `area`, with an empty body for [`Panel::with_body`] to fill. `None` below
+/// [`MIN_FULL`].
+pub(crate) fn full_panel(content: &Content, area: Rect) -> Option<Panel> {
+    if area.cols < MIN_FULL.cols || area.rows < MIN_FULL.rows {
         return None;
     }
-    let rect = Rect {
-        col: 0,
-        row: 0,
-        cols: client.cols,
-        rows: client.rows,
-    };
-    Some(empty_panel(content, rect))
+    Some(empty_panel(content, area))
 }
 
 impl Panel {
@@ -377,7 +371,7 @@ pub(super) fn label_box(text: &str, style: BorderStyle, within: Rect) -> Option<
     }
     let mut cells = label(text, within.cols - SIDES);
     for cell in &mut cells {
-        (cell.fg, cell.bg, cell.attrs) = (style.fg, style.bg, style.attrs);
+        restyle(cell, style);
     }
     let cols = u16::try_from(cells.len()).ok()?;
     let rect = Rect {
@@ -517,18 +511,17 @@ fn draw_label(
         return;
     }
     let first = usize::from(rect.col) + LABEL_COL - 1;
-    let styled_cell = |cell: &Cell| Cell {
-        fg: style.fg,
-        bg: style.bg,
+    let style = BorderStyle {
         attrs: style.attrs | extra,
-        ..cell.clone()
+        ..style
     };
     let spaced = std::iter::once(Cell::blank())
         .chain(cells.iter().cloned())
         .chain(std::iter::once(Cell::blank()));
-    for (offset, cell) in spaced.enumerate() {
+    for (offset, mut cell) in spaced.enumerate() {
+        restyle(&mut cell, style);
         let i = index(grid, usize::from(rect.row) + row, first + offset);
-        grid.cells[i] = styled_cell(&cell);
+        grid.cells[i] = cell;
     }
 }
 
@@ -597,9 +590,9 @@ mod tests {
     #[test]
     fn a_full_panel_covers_the_screen_from_12_by_3() {
         let content = Content::new("choose-tree", "", Some("Enter chooses, q quits"));
-        assert!(full_panel(&content, Size::new(11, 3)).is_none());
-        assert!(full_panel(&content, Size::new(12, 2)).is_none());
-        let panel = full_panel(&content, Size::new(12, 3)).unwrap();
+        assert!(full_panel(&content, Rect::at_origin(Size::new(11, 3))).is_none());
+        assert!(full_panel(&content, Rect::at_origin(Size::new(12, 2))).is_none());
+        let panel = full_panel(&content, Rect::at_origin(Size::new(12, 3))).unwrap();
         assert_eq!((panel.rect.cols, panel.rect.rows), (12, 3));
         assert_eq!(panel.body_size(), Size::new(8, 1));
         let size = Size::new(30, 5);
@@ -609,7 +602,9 @@ mod tests {
             padded_row("c", 26),
             padded_row("d", 26),
         ];
-        let panel = full_panel(&content, size).unwrap().with_body(rows);
+        let panel = full_panel(&content, Rect::at_origin(size))
+            .unwrap()
+            .with_body(rows);
         let g = drawn(size, &[], &panel, &Look::default());
         assert_eq!(text(&g, 0), "╭─ choose-tree ──────────────╮");
         assert_eq!(text(&g, 1), "│ a                          │");
@@ -620,7 +615,7 @@ mod tests {
     #[test]
     fn a_divider_joins_the_frame() {
         let size = Size::new(12, 7);
-        let panel = full_panel(&Content::new("", "", None), size)
+        let panel = full_panel(&Content::new("", "", None), Rect::at_origin(size))
             .unwrap()
             .with_body(vec![padded_row("a", 8), padded_row("b", 8), Vec::new()])
             .with_divider(2, "ab");

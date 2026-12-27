@@ -5,9 +5,9 @@ use flummux_protocol::{Cell, MAX_ZEROWIDTH, Size};
 
 use super::MAX_SEARCH_BYTES;
 use super::piece::{Needle, Piece};
-use crate::copy::{CopyMode, Pos, restyle};
+use crate::copy::{CopyMode, Pos};
 use crate::model::AgentId;
-use crate::render::Look;
+use crate::render::{Look, restyle};
 
 /// The most bytes one character takes.
 const CHAR_BYTES: usize = 4;
@@ -170,9 +170,9 @@ pub(in crate::copy) fn paint_marks(
             row.len()
         };
         let style = if mark.current {
-            &look.copy_current_match
+            look.copy_current_match
         } else {
-            &look.copy_match
+            look.copy_match
         };
         let to = to.min(row.len());
         for cell in &mut row[from.min(to)..to] {

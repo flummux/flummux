@@ -1,12 +1,12 @@
-//! The commands of the action requests that create a pane: a split, a new
-//! session and a new window.
+//! The commands of the action requests that create a pane and need more than
+//! a target worked out: a split and a new session.
 
 use std::path::PathBuf;
 
 use flummux_protocol::{Size, SplitAxis};
 
 use crate::command::{Axis, Command};
-use crate::model::{PaneId, SessionId};
+use crate::model::PaneId;
 use crate::start_dir::StartDir;
 
 /// The command that splits `pane` along `axis`, starting `command` in `cwd`
@@ -48,21 +48,5 @@ pub(super) fn new_session(
         command,
         cwd: StartDir::new(cwd, None),
         size,
-    }
-}
-
-/// The command that opens a window in `session` running `command` in `cwd`,
-/// which becomes the session's active window if `focus`.
-pub(super) fn new_window(
-    session: SessionId,
-    command: Option<Vec<String>>,
-    cwd: Option<PathBuf>,
-    focus: bool,
-) -> Command {
-    Command::NewWindow {
-        session,
-        command,
-        cwd,
-        focus,
     }
 }

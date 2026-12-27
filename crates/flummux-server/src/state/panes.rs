@@ -44,7 +44,7 @@ impl State {
     /// How many bytes of typed input a pane's backlog holds: a write larger
     /// than this is refused even by an empty backlog.
     pub(crate) fn input_backlog(&self) -> usize {
-        self.input_backlog
+        self.limits.input_backlog
     }
 
     /// Shows `err`, which something done for the person at `client` ran into
@@ -76,8 +76,8 @@ impl State {
         pane: PaneId,
         lines: i32,
     ) -> Result<Outcome, CommandError> {
-        if let Some(scrolled) = self.scroll_copy_view(pane, lines) {
-            return scrolled;
+        if self.scroll_copy_view(pane, lines) {
+            return Ok(Outcome::PaneScrolled);
         }
         let (session, target) = self.pane_in_session_mut(pane)?;
         let before = target.screen.scroll_position();
@@ -112,7 +112,7 @@ impl State {
         if focus {
             set_active(window, new);
         }
-        self.relayout(loc.session);
+        self.mark_dirty(loc.session);
         Ok(Outcome::PaneCreated { pane: new })
     }
 
@@ -135,7 +135,7 @@ impl State {
             }
             Removal::Removed => {}
         }
-        self.relayout(loc.session);
+        self.mark_dirty(loc.session);
         false
     }
 

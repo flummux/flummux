@@ -4,7 +4,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, BufferInfo};
 
-use super::agent::{CURSOR_ROWS, split};
+use super::agent::{CURSOR_ROWS, NO_ORIGIN, split};
 use super::wire::Wire;
 use super::*;
 
@@ -57,25 +57,6 @@ impl Clerk {
             clipboard,
         })
     }
-
-    /// What has been typed into `%pane` since the last look.
-    fn typed(&self, pane: u32) -> Vec<u8> {
-        let mut receivers = self.wire.receivers.lock().unwrap();
-        let writer = receivers.get_mut(&PaneId(pane)).expect("the pane started");
-        writer.take_written()
-    }
-
-    /// The texts of the clipboards queued for client 1 since the last look.
-    fn clipboards(&mut self) -> Vec<String> {
-        self.wire
-            .queued(1)
-            .into_iter()
-            .filter_map(|msg| match msg {
-                ServerMessage::SetClipboard { text } => Some(text),
-                _ => None,
-            })
-            .collect()
-    }
 }
 
 /// The reply to a buffer written as `name`, sent to a clipboard when
@@ -101,7 +82,7 @@ fn paste(pane: Option<u32>, name: &str) -> AgentRequest {
 #[test]
 fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
     let mut c = Clerk::new("", false);
-    c.typed(1);
+    c.wire.typed(1);
     assert_eq!(
         c.set(Some("mine"), "echo hi\n", false),
         Ok(written("mine", false))
@@ -111,7 +92,7 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
         output_at: Some(0),
     });
     assert_eq!(c.ask(paste(Some(1), "mine")), typed);
-    assert_eq!(c.typed(1), b"echo hi\r");
+    assert_eq!(c.wire.typed(1), b"echo hi\r");
     let separated = AgentRequest::PasteBuffer {
         pane: Some(1),
         name: Some("mine".into()),
@@ -120,7 +101,7 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
         separator: Some(";".into()),
     };
     assert_eq!(c.ask(separated), typed);
-    assert_eq!(c.typed(1), b"echo hi;");
+    assert_eq!(c.wire.typed(1), b"echo hi;");
     let probe = Err(READ_DENIED.to_owned());
     assert_eq!(c.ask(paste(Some(1), "mine")), probe);
 }
@@ -129,7 +110,7 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
 fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
     for (agents, pane, output_at) in CURSOR_ROWS {
         let mut c = Clerk::new(agents, false);
-        c.typed(pane);
+        c.wire.typed(pane);
         let nothing = AgentRequest::PasteBuffer {
             pane: Some(pane),
             name: None,
@@ -145,7 +126,7 @@ fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
             }),
             "{agents}"
         );
-        assert_eq!(c.typed(pane), b"", "{agents}");
+        assert_eq!(c.wire.typed(pane), b"", "{agents}");
         assert_eq!(
             c.set(Some("mine"), "echo hi\n", false),
             Ok(written("mine", false)),
@@ -159,7 +140,7 @@ fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
             }),
             "{agents}"
         );
-        assert_eq!(c.typed(pane), b"echo hi\r", "{agents}");
+        assert_eq!(c.wire.typed(pane), b"echo hi\r", "{agents}");
     }
 }
 
@@ -201,7 +182,7 @@ fn agent_may_not_read_a_persons_buffer_by_default() {
     let denied = Err(READ_DENIED.to_owned());
     assert_eq!(c.ask(AgentRequest::ListBuffers), denied);
     assert_eq!(c.ask(paste(Some(1), "buffer0")), denied);
-    assert_eq!(c.typed(1), b"");
+    assert_eq!(c.wire.typed(1), b"");
 }
 
 #[test]
@@ -219,19 +200,18 @@ fn agent_clipboard_needs_allow_and_reaches_the_attached_client() {
         c.set(Some("n"), "x", true),
         Err(CLIPBOARD_DENIED.to_owned())
     );
-    assert_eq!(c.clipboards(), [] as [&str; 0]);
+    assert_eq!(c.wire.clipboards(1), [] as [&str; 0]);
 
     let mut c = Clerk::new("allow = [\"client.clipboard\"]", true);
     assert_eq!(c.set(Some("n"), "x", true), Ok(written("n", true)));
-    assert_eq!(c.clipboards(), ["x"]);
+    assert_eq!(c.wire.clipboards(1), ["x"]);
 }
 
 #[test]
 fn agent_paste_without_a_pane_needs_an_origin() {
     let mut c = Clerk::new("", false);
     c.set(Some("n"), "x", false).unwrap();
-    let no_origin = Err("no target pane: this agent was not started inside a pane".to_owned());
-    assert_eq!(c.ask(paste(None, "n")), no_origin);
+    assert_eq!(c.ask(paste(None, "n")), Err(NO_ORIGIN.to_owned()));
 }
 
 #[test]

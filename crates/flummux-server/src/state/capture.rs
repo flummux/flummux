@@ -54,19 +54,19 @@ impl State {
         let size = screen.size();
         let lines = capture_lines(range, screen.scroll_position().1, size.rows);
         let count = lines.end() - lines.start() + 1;
-        if count.saturating_mul(usize::from(size.cols)) > self.capture_cells {
+        if count.saturating_mul(usize::from(size.cols)) > self.limits.capture_cells {
             return Err(CommandError::CaptureTooLarge {
                 lines: count,
                 cols: size.cols,
-                limit: self.capture_cells,
+                limit: self.limits.capture_cells,
                 narrow: FEWER_LINES,
             });
         }
         let lines = *lines.start()..*lines.end() + 1;
         let lines = screen
-            .capture(lines, escapes, self.output_bytes)
+            .capture(lines, escapes, self.limits.output_bytes)
             .map_err(|OverLimit| CommandError::CaptureTextTooLarge {
-                limit: self.output_bytes,
+                limit: self.limits.output_bytes,
                 narrow: FEWER_LINES,
             })?;
         Ok(Outcome::PaneCaptured { lines })

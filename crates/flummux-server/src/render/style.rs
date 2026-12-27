@@ -4,7 +4,7 @@
 use flummux_config::{BorderLines, Options, PulseEffect};
 use flummux_protocol::{Attrs, Cell, Color};
 
-use super::highlight::{HIGHLIGHT_PANE_COLOUR, PulseOptions};
+use super::highlight::PulseOptions;
 use super::ripple::Ripple;
 use crate::settings::SettingsError;
 
@@ -39,6 +39,13 @@ impl BorderStyle {
     }
 }
 
+/// Gives `cell` the colours and attributes of `style`.
+pub(crate) fn restyle(cell: &mut Cell, style: BorderStyle) {
+    cell.fg = style.fg;
+    cell.bg = style.bg;
+    cell.attrs = style.attrs;
+}
+
 impl Default for BorderStyle {
     fn default() -> Self {
         Self::PLAIN
@@ -66,33 +73,11 @@ pub(crate) struct Look {
     pub(crate) copy_current_match: BorderStyle,
 }
 
+#[cfg(test)]
 impl Default for Look {
+    /// The look of the built-in options.
     fn default() -> Self {
-        Self {
-            border: BorderStyle::PLAIN,
-            active_border: BorderStyle {
-                fg: Color::Indexed(2),
-                ..BorderStyle::PLAIN
-            },
-            lines: BorderLines::Single,
-            pulse: PulseOptions::default(),
-            highlight_pane: HIGHLIGHT_PANE_COLOUR,
-            mode: BorderStyle {
-                fg: Color::Indexed(0),
-                bg: Color::Indexed(3),
-                ..BorderStyle::PLAIN
-            },
-            copy_match: BorderStyle {
-                fg: Color::Indexed(0),
-                bg: Color::Indexed(6),
-                ..BorderStyle::PLAIN
-            },
-            copy_current_match: BorderStyle {
-                fg: Color::Indexed(0),
-                bg: Color::Indexed(5),
-                ..BorderStyle::PLAIN
-            },
-        }
+        Self::from_options(&Options::default()).expect("the default options are valid")
     }
 }
 
@@ -403,12 +388,6 @@ mod tests {
         let ripple = look.pulse.ripple.expect("the default look ripples");
         assert_eq!((ripple.depth, ripple.width), (4, 2));
         assert_eq!(ripple.colour, look.highlight_pane);
-    }
-
-    #[test]
-    fn default_ripple_direction_is_in() {
-        let look = Look::from_options(&Options::default()).expect("the defaults are valid");
-        let ripple = look.pulse.ripple.expect("the default look ripples");
         assert_eq!(ripple.direction, RippleDirection::In);
     }
 }

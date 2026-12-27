@@ -4,8 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use flummux_config::RemainOnExit;
-
+use super::dead::stays;
 use super::spawn::program_name;
 use super::{Effect, State};
 use crate::command::{CommandError, Outcome};
@@ -40,7 +39,6 @@ impl State {
         command: Option<Vec<String>>,
         cwd: Option<PathBuf>,
     ) -> Result<Outcome, CommandError> {
-        let dying = self.dies_once_fed(pane);
         let found = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
@@ -69,8 +67,7 @@ impl State {
                 }
                 StartDir::Remembered(_) => self.hang_up_for(pane, launch),
             },
-            Life::Dead(_) if dying => self.respawn_exited(pane, launch),
-            Life::Dead(_) => self.start_respawn(pane, launch),
+            Life::Dead(_) => self.respawn_exited(pane, launch),
         }
         Ok(Outcome::PaneRespawned { pane })
     }
@@ -99,23 +96,19 @@ impl State {
         }
     }
 
-    /// Starts `launch` in `pane`, whose process is gone and whose waits
-    /// have not yet ended on that: each ends first, as on an exit, marked
-    /// cut where its start lies in the output the respawn drops unfed.
+    /// Starts `launch` in `pane`, whose process is gone: on a fresh screen at
+    /// the pane's size, which keeps only the shape of the old one's cursor,
+    /// out of copy mode, with a new handle. Waits that have not yet ended on
+    /// the old process's exit end first, as on an exit, marked cut where
+    /// their start lies in its output not yet fed. That output is dropped, so
+    /// none of it reaches the new screen, and every gesture in the pane ends,
+    /// so the new program hears no drag or release of a press it never had,
+    /// even the release the old program was owed, and its first click is a
+    /// single one.
     pub(super) fn respawn_exited(&mut self, pane: PaneId, launch: Launched) {
+        // Dropping the output forgets what the waits lose.
         self.waits_lose_unfed(pane);
         self.end_waits_on_exit(pane);
-        self.start_respawn(pane, launch);
-    }
-
-    /// Starts `launch` in `pane`, whose process is gone and on which no wait
-    /// is held any more: on a fresh screen at the pane's size, which keeps
-    /// only the shape of the old one's cursor, out of copy mode, with a new
-    /// handle. Output of the old process not yet fed is dropped, so none of it
-    /// reaches the new screen, and every gesture in the pane ends, so the new
-    /// program hears no drag or release of a press it never had, even the
-    /// release the old program was owed, and its first click is a single one.
-    pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
         self.drop_backlog(pane);
         let mut in_pane: Vec<ClientId> = self
             .clients
@@ -131,7 +124,7 @@ impl State {
             self.end_gesture(client);
         }
         let spec = self.spawn_spec(pane, &launch);
-        let (backlog, history) = (self.input_backlog, self.config.panes.history);
+        let (backlog, history) = (self.limits.input_backlog, self.config.panes.history);
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             return;
         };
@@ -160,16 +153,13 @@ impl State {
         let Some(loc) = self.locate(pane) else {
             return;
         };
-        let closes_on_key = matches!(
-            self.config.panes.remain,
-            RemainOnExit::Key | RemainOnExit::FailedKey
-        );
+        let dead = stays(self.config.panes.remain, PaneExit::Unknown);
         if let Some(found) = self.pane_mut(pane) {
             found.starting = false;
         }
         let dead = Dead {
             exit: PaneExit::Unknown,
-            closes_on_key,
+            closes_on_key: dead.is_some_and(|dead| dead.closes_on_key),
         };
         self.keep_dead_saying(pane, dead, why);
         let clients = self.clients_attached_to(loc.session);

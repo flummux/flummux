@@ -321,9 +321,9 @@ fn parse_braced(body: &str, rules: Rules<'_>, depth: usize) -> Result<Node, Form
     }
     let operator = OPERATORS
         .into_iter()
-        .find_map(|(prefix, operator)| Some((operator, body.strip_prefix(prefix)?)));
-    if let Some((operator, operands)) = operator {
-        return parse_operator(operator, operands, rules, depth);
+        .find_map(|(prefix, operator)| Some((prefix, operator, body.strip_prefix(prefix)?)));
+    if let Some((prefix, operator, operands)) = operator {
+        return parse_operator(prefix, operator, operands, rules, depth);
     }
     if let Some(modified) = modifiers::parse(body, rules) {
         return modified;
@@ -354,9 +354,7 @@ fn parse_style_run(body: &str, rules: Rules<'_>, depth: usize) -> Result<Node, F
         [] => "",
         [Node::Literal(text)] => text,
         _ => {
-            let mut jobs = Vec::new();
-            commands(&nodes, &mut jobs);
-            if let Some(command) = jobs.first() {
+            if let Some(command) = commands(&nodes).first() {
                 return Err(FormatError::JobInStyle((*command).to_owned()));
             }
             return Ok(Node::Style(StyleRun::Dynamic(nodes)));
@@ -373,7 +371,7 @@ fn parse_conditional(text: &str, rules: Rules<'_>, depth: usize) -> Result<Node,
     let arguments = split_arguments(text, rules);
     let mut rest = arguments.as_slice();
     if rest.len() < 2 {
-        return Err(arity("#{?}", "a condition and a value", rest.len()));
+        return Err(arity("?", "a condition and a value", rest.len()));
     }
     let mut arms = Vec::new();
     while let [condition, value, tail @ ..] = rest {
@@ -404,8 +402,9 @@ fn parse_condition(text: &str, rules: Rules<'_>, depth: usize) -> Result<Conditi
     in_scope(variable, rules).map(Condition::Variable)
 }
 
-/// Parses the operands of a `#{OP:operands}`.
+/// Parses the operands of a `#{OP:operands}`, whose `OP:` is `prefix`.
 fn parse_operator(
+    prefix: &'static str,
     operator: Operator,
     text: &str,
     rules: Rules<'_>,
@@ -419,15 +418,15 @@ fn parse_operator(
             left: parse(left)?,
             right: parse(right)?,
         },
-        (Operator::Compare(op), _) => {
-            return Err(arity(op.construct(), "2 values", arguments.len()));
+        (Operator::Compare(_), _) => {
+            return Err(arity(prefix, "2 values", arguments.len()));
         }
         (Operator::Logic(op @ (Logic::Not | Logic::Truth)), [operand]) => Node::Logic {
             op,
             operands: vec![parse(operand)?],
         },
-        (Operator::Logic(op @ (Logic::Not | Logic::Truth)), _) => {
-            return Err(arity(op.construct(), "1 value", arguments.len()));
+        (Operator::Logic(Logic::Not | Logic::Truth), _) => {
+            return Err(arity(prefix, "1 value", arguments.len()));
         }
         (Operator::Logic(op), operands) => Node::Logic {
             op,
@@ -445,32 +444,6 @@ fn arity(construct: &'static str, takes: &'static str, given: usize) -> FormatEr
         construct,
         takes,
         given,
-    }
-}
-
-impl Comparison {
-    /// The construct as an error names it, such as `#{==:}`.
-    fn construct(self) -> &'static str {
-        match self {
-            Comparison::Eq => "#{==:}",
-            Comparison::Ne => "#{!=:}",
-            Comparison::Lt => "#{<:}",
-            Comparison::Gt => "#{>:}",
-            Comparison::Le => "#{<=:}",
-            Comparison::Ge => "#{>=:}",
-        }
-    }
-}
-
-impl Logic {
-    /// The construct as an error names it, such as `#{!:}`.
-    fn construct(self) -> &'static str {
-        match self {
-            Logic::Any => "#{||:}",
-            Logic::All => "#{&&:}",
-            Logic::Not => "#{!:}",
-            Logic::Truth => "#{!!:}",
-        }
     }
 }
 
@@ -611,6 +584,16 @@ impl Iterator for TopLevel<'_> {
     }
 }
 
+/// Something a format names or runs.
+enum Leaf<'n> {
+    /// A variable.
+    Variable(Variable),
+    /// The user option an `E:` expands.
+    Expand(&'n str),
+    /// The command of a `#(command)`.
+    Job(&'n str),
+}
+
 /// Whether `nodes` name `variable` anywhere, in every branch. An `E:`
 /// names it when `expand` says the option it expands does.
 pub(super) fn uses(
@@ -618,79 +601,50 @@ pub(super) fn uses(
     variable: Variable,
     expand: &mut dyn FnMut(&str) -> bool,
 ) -> bool {
-    nodes.iter().any(|node| node.uses(variable, expand))
+    any(nodes, &mut |leaf| match leaf {
+        Leaf::Variable(named) => named == variable,
+        Leaf::Expand(name) => expand(name),
+        Leaf::Job(_) => false,
+    })
 }
 
-impl Node {
-    /// Whether the node names `variable` anywhere. An `E:` names it when
-    /// `expand` says the option it expands does.
-    fn uses(&self, variable: Variable, expand: &mut dyn FnMut(&str) -> bool) -> bool {
-        match self {
-            Node::Literal(_)
-            | Node::Job(_)
-            | Node::Time(_)
-            | Node::Style(StyleRun::Fixed { .. })
-            | Node::User(_)
-            | Node::Environment(_) => false,
-            Node::Expand(name) => expand(name),
-            Node::Variable(named) => *named == variable,
-            Node::Choose { arms, otherwise } => {
-                arms.iter().any(|(condition, value)| {
-                    condition.uses(variable, expand) || uses(value, variable, expand)
-                }) || uses(otherwise, variable, expand)
-            }
-            Node::Compare { left, right, .. } => {
-                uses(left, variable, expand) || uses(right, variable, expand)
-            }
-            Node::Logic { operands, .. } => operands
-                .iter()
-                .any(|operand| uses(operand, variable, expand)),
-            Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable, expand),
-            Node::Modified { inner, .. } => inner.uses(variable, expand),
+/// The command of every `#(command)` in `nodes`, in order.
+pub(super) fn commands(nodes: &[Node]) -> Vec<&str> {
+    let mut commands = Vec::new();
+    any(nodes, &mut |leaf| {
+        if let Leaf::Job(command) = leaf {
+            commands.push(command);
         }
-    }
+        false
+    });
+    commands
 }
 
-/// Appends the command of every `#(command)` in `nodes` to `out`, in order.
-pub(super) fn commands<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
-    for node in nodes {
-        match node {
-            Node::Job(command) => out.push(command),
-            Node::Choose { arms, otherwise } => {
-                for (condition, value) in arms {
-                    if let Condition::Format(nodes) = condition {
-                        commands(nodes, out);
-                    }
-                    commands(value, out);
-                }
-                commands(otherwise, out);
-            }
-            Node::Compare { left, right, .. } => {
-                commands(left, out);
-                commands(right, out);
-            }
-            Node::Logic { operands, .. } => operands.iter().for_each(|nodes| commands(nodes, out)),
-            Node::Style(StyleRun::Dynamic(nodes)) => commands(nodes, out),
-            Node::Literal(_)
-            | Node::Variable(_)
-            | Node::Style(StyleRun::Fixed { .. })
-            | Node::User(_)
-            | Node::Environment(_)
-            | Node::Expand(_)
-            | Node::Time(_)
-            | Node::Modified { .. } => {}
+/// Whether `test` holds for a leaf of `nodes`: those of every branch are
+/// tried in order, up to the first it holds for.
+fn any<'n>(nodes: &'n [Node], test: &mut dyn FnMut(Leaf<'n>) -> bool) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Literal(_)
+        | Node::Time(_)
+        | Node::Style(StyleRun::Fixed { .. })
+        | Node::User(_)
+        | Node::Environment(_) => false,
+        Node::Variable(variable) => test(Leaf::Variable(*variable)),
+        Node::Expand(name) => test(Leaf::Expand(name)),
+        Node::Job(command) => test(Leaf::Job(command)),
+        Node::Choose { arms, otherwise } => {
+            arms.iter().any(|(condition, value)| {
+                let holds = match condition {
+                    Condition::Variable(variable) => test(Leaf::Variable(*variable)),
+                    Condition::User(_) => false,
+                    Condition::Format(nodes) => any(nodes, test),
+                };
+                holds || any(value, test)
+            }) || any(otherwise, test)
         }
-    }
-}
-
-impl Condition {
-    /// Whether the condition names `variable` anywhere. An `E:` names it
-    /// when `expand` says the option it expands does.
-    fn uses(&self, variable: Variable, expand: &mut dyn FnMut(&str) -> bool) -> bool {
-        match self {
-            Condition::Variable(named) => *named == variable,
-            Condition::User(_) => false,
-            Condition::Format(nodes) => uses(nodes, variable, expand),
-        }
-    }
+        Node::Compare { left, right, .. } => any(left, test) || any(right, test),
+        Node::Logic { operands, .. } => operands.iter().any(|operand| any(operand, test)),
+        Node::Style(StyleRun::Dynamic(nodes)) => any(nodes, test),
+        Node::Modified { inner, .. } => any(std::slice::from_ref(inner), test),
+    })
 }

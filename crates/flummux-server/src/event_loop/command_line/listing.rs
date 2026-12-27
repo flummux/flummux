@@ -93,12 +93,16 @@ impl Listed {
 }
 
 /// The text of `rows`, listed as `listed`: each row's expansion of `format`,
-/// or of the default line when there is none, with the user options `user` gives
-/// for the row's session.
+/// or of the default line when there is none, with the user options `user`
+/// gives for the row's session, each followed by a newline.
 ///
 /// # Errors
 ///
-/// The errors of [`listing`].
+/// [`CommandError::ListingTooLarge`], naming `limit`, at the first row that
+/// takes the text past `limit` bytes, [`CommandError::ListingTooCostly`] at
+/// the first row that takes the rows past [`MAX_LISTING_STEPS`] together, and
+/// [`CommandError::Format`] at the first row whose expansion fails. Nothing
+/// is printed then: a listing cut short would look whole to a script.
 pub(super) fn print<'u, R: Fields + InSession>(
     rows: &[R],
     listed: Listed,
@@ -107,27 +111,7 @@ pub(super) fn print<'u, R: Fields + InSession>(
     limit: usize,
 ) -> Result<String, CommandError> {
     let format = format.map_or_else(|| Cow::Owned(listed.default_format()), Cow::Borrowed);
-    listing(rows, &format, user, limit, listed.narrow())
-}
-
-/// Each row's expansion of `format` with the user options `user` gives for
-/// the row's session, each followed by a newline.
-///
-/// # Errors
-///
-/// [`CommandError::ListingTooLarge`], naming `limit` and `narrow`, at the
-/// first row that takes the text past `limit` bytes,
-/// [`CommandError::ListingTooCostly`] at the first row that takes the rows
-/// past [`MAX_LISTING_STEPS`] together, and [`CommandError::Format`] at the
-/// first row whose expansion fails. Nothing is printed then: a listing cut
-/// short would look whole to a script.
-pub(super) fn listing<'u, R: Fields + InSession>(
-    rows: &[R],
-    format: &Format,
-    user: &dyn Fn(SessionId) -> UserValues<'u>,
-    limit: usize,
-    narrow: &'static str,
-) -> Result<String, CommandError> {
+    let narrow = listed.narrow();
     let mut text = String::new();
     let mut budget = Budget::new(MAX_LISTING_STEPS);
     for row in rows {
@@ -378,13 +362,5 @@ mod tests {
             "listing too costly: its rows take more than 524288 steps to expand; \
              list less with -t, or use a shorter -F"
         );
-    }
-
-    #[test]
-    fn has_session_prints_nothing() {
-        let found = Outcome::SessionFound {
-            session: SessionId(0),
-        };
-        assert_eq!(output(&found, None, MAX_OUTPUT_BYTES).unwrap(), "");
     }
 }

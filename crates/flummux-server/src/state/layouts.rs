@@ -147,7 +147,7 @@ impl State {
         }
         change(found, main).map_err(layout_error)?;
         found.zoomed = false;
-        self.relayout(session);
+        self.mark_dirty(session);
         Ok(Outcome::PanesArranged)
     }
 }

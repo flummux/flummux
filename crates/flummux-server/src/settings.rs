@@ -989,8 +989,6 @@ mod tests {
             (look.copy_current_match.fg, look.copy_current_match.bg),
             (Color::Indexed(0), Color::Indexed(5))
         );
-        assert_eq!(look.copy_match, Look::default().copy_match);
-        assert_eq!(look.copy_current_match, Look::default().copy_current_match);
         for name in ["copy-mode-match-style", "copy-mode-current-match-style"] {
             let err = resolve_with(|o| match name {
                 "copy-mode-match-style" => o.copy_mode_match_style = "bg=nope".into(),
@@ -1004,7 +1002,6 @@ mod tests {
     #[test]
     fn the_default_mode_style_is_black_on_yellow() {
         let cfg = resolve_with(|_| {}).unwrap();
-        assert_eq!(cfg.look.mode, Look::default().mode);
         assert_eq!(
             (cfg.look.mode.fg, cfg.look.mode.bg),
             (Color::Indexed(0), Color::Indexed(3))

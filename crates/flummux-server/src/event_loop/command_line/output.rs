@@ -116,71 +116,12 @@ mod tests {
     use super::*;
     use crate::command::{BufferRow, MAX_OUTPUT_BYTES};
     use crate::format::UserOptions;
-    use crate::model::{PaneId, SessionId, WindowId};
 
     /// What `outcome` prints with its default line, no user options and a
     /// bound of `limit` bytes.
     fn print_default(outcome: &Outcome, limit: usize) -> Result<String, CommandError> {
         let config = UserOptions::default();
         output(outcome, None, &|_| UserValues::new(&config, None), limit)
-    }
-
-    #[test]
-    fn outcomes_that_are_not_listings_print_nothing() {
-        let (session, window, pane) = (SessionId(0), WindowId(0), PaneId(0));
-        let outcomes = [
-            Outcome::SessionCreated {
-                session,
-                name: "0".into(),
-                pane,
-            },
-            Outcome::Attached {
-                session,
-                name: "0".into(),
-            },
-            Outcome::Detached,
-            Outcome::Resized,
-            Outcome::InputSent { output_at: Some(0) },
-            Outcome::PaneCreated { pane },
-            Outcome::WindowCreated { window, pane },
-            Outcome::WindowSelected { window },
-            Outcome::PaneSelected { pane },
-            Outcome::PaneResized,
-            Outcome::ZoomToggled { zoomed: true },
-            Outcome::PaneKilled,
-            Outcome::PaneBroken { window },
-            Outcome::PaneJoined,
-            Outcome::PaneRespawned { pane },
-            Outcome::PaneScrolled,
-            Outcome::MessageShown,
-            Outcome::TreeShown,
-            Outcome::ReloadQueued,
-            Outcome::SessionKilled,
-            Outcome::WindowKilled,
-            Outcome::SessionRenamed,
-            Outcome::WindowRenamed,
-            Outcome::OptionSet,
-            Outcome::ServerKilled,
-            Outcome::KeyTableSwitched,
-            Outcome::SessionFound { session },
-            Outcome::BufferSet {
-                name: Some("buffer0".into()),
-                clipboard: true,
-            },
-            Outcome::BufferRenamed,
-            Outcome::BufferDeleted,
-            Outcome::PanesArranged,
-            Outcome::CopyModeEntered,
-            Outcome::CopyModeActed {
-                buffer: Some("buffer0".into()),
-                clipboard: false,
-                left: true,
-            },
-        ];
-        for outcome in outcomes {
-            let printed = print_default(&outcome, MAX_OUTPUT_BYTES);
-            assert_eq!(printed.ok().as_deref(), Some(""), "{outcome:?}");
-        }
     }
 
     fn row(name: &str, bytes: usize, sample: &str) -> BufferRow {

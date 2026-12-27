@@ -183,11 +183,10 @@ impl State {
             Acted::Left => return Ok(acted_outcome(None, false, true)),
             Acted::Copied { text, append, then } => (text, append, then),
         };
-        let (buffer, sent) =
-            match self.execute_buffer(actor, Command::copy(clipboard, text, append))? {
-                Outcome::BufferSet { name, clipboard } => (name, clipboard),
-                _ => (None, false),
-            };
+        let (buffer, sent) = match self.set_buffer(actor, None, text, append, clipboard)? {
+            Outcome::BufferSet { name, clipboard } => (name, clipboard),
+            _ => (None, false),
+        };
         match then {
             AfterCopy::Clear => copy.clear_selection(),
             AfterCopy::Keep | AfterCopy::Cancel => {}
@@ -195,23 +194,23 @@ impl State {
         Ok(acted_outcome(buffer, sent, then == AfterCopy::Cancel))
     }
 
-    /// Scrolls `pane`'s copy view `lines` back (negative: forward); `None`
+    /// Scrolls `pane`'s copy view `lines` back (negative: forward); false
     /// when the pane is not in copy mode. A copy mode entered with `-e`
     /// ends when scrolling forward brings its view to the bottom.
-    pub(super) fn scroll_copy_view(
-        &mut self,
-        pane: PaneId,
-        lines: i32,
-    ) -> Option<Result<Outcome, CommandError>> {
-        let (session, target) = self.pane_in_session_mut(pane).ok()?;
+    pub(super) fn scroll_copy_view(&mut self, pane: PaneId, lines: i32) -> bool {
+        let Ok((session, target)) = self.pane_in_session_mut(pane) else {
+            return false;
+        };
         let rows = target.size.rows;
-        let mut copy = target.copy.take()?;
+        let Some(mut copy) = target.copy.take() else {
+            return false;
+        };
         copy.scroll_view(i64::from(lines), &self.copy_ctx(rows));
         if lines >= 0 || !copy.exit_at_bottom() || !copy.at_bottom(rows) {
             self.restore_copy(pane, copy);
         }
         self.mark_dirty(session);
-        Some(Ok(Outcome::PaneScrolled))
+        true
     }
 
     /// The table a key `client` typed `at` without the prefix is looked up in:
@@ -240,18 +239,14 @@ impl State {
 
     /// `pane`'s current stay in copy mode; `None` when it is not in it.
     pub(super) fn copy_run(&self, pane: PaneId) -> Option<CopyRun> {
-        self.locate(pane)
-            .and_then(|loc| self.window(loc)?.panes.get(&pane))
-            .filter(|target| target.copy.is_some())
-            .map(|target| target.copy_run)
+        let target = self.pane(pane)?;
+        target.copy.is_some().then_some(target.copy_run)
     }
 
     /// `pane`'s current selection, or its place while it has none; `None`
     /// when it is not in copy mode.
     pub(super) fn selection_run(&self, pane: PaneId) -> Option<SelectionRun> {
-        let target = self
-            .locate(pane)
-            .and_then(|loc| self.window(loc)?.panes.get(&pane))?;
+        let target = self.pane(pane)?;
         let copy = target.copy.as_ref()?;
         Some(SelectionRun {
             copy: target.copy_run,

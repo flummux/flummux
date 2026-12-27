@@ -8,8 +8,8 @@ use super::super::harness::{
     Harness, INPUT_BACKLOG, Policy, agent, asked, denied_kind, denying_pane_read, drain, human,
 };
 use super::tests::{
-    agent_pane_under, bracketed, clipboards, copied, list, names, paste, requesting_buffer_read,
-    set, writing,
+    agent_pane_under, bracketed, clipboards, copied, delete, list, names, paste, rename,
+    requesting_buffer_read, set, writing,
 };
 use crate::command::{Command, CommandKind, Outcome};
 
@@ -22,21 +22,6 @@ fn with_agent_pane() -> Harness {
 /// Lets agents run `kinds` from now on.
 fn allowing(h: &mut Harness, kinds: &[CommandKind]) {
     h.state.config.policy = Policy::with_dangerous(kinds.iter().copied(), InputMode::OwnPanes);
-}
-
-fn rename(name: Option<&str>, new_name: &str) -> Command {
-    Command::RenameBuffer {
-        name: name.map(str::to_owned),
-        new_name: new_name.to_owned(),
-        pin: None,
-    }
-}
-
-fn delete(name: Option<&str>) -> Command {
-    Command::DeleteBuffer {
-        name: name.map(str::to_owned),
-        pin: None,
-    }
 }
 
 /// Runs each command as agent 1 and checks that policy refuses it as its

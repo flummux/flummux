@@ -15,19 +15,7 @@ use crate::keys::{BoxKind, InputAction, Taker};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
 use crate::pty::PaneEvent;
-use crate::state::{Choice, Pick, State, TreeTake};
-
-/// What the boxes on a client's screen did with an input action, or whether a
-/// paste is swallowed because a box or the pane numbers were up when it
-/// began.
-enum Boxed {
-    /// Nothing: the action goes on as if no box were up.
-    Pass,
-    /// The box took it, or the paste is swallowed: it does nothing else.
-    Taken,
-    /// A tree took the key that chose this line.
-    Chose(Choice),
-}
+use crate::state::{BoxTake, Pick, State};
 
 /// The failures of one read's actions, kept until every action has run.
 #[derive(Default)]
@@ -248,7 +236,6 @@ impl State {
                 Ok(None)
             }
             ClientMessage::Resize(size) => {
-                let size = Size::new(size.cols, size.rows);
                 let cmd = Command::ResizeClient { client, size };
                 self.dispatch(&human(client), cmd).map(reply)
             }
@@ -310,7 +297,6 @@ impl State {
         target: Option<String>,
         size: Size,
     ) -> Result<Option<ServerMessage>, CommandError> {
-        let size = Size::new(size.cols, size.rows);
         self.dispatch(&human(client), Command::ResizeClient { client, size })?;
         let outcome = self.dispatch(&human(client), Command::AttachClient { client, target })?;
         Ok(reply(outcome))
@@ -426,9 +412,9 @@ impl State {
                 continue;
             };
             let result = match self.box_takes(client, &action, read) {
-                Boxed::Taken => continue,
-                Boxed::Chose(choice) => Some((true, self.run_choice(client, &choice))),
-                Boxed::Pass => self.run_action(client, focus, action, read.at),
+                BoxTake::Taken => continue,
+                BoxTake::Chose(choice) => Some((true, self.run_choice(client, &choice))),
+                BoxTake::Pass => self.run_action(client, focus, action, read.at),
             };
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
@@ -460,35 +446,31 @@ impl State {
     /// is for the box that takes the client's keys: a tree, as
     /// [`State::tree_takes`] says, or any other, as [`State::float_takes`]
     /// says.
-    fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
+    fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> BoxTake {
         if let InputAction::Paste { bytes, starts } = action {
             if !self.paste_swallowed(client, *starts, read.at) {
-                return Boxed::Pass;
+                return BoxTake::Pass;
             }
             self.paste_into_question(client, bytes, *starts, read.at);
-            return Boxed::Taken;
+            return BoxTake::Taken;
         }
         if let InputAction::Mouse(event) = action {
             return if self.mouse_in_box(client, *event, read.at) {
-                Boxed::Taken
+                BoxTake::Taken
             } else {
-                Boxed::Pass
+                BoxTake::Pass
             };
         }
         if self.taker(client, read.at) == Taker::Nobody && action.is_typed() {
-            return Boxed::Taken;
+            return BoxTake::Taken;
         }
         if self.tree_has_keys(client, read.at) {
-            return match self.tree_takes(client, action, read) {
-                TreeTake::Taken => Boxed::Taken,
-                TreeTake::Chose(choice) => Boxed::Chose(choice),
-                TreeTake::Pass => Boxed::Pass,
-            };
+            return self.tree_takes(client, action, read);
         }
         if self.float_takes(client, action, read) {
-            Boxed::Taken
+            BoxTake::Taken
         } else {
-            Boxed::Pass
+            BoxTake::Pass
         }
     }
 

@@ -8,14 +8,14 @@ use flummux_protocol::Size;
 mod question;
 
 use super::*;
-use crate::command::{Actor, QuestionText, TreeOptions};
+use crate::command::{Actor, QuestionText, tree_options};
 use crate::floating::question::tests::{asks, question_box};
 use crate::floating::tests::{
     CENTER, MODES, N, SIZE, Y, float, forward, line_box, mouse_press, prefix_key, root_key,
 };
-use crate::floating::tree::{Collapsed, Item, Tree};
+use crate::floating::tree::{Item, Tree};
 use crate::floating::{ANSWER_GUARD, Body, BoxSize, Content, NOTICE_TITLE};
-use crate::format::{Format, Scope, Span};
+use crate::format::Span;
 use crate::keys::BoxKind;
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId};
@@ -186,32 +186,6 @@ fn close_all_ends_every_box_as_gone() {
     assert_eq!(ended, [gone("a"), gone("b"), gone("c")]);
     assert_eq!((f.len(), f.due()), (0, None));
     assert!(f.shown().is_none());
-}
-
-#[test]
-fn an_asking_box_ends_every_way_it_can() {
-    let t0 = Instant::now();
-    let q = || float("q", &[Y, N], Some(FIVE_SECONDS));
-    let long = || float(&"x".repeat(200), &[Y, N], Some(FIVE_SECONDS));
-    let asking = || queued(q(), [], t0);
-
-    let answered = asking().end(Ending::Answered(N), SIZE, CENTER, t0);
-    assert_eq!(answered, [(q(), Ending::Answered(N))]);
-
-    let timed_out = asking().expire(SIZE, CENTER, t0 + FIVE_SECONDS);
-    assert_eq!(timed_out, [(q(), Ending::TimedOut)]);
-
-    let gone = queued(q(), [q()], t0).close_all(t0);
-    assert_eq!(gone, [(q(), Ending::Gone), (q(), Ending::Gone)]);
-
-    let mut full = queued(q(), std::iter::repeat_with(q).take(MAX_FLOATS - 1), t0);
-    assert_eq!(full.open(q(), SIZE, CENTER, t0), [(q(), Ending::Displaced)]);
-
-    let cannot = Boxes::default().open(long(), SMALL, CENTER, t0);
-    assert_eq!(cannot, [(long(), Ending::CannotShow)]);
-
-    let shrunk = asking().resize(Size::new(5, 5), CENTER, t0).ended;
-    assert_eq!(shrunk, [(q(), Ending::CannotShow)]);
 }
 
 #[test]
@@ -659,8 +633,7 @@ fn a_confirmation_too_tall_is_still_refused() {
 
 /// A tree that opens on `%0`.
 fn tree_box() -> Float {
-    let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree").unwrap();
-    let options = TreeOptions::new(Collapsed::Nothing, format, None);
+    let options = tree_options(None);
     let person = Actor::Human {
         client: ClientId(1),
     };

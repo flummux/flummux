@@ -7,20 +7,12 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, WaitEnd};
 
-use super::agent::{Scene, created, reply, split};
+use super::agent::{FULL, NO_ORIGIN, NOT_YOURS, Scene, created, reply, split};
+use super::reload::loaded;
 use super::wire::Wire;
 use super::*;
-use crate::testing::{config_from, fixed_pid, loaded_config};
+use crate::testing::{config_from, fixed_pid};
 
-/// What a wait on a pane the agent may not read is refused with.
-const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
-                         unless allowed in [agents] allow";
-/// What an agent started outside any pane is told when it names no target.
-const NO_ORIGIN: &str = "no target pane: this agent was not started inside a pane";
-/// What an agent with 32 replies waiting is told for any request but
-/// `Cancel`.
-const FULL: &str = "too many requests waiting for a reply, at most 32 at once: \
-                    cancel one or wait for one to be answered";
 /// The person's client.
 const PERSON: u64 = 1;
 /// The agent's client, agent 0.
@@ -841,10 +833,7 @@ fn reading_both() -> Watch {
 /// Has the state reload `agents`' `[agents]` table.
 fn reload(w: &mut Watch, agents: &str) {
     let config = config_from(&format!("[agents]\n{agents}"));
-    w.wire.state.handle(StateMsg::ConfigLoaded {
-        seq: 0,
-        result: Box::new(Ok(loaded_config(config))),
-    });
+    w.wire.state.handle(loaded(Ok(config)));
 }
 
 #[test]

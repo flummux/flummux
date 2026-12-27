@@ -277,19 +277,13 @@ impl State {
                 grabbed
                     .into_iter()
                     .chain(clicked)
-                    .any(|pane| !self.on_show_to(client, pane))
+                    .any(|pane| !self.has_on_show(client, pane))
             })
             .map(|(&client, _)| client)
             .collect();
         for client in hidden {
             self.end_gesture(client);
         }
-    }
-
-    /// Whether `pane` is on show to `client`.
-    fn on_show_to(&self, client: ClientId, pane: PaneId) -> bool {
-        self.focus(client)
-            .is_some_and(|focus| self.shown_rect(focus, pane).is_some())
     }
 
     fn set_grab(&mut self, client: ClientId, grab: Option<Grab>) {
@@ -356,7 +350,12 @@ impl State {
             Grab::Program { pane, .. } => {
                 self.send_mouse(client, focus, pane, event);
             }
-            Grab::Select(selecting) => self.release_select(client, focus, selecting),
+            Grab::Select(selecting) => {
+                // A press with no drag selected nothing.
+                if let Some(run) = selecting.run {
+                    self.copy_selected(client, selecting.pane, run);
+                }
+            }
             Grab::Border { .. } => {}
         }
     }

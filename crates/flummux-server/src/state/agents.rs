@@ -87,10 +87,11 @@ impl State {
         match *actor {
             Actor::Human { client } => Some(client),
             Actor::Agent { id, .. } => {
-                let is_its = |entry: &ClientEntry| entry.agent.as_ref().map(|seat| seat.id);
+                let is_its = |entry: &ClientEntry| entry.agent.as_ref().is_some_and(|s| s.id == id);
                 let mut clients = self.clients.iter();
-                let (&client, _) = clients.find(|(_, entry)| is_its(entry) == Some(id))?;
-                Some(client)
+                clients
+                    .find(|(_, entry)| is_its(entry))
+                    .map(|(&client, _)| client)
             }
         }
     }

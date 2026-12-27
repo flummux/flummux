@@ -18,6 +18,7 @@ use crate::floating::question::tests::asks as question;
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 use crate::policy::{Access, HIGHLIGHT_LIMIT};
 use crate::settings::ServerConfig;
+use crate::state::buffers::tests::writing;
 use crate::testing::config_from;
 use CommandKind as Kind;
 
@@ -55,14 +56,7 @@ fn made_by(maker: Actor) -> Harness {
 }
 
 fn set_buffer(name: Option<&str>, append: bool, clipboard: Option<ClientId>) -> Command {
-    Command::SetBuffer {
-        name: name.map(str::to_owned),
-        text: "x".into(),
-        append,
-        clipboard,
-        shown: None,
-        pin: None,
-    }
+    writing(name, "x", append, clipboard.map(|client| client.0))
 }
 
 fn paste(name: Option<&str>, delete: bool) -> Command {

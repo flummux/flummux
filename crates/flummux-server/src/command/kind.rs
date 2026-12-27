@@ -667,30 +667,11 @@ mod tests {
                 },
                 CommandKind::SendInput,
             ),
-            (
-                Command::copy(Some(ClientId(1)), "x".into(), false),
-                CommandKind::BufferWrite,
-            ),
         ];
         for (cmd, kind) in cases {
             assert_eq!(cmd.kind(), kind, "{cmd:?}");
             assert_eq!(cmd.focus_kinds(), [], "{cmd:?}");
         }
-    }
-
-    #[test]
-    fn copy_is_a_new_automatic_buffer_for_the_clipboard() {
-        assert_eq!(
-            Command::copy(Some(ClientId(4)), "yank".into(), false),
-            Command::SetBuffer {
-                name: None,
-                text: "yank".into(),
-                append: false,
-                clipboard: Some(ClientId(4)),
-                shown: None,
-                pin: None,
-            }
-        );
     }
 
     #[test]

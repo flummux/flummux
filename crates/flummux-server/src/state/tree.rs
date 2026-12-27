@@ -33,14 +33,15 @@ pub(crate) struct Choice {
     pub(crate) actor: Actor,
 }
 
-/// What a tree did with an input action.
+/// What the boxes on a client's screen did with an input action.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TreeTake {
-    /// The tree lets the action go on as if it were not up.
+pub(crate) enum BoxTake {
+    /// Nothing: the action goes on as if no box were up.
     Pass,
-    /// The tree took the action, which does nothing else.
+    /// A box took the action, or it is a paste swallowed because a box or
+    /// the pane numbers were up when it began: it does nothing else.
     Taken,
-    /// The tree took the key that chose this line, and closed.
+    /// A tree took the key that chose this line, and closed.
     Chose(Choice),
 }
 
@@ -106,36 +107,36 @@ impl State {
         client: ClientId,
         action: &InputAction,
         read: ReadSoFar,
-    ) -> TreeTake {
+    ) -> BoxTake {
         let paused = self
             .clients
             .get(&client)
             .is_some_and(|entry| entry.boxes.tree_is_paused(read.at));
         match *action {
             InputAction::Paste { .. } | InputAction::Focus(_) | InputAction::Mouse(_) => {
-                TreeTake::Pass
+                BoxTake::Pass
             }
-            InputAction::Key { table, .. } if table != TableId::ROOT => TreeTake::Pass,
+            InputAction::Key { table, .. } if table != TableId::ROOT => BoxTake::Pass,
             InputAction::Key { key, .. } if !read.pasted && !paused => self.press_tree(client, key),
-            InputAction::Key { .. } | InputAction::Forward(_) => TreeTake::Taken,
+            InputAction::Key { .. } | InputAction::Forward(_) => BoxTake::Taken,
         }
     }
 
     /// Acts on `key`, typed into the tree on `client`'s screen: it moves the
     /// selection, folds a line, or ends the tree, quitting it or choosing a
     /// line.
-    fn press_tree(&mut self, client: ClientId, key: Key) -> TreeTake {
+    fn press_tree(&mut self, client: ClientId, key: Key) -> BoxTake {
         let pressed = self.act_on_tree(client, |view, nodes, body| view.press(key, nodes, body));
         match pressed {
-            None => TreeTake::Pass,
-            Some(Press::Ignored | Press::Redraw) => TreeTake::Taken,
+            None => BoxTake::Pass,
+            Some(Press::Ignored | Press::Redraw) => BoxTake::Taken,
             Some(Press::Quit) => {
                 self.end_shown_float(client, Ending::Dismissed);
-                TreeTake::Taken
+                BoxTake::Taken
             }
             Some(Press::Choose(item)) => {
                 let Some(tree) = self.tree_on(client) else {
-                    return TreeTake::Pass;
+                    return BoxTake::Pass;
                 };
                 let choice = Choice {
                     item,
@@ -143,7 +144,7 @@ impl State {
                     actor: tree.actor,
                 };
                 self.end_shown_float(client, Ending::Answered(key));
-                TreeTake::Chose(choice)
+                BoxTake::Chose(choice)
             }
         }
     }

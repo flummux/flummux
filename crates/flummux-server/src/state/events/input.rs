@@ -426,7 +426,6 @@ mod tests {
     use crate::floating::{ANSWER_GUARD, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
-    use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
     use crate::testing::config_from;
 
@@ -526,9 +525,7 @@ mod tests {
 
     /// Client 1 viewing a session under `config_text`, showing a message.
     fn viewing_under(config_text: &str) -> (Harness, OutboxReceiver) {
-        let config = flummux_config::parse(config_text).unwrap();
-        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        showing_message(Harness::configured(resolved, INPUT_BACKLOG))
+        showing_message(Harness::configured(config_from(config_text), INPUT_BACKLOG))
     }
 
     /// Client 1 viewing a session under `config_text`, with a line box up.
@@ -710,22 +707,12 @@ mod tests {
         assert_eq!(err.to_string(), "can't find client: client 7");
     }
 
-    /// Shows client 1 the message `text`.
-    fn show_message(h: &mut Harness, text: &str) {
-        let cmd = Command::DisplayMessage {
-            client: ClientId(1),
-            text: text.into(),
-            overrides: MessageOverrides::default(),
-        };
-        h.run(human(1), cmd).unwrap();
-    }
-
     /// `h` with client 1 attached to a session, showing the message "hi".
     fn showing_message(mut h: Harness) -> (Harness, OutboxReceiver) {
         let rx = h.client(1, 80, 24);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
-        show_message(&mut h, "hi");
+        h.show_message(1, "hi");
         (h, rx)
     }
 
@@ -759,11 +746,10 @@ mod tests {
     /// `first` and then `read`: nothing comes of `read`, and when the deadline
     /// passes it is forwarded as typed and the message goes.
     fn assert_deadline_clears_the_message(config_text: &str, first: &[u8], read: &[u8]) {
-        let config = flummux_config::parse(config_text).unwrap();
-        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        let (mut h, _rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
+        let (mut h, _rx) =
+            showing_message(Harness::configured(config_from(config_text), INPUT_BACKLOG));
         h.state.feed_keys(ClientId(1), first);
-        show_message(&mut h, "hi");
+        h.show_message(1, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), read), []);
         assert!(has_message(&h));
         h.clock.advance(Duration::from_millis(10));
@@ -805,7 +791,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_with_options(|o| {
             o.message.kind = MessageType::Line;
         });
-        show_message(&mut h, "a long message");
+        h.show_message(1, "a long message");
         let cells = |h: &Harness| {
             h.state.clients[&ClientId(1)]
                 .message

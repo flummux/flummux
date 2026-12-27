@@ -59,7 +59,7 @@ impl State {
                 }));
             }
         };
-        let size = Size::new(asked.size.cols, asked.size.rows);
+        let size = asked.size;
         if asked.reuse
             && let Some(found) = self.session_to_reuse(asked.name.as_deref())
         {

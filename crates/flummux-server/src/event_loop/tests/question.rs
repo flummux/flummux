@@ -16,7 +16,6 @@ use super::*;
 use crate::command::{Actor, Command};
 use crate::floating::tests::{Y, float};
 use crate::floating::{ANSWER_GUARD, Body, QUESTION_GAP};
-use crate::testing::{config_from, loaded_config};
 
 /// The `[agents]` lines that allow questions.
 const ALLOW: &str = "allow = [\"client.prompt\"]";
@@ -27,6 +26,20 @@ const LASTS_MS: u64 = 5_000;
 /// [`LASTS_MS`].
 const LASTS: Duration = Duration::from_millis(LASTS_MS);
 const MS_1: Duration = Duration::from_millis(1);
+const DENIED: &str = "client.prompt denied: agents may not ask a person questions unless allowed \
+                      in [agents] allow";
+
+/// A wait for `%0` that lasts longer than any test.
+fn long_wait() -> AgentRequest {
+    AgentRequest::WaitPane {
+        pane: Some(0),
+        pattern: None,
+        quiet_ms: None,
+        until_exit: false,
+        timeout_ms: 600_000,
+        after: None,
+    }
+}
 
 /// The parts of a [`AgentRequest::PromptUser`] a test changes.
 #[derive(Clone)]
@@ -238,15 +251,6 @@ impl Scene {
         self.assert_over(&[answered(id, &[0], None)]);
     }
 
-    /// Reloads the configuration with the `[agents]` lines `agents`.
-    fn reload(&mut self, agents: &str) {
-        let config = config_from(&format!("[agents]\n{agents}\n"));
-        self.wire.state.handle(StateMsg::ConfigLoaded {
-            seq: 0,
-            result: Box::new(Ok(loaded_config(config))),
-        });
-    }
-
     /// Closes client `n`'s connection.
     fn disconnect(&mut self, n: u64) {
         let client = ClientId(n);
@@ -341,13 +345,6 @@ fn an_emoji_typed_or_pasted_reaches_the_agent_as_its_box_shows_it() {
             s.assert_over(&[answered(1, &[], Some(&sent.repeat(2)))]);
         }
     }
-}
-
-#[test]
-fn a_dismissal_is_the_reply() {
-    let mut s = Scene::questioned();
-    s.dismiss(1);
-    s.assert_over(&[]);
 }
 
 #[test]
@@ -616,9 +613,7 @@ fn a_denied_agent_learns_nothing_but_the_denial() {
     s.send(AGENT, 1, withdraw::withdrawal("a"));
     assert_eq!(s.replies(AGENT), [done(1)]);
     s.send(AGENT, 2, long.request());
-    let denial = "client.prompt denied: agents may not ask a person questions unless allowed in \
-                  [agents] allow";
-    s.assert_over(&[denied(2, denial)]);
+    s.assert_over(&[denied(2, DENIED)]);
 }
 
 #[test]

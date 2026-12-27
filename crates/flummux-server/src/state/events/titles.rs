@@ -5,6 +5,7 @@
 use flummux_protocol::ServerMessage;
 
 use super::offer;
+use crate::command::PaneFields;
 use crate::format::{Budget, Context, MAX_STEPS};
 use crate::model::{ClientId, hidden_marked};
 use crate::outbox::Delivery;
@@ -22,7 +23,7 @@ impl State {
     pub(crate) fn host_title(&self, client: ClientId) -> Option<String> {
         let format = self.config.naming.titles.as_ref()?;
         let focus = self.focus(client)?;
-        let row = self.pane_row_of(focus)?;
+        let row = self.pane_row(focus.pane, PaneFields::NONE).ok()?;
         let ctx = Context {
             row: &row,
             user: self.user_values(focus.session),

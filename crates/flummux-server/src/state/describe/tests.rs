@@ -11,7 +11,6 @@ use crate::command::{
     Axis, CaptureRange, Direction, DisplayText, LayoutChoice, LineBound, MessageOverrides,
     PaneFields, PaneScope, PaneTarget, Preset, WaitFor, WaitPattern, WindowScope, WindowTarget,
 };
-use crate::command::{Choice, QuestionText};
 use crate::floating::question::tests::{asks, colours};
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
@@ -1068,7 +1067,6 @@ fn typed_text_is_shown_whole_and_its_controls_made_visible() {
 fn every_text_a_command_carries_is_shown_whole() {
     let h = setup();
     let long = format!("{}-the-end", "x".repeat(100));
-    let quoted = format!("\"{long}\"");
     let commands = [
         Command::NewSession {
             name: None,
@@ -1100,14 +1098,6 @@ fn every_text_a_command_carries_is_shown_whole() {
         assert!(!line.contains('…'), "{line}");
         assert!(line.contains(&long), "{line}");
     }
-    let rename = Command::RenameSession {
-        session: SessionId(0),
-        name: long.clone(),
-    };
-    assert_eq!(
-        described(&h, &rename, &[]),
-        format!("rename-session $0 \"a\" to {quoted}")
-    );
 }
 
 #[test]

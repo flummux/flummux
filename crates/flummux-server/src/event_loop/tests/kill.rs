@@ -1,6 +1,6 @@
 //! Closing and renaming sessions and windows from a command line or a key.
 
-use super::agent::{agent, split};
+use super::agent::{Scene, agent, reply, split};
 use super::cli::{Fixture, run, solo};
 use super::*;
 
@@ -117,65 +117,39 @@ async fn a_bound_kill_session_ends_the_session_of_the_client_that_pressed_it() {
     rig.ends_once_gone(1).await;
 }
 
-/// The clients of a rig whose session `w` has a person (client 1), an agent
-/// started in `%0` (client 2) and a command-line client 3.
-struct Crowd {
-    rig: Rig,
-    agent: OutboxReceiver,
-    cli: OutboxReceiver,
-    _person: OutboxReceiver,
-    _first: FakePane,
+/// An agent started in `%0` of a person's session `w`, and a command-line
+/// client 3.
+async fn crowd() -> (Scene, OutboxReceiver) {
+    let scene = Scene::new(Some(0)).await;
+    let cli = scene.rig.connect(3, OUTBOX).await;
+    (scene, cli)
 }
 
-impl Crowd {
-    async fn new() -> Crowd {
-        let rig = Rig::start();
-        let (person, first) = rig.create_with_pane().await;
-        let agent = agent(&rig, 2, Some(0), 0).await;
-        let cli = rig.connect(3, OUTBOX).await;
-        Crowd {
-            rig,
-            agent,
-            cli,
-            _person: person,
-            _first: first,
-        }
-    }
-
-    /// Has the command-line client kill session `w`.
-    async fn kill_w(&mut self) {
-        let line = ["kill-session", "-t", "w"];
-        assert_eq!(run(&self.rig, 3, &mut self.cli, &line, None).await, None);
-    }
-
-    /// Asserts that the agent is next sent the error `why` in reply to
-    /// request 1.
-    async fn agent_refused(&mut self, why: &str) {
-        let result = Err(why.to_owned());
-        let refused = ServerMessage::AgentReply { id: 1, result };
-        assert_eq!(recv(&mut self.agent).await, refused);
-    }
+/// Has the command-line client kill session `w`.
+async fn kill_w(scene: &Scene, cli: &mut OutboxReceiver) {
+    let line = ["kill-session", "-t", "w"];
+    assert_eq!(run(&scene.rig, 3, cli, &line, None).await, None);
 }
 
 #[tokio::test]
 async fn killing_the_session_an_agent_runs_in_leaves_it_working() {
-    let mut c = Crowd::new().await;
-    c.kill_w().await;
-    c.rig.request(2, split(1, None, false)).await;
-    c.agent_refused("can't find pane: %0").await;
+    let (mut s, mut cli) = crowd().await;
+    kill_w(&s, &mut cli).await;
+    let refused = s.ask(split(1, None, false)).await;
+    assert_eq!(refused, reply(1, Err("can't find pane: %0".into())));
 }
 
 #[tokio::test]
 async fn killing_a_session_answers_the_agents_owed_start() {
-    let mut c = Crowd::new().await;
-    let release = c.rig.hold_next_spawn();
-    c.rig.request(2, split(1, None, false)).await;
-    c.kill_w().await;
-    c.agent_refused("%1 was closed before its process started")
-        .await;
+    let (mut s, mut cli) = crowd().await;
+    let release = s.rig.hold_next_spawn();
+    s.rig.request(2, split(1, None, false)).await;
+    kill_w(&s, &mut cli).await;
+    let closed = "%1 was closed before its process started";
+    assert_eq!(recv(&mut s.agent).await, reply(1, Err(closed.into())));
     release.send(()).expect("the start is waiting");
-    c.rig.settle().await;
-    assert_eq!(queued(&mut c.agent), []);
+    s.rig.settle().await;
+    assert_eq!(queued(&mut s.agent), []);
 }
 
 #[tokio::test]

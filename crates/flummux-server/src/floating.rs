@@ -479,12 +479,7 @@ impl Screen {
     /// for [`BoxPosition::Center`], the window area for any other.
     pub(crate) fn area(self, position: BoxPosition) -> Rect {
         match position {
-            BoxPosition::Center => Rect {
-                col: 0,
-                row: 0,
-                cols: self.size.cols,
-                rows: self.size.rows,
-            },
+            BoxPosition::Center => Rect::at_origin(self.size),
             _ => self.window,
         }
     }
@@ -495,12 +490,7 @@ impl From<Size> for Screen {
     fn from(size: Size) -> Screen {
         Screen {
             size,
-            window: Rect {
-                col: 0,
-                row: 0,
-                cols: size.cols,
-                rows: size.rows,
-            },
+            window: Rect::at_origin(size),
         }
     }
 }
@@ -520,12 +510,7 @@ fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Pan
         Body::Text(content) | Body::Line { content, .. } | Body::Tree { content, .. } => content,
     };
     match float.size {
-        BoxSize::Fill => {
-            let mut panel = full_panel(content, screen.window.size())?;
-            panel.rect.col = screen.window.col;
-            panel.rect.row = screen.window.row;
-            Some(panel)
-        }
+        BoxSize::Fill => full_panel(content, screen.window),
         BoxSize::Fit => lay_out(content, screen, position)
             .or_else(|| lay_out(content, screen, BoxPosition::Center)),
     }
@@ -648,6 +633,19 @@ impl ReadSoFar {
 }
 
 impl Shown {
+    /// Its message for the line instead, if it is one.
+    fn into_unshown(self) -> Option<Unshown> {
+        let Body::Message(notice) = self.float.body else {
+            return None;
+        };
+        Some(Unshown {
+            notice,
+            layer: self.float.layer.of_messages()?,
+            expiry: self.due,
+            nth: self.nth,
+        })
+    }
+
     /// Shows it laid out as `panel`, from the line it was scrolled to if
     /// that leaves the view full, and with the highlighted row of a question
     /// in view. At another width its lines are others, so that what was seen

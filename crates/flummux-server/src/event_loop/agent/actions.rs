@@ -125,6 +125,7 @@ fn command(
             BreakPane => pane_id(pane), focus;
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
+            NewWindow => session_id(session), command, cwd, focus;
             HighlightPane => pane_id(pane), duration_ms;
             SetOption => session_id(session), name, value;
             KillSession => session_id(session);
@@ -144,13 +145,6 @@ fn command(
             AgentRequest::NewSession { name, command, cwd } => {
                 Ok(create::new_session(name, command, cwd, state.default_size()))
             }
-            AgentRequest::NewWindow {
-                session,
-                command,
-                cwd,
-                focus,
-            } => session_id(session)
-                .map(|session| create::new_window(session, command, cwd, focus)),
             AgentRequest::SelectPane { pane, step } => {
                 pane_id(pane).and_then(|pane| select_pane(state, pane, step))
             }
@@ -347,7 +341,7 @@ fn reply_to(
             | CommandKind::SetOption,
             _,
         ) => Reply::Now(Ok(AgentReply::Done)),
-        (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),
+        (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Box::new(Reload)),
         _ => return None,
     };
     Some(reply)

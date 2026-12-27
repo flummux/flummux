@@ -318,11 +318,7 @@ impl Harness {
 
     /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
     pub(super) fn viewed_twice(second: Size) -> (Harness, [OutboxReceiver; 2]) {
-        let config = ServerConfig {
-            policy: Policy::safe(),
-            ..test_config()
-        };
-        Harness::viewed_twice_configured(config, second)
+        Harness::viewed_twice_configured(test_config(), second)
     }
 
     /// Like [`Harness::viewed_twice`], run by `config`.
@@ -1002,8 +998,7 @@ pub(super) fn assert_start_answered(h: &mut Harness, cli: &mut OutboxReceiver) {
 
 /// The text on client 1's message line, if it shows one.
 pub(super) fn row_message(h: &Harness) -> Option<String> {
-    let message = h.state.clients[&ClientId(1)].message.as_ref();
-    message.map(crate::model::Message::text)
+    h.state.line_on(ClientId(1))
 }
 
 /// A wait of up to 30 s with no other end, from output cursor `after` when
