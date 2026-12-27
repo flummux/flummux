@@ -114,6 +114,20 @@ async fn command_errors_are_reported_not_fatal() {
     attaches_to_the_one_pane(&rig, &mut rx).await;
 }
 
+#[test]
+fn an_attach_to_a_missing_session_still_records_the_clients_size() {
+    let mut wire = Wire::in_session();
+    wire.queued(1);
+    let grown = Size::new(SIZE.cols + 5, SIZE.rows + 3);
+    wire.request(1, attach_session("nope", grown));
+    wire.state.render_dirty();
+    let message = "can't find session: nope".to_owned();
+    let told = wire.queued(1);
+    assert!(told.contains(&ServerMessage::Error { message }), "{told:?}");
+    let drawn = |msg: &ServerMessage| matches!(msg, ServerMessage::Frame(f) if f.size == grown);
+    assert!(told.iter().any(drawn), "{told:?}");
+}
+
 #[tokio::test]
 async fn new_session_named_like_an_id_attaches_to_itself() {
     let (rig, _w) = Rig::with_viewer().await;

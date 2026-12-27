@@ -85,6 +85,7 @@ impl State {
             session,
             name,
             pane,
+            ..
         } = outcome
         else {
             return Ok(reply(outcome));

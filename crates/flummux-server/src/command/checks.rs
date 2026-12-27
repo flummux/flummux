@@ -25,10 +25,8 @@ pub(crate) enum Check<'a> {
     /// `destroy-unattached` is on for it: leaving it may end it.
     Leave(ClientId),
     /// [`Check::Leave`], unless the client already shows the session it is
-    /// moved to: the one the target names, or the one a person created or
-    /// attached to last when the target is `None`. A target that is given but
-    /// cannot be resolved to a session counts as a move away.
-    MoveTo(ClientId, Option<&'a str>),
+    /// moved to. A session that does not exist counts as a move away.
+    MoveTo(ClientId, SessionId),
     /// This kind on the buffer a paste of this name types; nothing when no
     /// buffer is named and there is none to paste.
     Paste(CommandKind, Option<&'a str>),
@@ -177,9 +175,7 @@ impl Command {
                 pane, kill: true, ..
             } => vec![Check::Stop(*pane)],
             Command::HighlightPane { .. } => vec![Check::HighlightRate],
-            Command::AttachClient { client, target } => {
-                vec![Check::MoveTo(*client, target.as_deref())]
-            }
+            Command::AttachClient { client, session } => vec![Check::MoveTo(*client, *session)],
             Command::DetachClient { client, .. } => vec![Check::Leave(*client)],
             Command::SetOption {
                 session,

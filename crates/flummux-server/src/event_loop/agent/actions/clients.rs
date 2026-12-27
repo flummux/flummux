@@ -8,7 +8,7 @@ use flummux_protocol::{
     AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition, PromptOption,
 };
 
-use super::super::{Confirming, Reply, unmapped};
+use super::super::{Confirming, Reply};
 use super::same_variants;
 use crate::command::{
     Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, QuestionError,
@@ -65,7 +65,7 @@ pub(super) fn answer(
             };
             Reply::waited(ask(state, actor, id, asks, timeout_ms, wait_ms))
         }
-        request => unmapped(state, actor, origin, request),
+        _ => Reply::Internal,
     }
 }
 

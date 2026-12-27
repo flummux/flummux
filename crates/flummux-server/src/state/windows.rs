@@ -65,7 +65,7 @@ impl State {
             select(session, window);
         }
         self.mark_dirty(loc.session);
-        Ok(Outcome::PaneBroken { window })
+        Ok(Outcome::PaneBroken { window, pane })
     }
 
     pub(super) fn select_window(
@@ -670,7 +670,8 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let pane = open_running(&mut h, &["top"]);
         h.split(pane.0, Axis::LeftRight, false);
-        let Ok(Outcome::PaneBroken { window }) = h.run(human(1), break_pane(pane.0, false)) else {
+        let Ok(Outcome::PaneBroken { window, .. }) = h.run(human(1), break_pane(pane.0, false))
+        else {
             panic!("break-pane failed");
         };
         assert_eq!(h.session(0).windows[&window].name, "top");
@@ -712,7 +713,13 @@ mod tests {
         let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
         h.requests(0);
         let outcome = h.run(human(1), break_pane(1, focus));
-        assert!(matches!(outcome, Ok(Outcome::PaneBroken { window: W1 })));
+        assert!(matches!(
+            outcome,
+            Ok(Outcome::PaneBroken {
+                window: W1,
+                pane: P1
+            })
+        ));
         (h, rx)
     }
 
@@ -813,7 +820,13 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_agent_split();
         h.human_selects(1);
         let outcome = h.run(agent(7), break_pane(1, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window: W1 }));
+        assert_eq!(
+            outcome.ok(),
+            Some(Outcome::PaneBroken {
+                window: W1,
+                pane: P1
+            })
+        );
         assert_eq!(h.focus_of(0), (P0, None));
         assert_eq!(h.session(0).active, W0);
     }

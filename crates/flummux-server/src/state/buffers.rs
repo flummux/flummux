@@ -91,7 +91,9 @@ impl State {
         new_name: &str,
     ) -> Result<Outcome, CommandError> {
         self.buffers.rename(name, new_name, actor.agent())?;
-        Ok(Outcome::BufferRenamed)
+        Ok(Outcome::BufferRenamed {
+            name: new_name.to_owned(),
+        })
     }
 
     /// Deletes the paste buffer `name`, or the newest automatic one.
@@ -731,7 +733,10 @@ pub(super) mod tests {
             new_name: "kept".into(),
             pin: None,
         };
-        assert_eq!(h.run(human(1), rename).ok(), Some(Outcome::BufferRenamed));
+        let renamed = Outcome::BufferRenamed {
+            name: "kept".into(),
+        };
+        assert_eq!(h.run(human(1), rename).ok(), Some(renamed));
         assert_eq!(names(&mut h), ["kept"]);
         let delete = Command::DeleteBuffer {
             name: Some("kept".into()),

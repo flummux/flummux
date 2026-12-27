@@ -130,10 +130,9 @@ impl State {
                     dimensions(*size)
                 )
             }
-            Command::AttachClient {
-                target: Some(target),
-                ..
-            } => format!(" to {}", quoted(target)),
+            Command::AttachClient { session, .. } => {
+                format!(" to {}", quoted(&session.to_string()))
+            }
             Command::ResizeClient { size, .. } => format!(" to {}", dimensions(*size)),
             Command::SendInput { bytes, .. } => {
                 format!(": {}", quoted(&String::from_utf8_lossy(bytes)))

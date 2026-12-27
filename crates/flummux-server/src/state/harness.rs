@@ -440,11 +440,8 @@ impl Harness {
     }
 
     pub(super) fn attach(&mut self, n: u64, target: Option<&str>) -> Result<Outcome, CommandError> {
-        let cmd = Command::AttachClient {
-            client: ClientId(n),
-            target: target.map(str::to_owned),
-        };
-        self.run(human(n), cmd)
+        let session = self.state.find_session(target.map(str::to_owned))?;
+        self.run(human(n), Command::show_session(ClientId(n), session))
     }
 
     pub(super) fn detach(&mut self, n: u64) {

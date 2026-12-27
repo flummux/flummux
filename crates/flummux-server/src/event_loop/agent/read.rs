@@ -19,7 +19,7 @@ use flummux_protocol::{
     AgentReply, AgentRequest, PaneInfo, PanesOf, SessionInfo, WindowInfo, WindowsOf,
 };
 
-use super::{Reply, unmapped};
+use super::Reply;
 use crate::command::{
     Actor, CaptureRange, Command, CommandError, LineBound, Outcome, PaneFields, PaneRow, PaneScope,
     SessionRow, WaitFor, WindowRow, WindowScope,
@@ -29,11 +29,6 @@ use crate::state::State;
 
 /// The reply to `request`, a read from `actor`, whose origin pane is
 /// `origin`.
-///
-/// [`route`](super::State::route) hands this only the capture, the three
-/// listings and the wait (`WaitPane`). The last arm answers any other
-/// request with [`unmapped`], so that the match is exhaustive: `route`
-/// never reaches it.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -90,7 +85,7 @@ pub(super) fn answer(
                 wait(state, &owner, outcome)
             })
         }
-        request => unmapped(state, actor, origin, request),
+        _ => Reply::Internal,
     }
 }
 
@@ -143,7 +138,7 @@ impl Aim<'_> {
 /// The reply to a read: the lines of a capture, each followed by `\n`, or
 /// the rows of a listing, each pane's creator named by its label while that
 /// agent is connected.
-fn read(state: &mut State, outcome: Outcome) -> Result<Reply, Outcome> {
+fn read(state: &mut State, outcome: Outcome) -> Reply {
     let reply = match outcome {
         Outcome::PaneCaptured { lines } => AgentReply::Captured {
             text: lines.iter().flat_map(|line| [line, "\n"]).collect(),
@@ -157,22 +152,22 @@ fn read(state: &mut State, outcome: Outcome) -> Result<Reply, Outcome> {
         Outcome::PanesListed { rows, .. } => AgentReply::Panes {
             panes: rows.into_iter().map(|row| pane_info(state, row)).collect(),
         },
-        other => return Err(other),
+        _ => return Reply::Internal,
     };
-    Ok(Reply::Now(Ok(reply)))
+    Reply::Now(Ok(reply))
 }
 
 /// The reply to a wait: the entry that answers one that began once it ends,
 /// or the answer to one that was over as it began.
-fn wait(state: &State, actor: &Actor, outcome: Outcome) -> Result<Reply, Outcome> {
+fn wait(state: &State, actor: &Actor, outcome: Outcome) -> Reply {
     match outcome {
         Outcome::WaitStarted { pane, until, exit } => {
-            Ok(Reply::Later(state.wait_entry(actor, pane, until, exit)))
+            Reply::Later(state.wait_entry(actor, pane, until, exit))
         }
         Outcome::WaitEnded { ended, text, cut } => {
-            Ok(Reply::Now(Ok(AgentReply::Waited { ended, text, cut })))
+            Reply::Now(Ok(AgentReply::Waited { ended, text, cut }))
         }
-        other => Err(other),
+        _ => Reply::Internal,
     }
 }
 
