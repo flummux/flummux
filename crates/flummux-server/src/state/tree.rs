@@ -15,6 +15,7 @@ use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
 
+mod choice;
 mod preview;
 mod rows;
 

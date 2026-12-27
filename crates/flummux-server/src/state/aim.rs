@@ -1,13 +1,47 @@
-//! Aiming a binding: the focus its `-t` target names and the pane its `-s`
-//! source names, read from the state on the human's behalf before the
-//! binding becomes a command.
+//! From a binding to the command it stands for: the branch of an
+//! `if-pane-command`, the focus its `-t` target names and the pane its `-s`
+//! source names, all read from the state on the human's behalf. Key presses,
+//! command lines and `choose-tree` templates all come through here.
 
 use super::State;
-use crate::bindings::{Binding, BindingTarget, PaneRef};
-use crate::command::CommandError;
+use crate::bindings::{Binding, BindingTarget, PaneRef, command_for, send_keys_command};
+use crate::command::{Command, CommandError, Requester};
 use crate::model::{Focus, PaneId};
 
 impl State {
+    /// The name of the process in `pane`'s foreground, if it can be read.
+    pub(crate) fn pane_command(&self, pane: PaneId) -> Option<String> {
+        self.probe(pane)?.command()
+    }
+
+    /// The binding that runs for `binding` when a client is looking at
+    /// `focus`: `binding` itself, or the branch of each `if-pane-command` that
+    /// the active pane's foreground process selects. `None` when the branch
+    /// taken is missing. A process whose name cannot be read matches nothing.
+    pub(crate) fn resolve_binding<'a>(
+        &self,
+        binding: &'a Binding,
+        focus: Focus,
+    ) -> Option<&'a Binding> {
+        let Binding::IfPaneCommand {
+            pattern,
+            then,
+            otherwise,
+        } = binding
+        else {
+            return Some(binding);
+        };
+        let matched = self
+            .pane_command(focus.pane)
+            .is_some_and(|name| pattern.is_match(&name));
+        let branch = if matched {
+            Some(then)
+        } else {
+            otherwise.as_ref()
+        };
+        self.resolve_binding(branch?, focus)
+    }
+
     /// Where `binding` acts when it is run from `current`: the focus its
     /// `-t` target names, or `current` for a binding without one.
     ///
@@ -40,6 +74,63 @@ impl State {
             Some(pane) => Ok(pane.resolve(&self.sessions, current.session)?.pane),
             None => Ok(current.pane),
         }
+    }
+
+    /// The command a resolved `binding` stands for when `requester` is
+    /// looking at `focus`, aimed at the focus its `-t` target names, or
+    /// `None` when it has nothing to run.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of a `-t` or `-s` target that names nothing, or
+    /// of a `-c` directory that cannot be told or is relative
+    /// ([`State::launch_command`]).
+    pub(crate) fn command_for_binding(
+        &self,
+        binding: &Binding,
+        requester: Requester,
+        focus: Focus,
+    ) -> Result<Option<Command>, CommandError> {
+        let current = focus;
+        let focus = self.aim(binding, focus)?;
+        let pane = focus.pane;
+        Ok(match binding {
+            Binding::SendPrefix { second } => {
+                let keys = &self.config.keys;
+                let byte = if *second {
+                    keys.prefix2()
+                } else {
+                    Some(keys.prefix())
+                };
+                byte.map(|byte| Command::SendInput {
+                    pane,
+                    bytes: vec![byte],
+                    typed: true,
+                })
+            }
+            Binding::SendKeys(keys) => self
+                .pane_modes(pane)
+                .and_then(|modes| send_keys_command(pane, keys, modes)),
+            Binding::JoinPane {
+                source,
+                axis,
+                focus: select,
+                ..
+            } => Some(Command::JoinPane {
+                pane: self.source_pane(source.as_ref(), current)?,
+                beside: pane,
+                axis: *axis,
+                focus: *select,
+            }),
+            Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
+            Binding::NewWindow { .. } | Binding::RespawnPane { .. } | Binding::SplitPane { .. } => {
+                self.launch_command(binding, focus)?
+            }
+            Binding::SwitchSession(_) => {
+                Some(Command::show_session(requester.client(), focus.session))
+            }
+            binding => command_for(binding, requester, focus),
+        })
     }
 }
 
