@@ -242,9 +242,9 @@ pub(crate) enum FormatError {
     #[error("a conditional #{{?...}} needs a condition")]
     EmptyCondition,
     /// A construct given the wrong number of arguments.
-    #[error("{construct} takes {takes}, given {given}")]
+    #[error("#{{{construct}}} takes {takes}, given {given}")]
     Arity {
-        /// The construct, such as `#{==:}`.
+        /// What starts the construct after its `#{`, such as `==:`.
         construct: &'static str,
         /// What it takes, such as `2 values`.
         takes: &'static str,
@@ -508,9 +508,7 @@ impl Format {
     /// The command of every `#(command)` in the format, in order, repeats
     /// included.
     pub(crate) fn commands(&self) -> Vec<&str> {
-        let mut commands = Vec::new();
-        parse::commands(&self.nodes, &mut commands);
-        commands
+        parse::commands(&self.nodes)
     }
 
     /// The text the format was parsed from.

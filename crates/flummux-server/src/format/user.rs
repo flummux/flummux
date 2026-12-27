@@ -60,27 +60,19 @@ impl UserOptions {
         let mut options = BTreeMap::new();
         for (name, written) in table {
             let at = || format!("{TABLE} {name}");
+            let error = |message| SettingsError { at: at(), message };
             if !is_user_option_name(name) {
-                return Err(SettingsError {
-                    at: at(),
-                    message: format!(
-                        "a user option name is 1 to {MAX_USER_OPTION_NAME} letters, digits, - or _"
-                    ),
-                });
+                return Err(error(format!(
+                    "a user option name is 1 to {MAX_USER_OPTION_NAME} letters, digits, - or _"
+                )));
             }
             if written.len() > MAX_FORMAT_BYTES {
-                return Err(SettingsError {
-                    at: at(),
-                    message: format!("longer than {MAX_FORMAT_BYTES} bytes"),
-                });
+                return Err(error(format!("longer than {MAX_FORMAT_BYTES} bytes")));
             }
             let environment = reading.environment();
             let text = environment
                 .substitute(written)
-                .map_err(|error| SettingsError {
-                    at: at(),
-                    message: error.to_string(),
-                })?;
+                .map_err(|unread| error(unread.to_string()))?;
             let format = Format::parse_in(written, Scope::Pane, TABLE, Some(environment));
             reading.note_unset(&at(), written);
             options.insert(name.clone(), UserOption { text, format });
