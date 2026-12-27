@@ -503,7 +503,10 @@ async fn write_task<W: PaneWriter>(
     tokio::select! {
         biased;
         Ok(OutputFailed) = read_failed => {}
-        typed = type_queued(writer, input, &mut sizes, &mut handle_dropped) => {
+        // Dropping the handle abandons queued input and an in-flight write
+        // alike: the pane is going away, so nobody wants them delivered.
+        _ = &mut handle_dropped => return,
+        typed = type_queued(writer, input, &mut sizes) => {
             if let Err(err) = typed {
                 tracing::warn!(%err, "writing to the pane failed; hanging up its process");
                 let _ = hangup.send(InputFailed);
@@ -515,7 +518,7 @@ async fn write_task<W: PaneWriter>(
 }
 
 /// Types `input` into the pane and applies the newest of `sizes`, until the
-/// handle is dropped. A size is applied before the next write starts and
+/// input ends. A size is applied before the next write starts and
 /// while a write waits on the child, so input the child is not reading never
 /// holds it back. A size the PTY refuses is logged and the pane keeps its old
 /// size.
@@ -527,26 +530,15 @@ async fn type_queued<W: PaneWriter>(
     mut writer: W,
     mut input: Drain,
     sizes: &mut watch::Receiver<Size>,
-    handle_dropped: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
     loop {
-        // Dropping the handle abandons queued input and an in-flight write
-        // alike: the pane is going away, so nobody wants them delivered.
-        let delivery = tokio::select! {
+        tokio::select! {
             biased;
-            _ = &mut *handle_dropped => return Ok(()),
-            Ok(()) = sizes.changed() => {
-                apply_size(&writer, sizes);
-                continue;
-            }
+            Ok(()) = sizes.changed() => apply_size(&writer, sizes),
             bytes = input.recv() => {
                 let Some(bytes) = bytes else { return Ok(()) };
-                write_through(&mut writer, &bytes, sizes, handle_dropped).await?
+                write_through(&mut writer, &bytes, sizes).await?;
             }
-        };
-        match delivery {
-            Delivery::Written => {}
-            Delivery::Abandoned => return Ok(()),
         }
     }
 }
@@ -559,14 +551,6 @@ struct InputFailed;
 /// Sent by the read task to the write task when a read failed.
 #[derive(Debug)]
 struct OutputFailed;
-
-/// How a write handed to [`write_through`] ended.
-enum Delivery {
-    /// Every byte reached the PTY.
-    Written,
-    /// The handle dropped before the write finished.
-    Abandoned,
-}
 
 /// Applies the newest size in `sizes` to the PTY, marking it seen. A size
 /// the PTY refuses is logged and the pane keeps its old size: a pane whose
@@ -585,13 +569,11 @@ async fn write_through<W: PaneWriter>(
     writer: &mut W,
     bytes: &[u8],
     sizes: &mut watch::Receiver<Size>,
-    handle_dropped: &mut oneshot::Receiver<()>,
-) -> Result<Delivery, String> {
+) -> Result<(), String> {
     let mut offset = 0;
     while offset < bytes.len() {
         tokio::select! {
             biased;
-            _ = &mut *handle_dropped => return Ok(Delivery::Abandoned),
             Ok(()) = sizes.changed() => apply_size(writer, sizes),
             written = writer.write(&bytes[offset..]) => match written? {
                 0 => return Err("the pane accepted no input".to_owned()),
@@ -599,7 +581,7 @@ async fn write_through<W: PaneWriter>(
             },
         }
     }
-    Ok(Delivery::Written)
+    Ok(())
 }
 
 /// What the read task needs from a pane's output side. A trait only so tests
