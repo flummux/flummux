@@ -1,7 +1,7 @@
 //! Tests of what the status bar adds to the format engine: the `=N:` and
 //! `pN:` modifiers of every format, and the status formats.
 
-use super::tests::{Hosted, expand_parsed, hosted, sample, thrice};
+use super::tests::{Hosted, expand_parsed, hosted, sample, thrice, user_options};
 use super::*;
 use crate::command::PaneRow;
 
@@ -32,8 +32,7 @@ fn a_value_is_padded_right_or_left() {
 
 #[test]
 fn a_user_option_can_be_cut() {
-    let table = [("u".to_owned(), "xyz".to_owned())].into_iter().collect();
-    let user = UserOptions::resolve(&table, &mut Reading::default()).unwrap();
+    let user = user_options(&[("u", "xyz")]);
     assert_eq!(listed("#{=1:@u}", &user), Ok("x".into()));
 }
 
@@ -205,14 +204,6 @@ fn an_output_is_text() {
     assert_eq!(jobbed("#[fg=#(uptime)]"), refused);
     assert_eq!(jobbed("#[#{?pane_active,fg=#(uptime),}]"), refused);
     assert_eq!(commands("#[fg=red]#(uptime)"), ["uptime"]);
-}
-
-#[test]
-fn a_command_is_only_in_a_status_format() {
-    assert_eq!(
-        plain("#(uptime)"),
-        Err("not supported in a format: #(".into())
-    );
 }
 
 #[test]

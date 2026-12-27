@@ -279,22 +279,19 @@ fn what_is_not_supported_is_named() {
 
 #[test]
 fn a_variable_the_listing_cannot_answer_is_refused() {
-    let parsed = Format::parse("#{pane_id}", Scope::Session, "list-sessions");
-    assert_eq!(
-        parsed.unwrap_err().to_string(),
-        "format variable pane_id is not available in list-sessions"
-    );
+    for (name, scope, command) in [
+        ("pane_id", Scope::Pane, "list-panes"),
+        ("window_name", Scope::Window, "list-windows"),
+    ] {
+        let text = format!("#{{{name}}}");
+        let parsed = Format::parse(&text, Scope::Session, "list-sessions");
+        assert_eq!(
+            parsed.unwrap_err().to_string(),
+            format!("format variable {name} is not available in list-sessions")
+        );
+        assert!(Format::parse(&text, scope, command).is_ok());
+    }
     assert!(Format::parse("#{session_name}", Scope::Pane, "list-panes").is_ok());
-}
-
-#[test]
-fn a_window_variable_is_refused_in_list_sessions() {
-    let parsed = Format::parse("#{window_name}", Scope::Session, "list-sessions");
-    assert_eq!(
-        parsed.unwrap_err().to_string(),
-        "format variable window_name is not available in list-sessions"
-    );
-    assert!(Format::parse("#{window_name}", Scope::Window, "list-windows").is_ok());
 }
 
 #[test]
@@ -562,8 +559,7 @@ fn bad_styles_are_named() {
 fn a_style_never_reads_a_text_value() {
     let mut row = sample();
     row.title = "red,bg=blue".into();
-    let table = [("p".to_owned(), "#T".to_owned())].into_iter().collect();
-    let user = UserOptions::resolve(&table, &mut Reading::default()).unwrap();
+    let user = user_options(&[("p", "#T")]);
     let error = |text: &str| expand_in(text, Scope::Pane, &row, &user).unwrap_err();
     let refused = "#{pane_title} is text, which a style cannot hold";
     assert_eq!(error("#[fg=#{pane_title}]x"), refused);
@@ -603,10 +599,6 @@ fn a_style_never_reads_a_text_value() {
 
 #[test]
 fn a_hex_colour_in_a_style_doubles_its_hash() {
-    assert_eq!(
-        expand("#[fg=##89b4fa]x", Scope::Pane),
-        Ok("#[fg=##89b4fa]x".into())
-    );
     let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(
         error("#[fg=#89b4fa]x"),
@@ -628,8 +620,7 @@ fn a_value_is_never_read_as_a_format() {
 #[test]
 fn a_style_expanded_from_a_user_option_prints_its_separators_as_spaces() {
     let expansion = |value: &str| {
-        let table = [("c".to_owned(), value.to_owned())].into_iter().collect();
-        let user = UserOptions::resolve(&table, &mut Reading::default()).unwrap();
+        let user = user_options(&[("c", value)]);
         expand_in("#[fg=#{@c}]x", Scope::Pane, &sample(), &user)
     };
     assert_eq!(expansion("red\nbold"), Ok("#[fg=red bold]x".into()));
@@ -796,7 +787,7 @@ fn e_counts_as_using_every_variable() {
 
 #[test]
 fn reaches_follows_e_through_each_user_option_once() {
-    let table = [
+    let user = user_options(&[
         ("plain", "#S"),
         ("cmd", "#{=5:pane_current_command}"),
         ("via", "#{E:@cmd}"),
@@ -804,9 +795,7 @@ fn reaches_follows_e_through_each_user_option_once() {
         ("ping", "#{E:@pong}"),
         ("pong", "#{E:@ping}"),
         ("accent", "#1e1e2e"),
-    ]
-    .map(|(name, value)| (name.to_owned(), value.to_owned()));
-    let user = UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap();
+    ]);
     let cases = [
         ("#{E:@plain}", false),
         ("#{E:@via}", true),

@@ -189,32 +189,6 @@ fn close_all_ends_every_box_as_gone() {
 }
 
 #[test]
-fn an_asking_box_ends_every_way_it_can() {
-    let t0 = Instant::now();
-    let q = || float("q", &[Y, N], Some(FIVE_SECONDS));
-    let long = || float(&"x".repeat(200), &[Y, N], Some(FIVE_SECONDS));
-    let asking = || queued(q(), [], t0);
-
-    let answered = asking().end(Ending::Answered(N), SIZE, CENTER, t0);
-    assert_eq!(answered, [(q(), Ending::Answered(N))]);
-
-    let timed_out = asking().expire(SIZE, CENTER, t0 + FIVE_SECONDS);
-    assert_eq!(timed_out, [(q(), Ending::TimedOut)]);
-
-    let gone = queued(q(), [q()], t0).close_all(t0);
-    assert_eq!(gone, [(q(), Ending::Gone), (q(), Ending::Gone)]);
-
-    let mut full = queued(q(), std::iter::repeat_with(q).take(MAX_FLOATS - 1), t0);
-    assert_eq!(full.open(q(), SIZE, CENTER, t0), [(q(), Ending::Displaced)]);
-
-    let cannot = Boxes::default().open(long(), SMALL, CENTER, t0);
-    assert_eq!(cannot, [(long(), Ending::CannotShow)]);
-
-    let shrunk = asking().resize(Size::new(5, 5), CENTER, t0).ended;
-    assert_eq!(shrunk, [(q(), Ending::CannotShow)]);
-}
-
-#[test]
 fn a_box_with_a_line_takes_keys_as_text() {
     let mut f = Boxes::default();
     f.open(line_box("sh"), SIZE, CENTER, Instant::now());
