@@ -64,7 +64,7 @@ impl State {
         if focus {
             select(session, window);
         }
-        self.relayout(loc.session);
+        self.mark_dirty(loc.session);
         Ok(Outcome::PaneBroken { window })
     }
 

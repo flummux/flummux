@@ -31,8 +31,8 @@ impl State {
         if emptied {
             self.remove_window(from);
         }
-        self.relayout(from.session);
-        self.relayout(to.session);
+        self.mark_dirty(from.session);
+        self.mark_dirty(to.session);
         Ok(Outcome::PaneJoined)
     }
 

@@ -709,14 +709,6 @@ impl State {
         id
     }
 
-    /// Marks `session` as needing new frames after one of its windows'
-    /// layouts changed. The panes of its active window are fitted to their
-    /// layouts at the next render, those of a hidden window when it is next
-    /// shown.
-    fn relayout(&mut self, session: SessionId) {
-        self.mark_dirty(session);
-    }
-
     /// Marks `session` as needing new frames.
     fn mark_dirty(&mut self, session: SessionId) {
         if let Some(session) = self.sessions.get_mut(&session) {

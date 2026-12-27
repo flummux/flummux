@@ -112,7 +112,7 @@ impl State {
         if focus {
             set_active(window, new);
         }
-        self.relayout(loc.session);
+        self.mark_dirty(loc.session);
         Ok(Outcome::PaneCreated { pane: new })
     }
 
@@ -135,7 +135,7 @@ impl State {
             }
             Removal::Removed => {}
         }
-        self.relayout(loc.session);
+        self.mark_dirty(loc.session);
         false
     }
 
