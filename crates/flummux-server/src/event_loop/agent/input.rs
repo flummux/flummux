@@ -8,9 +8,9 @@
 //! bytes and escape sequences included, and never wrapped in paste brackets,
 //! whatever the pane's modes.
 
-use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
+use flummux_protocol::{AgentReply, KeyInput};
 
-use super::{Reply, unmapped};
+use super::Reply;
 use crate::bindings::{SendKey, typed_bytes};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::Key;
@@ -48,17 +48,15 @@ enum Refusal {
     },
 }
 
-/// Types the items of `request` from `actor`, whose origin pane is `origin`,
-/// into its pane. A request other than `SendKeys` is not this module's.
+/// The reply to typing `keys` into `pane`, or the origin pane `origin` when
+/// it is `None`, as `actor`.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
     origin: Option<PaneId>,
-    request: AgentRequest,
+    pane: Option<u32>,
+    keys: Vec<KeyInput>,
 ) -> Reply {
-    let AgentRequest::SendKeys { pane, keys } = request else {
-        return unmapped(state, actor, origin, request);
-    };
     match send_keys(state, origin, pane, keys) {
         Ok(cmd) => state.run(actor, Ok(cmd), |_, outcome| typed(&outcome)),
         Err(refusal) => Reply::Now(Err(refusal.to_string())),

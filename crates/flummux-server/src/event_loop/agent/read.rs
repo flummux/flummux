@@ -19,7 +19,7 @@ use flummux_protocol::{
     AgentReply, AgentRequest, PaneInfo, PanesOf, SessionInfo, WindowInfo, WindowsOf,
 };
 
-use super::{Reply, unmapped};
+use super::Reply;
 use crate::command::{
     Actor, CaptureRange, Command, CommandError, LineBound, Outcome, PaneFields, PaneRow, PaneScope,
     SessionRow, WaitFor, WindowRow, WindowScope,
@@ -29,11 +29,6 @@ use crate::state::State;
 
 /// The reply to `request`, a read from `actor`, whose origin pane is
 /// `origin`.
-///
-/// [`route`](super::State::route) hands this only the capture, the three
-/// listings and the wait (`WaitPane`). The last arm answers any other
-/// request with [`unmapped`], so that the match is exhaustive: `route`
-/// never reaches it.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -90,7 +85,7 @@ pub(super) fn answer(
                 wait(state, &owner, outcome)
             })
         }
-        request => unmapped(state, actor, origin, request),
+        _ => Reply::Internal,
     }
 }
 

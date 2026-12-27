@@ -10,15 +10,14 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, BufferInfo};
 
-use super::{Reply, unmapped};
+use super::Reply;
 use crate::buffers::PASTE_SEPARATOR;
 use crate::command::{Actor, BufferRow, Command, CommandError, Outcome};
 use crate::model::{ClientId, PaneId, hidden_marked};
 use crate::state::State;
 
 /// The reply to `request`, a paste buffer request from `actor`, whose
-/// origin pane is `origin`. A request that is not one is answered by
-/// [`unmapped`]: [`route`](super::State::route) never sends one here.
+/// origin pane is `origin`.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -63,7 +62,7 @@ pub(super) fn answer(
             }),
         AgentRequest::DeleteBuffer { name } => Ok(Command::DeleteBuffer { name, pin: None }),
         AgentRequest::ListBuffers => Ok(Command::ListBuffers),
-        request => return unmapped(state, actor, origin, request),
+        _ => return Reply::Internal,
     };
     state.run(actor, cmd, |_, outcome| reply(outcome))
 }

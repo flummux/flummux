@@ -8,7 +8,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
-use super::{Reply, unmapped};
+use super::Reply;
 use crate::command::{Actor, Command, CommandError, Direction, Outcome, PaneTarget, WindowTarget};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::state::{Reload, Start, State};
@@ -45,7 +45,7 @@ macro_rules! same_named {
 /// it, or [`State::route`] sends it to another group.
 macro_rules! no_action {
     () => {
-        (AgentRequest::SendKeys { .. }
+        AgentRequest::SendKeys { .. }
             | AgentRequest::CapturePane { .. }
             | AgentRequest::ListSessions
             | AgentRequest::ListWindows { .. }
@@ -58,7 +58,7 @@ macro_rules! no_action {
             | AgentRequest::ListBuffers
             | AgentRequest::Cancel { .. }
             | AgentRequest::WithdrawPrompt { .. }
-            | AgentRequest::AwaitPrompt { .. })
+            | AgentRequest::AwaitPrompt { .. }
     };
 }
 
@@ -102,7 +102,8 @@ pub(super) fn answer(
 /// asked, or a request that is not an action.
 ///
 /// The match names every request, so one added to the wire must be mapped
-/// here to compile. Those that are not actions are answered by [`unmapped`].
+/// here to compile. Those that are not actions are a server bug here:
+/// [`Reply::Internal`].
 fn command(
     state: &mut State,
     actor: &Actor,
@@ -172,7 +173,7 @@ fn command(
             | AgentRequest::PromptUser { .. }) => {
                 return Err(clients::answer(state, actor, origin, request));
             }
-            request @ no_action!() => return Err(unmapped(state, actor, origin, request)),
+            no_action!() => return Err(Reply::Internal),
         }
     })
 }
@@ -318,29 +319,7 @@ fn window_created(window: WindowId, pane: PaneId) -> AgentReply {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::KeyInput;
-
-    use super::super::UNSUPPORTED;
     use super::*;
-    use crate::model::AgentId;
-    use crate::pty::INPUT_BACKLOG;
-    use crate::testing::{fake_state, test_config};
-
-    #[test]
-    fn a_request_with_no_mapping_is_not_supported_yet() {
-        let (mut state, spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
-        let actor = Actor::Agent {
-            id: AgentId(0),
-            origin_pane: None,
-        };
-        let request = AgentRequest::SendKeys {
-            pane: Some(0),
-            keys: vec![KeyInput::Text("x".into())],
-        };
-        let reply = answer(&mut state, &actor, None, request);
-        assert!(matches!(reply, Reply::Now(Err(err)) if err == UNSUPPORTED));
-        assert!(spawned.lock().unwrap().is_empty(), "nothing was run");
-    }
 
     #[test]
     fn an_outcome_that_no_action_has_is_not_answered() {
