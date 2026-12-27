@@ -302,7 +302,7 @@ fn a_second_tree_starts_with_its_own_preview() {
     open_showing(&mut h, 1, &[]);
     let boxes = &h.state.clients[&ClientId(1)].boxes;
     let tree = boxes.shown_tree().unwrap().float.tree().unwrap();
-    assert_eq!(tree.options.preview(), Preview::Normal);
+    assert_eq!(tree.options.preview, Preview::Normal);
 }
 
 /// The panes the last frame of client 1's tree previewed.

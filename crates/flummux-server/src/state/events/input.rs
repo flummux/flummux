@@ -11,7 +11,7 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::floating::{Ending, ReadSoFar, Take};
-use crate::keys::{BoxKind, Decoded, InputAction, Key, Taker};
+use crate::keys::{Activity, BoxKind, Decoded, InputAction, Key, Taker, Under};
 use crate::model::{ClientId, Focus, Life, PaneId};
 use crate::state::State;
 
@@ -64,20 +64,17 @@ impl State {
     /// and what is on the client's screen are those of this moment, so each
     /// action is decoded under what the one before it left.
     ///
-    /// The client is marked the one used most recently if its decoder says
-    /// it was used, as
-    /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
-    /// does, but its session is not fitted to it here:
-    /// [`State::client_input`] does that once the whole read has been acted
-    /// on. The session is marked used as [`State::note_input`] says. The
+    /// The client is marked the one used most recently if the step says it was
+    /// used, as [`Activity::used`] does, but its session is not fitted to it
+    /// here: [`State::client_input`] does that once the whole read has been
+    /// acted on. The session is marked used as [`State::note_input`] says. The
     /// first step of `read` that types something no warning's box takes, as
     /// [`State::typed_past_warnings`] says, takes down what
-    /// [`State::clear_message`] does; no later one does, so a message the
-    /// read itself shows stays.
-    /// Whatever it shows to be typed, an action or not, restarts the pause of
-    /// a question that has the keys or just had them, as
-    /// [`Boxes::note_typed`] says.
-    /// An unknown client gets no actions and its read is done.
+    /// [`State::clear_message`] does; no later one does, so a message the read
+    /// itself shows stays. Whatever it shows to be typed, an action or not,
+    /// restarts the pause of a question that has the keys or just had them, as
+    /// [`Boxes::note_typed`] says. An unknown client gets no actions and its
+    /// read is done.
     pub(crate) fn decode_step(
         &mut self,
         client: ClientId,
@@ -94,16 +91,19 @@ impl State {
                 used: bytes.len(),
                 typed_at: now,
                 typed: Vec::new(),
+                activity: Activity::default(),
                 done: true,
             };
         };
-        entry.keys.set_base(base);
-        entry.keys.set_taker(taker);
-        let step = entry.keys.decode_next(bytes, now, &self.config.keys);
+        let under = Under { base, taker };
+        let step = entry.keys.decode_next(bytes, now, &self.config.keys, under);
         entry.boxes.note_typed(&step.typed);
-        let used = entry.keys.take_use();
+        let Activity {
+            prefix_pressed,
+            used,
+        } = step.activity;
         self.note_input(client, taker, used, &step.actions);
-        let typed = self.typed_past_warnings(client, &step.actions, now);
+        let typed = self.typed_past_warnings(client, &step.actions, prefix_pressed, now);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
@@ -156,36 +156,33 @@ impl State {
         }
     }
 
-    /// Takes `client`'s messages down as [`State::clear_message`] does if the
-    /// decoder just reported a key typed that no warning's box takes, as
-    /// [`State::typed_past_warnings`] says.
+    /// Takes `client`'s messages down as [`State::clear_message`] does if
+    /// `actions`, which a reset of its decoder gave back, hold a key typed that
+    /// no warning's box takes, as [`State::typed_past_warnings`] says.
     pub(in crate::state) fn clear_message_on_keys(
         &mut self,
         client: ClientId,
         actions: &[InputAction],
     ) {
         let now = self.now();
-        if self.typed_past_warnings(client, actions, now) {
+        if self.typed_past_warnings(client, actions, false, now) {
             self.clear_message(client);
         }
     }
 
-    /// Whether `client` typed something `at` that no warning's box takes in the
-    /// input that decoded to `actions`, none of them acted on yet: the prefix,
-    /// or an action that is a key, the bytes of one or a paste. Host focus
-    /// reports and mouse events are not typed. What a warning's box takes does
-    /// nothing but close it, so it takes no message down. Forgets that the
-    /// prefix was pressed, so it counts once.
+    /// Whether `client` typed something `at` that no warning's box takes in
+    /// the input that decoded to `actions`, none of them acted on yet: the
+    /// prefix (`prefix_pressed`), or an action that is a key, the bytes of one
+    /// or a paste. Host focus reports and mouse events are not typed. What a
+    /// warning's box takes does nothing but close it, so it takes no message
+    /// down.
     fn typed_past_warnings(
-        &mut self,
+        &self,
         client: ClientId,
         actions: &[InputAction],
+        prefix_pressed: bool,
         at: Instant,
     ) -> bool {
-        let prefix_pressed = self
-            .clients
-            .get_mut(&client)
-            .is_some_and(|entry| entry.keys.take_prefix_press());
         let typed = actions.iter().any(|action| match action {
             InputAction::Mouse(_) | InputAction::Focus(_) => false,
             InputAction::Key { .. }

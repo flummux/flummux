@@ -5,7 +5,9 @@ use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LockResult, Mutex, MutexGuard, OnceLock};
 
-use flummux_config::{BindingSpec, Config, MessageType, Origin, Status, Table};
+use flummux_config::{
+    BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, Config, MessageType, Origin, Status, Table,
+};
 use flummux_protocol::Size;
 use flummux_pty::PtyError;
 use tokio::sync::watch;
@@ -383,6 +385,8 @@ pub(crate) fn key_table(
 ) -> KeyTable {
     let mut config = Config::default();
     config.options.prefix = prefix.into();
+    config.options.prefix2 = prefix2.into();
+    config.options.escape_time = escape_time_ms;
     let mut specs = config.bindings().expect("the defaults flatten");
     let mut tables: Vec<String> = Vec::new();
     for (table, key, command, repeat) in extra {
@@ -392,9 +396,9 @@ pub(crate) fn key_table(
             Table::Root => Origin::RootBinding { key: key.clone() },
             Table::CopyMode | Table::CopyModeVi => Origin::KeyTable {
                 table: if *table == Table::CopyMode {
-                    "copy-mode".into()
+                    COPY_MODE_TABLE.into()
                 } else {
-                    "copy-mode-vi".into()
+                    COPY_MODE_VI_TABLE.into()
                 },
                 key: key.clone(),
             },
@@ -416,16 +420,8 @@ pub(crate) fn key_table(
             origin,
         });
     }
-    KeyTable::from_specs(
-        prefix,
-        prefix2,
-        500,
-        escape_time_ms,
-        &tables,
-        &specs,
-        &mut Reading::default(),
-    )
-    .expect("valid configuration")
+    KeyTable::from_specs(&config.options, &tables, &specs, &mut Reading::default())
+        .expect("valid configuration")
 }
 
 /// A dispatcher that is current on no thread, kept so that a capture's own is

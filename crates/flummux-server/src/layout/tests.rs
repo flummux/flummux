@@ -175,7 +175,8 @@ fn remove_last_and_unknown() {
     assert_eq!(layout.remove(PaneId(9)), Removal::NotFound);
 }
 
-fn assert_exact_cover(layout: &Layout) {
+/// Asserts that each cell of the window is one pane's or one separator's.
+pub(super) fn assert_exact_cover(layout: &Layout) {
     let Size { cols, rows } = layout.size();
     let mut seen = vec![0u8; usize::from(cols) * usize::from(rows)];
     let rects = layout

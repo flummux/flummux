@@ -12,6 +12,13 @@ use crate::model::{ClientId, PaneId, SessionId, WindowId};
 /// The requester the command tests use.
 const ATTACHED: Requester = Requester::Attached(ClientId(9));
 
+/// Where the client looks in the tests that need only one place.
+const FOCUS: Focus = Focus {
+    session: SessionId(1),
+    window: WindowId(2),
+    pane: PaneId(3),
+};
+
 /// `name` as a key.
 fn k(name: &str) -> Key {
     name.parse().expect("a valid key name")
@@ -133,7 +140,7 @@ fn defaults_open_trees_and_copy_mode() {
     for (key, collapsed) in [("s", Collapsed::Sessions), ("w", Collapsed::Windows)] {
         let tree = bound(&keys, key);
         assert!(
-            matches!(&tree, Some(Binding::ChooseTree(options)) if options.collapsed() == collapsed),
+            matches!(&tree, Some(Binding::ChooseTree(options)) if options.collapsed == collapsed),
             "{key}: {tree:?}"
         );
     }
@@ -282,50 +289,26 @@ fn a_bad_escape_in_a_binding_names_the_binding() {
 
 #[test]
 fn prefix_must_be_one_byte() {
-    let specs = Config::default().bindings().expect("the defaults flatten");
     for (prefix, prefix2, at) in [
         ("C-Up", "none", "[options] prefix"),
         ("none", "none", "[options] prefix"),
         ("C-b", "C-Up", "[options] prefix2"),
         ("C-b", "Nope", "[options] prefix2"),
     ] {
-        let err = KeyTable::from_specs(
-            prefix,
-            prefix2,
-            500,
-            10,
-            &[],
-            &specs,
-            &mut Reading::default(),
-        )
-        .expect_err("bad prefix");
+        let err = build_with(prefix, prefix2, vec![]).expect_err("bad prefix");
         assert_eq!(err.at, at, "{prefix} {prefix2}");
     }
-    assert!(
-        KeyTable::from_specs("C-b", "none", 500, 10, &[], &specs, &mut Reading::default()).is_ok()
-    );
-    let keys = KeyTable::from_specs("`", "C-a", 500, 10, &[], &specs, &mut Reading::default())
-        .expect("a backtick is a prefix");
+    assert!(build("C-b", vec![]).is_ok());
+    let keys = build_with("`", "C-a", vec![]).expect("a backtick is a prefix");
     assert!(keys.is_prefix(b'`') && keys.is_prefix(0x01) && !keys.is_prefix(0x02));
 }
 
 #[test]
 fn prefix_none_is_refused_and_prefix2_none_is_no_second_prefix() {
-    let specs = Config::default().bindings().expect("the defaults flatten");
-    let err = KeyTable::from_specs(
-        "none",
-        "none",
-        500,
-        10,
-        &[],
-        &specs,
-        &mut Reading::default(),
-    )
-    .expect_err("no prefix");
+    let err = build("none", vec![]).expect_err("no prefix");
     assert_eq!(err.at, "[options] prefix");
     assert_eq!(err.message, "a prefix key is required");
-    let keys = KeyTable::from_specs("C-a", "none", 500, 10, &[], &specs, &mut Reading::default())
-        .expect("one prefix");
+    let keys = build("C-a", vec![]).expect("one prefix");
     assert_eq!(keys.prefix(), 0x01);
     assert_eq!(keys.prefix2(), None);
     assert!(keys.is_prefix(0x01) && !keys.is_prefix(0x00));
@@ -479,13 +462,8 @@ fn command_for_targets_the_focus() {
 
 #[test]
 fn bindings_the_key_handler_owns_have_no_command() {
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     assert_eq!(
-        command_for(&Binding::SendPrefix { second: false }, ATTACHED, focus),
+        command_for(&Binding::SendPrefix { second: false }, ATTACHED, FOCUS),
         None
     );
 }
@@ -501,11 +479,6 @@ fn list_buffers_cannot_be_bound() {
 
 #[test]
 fn buffer_bindings_stand_for_buffer_commands() {
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     let set = |clipboard| {
         Binding::Buffer(BufferBinding::Set {
             name: Some("n".into()),
@@ -574,18 +547,13 @@ fn buffer_bindings_stand_for_buffer_commands() {
         (paste(Some(", ")), cli, pastes(", ")),
     ];
     for (binding, requester, command) in cases {
-        let built = command_for(&binding, requester, focus);
+        let built = command_for(&binding, requester, FOCUS);
         assert_eq!(built, Some(command), "{binding:?}");
     }
 }
 
 #[test]
 fn a_rename_without_a_name_asks_where_it_is_aimed_and_has_no_command() {
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     let session = Binding::RenameSession {
         target: None,
         name: None,
@@ -599,33 +567,28 @@ fn a_rename_without_a_name_asks_where_it_is_aimed_and_has_no_command() {
         name: Some("n".into()),
     };
     assert_eq!(
-        rename_prompt(&session, focus),
+        rename_prompt(&session, FOCUS),
         Some(Renaming::Session(SessionId(1)))
     );
     assert_eq!(
-        rename_prompt(&window, focus),
+        rename_prompt(&window, FOCUS),
         Some(Renaming::Window(WindowId(2)))
     );
-    assert_eq!(rename_prompt(&named, focus), None);
-    assert_eq!(rename_prompt(&Binding::ZoomPane, focus), None);
-    assert_eq!(command_for(&session, ATTACHED, focus), None);
-    assert_eq!(command_for(&window, ATTACHED, focus), None);
+    assert_eq!(rename_prompt(&named, FOCUS), None);
+    assert_eq!(rename_prompt(&Binding::ZoomPane, FOCUS), None);
+    assert_eq!(command_for(&session, ATTACHED, FOCUS), None);
+    assert_eq!(command_for(&window, ATTACHED, FOCUS), None);
 }
 
 #[test]
 fn source_file_binding_runs_source_file() {
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     for path in [None, Some(PathBuf::from("/x.toml"))] {
         let binding = Binding::SourceFile(path.clone());
         let expected = Command::SourceFile {
             path,
             requester: Some(ATTACHED),
         };
-        assert_eq!(command_for(&binding, ATTACHED, focus), Some(expected));
+        assert_eq!(command_for(&binding, ATTACHED, FOCUS), Some(expected));
     }
 }
 
@@ -708,71 +671,36 @@ fn build_with(
 ) -> Result<KeyTable, SettingsError> {
     let mut config = Config::default();
     config.options.prefix = prefix.into();
+    config.options.prefix2 = prefix2.into();
     let mut specs = config.bindings().expect("the defaults flatten");
     specs.extend(extra);
-    KeyTable::from_specs(
-        prefix,
-        prefix2,
-        500,
-        10,
-        &[],
-        &specs,
-        &mut Reading::default(),
-    )
+    KeyTable::from_specs(&config.options, &[], &specs, &mut Reading::default())
 }
 
 #[test]
 fn prefix_equal_to_default_key_goes_to_send_prefix() {
-    let keys = build("n", vec![]).expect("valid");
-    assert_eq!(
-        bound(&keys, "n"),
-        Some(Binding::SendPrefix { second: false })
-    );
-    assert_eq!(
-        keys.warnings(),
-        [
-            r#"prefix "n" is also the default key of [actions.select-window] next, so pressing it twice sends the prefix; set [actions.select-window] next to keep it"#
-        ]
-    );
-}
-
-#[test]
-fn prefix_c_warns_new_window() {
-    let keys = build("c", vec![]).expect("valid");
-    assert_eq!(
-        bound(&keys, "c"),
-        Some(Binding::SendPrefix { second: false })
-    );
-    assert_eq!(
-        keys.warnings(),
-        [
-            r#"prefix "c" is also the default key of [actions] new-window, so pressing it twice sends the prefix; set [actions] new-window to keep it"#
-        ]
-    );
-}
-
-#[test]
-fn prefix_bracket_warns_copy_mode() {
-    let keys = build("[", vec![]).expect("valid");
-    assert_eq!(
-        bound(&keys, "["),
-        Some(Binding::SendPrefix { second: false })
-    );
-    assert_eq!(
-        keys.warnings(),
-        [
-            r#"prefix "[" is also the default key of [actions] copy-mode, so pressing it twice sends the prefix; set [actions] copy-mode to keep it"#
-        ]
-    );
+    for (key, action) in [
+        ("n", "[actions.select-window] next"),
+        ("c", "[actions] new-window"),
+        ("[", "[actions] copy-mode"),
+    ] {
+        let keys = build(key, vec![]).expect("valid");
+        assert_eq!(
+            bound(&keys, key),
+            Some(Binding::SendPrefix { second: false })
+        );
+        assert_eq!(
+            keys.warnings(),
+            [format!(
+                "prefix {key:?} is also the default key of {action}, so pressing it twice sends the prefix; set {action} to keep it"
+            )]
+        );
+    }
 }
 
 #[test]
 fn user_binding_beats_send_prefix_default() {
-    let config =
-        flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
-            .expect("parses");
-    let specs = config.bindings().expect("flattens");
-    let keys = KeyTable::from_specs("n", "none", 500, 10, &[], &specs, &mut Reading::default())
+    let keys = keys_of("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
         .expect("valid");
     assert_eq!(
         bound(&keys, "n"),
@@ -918,11 +846,6 @@ fn a_read_cannot_be_bound_to_a_key() {
 
 #[test]
 fn reads_stand_for_their_commands() {
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     let lists = |all: bool, session: bool| Binding::ListPanes {
         all,
         session,
@@ -953,16 +876,16 @@ fn reads_stand_for_their_commands() {
         (
             windows(false),
             Command::ListWindows {
-                scope: WindowScope::Session(focus.session),
+                scope: WindowScope::Session(FOCUS.session),
             },
         ),
         (lists(true, false), panes(PaneScope::All)),
-        (lists(false, true), panes(PaneScope::Session(focus.session))),
-        (lists(false, false), panes(PaneScope::Window(focus.window))),
+        (lists(false, true), panes(PaneScope::Session(FOCUS.session))),
+        (lists(false, false), panes(PaneScope::Window(FOCUS.window))),
         (
             Binding::HasSession(Some(SessionRef::Name("x".into()))),
             Command::HasSession {
-                session: focus.session,
+                session: FOCUS.session,
             },
         ),
         (
@@ -972,7 +895,7 @@ fn reads_stand_for_their_commands() {
                 escapes: true,
             },
             Command::CapturePane {
-                pane: focus.pane,
+                pane: FOCUS.pane,
                 range,
                 escapes: true,
             },
@@ -980,7 +903,7 @@ fn reads_stand_for_their_commands() {
     ];
     for (binding, command) in table {
         assert_eq!(
-            command_for(&binding, ATTACHED, focus),
+            command_for(&binding, ATTACHED, FOCUS),
             Some(command),
             "{binding:?}"
         );
@@ -989,11 +912,6 @@ fn reads_stand_for_their_commands() {
 
 #[test]
 fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     let fields = |text: &str| {
         let format = Format::parse(text, Scope::Pane, "list-panes").unwrap();
         let binding = Binding::ListPanes {
@@ -1002,7 +920,7 @@ fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
             target: None,
             format: Some(format),
         };
-        match command_for(&binding, ATTACHED, focus) {
+        match command_for(&binding, ATTACHED, FOCUS) {
             Some(Command::ListPanes { fields, .. }) => fields,
             other => panic!("{text}: {other:?}"),
         }
@@ -1050,13 +968,8 @@ fn a_printing_message_lists_its_pane() {
     };
     assert_eq!(printing.prints(), Some("display-message -p"));
     assert_eq!(printing.format(), Some(&message));
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     assert_eq!(
-        command_for(&printing, Requester::Cli(ClientId(9)), focus),
+        command_for(&printing, Requester::Cli(ClientId(9)), FOCUS),
         Some(Command::ListPanes {
             scope: PaneScope::Pane(PaneId(3)),
             fields: PaneFields::CURRENT_COMMAND,
@@ -1066,18 +979,7 @@ fn a_printing_message_lists_its_pane() {
 
 /// The table `toml` declares, built as the server builds it.
 fn keys_of(toml: &str) -> Result<KeyTable, SettingsError> {
-    let config = flummux_config::parse(toml).expect("valid TOML");
-    let specs = config.bindings().expect("the bindings flatten");
-    let tables = config.key_tables().expect("valid table names");
-    KeyTable::from_specs(
-        &config.options.prefix,
-        &config.options.prefix2,
-        500,
-        10,
-        &tables,
-        &specs,
-        &mut Reading::default(),
-    )
+    KeyTable::of(&flummux_config::parse(toml).expect("valid TOML"))
 }
 
 #[test]
@@ -1144,16 +1046,7 @@ fn a_spec_for_an_undeclared_table_is_refused() {
             key: "h".into(),
         },
     };
-    let err = KeyTable::from_specs(
-        "C-b",
-        "none",
-        500,
-        10,
-        &[],
-        &[spec],
-        &mut Reading::default(),
-    )
-    .expect_err("undeclared");
+    let err = build("C-b", vec![spec]).expect_err("undeclared");
     assert_eq!(err.at, "[key-tables.t] \"h\"");
     assert_eq!(err.message, "can't find key table: t");
 }
@@ -1220,10 +1113,10 @@ fn tree_parts(line: &str) -> (Collapsed, String, Option<String>) {
     let Ok(Binding::ChooseTree(options)) = parse_command(line) else {
         panic!("{line} is not a choose-tree");
     };
-    let template = options.template().map(|t| t.source().to_owned());
+    let template = options.template.as_ref().map(|t| t.source().to_owned());
     (
-        options.collapsed(),
-        options.format().source().to_owned(),
+        options.collapsed,
+        options.format.source().to_owned(),
         template,
     )
 }
@@ -1250,7 +1143,7 @@ fn choose_tree_parses_its_flags() {
 #[test]
 fn choose_tree_counts_its_n_flags() {
     let preview = |line: &str| match parse_command(line) {
-        Ok(Binding::ChooseTree(options)) => options.preview(),
+        Ok(Binding::ChooseTree(options)) => options.preview,
         other => panic!("{line}: {other:?}"),
     };
     assert_eq!(preview("choose-tree"), Preview::Normal);
@@ -1316,13 +1209,8 @@ fn choose_tree_is_bindable() {
         keys.get(TableId::PREFIX, &k("b")).map(|b| &b.binding),
         Some(Binding::ChooseTree(_))
     ));
-    let focus = Focus {
-        session: SessionId(1),
-        window: WindowId(2),
-        pane: PaneId(3),
-    };
     let binding = parse_command("choose-tree").unwrap();
-    let command = command_for(&binding, ATTACHED, focus);
+    let command = command_for(&binding, ATTACHED, FOCUS);
     assert!(matches!(
         command,
         Some(Command::ChooseTree {

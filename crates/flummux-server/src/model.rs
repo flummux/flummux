@@ -902,11 +902,11 @@ pub(crate) struct ClientEntry {
     /// `None` if it could not be read.
     pub(crate) peer: Option<Lineage>,
     /// When it was last used, by input that counts as a use (see
-    /// [`PrefixDecoder::take_use`]) or by attaching, a move to another
-    /// session included, in the state's count of uses: the attached client
-    /// with the highest is the one a confirmation prompt asks, and of those
-    /// attached to a session the one with the highest is the one a command
-    /// line acts on.
+    /// [`Activity::used`](crate::keys::Activity::used)) or by attaching, a
+    /// move to another session included, in the state's count of uses: the
+    /// attached client with the highest is the one a confirmation prompt asks,
+    /// and of those attached to a session the one with the highest is the one
+    /// a command line acts on.
     pub(crate) touched: u64,
 }
 

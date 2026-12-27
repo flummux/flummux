@@ -1,6 +1,7 @@
 //! Mouse reports: decoded while `mouse` is on or once they are expected,
 //! forwarded as typed otherwise, and encoded for programs that asked for them.
 
+use super::paste::pasted;
 use super::*;
 use crate::keys::{Button, MouseEvent, MouseKind};
 use crate::screen::{MouseEncoding, MouseReport, PaneModes};
@@ -306,11 +307,6 @@ fn an_escape_before_a_motion_report_is_kept() {
 }
 
 #[test]
-fn a_motion_report_alone_is_only_motion() {
-    assert_eq!(decode(b"\x1b[<35;2;2M"), [mouse(MouseKind::Move, 1, 1)]);
-}
-
-#[test]
 fn a_click_right_after_the_prefix_is_a_mouse_event() {
     assert_eq!(
         decode(b"\x02\x1b[<0;2;2M"),
@@ -534,10 +530,14 @@ fn a_press_tmux_does_not_bind_is_swallowed_right_after_the_prefix() {
     ] {
         let mut decoder = PrefixDecoder::default();
         let keys = mouse_on();
-        decoder.feed(b"\x02", t0(), &keys);
-        assert!(decoder.take_use());
-        assert_eq!(decoder.feed(report, t0(), &keys), [], "{report:?}");
-        assert!(decoder.take_use(), "a key that does nothing is still a use");
+        let prefix = decoder.decode_next(b"\x02", t0(), &keys, decoder.under());
+        assert!(prefix.activity.used);
+        let swallowed = decoder.decode_next(report, t0(), &keys, decoder.under());
+        assert_eq!(swallowed.actions, [], "{report:?}");
+        assert!(
+            swallowed.activity.used,
+            "a key that does nothing is still a use"
+        );
         assert_eq!(decoder.feed(report, t0(), &keys).len(), 1);
     }
 }
@@ -679,11 +679,7 @@ fn a_decoder_that_expects_the_mouse_types_everything_else() {
     assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
     assert_eq!(decoder.expire(ms(10), &keys), [forward(b"\x1b")]);
     let paste = b"\x1b[200~\x1b[<0;10;5M\x1b[201~";
-    let pasted = InputAction::Paste {
-        bytes: paste.to_vec(),
-        starts: true,
-    };
-    assert_eq!(decoder.feed(paste, ms(20), &keys), [pasted]);
+    assert_eq!(decoder.feed(paste, ms(20), &keys), [pasted(paste)]);
 }
 
 #[test]

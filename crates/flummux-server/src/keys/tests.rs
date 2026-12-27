@@ -5,7 +5,6 @@ use flummux_config::{Config, Table};
 
 use super::*;
 use crate::bindings::{KeyTable, TableId};
-use crate::format::Reading;
 use crate::keys::encode::encode_key;
 use crate::testing::key_table;
 
@@ -47,7 +46,7 @@ fn step(
     now: Instant,
     keys: &KeyTable,
 ) -> (Vec<InputAction>, usize, bool) {
-    let decoded = d.decode_next(bytes, now, keys);
+    let decoded = d.decode_next(bytes, now, keys, d.under());
     (decoded.actions, decoded.used, decoded.done)
 }
 
@@ -87,9 +86,7 @@ fn double_prefix_is_a_key() {
 
 #[test]
 fn the_prefixes_come_from_the_table() {
-    let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs("C-a", "`", 500, 10, &[], &specs, &mut Reading::default())
-        .expect("valid prefixes");
+    let keys = key_table("C-a", "`", 10, &[]);
     let mut decoder = PrefixDecoder::default();
     assert_eq!(decoder.feed(b"\x02", t0(), &keys), [forward(b"\x02")]);
     assert_eq!(decoder.feed(b"\x01c", t0(), &keys), [key("c")]);
@@ -304,25 +301,15 @@ const C_UP: &[u8] = b"\x1b[1;5A";
 
 /// The default bindings with `escape-time` 0 and a repeat time of 500 ms.
 fn table_without_escape_time() -> KeyTable {
-    let specs = Config::default().bindings().expect("the defaults flatten");
-    KeyTable::from_specs("C-b", "none", 500, 0, &[], &specs, &mut Reading::default())
-        .expect("valid table")
+    key_table("C-b", "none", 0, &[])
 }
 
 /// A decoder that has just seen `C-b C-Up` at `t0`, under a table whose
 /// repeat time is `repeat_time` ms.
 fn after_repeatable(repeat_time: u32) -> (PrefixDecoder, KeyTable) {
-    let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs(
-        "C-b",
-        "none",
-        repeat_time,
-        10,
-        &[],
-        &specs,
-        &mut Reading::default(),
-    )
-    .expect("valid table");
+    let mut config = Config::default();
+    config.options.repeat_time = repeat_time;
+    let keys = KeyTable::of(&config).expect("valid table");
     let mut decoder = PrefixDecoder::default();
     assert_eq!(decoder.feed(b"\x02\x1b[1;5A", ms(0), &keys), [key("C-Up")]);
     (decoder, keys)

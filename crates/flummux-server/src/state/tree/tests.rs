@@ -68,7 +68,7 @@ fn prefix_s_shows_the_preview() {
     h.input(1, b"\x02s");
     let shown = h.state.clients[&ClientId(1)].boxes.shown_tree().unwrap();
     let tree = shown.float.tree().unwrap();
-    assert_eq!(tree.options.preview(), Preview::Normal);
+    assert_eq!(tree.options.preview, Preview::Normal);
     let split = tree.view.split(3, shown.panel.body_size());
     assert!(split.preview.is_some());
 }

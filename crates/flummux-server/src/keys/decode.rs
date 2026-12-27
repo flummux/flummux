@@ -156,8 +156,6 @@ pub(crate) struct PrefixDecoder {
     /// Whether the client's terminal may send mouse reports, whatever the
     /// key table says: see [`PrefixDecoder::expect_mouse`].
     expects_mouse: bool,
-    /// What the client did that its callers ask about.
-    activity: Activity,
     /// When each read arrived whose bytes the decoder holds undecided, as
     /// they may be a report's: they turn out typed or not with the rest.
     undecided: Vec<Instant>,
@@ -176,17 +174,30 @@ pub(crate) struct PrefixDecoder {
     examined: std::cell::Cell<usize>,
 }
 
-/// What a client did since its decoder's callers last asked, which they
-/// take one flag at a time.
-#[derive(Debug, Default)]
-struct Activity {
-    /// Whether the prefix was pressed since
-    /// [`PrefixDecoder::take_prefix_press`] was last called. A bare prefix
-    /// yields no action, yet it is a key typed.
-    prefix_pressed: bool,
-    /// Whether the client used its input since [`PrefixDecoder::take_use`]
-    /// was last called.
-    used: bool,
+/// What a client did in one step of decoding besides its actions.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Activity {
+    /// Whether the prefix was pressed. A bare prefix yields no action until
+    /// the key after it, yet it is a key typed.
+    pub(crate) prefix_pressed: bool,
+    /// Whether the client used its input: it pressed the prefix, finished a
+    /// key (bound or not), made a mouse press that was swallowed as an
+    /// unbound key is, or its input decoded to an action that
+    /// [`InputAction::is_use`] accepts. Bytes held undecided are no use
+    /// until they decode to one, in a later read or when their deadline
+    /// passes, so a focus report or pointer motion split across reads is
+    /// never taken for one.
+    pub(crate) used: bool,
+}
+
+/// What a step is decoded under, which may change between any two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Under {
+    /// The table keys typed without the prefix are looked up in: the root
+    /// table, or copy mode's.
+    pub(crate) base: TableId,
+    /// What takes the keys.
+    pub(crate) taker: Taker,
 }
 
 /// What one step of decoding came to.
@@ -206,6 +217,8 @@ pub(crate) struct Decoded {
     /// not an action came of it, but no mouse or focus report. Bytes held of
     /// a key are not known to be typed until it ends.
     pub(crate) typed: Vec<Instant>,
+    /// What else the client did.
+    pub(crate) activity: Activity,
     /// Whether the read is decoded to its end, with nothing given back
     /// still to be decoded.
     pub(crate) done: bool,
@@ -229,7 +242,6 @@ impl Default for PrefixDecoder {
             pending: None,
             replay: VecDeque::new(),
             expects_mouse: false,
-            activity: Activity::default(),
             undecided: Vec::new(),
             reported: false,
             taker: Taker::default(),
@@ -249,13 +261,22 @@ impl PrefixDecoder {
         let mut actions = Vec::new();
         let mut rest = bytes;
         loop {
-            let step = self.decode_next(rest, now, keys);
+            let step = self.decode_next(rest, now, keys, self.under());
             self.keys_ran(&step.actions, now, keys);
             actions.extend(step.actions);
             if step.done {
                 return actions;
             }
             rest = &rest[step.used..];
+        }
+    }
+
+    /// What the last step was decoded under, or what a test has set since.
+    #[cfg(test)]
+    pub(super) fn under(&self) -> Under {
+        Under {
+            base: self.next_base.unwrap_or(self.base),
+            taker: self.taker,
         }
     }
 
@@ -270,13 +291,14 @@ impl PrefixDecoder {
         }
     }
 
-    /// Decodes `bytes`, which arrived at `now`, under `keys`, up to and
-    /// including the first action they come to, so that the caller can act
-    /// on it before the rest is decoded: acting may switch the table with
+    /// Decodes `bytes`, which arrived at `now`, by `keys` and under `under`
+    /// (see [`PrefixDecoder::set_base`] and [`PrefixDecoder::set_taker`] for
+    /// what a change of it does to a key in progress), up to and including the
+    /// first action they come to, so that the caller can act on it before the
+    /// rest is decoded: acting may switch the table with
     /// [`PrefixDecoder::switch_table`], change the base table, or change what
     /// takes the keys. The caller calls again with the bytes not used until
-    /// the read is done, having said before each call what takes the keys
-    /// ([`PrefixDecoder::set_taker`]) and after it which keys ran
+    /// the read is done, having said after each call which keys ran
     /// ([`PrefixDecoder::key_ran`]).
     ///
     /// A run of bytes forwarded to a live pane is one action however long,
@@ -293,7 +315,15 @@ impl PrefixDecoder {
     /// anything but a live pane takes them: that is then given only whole
     /// keys and whole characters, and never part of a paste, however the
     /// input is split across reads.
-    pub(crate) fn decode_next(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Decoded {
+    pub(crate) fn decode_next(
+        &mut self,
+        bytes: &[u8],
+        now: Instant,
+        keys: &KeyTable,
+        under: Under,
+    ) -> Decoded {
+        self.set_base(under.base);
+        self.set_taker(under.taker);
         self.take_next_base();
         let decodes_all = keys.decodes_all() || self.expects_mouse || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
@@ -319,13 +349,15 @@ impl PrefixDecoder {
             self.fed_at = Some(now);
             self.settle(&mut out);
         }
+        let mut activity = out.activity;
         let actions = out.finish();
-        self.note_use(&actions);
+        activity.used |= actions.iter().any(InputAction::is_use);
         Decoded {
             actions,
             used,
             typed_at,
             typed,
+            activity,
             done: used == bytes.len() && self.replay.is_empty(),
         }
     }
@@ -386,7 +418,7 @@ impl PrefixDecoder {
     /// what came after. The held rest of a start bracket that something on
     /// the client's screen is owed is forgotten with it, unless the bracket
     /// completes. A repeat window and a paste are left alone.
-    pub(crate) fn set_taker(&mut self, taker: Taker) {
+    pub(super) fn set_taker(&mut self, taker: Taker) {
         let before = std::mem::replace(&mut self.taker, taker);
         if before.covers_pane() && before != taker {
             self.forget_owed();
@@ -464,12 +496,6 @@ impl PrefixDecoder {
                 .any(|window| window == PASTE_START)
     }
 
-    /// Notes whether `actions`, decoded from input, hold a use of the
-    /// client.
-    fn note_use(&mut self, actions: &[InputAction]) {
-        self.activity.used |= actions.iter().any(InputAction::is_use);
-    }
-
     /// Sets when what a read left part way is given up on. A key is given
     /// `escape-time`, as in tmux, whatever table it is looked up in. The
     /// bytes of a root key, or of one typed in the repeat window, reach the
@@ -498,7 +524,7 @@ impl PrefixDecoder {
     /// came: begun under the root table, it reaches the pane whole, typed
     /// and then pasted, and the first byte that does not carry it on is
     /// read in `base`.
-    pub(crate) fn set_base(&mut self, base: TableId) {
+    pub(super) fn set_base(&mut self, base: TableId) {
         let in_base_key = self.typed.is_some() && self.table == self.base;
         if base != self.base && (in_base_key || self.reads_start()) {
             self.next_base = Some(base);
@@ -533,24 +559,6 @@ impl PrefixDecoder {
         {
             self.base = base;
         }
-    }
-
-    /// Whether the prefix was pressed since the last call. Pressing it yields
-    /// no action until the key after it, so this is how a caller learns that
-    /// the client typed.
-    pub(crate) fn take_prefix_press(&mut self) -> bool {
-        std::mem::take(&mut self.activity.prefix_pressed)
-    }
-
-    /// Whether the client used its input since the last call: it pressed the
-    /// prefix, finished a key (bound or not), made a mouse press that was
-    /// swallowed as an unbound key is, or its input decoded to an action that
-    /// [`InputAction::is_use`] accepts. Bytes held undecided are no use
-    /// until they decode to one, in a later read or when their deadline
-    /// passes, so a focus report or pointer motion split across reads is
-    /// never taken for one.
-    pub(crate) fn take_use(&mut self) -> bool {
-        std::mem::take(&mut self.activity.used)
     }
 
     /// Whether the input decoded so far ends inside a key, one typed after
@@ -869,7 +877,7 @@ impl PrefixDecoder {
         if out.now > until {
             self.normal(byte, out);
         } else if self.presses_prefix(byte, out) {
-            self.press_prefix();
+            self.press_prefix(out);
         } else {
             if byte == ESC {
                 self.pending = Some(Pending::Repeat { until, table });
@@ -962,7 +970,7 @@ impl PrefixDecoder {
             self.end_key();
             return;
         }
-        self.activity.used = true;
+        out.activity.used = true;
         let table = self.table;
         let base = self.base;
         self.key_base = base;
@@ -1027,12 +1035,14 @@ impl PrefixDecoder {
     }
 
     /// The prefix was typed: the next key is looked up in the prefix table.
-    fn press_prefix(&mut self) {
+    fn press_prefix(&mut self, out: &mut Output<'_>) {
         self.begun = self.taker;
         self.table = TableId::PREFIX;
         self.state = State::AwaitKey;
-        self.activity.prefix_pressed = true;
-        self.activity.used = true;
+        out.activity = Activity {
+            prefix_pressed: true,
+            used: true,
+        };
     }
 
     /// A byte between keys. It is forwarded as it is when the base table is
@@ -1040,7 +1050,7 @@ impl PrefixDecoder {
     /// key of the base table.
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
         if self.presses_prefix(byte, out) {
-            self.press_prefix();
+            self.press_prefix(out);
         } else if self.base == TableId::ROOT && !out.decodes_all {
             out.forward.push(byte);
         } else {
@@ -1057,7 +1067,7 @@ impl PrefixDecoder {
     /// takes the keys now, whatever took them when the prefix was pressed.
     fn after_prefix(&mut self, byte: u8, out: &mut Output<'_>) {
         if self.table != TableId::PREFIX && self.presses_prefix(byte, out) {
-            self.press_prefix();
+            self.press_prefix(out);
             return;
         }
         self.begun = self.taker;
@@ -1182,7 +1192,7 @@ impl PrefixDecoder {
             return;
         }
         if event.kind.is_unbound_press() && matches!(pending, Some(Pending::Key(_))) {
-            self.activity.used = true;
+            out.activity.used = true;
             return;
         }
         if !event.kind.is_press() {

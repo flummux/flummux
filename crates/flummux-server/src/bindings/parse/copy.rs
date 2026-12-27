@@ -3,13 +3,13 @@
 use super::super::copy::MAX_COUNT;
 use super::super::scan::Scanned;
 use super::super::{Binding, CopyBinding, SearchBinding};
-use super::{CommandLineError, Spec, count_up_to, optional_target};
+use super::{CommandLineError, Spec, count_up_to, target};
 use crate::copy::{CopyAction, SearchDirection, SearchText};
 
 /// `copy-mode [-eu] [-t PANE]`.
 pub(super) fn build_copy_mode(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     Ok(Binding::Copy(CopyBinding::Enter {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         page_up: scanned.has("-u"),
         exit_at_bottom: scanned.has("-e"),
     }))

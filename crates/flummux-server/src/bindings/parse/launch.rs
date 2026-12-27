@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{Build, CommandLineError, Spec, aliased, axis_of, format_at, optional_target, plain};
+use super::{Build, CommandLineError, Spec, aliased, axis_of, format_at, plain, target};
 use crate::bindings::Binding;
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
@@ -76,7 +76,7 @@ fn build_new_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLi
 /// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`.
 fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     Ok(Binding::RespawnPane {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         kill: scanned.has("-k"),
         cwd: start_directory(spec, scanned)?,
         words: scanned.positional.clone(),
@@ -93,7 +93,7 @@ fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineErr
         return Err(spec.bad(word));
     }
     Ok(Binding::SplitPane {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
         cwd: start_directory(spec, scanned)?,

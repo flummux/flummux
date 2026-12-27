@@ -39,23 +39,15 @@ impl Template {
             source: text.to_owned(),
             environment: environment.cloned(),
         };
-        for item in samples() {
-            let binding =
-                template
-                    .binding_for(item)
-                    .map_err(|reason| CommandLineError::BadTemplate {
-                        template: text.to_owned(),
-                        reason: Box::new(reason),
-                    })?;
+        let bad = |reason| CommandLineError::BadTemplate {
+            template: text.to_owned(),
+            reason: Box::new(reason),
+        };
+        for binding in template.sample_bindings() {
+            let binding = binding.map_err(bad)?;
             let leaves = binding.leaves();
-            if let Some(reason) = leaves
-                .iter()
-                .find_map(|leaf| leaf.needs_an_argument().err())
-            {
-                return Err(CommandLineError::BadTemplate {
-                    template: text.to_owned(),
-                    reason: Box::new(reason),
-                });
+            for leaf in &leaves {
+                leaf.needs_an_argument().map_err(bad)?;
             }
             if leaves
                 .iter()

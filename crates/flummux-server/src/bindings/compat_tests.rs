@@ -3,11 +3,9 @@
 
 use std::path::PathBuf;
 
-use flummux_config::{Config, Table};
-
 use super::lex::quote;
-use super::parse::{CommandLineError, parse_args, parse_command};
-use super::{Binding, KeyTable, PanePattern, SendKey, TableId, display};
+use super::parse::{CommandLineError, parse_args, parse_command, words as strings};
+use super::{Binding, PanePattern, SendKey, display};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -33,10 +31,6 @@ fn if_pane(pattern: &str, then: Binding, otherwise: Binding) -> Binding {
         then: Box::new(then),
         otherwise: Some(Box::new(otherwise)),
     }
-}
-
-fn strings(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| (*w).to_owned()).collect()
 }
 
 /// The directions the Neovim-style bindings cross panes in, with the key each
@@ -107,45 +101,6 @@ fn command_lines_from_the_docs_keep_their_meaning() {
             Binding::SelectPane(PaneTarget::Last)
         ))
     );
-}
-
-#[test]
-fn default_command_lines_keep_their_meaning() {
-    let config = Config::default();
-    let defaults = KeyTable::defaults();
-    for spec in config.bindings().expect("the defaults are valid") {
-        let Some(command) = &spec.command else {
-            continue;
-        };
-        let table = match &spec.table {
-            Table::Prefix => TableId::PREFIX,
-            Table::Root => TableId::ROOT,
-            Table::CopyMode => TableId::COPY_MODE,
-            Table::CopyModeVi => TableId::COPY_MODE_VI,
-            Table::Named(name) => defaults.table_named(name).expect("a default table"),
-        };
-        let bound = defaults
-            .get(table, &key(&spec.key))
-            .expect("a default binding is in the table");
-        assert_eq!(
-            parse_command(command).as_ref(),
-            Ok(&bound.binding),
-            "{} {command:?}",
-            spec.key
-        );
-    }
-    let actions = [
-        ("source-file", Binding::SourceFile(None)),
-        ("kill-pane", Binding::KillPane(None)),
-        ("break-pane", Binding::BreakPane { focus: true }),
-        (
-            "select-pane -t :.-",
-            Binding::SelectPane(PaneTarget::Previous),
-        ),
-    ];
-    for (line, binding) in actions {
-        assert_eq!(parse_command(line), Ok(binding), "{line:?}");
-    }
 }
 
 #[test]

@@ -14,7 +14,9 @@ mod source;
 #[cfg(test)]
 mod tests;
 
-pub use bindings::{BindingSpec, MAX_TABLE_NAME, Origin, Table};
+pub use bindings::{
+    BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, MAX_TABLE_NAME, Origin, Table,
+};
 pub use load::{ConfigError, ConfigFile, FileError, load, parse};
 pub use schema::{
     Agents, BorderLines, BoxPosition, CommandLineAccess, Config, InputMode, MessageOptions,

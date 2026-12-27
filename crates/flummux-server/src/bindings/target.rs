@@ -134,7 +134,7 @@ impl FromStr for WindowRef {
 fn window_of_session(text: &str) -> Result<WindowRef, TargetError> {
     let Some((session, index)) = text.split_once(':') else {
         return Ok(WindowRef::Bare {
-            index: number(text.strip_prefix('=').unwrap_or(text)),
+            index: decimal(text.strip_prefix('=').unwrap_or(text)),
             session: text.parse()?,
         });
     };
@@ -145,7 +145,7 @@ fn window_of_session(text: &str) -> Result<WindowRef, TargetError> {
     let index = match index {
         "" => None,
         index => Some(
-            number(index.strip_prefix('=').unwrap_or(index))
+            decimal(index.strip_prefix('=').unwrap_or(index))
                 .ok_or_else(|| TargetError::BadIndex(text.to_owned()))?,
         ),
     };
@@ -302,7 +302,7 @@ fn parse<T>(
         return Err(TargetError::TooLong(text.len()));
     }
     match text.strip_prefix(sign) {
-        Some(digits) => number(digits)
+        Some(digits) => decimal(digits)
             .map(id)
             .ok_or_else(|| TargetError::BadId(text.to_owned())),
         None => other(text),
@@ -311,15 +311,14 @@ fn parse<T>(
 
 /// The number `digits` spells, when it is only ASCII decimal digits and fits
 /// a `u32` (`u32::from_str` alone accepts a leading `+`).
-fn number(digits: &str) -> Option<u32> {
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+pub(crate) fn decimal(digits: &str) -> Option<u32> {
+    let all_digits = digits.bytes().all(|b| b.is_ascii_digit());
+    all_digits.then(|| digits.parse().ok()).flatten()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::lex::tests::every_string;
     use super::*;
 
     #[test]
@@ -459,23 +458,7 @@ mod tests {
     /// ones.
     fn short_strings() -> impl Iterator<Item = String> {
         const ALPHABET: [char; 12] = ['$', '@', '%', '=', ':', '.', '0', '9', 'a', '-', '+', 'é'];
-        let mut strings = vec![String::new()];
-        let mut previous = vec![String::new()];
-        for _ in 0..4 {
-            let next: Vec<String> = previous
-                .iter()
-                .flat_map(|prefix| {
-                    ALPHABET.iter().map(move |c| {
-                        let mut text = prefix.clone();
-                        text.push(*c);
-                        text
-                    })
-                })
-                .collect();
-            strings.extend(next.iter().cloned());
-            previous = next;
-        }
-        strings.into_iter().chain([
+        every_string(&ALPHABET, 4).chain([
             "9".repeat(200),
             format!("${}", "9".repeat(20)),
             "é".repeat(70),

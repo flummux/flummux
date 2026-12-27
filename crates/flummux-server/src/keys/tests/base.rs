@@ -62,12 +62,15 @@ fn an_unbound_key_in_a_copy_base_is_dropped() {
 fn an_unbound_key_in_a_copy_base_is_still_a_use() {
     let keys = keys();
     let mut d = in_vi();
-    assert_eq!(d.feed(b"z", t0(), &keys), []);
-    assert!(d.take_use());
+    let dropped = d.decode_next(b"z", t0(), &keys, d.under());
+    assert_eq!(dropped.actions, []);
+    assert!(dropped.activity.used);
     let mut d = in_vi();
-    assert_eq!(d.feed(b"\x1b[1", t0(), &keys), []);
-    assert_eq!(d.expire(ms(20), &keys), []);
-    assert!(!d.take_use(), "a key cut off is not a use");
+    for (bytes, at) in [(&b"\x1b[1"[..], t0()), (b"", ms(20))] {
+        let cut_off = d.decode_next(bytes, at, &keys, d.under());
+        assert_eq!(cut_off.actions, []);
+        assert!(!cut_off.activity.used, "a key cut off is not a use");
+    }
 }
 
 #[test]
@@ -92,13 +95,7 @@ fn a_held_escape_is_a_key_of_the_base() {
 #[test]
 fn a_paste_in_a_copy_base_reaches_the_pane() {
     let paste = b"\x1b[200~hi\x1b[201~";
-    assert_eq!(
-        in_vi().feed(paste, t0(), &keys()),
-        [InputAction::Paste {
-            bytes: paste.to_vec(),
-            starts: true,
-        }]
-    );
+    assert_eq!(in_vi().feed(paste, t0(), &keys()), [pasted(paste)]);
 }
 
 #[test]
@@ -546,7 +543,7 @@ fn a_key_swallowed_as_a_box_ends_is_given_up_on_under_a_copy_base() {
         nth: 1,
         kind: BoxKind::Every,
     });
-    let read = d.decode_next(b"\x1b[1", t0(), &keys);
+    let read = d.decode_next(b"\x1b[1", t0(), &keys, d.under());
     assert_eq!(read.actions, [], "a key begun while a line box is up");
     assert!(read.done);
     d.set_taker(Taker::Pane);

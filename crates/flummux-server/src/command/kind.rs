@@ -268,87 +268,16 @@ impl Command {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::Size;
-
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, LayoutChoice, MessageOverrides, PaneFields, PaneScope,
-        PaneTarget, WaitFor, WindowScope, WindowTarget,
+        Axis, CaptureRange, LayoutChoice, MessageOverrides, PaneFields, PaneScope, WaitFor,
+        WindowScope,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
-    use crate::start_dir::StartDir;
 
     #[test]
-    fn kind_matches_variant() {
-        let size = Size::new(80, 24);
-        let client = ClientId(1);
+    fn copy_mode_is_scrolling_a_pane() {
         let cases = [
-            (
-                Command::NewSession {
-                    name: None,
-                    command: None,
-                    cwd: StartDir::Remembered(None),
-                    size,
-                },
-                CommandKind::NewSession,
-            ),
-            (
-                Command::AttachClient {
-                    client,
-                    target: None,
-                },
-                CommandKind::AttachClient,
-            ),
-            (
-                Command::DetachClient { client, from: None },
-                CommandKind::DetachClient,
-            ),
-            (
-                Command::ResizeClient { client, size },
-                CommandKind::ResizeClient,
-            ),
-            (
-                Command::SendInput {
-                    pane: PaneId(0),
-                    bytes: Vec::new(),
-                    typed: true,
-                },
-                CommandKind::SendInput,
-            ),
-            (split(true), CommandKind::SplitPane),
-            (new_window(true), CommandKind::NewWindow),
-            (
-                Command::SelectWindow {
-                    session: SessionId(0),
-                    target: WindowTarget::Next,
-                },
-                CommandKind::SelectWindow,
-            ),
-            (
-                Command::SelectPane {
-                    window: WindowId(0),
-                    origin: None,
-                    target: PaneTarget::Last,
-                },
-                CommandKind::SelectPane,
-            ),
-            (
-                Command::ResizePane {
-                    pane: PaneId(0),
-                    direction: Direction::Left,
-                    cells: 1,
-                },
-                CommandKind::ResizePane,
-            ),
-            (
-                Command::ZoomPane {
-                    window: WindowId(0),
-                },
-                CommandKind::ZoomPane,
-            ),
-            (Command::KillPane { pane: PaneId(0) }, CommandKind::KillPane),
-            (break_pane(true), CommandKind::BreakPane),
-            (join(true), CommandKind::JoinPane),
             (
                 Command::ScrollPane {
                     pane: PaneId(0),
@@ -356,15 +285,6 @@ mod tests {
                 },
                 CommandKind::ScrollPane,
             ),
-        ];
-        for (command, kind) in cases {
-            assert_eq!(command.kind(), kind);
-        }
-    }
-
-    #[test]
-    fn copy_mode_is_scrolling_a_pane() {
-        let cases = [
             (
                 Command::EnterCopyMode {
                     pane: PaneId(0),
@@ -403,49 +323,6 @@ mod tests {
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind, "{command:?}");
             assert_eq!(kind.to_string(), "pane.scroll");
-        }
-    }
-
-    #[test]
-    fn kind_of_kill_and_rename_commands() {
-        let cases = [
-            (
-                Command::KillSession {
-                    session: SessionId(0),
-                },
-                CommandKind::KillSession,
-            ),
-            (
-                Command::KillWindow {
-                    window: WindowId(0),
-                },
-                CommandKind::KillWindow,
-            ),
-            (
-                Command::RenameSession {
-                    session: SessionId(0),
-                    name: "a".into(),
-                },
-                CommandKind::RenameSession,
-            ),
-            (
-                Command::RenameWindow {
-                    window: WindowId(0),
-                    name: "a".into(),
-                },
-                CommandKind::RenameWindow,
-            ),
-            (Command::KillServer, CommandKind::KillServer),
-            (
-                Command::SwitchClient {
-                    client: ClientId(1),
-                    table: "t".into(),
-                },
-                CommandKind::SwitchClient,
-            ),
-        ];
-        for (command, kind) in cases {
-            assert_eq!(command.kind(), kind);
         }
     }
 
@@ -655,6 +532,14 @@ mod tests {
                 CommandKind::BufferWrite,
             ),
             (Command::ListBuffers, CommandKind::BufferRead),
+            (
+                Command::SendInput {
+                    pane: PaneId(0),
+                    bytes: Vec::new(),
+                    typed: true,
+                },
+                CommandKind::SendInput,
+            ),
             (
                 Command::PasteBuffer {
                     pane: PaneId(0),

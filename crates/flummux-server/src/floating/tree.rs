@@ -553,7 +553,7 @@ impl Tree {
     /// A tree opened by `actor` with `options`, on `selected`.
     pub(crate) fn new(options: TreeOptions, actor: Actor, selected: Item) -> Tree {
         Tree {
-            view: TreeView::new(options.collapsed(), selected).with_preview(options.preview()),
+            view: TreeView::new(options.collapsed, selected).with_preview(options.preview),
             options,
             actor,
             previewed: Vec::new(),

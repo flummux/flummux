@@ -633,11 +633,10 @@ fn a_confirmation_too_tall_is_still_refused() {
 
 /// A tree that opens on `%0`.
 fn tree_box() -> Float {
-    let options = tree_options(None);
     let person = Actor::Human {
         client: ClientId(1),
     };
-    let tree = Tree::new(options, person, Item::Pane(PaneId(0)));
+    let tree = Tree::new(tree_options(None), person, Item::Pane(PaneId(0)));
     Float {
         body: Body::Tree {
             content: Content::new("choose-tree", "", None),

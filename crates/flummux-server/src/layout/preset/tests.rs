@@ -1,6 +1,6 @@
-use super::super::tests::{r, size};
+use super::super::tests::{assert_exact_cover, r, size};
 use super::*;
-use crate::command::{Axis, LayoutChoice, Preset};
+use crate::command::{Axis, LayoutChoice, Named, Preset};
 use crate::layout::{Layout, Rect};
 use crate::model::PaneId;
 
@@ -49,26 +49,8 @@ fn rects_of(preset: Preset, n: u32, cols: u16, rows: u16, main: MainPane) -> Vec
 }
 
 fn assert_every_pane_has_a_cell(layout: &Layout, n: usize) {
-    let rects = layout.rects();
-    assert_eq!(rects.len(), n);
-    let whole = layout.whole();
-    for (i, (id, rect)) in rects.iter().enumerate() {
-        assert!(
-            rect.cols >= 1 && rect.rows >= 1,
-            "{id} has no cell: {rect:?}"
-        );
-        assert!(
-            rect.right() <= whole.right() && rect.bottom() <= whole.bottom(),
-            "{id} leaves the window: {rect:?}"
-        );
-        for (other_id, other) in &rects[i + 1..] {
-            let apart = rect.right() <= other.col
-                || other.right() <= rect.col
-                || rect.bottom() <= other.row
-                || other.bottom() <= rect.row;
-            assert!(apart, "{id} and {other_id} overlap: {rect:?} {other:?}");
-        }
-    }
+    assert_eq!(layout.rects().len(), n);
+    assert_exact_cover(layout);
 }
 
 #[test]
@@ -194,7 +176,7 @@ fn a_preset_too_big_for_the_window_grows_it() {
 
 #[test]
 fn every_preset_gives_every_pane_a_cell_in_any_window() {
-    for preset in Preset::ALL {
+    for &preset in Preset::ALL {
         for n in 1..=12 {
             for (cols, rows) in [(1, 1), (3, 3), (80, 24)] {
                 let mut layout = panes(n, cols, rows);
@@ -207,7 +189,7 @@ fn every_preset_gives_every_pane_a_cell_in_any_window() {
 
 #[test]
 fn forty_panes_fit_in_eighty_columns() {
-    for preset in Preset::ALL {
+    for &preset in Preset::ALL {
         let mut layout = crowd(40);
         layout.arrange(preset, DEFAULT);
         assert_every_pane_has_a_cell(&layout, 40);
@@ -265,7 +247,7 @@ fn reapply_arranges_the_last_preset_again() {
 #[test]
 fn presets_keep_pane_order_and_one_pane_is_left_alone() {
     let order: Vec<PaneId> = (0..5).map(PaneId).collect();
-    for preset in Preset::ALL {
+    for &preset in Preset::ALL {
         let mut layout = panes(5, 81, 24);
         layout.arrange(preset, DEFAULT);
         let mirrored = matches!(
@@ -289,7 +271,7 @@ fn presets_keep_pane_order_and_one_pane_is_left_alone() {
 fn a_mirrored_layout_keeps_its_main_pane_through_the_cycle() {
     let mut layout = panes(4, 81, 24);
     for _ in 0..2 {
-        for preset in Preset::ALL {
+        for &preset in Preset::ALL {
             layout.select(LayoutChoice::Preset(preset), DEFAULT);
             let main = layout.rect_of(PaneId(0)).unwrap();
             let biggest = layout

@@ -170,7 +170,7 @@ impl State {
     /// it shows none.
     pub(in crate::state) fn tree_reads(&self, client: ClientId) -> Option<Shown> {
         let tree = self.tree_on(client)?;
-        Some(Shown::by(tree.options.format()))
+        Some(Shown::by(&tree.options.format))
     }
 
     /// Every session, by name, each followed by its windows, by index, each
@@ -262,7 +262,7 @@ impl State {
         settled: &Settled,
         cols: u16,
     ) -> Vec<Vec<Cell>> {
-        let format = tree.options.format();
+        let format = &tree.options.format;
         let draw = Drawing {
             glyphs: Glyphs::for_lines(self.config.look.lines),
             format,

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use super::message::{Named, named};
 use crate::layout::cycle;
 
 /// One of tmux's preset layouts.
@@ -23,48 +24,28 @@ pub enum Preset {
     Tiled,
 }
 
+// In the order `next-layout` visits them.
+named!(Preset {
+    EvenHorizontal => "even-horizontal",
+    EvenVertical => "even-vertical",
+    MainHorizontal => "main-horizontal",
+    MainHorizontalMirrored => "main-horizontal-mirrored",
+    MainVertical => "main-vertical",
+    MainVerticalMirrored => "main-vertical-mirrored",
+    Tiled => "tiled",
+});
+
 impl Preset {
-    /// Every preset, in the order `next-layout` visits them.
-    pub const ALL: [Self; 7] = [
-        Self::EvenHorizontal,
-        Self::EvenVertical,
-        Self::MainHorizontal,
-        Self::MainHorizontalMirrored,
-        Self::MainVertical,
-        Self::MainVerticalMirrored,
-        Self::Tiled,
-    ];
-
-    /// The name `select-layout` knows it by.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::EvenHorizontal => "even-horizontal",
-            Self::EvenVertical => "even-vertical",
-            Self::MainHorizontal => "main-horizontal",
-            Self::MainHorizontalMirrored => "main-horizontal-mirrored",
-            Self::MainVertical => "main-vertical",
-            Self::MainVerticalMirrored => "main-vertical-mirrored",
-            Self::Tiled => "tiled",
-        }
-    }
-
-    /// The preset called `name`, which must match exactly.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|preset| preset.name() == name)
-    }
-
     /// The preset after this one, wrapping from the last to the first.
     #[must_use]
     pub fn next(self) -> Self {
-        cycle(&Self::ALL, self, true).unwrap_or(self)
+        cycle(Self::ALL, self, true).unwrap_or(self)
     }
 
     /// The preset before this one, wrapping from the first to the last.
     #[must_use]
     pub fn previous(self) -> Self {
-        cycle(&Self::ALL, self, false).unwrap_or(self)
+        cycle(Self::ALL, self, false).unwrap_or(self)
     }
 }
 
@@ -89,18 +70,21 @@ pub enum LayoutChoice {
 
 #[cfg(test)]
 mod tests {
-    use super::Preset;
+    use super::{Named, Preset};
 
     #[test]
     fn preset_names_round_trip_exactly() {
-        for preset in Preset::ALL {
+        for &preset in Preset::ALL {
             assert_eq!(Preset::from_name(preset.name()), Some(preset));
             assert_eq!(preset.to_string(), preset.name());
         }
         assert_eq!(Preset::from_name("even-h"), None);
         assert_eq!(Preset::from_name("Tiled"), None);
         assert_eq!(
-            Preset::ALL.map(Preset::name),
+            Preset::ALL
+                .iter()
+                .map(|preset| preset.name())
+                .collect::<Vec<_>>(),
             [
                 "even-horizontal",
                 "even-vertical",

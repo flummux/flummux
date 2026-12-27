@@ -10,12 +10,13 @@ use flummux_protocol::Size;
 use flummux_pty::{
     ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter, process_group_exists,
 };
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use rustix::process::{Signal, kill_process, kill_process_group};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use crate::job::leader_of;
 use crate::model::{PaneExit, PaneId};
 use crate::start_dir::{self, StartDir};
 
@@ -503,7 +504,10 @@ async fn write_task<W: PaneWriter>(
     tokio::select! {
         biased;
         Ok(OutputFailed) = read_failed => {}
-        typed = type_queued(writer, input, &mut sizes, &mut handle_dropped) => {
+        // Dropping the handle abandons queued input and an in-flight write
+        // alike: the pane is going away, so nobody wants them delivered.
+        _ = &mut handle_dropped => return,
+        typed = type_queued(writer, input, &mut sizes) => {
             if let Err(err) = typed {
                 tracing::warn!(%err, "writing to the pane failed; hanging up its process");
                 let _ = hangup.send(InputFailed);
@@ -515,7 +519,7 @@ async fn write_task<W: PaneWriter>(
 }
 
 /// Types `input` into the pane and applies the newest of `sizes`, until the
-/// handle is dropped. A size is applied before the next write starts and
+/// input ends. A size is applied before the next write starts and
 /// while a write waits on the child, so input the child is not reading never
 /// holds it back. A size the PTY refuses is logged and the pane keeps its old
 /// size.
@@ -527,26 +531,15 @@ async fn type_queued<W: PaneWriter>(
     mut writer: W,
     mut input: Drain,
     sizes: &mut watch::Receiver<Size>,
-    handle_dropped: &mut oneshot::Receiver<()>,
 ) -> Result<(), String> {
     loop {
-        // Dropping the handle abandons queued input and an in-flight write
-        // alike: the pane is going away, so nobody wants them delivered.
-        let delivery = tokio::select! {
+        tokio::select! {
             biased;
-            _ = &mut *handle_dropped => return Ok(()),
-            Ok(()) = sizes.changed() => {
-                apply_size(&writer, sizes);
-                continue;
-            }
+            Ok(()) = sizes.changed() => apply_size(&writer, sizes),
             bytes = input.recv() => {
                 let Some(bytes) = bytes else { return Ok(()) };
-                write_through(&mut writer, &bytes, sizes, handle_dropped).await?
+                write_through(&mut writer, &bytes, sizes).await?;
             }
-        };
-        match delivery {
-            Delivery::Written => {}
-            Delivery::Abandoned => return Ok(()),
         }
     }
 }
@@ -559,14 +552,6 @@ struct InputFailed;
 /// Sent by the read task to the write task when a read failed.
 #[derive(Debug)]
 struct OutputFailed;
-
-/// How a write handed to [`write_through`] ended.
-enum Delivery {
-    /// Every byte reached the PTY.
-    Written,
-    /// The handle dropped before the write finished.
-    Abandoned,
-}
 
 /// Applies the newest size in `sizes` to the PTY, marking it seen. A size
 /// the PTY refuses is logged and the pane keeps its old size: a pane whose
@@ -585,13 +570,11 @@ async fn write_through<W: PaneWriter>(
     writer: &mut W,
     bytes: &[u8],
     sizes: &mut watch::Receiver<Size>,
-    handle_dropped: &mut oneshot::Receiver<()>,
-) -> Result<Delivery, String> {
+) -> Result<(), String> {
     let mut offset = 0;
     while offset < bytes.len() {
         tokio::select! {
             biased;
-            _ = &mut *handle_dropped => return Ok(Delivery::Abandoned),
             Ok(()) = sizes.changed() => apply_size(writer, sizes),
             written = writer.write(&bytes[offset..]) => match written? {
                 0 => return Err("the pane accepted no input".to_owned()),
@@ -599,7 +582,7 @@ async fn write_through<W: PaneWriter>(
             },
         }
     }
-    Ok(Delivery::Written)
+    Ok(())
 }
 
 /// What the read task needs from a pane's output side. A trait only so tests
@@ -788,11 +771,7 @@ fn hang_up(child: &Child) {
 /// are not the pane's and are left alone. If the group cannot be signalled,
 /// the leader alone is.
 fn signal_group(child: &Child, signal: Signal) -> std::io::Result<()> {
-    let Some(leader) = child
-        .id()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(Pid::from_raw)
-    else {
+    let Some(leader) = leader_of(child) else {
         return Ok(());
     };
     if let Err(err) = kill_process_group(leader, signal) {
@@ -804,7 +783,7 @@ fn signal_group(child: &Child, signal: Signal) -> std::io::Result<()> {
 
 #[cfg(test)]
 #[path = "../tests/fifo/mod.rs"]
-mod fifo;
+pub(crate) mod fifo;
 
 #[cfg(test)]
 mod tests {
@@ -964,29 +943,12 @@ mod tests {
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 
-    /// Starts `spec` with the ends of a fresh pane after `before` has had its
-    /// handle, which it returns to keep the pane open or drops to close it.
-    fn started_after(
-        spec: SpawnSpec,
-        before: impl FnOnce(PaneHandle) -> Option<PaneHandle>,
-    ) -> (
-        Option<PaneHandle>,
-        Box<dyn ProcessProbe>,
-        mpsc::Receiver<PaneEvent>,
-    ) {
-        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
-        let handle = before(handle);
-        let (probe, rx) = spawn_with(spec, io);
-        (handle, probe, rx)
-    }
-
     #[tokio::test]
     async fn a_size_sent_before_the_process_starts_is_the_size_it_starts_at() {
-        let (_handle, _probe, mut rx) = started_after(sh("stty size"), |handle| {
-            let sent = handle.size.send(Size::new(100, 30));
-            sent.expect("the ends are alive");
-            Some(handle)
-        });
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        let sent = handle.size.send(Size::new(100, 30));
+        sent.expect("the ends are alive");
+        let (_probe, mut rx) = spawn_with(sh("stty size"), io);
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 

@@ -5,6 +5,7 @@ use flummux_config::{Options, WindowSize};
 use flummux_protocol::{MAX_COLS, MAX_ROWS, Size};
 
 use super::SettingsError;
+use crate::bindings::decimal;
 
 /// What `aggressive-resize = false` is told.
 const AGGRESSIVE_RESIZE_ONLY: &str =
@@ -52,10 +53,9 @@ fn parse_size(text: &str) -> Result<Size, String> {
 /// The number `text` spells in decimal digits alone, if it is from 1 to
 /// `max`.
 fn dimension(text: &str, max: u16) -> Option<u16> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok().filter(|n| (1..=max).contains(n))
+    decimal(text)
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| (1..=max).contains(n))
 }
 
 #[cfg(test)]
