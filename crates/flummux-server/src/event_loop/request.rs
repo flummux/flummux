@@ -115,7 +115,7 @@ impl State {
     /// signal, or a `kill-server` from a command line, a key press or an
     /// expired Escape. What the stop queued for the clients, a command
     /// line's reply included, is sent before their connections close.
-    pub(super) fn handle(&mut self, msg: StateMsg) -> Flow {
+    pub(crate) fn handle(&mut self, msg: StateMsg) -> Flow {
         let flow = self.handle_message(msg);
         self.settle_closed_panes();
         self.ask_next_confirmation();
@@ -300,31 +300,6 @@ impl State {
         self.dispatch(&human(client), Command::ResizeClient { client, size })?;
         let outcome = self.dispatch(&human(client), Command::AttachClient { client, target })?;
         Ok(reply(outcome))
-    }
-
-    /// Takes down the message lines, boxes, pane numbers and requested
-    /// highlights whose time is up, acts on every Escape the clients held that is now due, as if it
-    /// had just been typed, and settles what else is due
-    /// ([`State::settle_due`]).
-    pub(crate) fn on_deadline(&mut self) {
-        self.expire_message_lines();
-        self.expire_floats();
-        self.rename_due();
-        self.expire_pickers();
-        self.mouse_due();
-        self.expire_pane_timers();
-        self.status_tick();
-        self.act_on_due_keys();
-        self.settle_due();
-    }
-
-    /// Acts on every key the clients held that is now due, as
-    /// [`State::client_input`] acts on a read in which nothing more arrived.
-    pub(crate) fn act_on_due_keys(&mut self) {
-        let now = self.now();
-        for client in self.clients_due(now, |entry| entry.keys.deadline()) {
-            self.client_input(client, &[]);
-        }
     }
 
     /// Runs one read of `client`'s input, as [`State::run_read`] does,
