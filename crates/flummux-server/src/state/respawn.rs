@@ -131,7 +131,7 @@ impl State {
             self.end_gesture(client);
         }
         let spec = self.spawn_spec(pane, &launch);
-        let (backlog, history) = (self.input_backlog, self.config.panes.history);
+        let (backlog, history) = (self.limits.input_backlog, self.config.panes.history);
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             return;
         };

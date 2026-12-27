@@ -194,7 +194,7 @@ impl State {
     /// that spans turns is held across them as across reads.
     fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<Fed> {
         let loc = self.locate(pane)?;
-        let budget = self.feed_budget;
+        let budget = self.limits.feed_budget;
         let session = self.sessions.get_mut(&loc.session)?;
         let active = session.active == loc.window;
         let window = session.windows.get_mut(&loc.window)?;

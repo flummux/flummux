@@ -44,7 +44,7 @@ impl State {
     /// How many bytes of typed input a pane's backlog holds: a write larger
     /// than this is refused even by an empty backlog.
     pub(crate) fn input_backlog(&self) -> usize {
-        self.input_backlog
+        self.limits.input_backlog
     }
 
     /// Shows `err`, which something done for the person at `client` ran into

@@ -119,7 +119,7 @@ impl State {
         spec.check()?;
         let program = program_name(&launch.argv[0]);
         self.next_pane += 1;
-        let (handle, io) = PaneHandle::starting(size, self.input_backlog);
+        let (handle, io) = PaneHandle::starting(size, self.limits.input_backlog);
         let start = PaneStart { pane: id, spec, io };
         self.effects.push(Effect::StartPane(start));
         let owner = match actor {

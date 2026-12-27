@@ -218,7 +218,7 @@ impl State {
     /// Refuses a listing of `count` rows when that is more than a listing may
     /// have, naming how to `narrow` it.
     fn check_rows(&self, count: usize, narrow: Option<&'static str>) -> Result<(), CommandError> {
-        let limit = self.listing_rows;
+        let limit = self.limits.listing_rows;
         if count > limit {
             return Err(CommandError::ListingTooLong { limit, narrow });
         }
