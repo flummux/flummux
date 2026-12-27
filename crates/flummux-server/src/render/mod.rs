@@ -78,31 +78,6 @@ pub(crate) fn diff(prev: Option<&Grid>, next: &Grid) -> FrameUpdate {
     }
 }
 
-/// Marks the partner of every dirty half of a wide character dirty too, so
-/// a `Wide` cell and its `WideSpacer` are always sent together.
-fn pair_wide_halves(row: &[Cell], dirty: &mut [bool]) {
-    // Reading from a copy keeps the result independent of the scan order.
-    let changed = dirty.to_vec();
-    for (col, cell) in row.iter().enumerate() {
-        if !changed[col] {
-            continue;
-        }
-        match cell.width {
-            CellWidth::Wide => {
-                if let Some(d) = dirty.get_mut(col + 1) {
-                    *d = true;
-                }
-            }
-            CellWidth::WideSpacer => {
-                if let Some(d) = col.checked_sub(1).and_then(|c| dirty.get_mut(c)) {
-                    *d = true;
-                }
-            }
-            CellWidth::Normal => {}
-        }
-    }
-}
-
 /// Builds a run from `cells` starting at `col`.
 fn run(row: usize, col: usize, cells: &[Cell]) -> CellRun {
     CellRun {
@@ -113,18 +88,26 @@ fn run(row: usize, col: usize, cells: &[Cell]) -> CellRun {
     }
 }
 
-/// Appends one run per maximal changed span of a row.
+/// Appends one run per maximal changed span of a row. The partner of a
+/// changed half of a wide character counts as changed too, so a `Wide` cell
+/// and its `WideSpacer` are always sent together.
 fn changed_runs(row: usize, old: &[Cell], new: &[Cell], runs: &mut Vec<CellRun>) {
-    let mut dirty: Vec<bool> = old.iter().zip(new).map(|(a, b)| a != b).collect();
-    pair_wide_halves(new, &mut dirty);
+    let changed = |col: usize| old[col] != new[col];
+    let half_changed =
+        |col: usize, half| new.get(col).is_some_and(|c| c.width == half) && changed(col);
+    let dirty = |col: usize| {
+        changed(col)
+            || (col > 0 && half_changed(col - 1, CellWidth::Wide))
+            || half_changed(col + 1, CellWidth::WideSpacer)
+    };
     let mut col = 0;
-    while col < dirty.len() {
-        if !dirty[col] {
+    while col < new.len() {
+        if !dirty(col) {
             col += 1;
             continue;
         }
         let start = col;
-        while col < dirty.len() && dirty[col] {
+        while col < new.len() && dirty(col) {
             col += 1;
         }
         runs.push(run(row, start, &new[start..col]));
