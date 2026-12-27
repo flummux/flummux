@@ -1,7 +1,8 @@
 //! The status bar's state: each attached session's expanded status line,
 //! and what its formats read that the sessions do not hold.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use flummux_protocol::Style;
@@ -46,8 +47,10 @@ pub(super) struct StatusState {
     pub(super) time: Option<LocalTime>,
     /// The reading of the clock that [`StatusState::time`] came from.
     time_read: Option<WorkId>,
-    /// The last line of each `#(command)`'s latest run, by command.
-    pub(super) outputs: HashMap<String, String>,
+    /// The last line of each [`Job`]'s latest run, by directory and then by
+    /// command: `None` until a run has printed one. A job has its place
+    /// here from when it is first owed a run.
+    pub(super) outputs: HashMap<Option<PathBuf>, HashMap<String, Option<String>>>,
     /// When the bar next ticks.
     pub(super) timer: Timer,
     /// The runs of `#(command)`s started and not yet reported, those a
@@ -55,10 +58,22 @@ pub(super) struct StatusState {
     pub(super) running: HashMap<WorkId, Run>,
     /// The identity of the next status work queued.
     next_work: u64,
-    /// The `#(command)`s owed a run, in the order the formats name them:
-    /// each tick marks every configured command that has no shown run going
-    /// on, and [`State::start_status_commands`] starts them.
-    pub(super) owed: Vec<String>,
+    /// The jobs owed a run, the longest owed first:
+    /// [`State::owe_status_commands`] adds to them, and
+    /// [`State::start_status_commands`] starts them.
+    pub(super) owed: Vec<Job>,
+}
+
+/// A `#(command)` in the directory of the sessions whose bars show it, which
+/// share its runs and its output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Job {
+    /// The sessions' directory, as [`Session::cwd`] has it.
+    ///
+    /// [`Session::cwd`]: crate::model::Session::cwd
+    pub(super) dir: Option<PathBuf>,
+    /// The command, as the formats name it.
+    pub(super) command: String,
 }
 
 impl StatusState {
@@ -66,18 +81,20 @@ impl StatusState {
     /// still going stay counted until they end, and their lines are ignored
     /// even if a later reload names the command again.
     pub(super) fn keep_only(&mut self, commands: &[String]) {
-        self.outputs.retain(|command, _| commands.contains(command));
+        for outputs in self.outputs.values_mut() {
+            outputs.retain(|command, _| commands.contains(command));
+        }
         for run in self.running.values_mut() {
-            run.shows &= commands.contains(&run.command);
+            run.shows &= commands.contains(&run.job.command);
         }
     }
 
-    /// Whether a run of `command` goes on; `showing`: only one whose line
-    /// will be shown.
-    fn runs(&self, command: &str, showing: bool) -> bool {
+    /// Whether a run of `job` goes on; `showing`: only one whose line will be
+    /// shown.
+    fn runs(&self, job: &Job, showing: bool) -> bool {
         self.running
             .values()
-            .any(|run| run.command == command && (run.shows || !showing))
+            .any(|run| run.job == *job && (run.shows || !showing))
     }
 
     /// A new identity for status work, later than every one before it.
@@ -97,8 +114,8 @@ pub(crate) struct WorkId(u64);
 /// A run of a `#(command)` that has not reported yet.
 #[derive(Debug)]
 pub(super) struct Run {
-    /// The command, as the formats name it.
-    pub(super) command: String,
+    /// What it runs.
+    pub(super) job: Job,
     /// Whether its line is shown when it reports: false once a reload has
     /// dropped its command.
     pub(super) shows: bool,
@@ -155,8 +172,8 @@ struct StatusRow<'a> {
     row: &'a PaneRow,
     /// The latest reading of the local time.
     time: Option<&'a LocalTime>,
-    /// The `#(command)` outputs.
-    outputs: &'a HashMap<String, String>,
+    /// The outputs of the `#(command)`s run in the session's directory.
+    outputs: Option<&'a HashMap<String, Option<String>>>,
 }
 
 impl Fields for StatusRow<'_> {
@@ -169,7 +186,7 @@ impl Fields for StatusRow<'_> {
     }
 
     fn job_output(&self, command: &str) -> Option<&str> {
-        self.outputs.get(command).map(String::as_str)
+        self.outputs?.get(command)?.as_deref()
     }
 }
 
@@ -181,13 +198,15 @@ impl State {
     pub(crate) fn status_line(&self, session: SessionId) -> Option<SessionLine> {
         let options = &self.config.status;
         options.position?;
+        let dir = &self.sessions.get(&session)?.cwd;
+        let outputs = self.status.outputs.get(dir);
         let rows = self.status_rows(session, options.fields);
         let fields: Vec<StatusRow<'_>> = rows
             .iter()
             .map(|row| StatusRow {
                 row,
                 time: self.status.time.as_ref(),
-                outputs: &self.status.outputs,
+                outputs,
             })
             .collect();
         let current = rows.iter().position(|row| row.window.active)?;
@@ -243,9 +262,9 @@ impl State {
         }
     }
 
-    /// Ticks the status bar if its tick is due: reads the local time, owes a
-    /// run to each `#(command)` with no shown run going on and starts those
-    /// that may start, and sets the next tick `status-interval` from now, or
+    /// Ticks the status bar if its tick is due: reads the local time, owes
+    /// runs to the `#(command)`s ([`State::owe_status_commands`]) and starts
+    /// those that may start, and sets the next tick `status-interval` from now, or
     /// none when the interval is 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
@@ -259,15 +278,46 @@ impl State {
         let read = self.status.next_work();
         self.effects
             .push(Effect::Status(StatusWork::ReadClock(read)));
-        self.status.owed = self
-            .config
-            .status
-            .commands
-            .iter()
-            .filter(|command| !self.status.runs(command, true))
-            .cloned()
-            .collect();
+        self.owe_status_commands(true);
         self.start_status_commands();
+    }
+
+    /// The directories of the sessions with an attached client.
+    fn viewed_dirs(&self) -> BTreeSet<Option<PathBuf>> {
+        self.viewed_sessions()
+            .filter_map(|id| self.sessions.get(&id))
+            .map(|session| session.cwd.clone())
+            .collect()
+    }
+
+    /// Owes a run to each configured `#(command)`, in the directory of each
+    /// session with an attached client, that has no shown run going on and,
+    /// unless `again`, was never owed one there. Forgets the outputs in
+    /// directories no session has any more. Does nothing while the timer is
+    /// unarmed, since the tick that is due then owes every run.
+    pub(super) fn owe_status_commands(&mut self, again: bool) {
+        if self.status.timer == Timer::Unarmed {
+            return;
+        }
+        let viewed = self.viewed_dirs();
+        let status = &mut self.status;
+        status
+            .outputs
+            .retain(|dir, _| self.sessions.values().any(|s| s.cwd == *dir));
+        for dir in viewed {
+            for command in &self.config.status.commands {
+                let outputs = status.outputs.entry(dir.clone()).or_default();
+                let first = !outputs.contains_key(command);
+                outputs.entry(command.clone()).or_default();
+                let job = Job {
+                    dir: dir.clone(),
+                    command: command.clone(),
+                };
+                if (first || again) && !status.runs(&job, true) && !status.owed.contains(&job) {
+                    status.owed.push(job);
+                }
+            }
+        }
     }
 
     /// Whether the bar is on and a client is attached, so that the bar is
@@ -280,34 +330,40 @@ impl State {
                 .any(|client| client.attached.is_some())
     }
 
-    /// Starts, in order, each `#(command)` owed a run that may start now.
-    /// One may start only while the bar is on, a client is attached, the
-    /// command is still configured, fewer than [`MAX_STATUS_COMMANDS`] runs
+    /// Starts, in order, each [`Job`] owed a run that may start now. One may
+    /// start only while the bar is on, a client is attached to a session in
+    /// its directory, the command is still configured, fewer than [`MAX_STATUS_COMMANDS`] runs
     /// go on and no run of it goes on (one a reload dropped included); one
-    /// that may not stays owed. This is the only place a status command
+    /// that may not stays owed, unless its command is no longer configured or
+    /// no session has its directory. This is the only place a status command
     /// starts, and it is called on every event that can make that condition
     /// hold: a tick, a run ending, a client attaching and a reload.
     pub(super) fn start_status_commands(&mut self) {
         if !self.status_shown() {
             return;
         }
+        let viewed = self.viewed_dirs();
         let owed = std::mem::take(&mut self.status.owed);
-        for command in owed {
-            if !self.config.status.commands.contains(&command) {
+        for job in owed {
+            if !self.config.status.commands.contains(&job.command)
+                || !self.sessions.values().any(|s| s.cwd == job.dir)
+            {
                 continue;
             }
             let full = self.status.running.len() >= MAX_STATUS_COMMANDS;
-            if full || self.status.runs(&command, false) {
-                self.status.owed.push(command);
+            if full || !viewed.contains(&job.dir) || self.status.runs(&job, false) {
+                self.status.owed.push(job);
                 continue;
             }
             let run = self.status.next_work();
             let start = JobStart {
-                command: command.clone(),
+                command: job.command.clone(),
+                dir: job.dir.clone(),
+                home: self.reload.home.clone(),
                 env: self.pane_env.clone(),
             };
             let shows = true;
-            self.status.running.insert(run, Run { command, shows });
+            self.status.running.insert(run, Run { job, shows });
             self.effects
                 .push(Effect::Status(StatusWork::Run(run, start)));
         }
@@ -333,8 +389,11 @@ impl State {
                     return;
                 };
                 self.start_status_commands();
-                if let Some(output) = output.filter(|_| ended.shows) {
-                    self.status.outputs.insert(ended.command, output);
+                let Job { dir, command } = ended.job;
+                let shown = self.status.outputs.get_mut(&dir);
+                let shown = shown.and_then(|outputs| outputs.get_mut(&command));
+                if let (true, Some(shown), Some(output)) = (ended.shows, shown, output) {
+                    *shown = Some(output);
                     self.status.stale = true;
                 }
             }

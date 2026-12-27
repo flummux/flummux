@@ -148,6 +148,7 @@ impl State {
         self.touch(session);
         self.mark_active(session);
         self.touch_client(client);
+        self.owe_status_commands(false);
         self.start_status_commands();
         let name = self.session_name(session);
         self.show_start_warnings(client);

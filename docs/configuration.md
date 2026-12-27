@@ -1183,22 +1183,27 @@ status-left: unknown time conversion %Q: write %% for a %`.
 
 Each tick of the [status bar](#status-bar) starts every `#()` command of the
 status formats that is not still running from an earlier tick. A command runs
-with `/bin/sh -c`, in the server's working directory and environment plus
-`FLUMMUX` (as in panes; there is no `FLUMMUX_PANE`: one the server was started
-with is removed, so a `flummux` command there that names no target acts on the
-session you created or attached to last), with its input and its
-errors on `/dev/null`, in a process group of its own, without holding up the
-server. Its output is read up to 64 KiB. The last line is kept: a final
-newline ends it, and a final line without one counts once the output ends. At
-most 1,024 bytes of it are kept, cut at a character boundary, with invalid
-UTF-8 replaced. A run that has not ended 10 s after it started, or that has
-printed 64 KiB, has its process group killed at once, and the complete lines it
-printed count; a process that left the group is not killed. Until a command's
-first run ends it inserts nothing, and a run that printed no line keeps the
-output of the run before it. A run whose command a reload dropped goes on to
-its end, and its line is ignored, even if a later reload names the command
-again; until then its command does not start again, and it counts toward the
-16 runs that can go on at once.
+with `/bin/sh -c` in the directory of the session whose bar shows it, the one
+its new panes start in, or in the home directory, then `/`, if that one cannot
+be used. `PWD` names the directory. Sessions in the same directory share a run
+and its output; for each other directory with a client attached the command
+runs on its own. When a client attaches to a session in a directory where a
+command has not run yet, it starts without waiting for the tick. Its
+environment is the server's plus `FLUMMUX` (as in panes; there is no
+`FLUMMUX_PANE`: one the server was started with is removed, so a `flummux`
+command there that names no target acts on the session you created or attached
+to last), with its input and its errors on `/dev/null`, in a process group of
+its own, without holding up the server. Its output is read up to 64 KiB. The
+last line is kept: a final newline ends it, and a final line without one counts
+once the output ends. At most 1,024 bytes of it are kept, cut at a character
+boundary, with invalid UTF-8 replaced. A run that has not ended 10 s after it
+started, or that has printed 64 KiB, has its process group killed at once, and
+the complete lines it printed count; a process that left the group is not
+killed. Until a command's first run ends it inserts nothing, and a run that
+printed no line keeps the output of the run before it. A run whose command a
+reload dropped goes on to its end, and its line is ignored, even if a later
+reload names the command again; until then its command does not start again,
+and it counts toward the 16 runs that can go on at once.
 A command that a tick cannot start because 16 runs are going on starts as
 soon as it can, even with `status-interval = 0`: when one of them ends, if
 the bar is still on and a client attached, or else when a client attaches or
@@ -1212,9 +1217,11 @@ status-right = "#(uptime | sed 's/.*load/load/') "
 
 Differences from tmux: the command is run as written, where tmux first expands
 it as a format, so a program that sets its pane's title cannot put text in a
-command. Its output is not read for styles. Before its first run it shows
-nothing, where tmux shows a placeholder. tmux passes on a `$TMUX_PANE` that its
-server was started with, which names a pane of another server.
+command. As in tmux, the session's directory is the one it was created in, so
+`#(pwd)` does not follow a `cd` in a pane. Its output is not read for styles.
+Before its first run it shows nothing, where tmux shows a placeholder. tmux
+passes on a `$TMUX_PANE` that its server was started with, which names a pane
+of another server.
 
 #### Environment variables
 

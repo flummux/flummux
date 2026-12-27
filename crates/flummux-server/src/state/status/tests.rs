@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use flummux_config::{Config, MessageType, Options, Status, StatusPosition, WindowSize};
@@ -9,9 +10,10 @@ use crate::format::{MAX_STEPS, Span, sample_time};
 use crate::job::JobStart;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::{Buttons, ClientId, Grab, PaneId, WindowId};
+use crate::outbox::OutboxReceiver;
 use crate::render::compose;
 use crate::settings::ServerConfig;
-use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
+use crate::state::harness::{CWD, Harness, INPUT_BACKLOG, PaneRequest, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::state::{Effect, StatusReport, StatusWork};
 use crate::testing::config_from;
@@ -675,13 +677,21 @@ fn runs(h: &mut Harness) -> Vec<String> {
 fn report(h: &mut Harness, command: &str, output: Option<&str>) {
     let run = h.state.status.running.iter();
     let run = run
-        .filter(|(_, run)| run.command == command)
+        .filter(|(_, run)| run.job.command == command)
         .map(|(id, _)| *id);
     let report = StatusReport::Job {
         run: run.min().expect("a run of the command goes on"),
         output: output.map(str::to_owned),
     };
     h.state.status_report(report);
+}
+
+/// The commands with an output in `h`, one entry per directory.
+fn printed(h: &Harness) -> Vec<&String> {
+    let outputs = h.state.status.outputs.values().flatten();
+    outputs
+        .filter_map(|(command, output)| output.as_ref().map(|_| command))
+        .collect()
 }
 
 /// `h` with `status-right` set to `right`, its first tick done and its runs
@@ -740,10 +750,88 @@ fn a_report_for_a_command_no_longer_configured_is_ignored() {
     next_tick(&mut h);
     h.state
         .apply_config(resolved(|o| o.status_right = "#(b)".into()));
-    assert!(h.state.status.outputs.is_empty());
+    assert_eq!(printed(&h), [] as [&String; 0]);
     report(&mut h, "a", Some("late"));
-    assert!(h.state.status.outputs.is_empty());
+    assert_eq!(printed(&h), [] as [&String; 0]);
     assert!(h.state.status.running.is_empty());
+}
+
+/// `h` with its session `a` in [`CWD`] and a second one, `b`, in `/b`, whose
+/// client 2 is attached.
+fn attach_to_b(h: &mut Harness) -> OutboxReceiver {
+    let rx = h.client(2, 80, 24);
+    h.create(Some("b"));
+    h.state.sessions.get_mut(&SessionId(1)).unwrap().cwd = Some("/b".into());
+    h.attach(2, Some("b")).unwrap();
+    rx
+}
+
+/// Reports that the run going on in `dir` ended, having printed `output`.
+fn report_in(h: &mut Harness, dir: &str, output: &str) {
+    let mut running = h.state.status.running.iter();
+    let (&run, _) = running
+        .find(|(_, run)| run.job.dir.as_deref() == Some(Path::new(dir)))
+        .expect("a run goes on there");
+    let output = Some(output.to_owned());
+    h.state.status_report(StatusReport::Job { run, output });
+}
+
+/// The directories of the status runs `h`'s state has queued, which are
+/// taken.
+fn dirs(h: &mut Harness) -> Vec<PathBuf> {
+    starts(h).into_iter().filter_map(|s| s.dir).collect()
+}
+
+#[test]
+fn sessions_in_different_directories_each_show_their_own_output() {
+    let mut h = ticked("#(pwd)");
+    let _rx = attach_to_b(&mut h);
+    assert_eq!(
+        dirs(&mut h),
+        [Path::new("/b")],
+        "without waiting for a tick"
+    );
+    report_in(&mut h, CWD, "in a");
+    report_in(&mut h, "/b", "in b");
+    let right = |h: &Harness, id| text(&h.state.status_line(SessionId(id)).unwrap().line.right);
+    assert_eq!([right(&h, 0), right(&h, 1)], ["in a", "in b"]);
+    next_tick(&mut h);
+    assert_eq!(dirs(&mut h), [Path::new("/b"), Path::new(CWD)]);
+}
+
+#[test]
+fn sessions_in_one_directory_share_a_run() {
+    let mut h = ticked("#(pwd)");
+    let _rx = h.client(2, 80, 24);
+    h.create(Some("b"));
+    h.attach(2, Some("b")).unwrap();
+    assert_eq!(runs(&mut h), [] as [String; 0], "a's run goes on");
+    report(&mut h, "pwd", Some("shared"));
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["pwd"]);
+}
+
+#[test]
+fn a_directory_waiting_behind_sixteen_runs_is_not_passed_over() {
+    let mut h = ticked(&all('c'));
+    let _rx = attach_to_b(&mut h);
+    for command in named('c') {
+        report(&mut h, &command, None);
+        next_tick(&mut h);
+    }
+    let started = dirs(&mut h);
+    assert_eq!(started, vec![PathBuf::from("/b"); 16]);
+}
+
+#[test]
+fn the_output_in_the_directory_of_a_closed_session_is_forgotten() {
+    let mut h = ticked("#(pwd)");
+    let _rx = attach_to_b(&mut h);
+    report_in(&mut h, "/b", "in b");
+    h.state.sessions.remove(&SessionId(1));
+    next_tick(&mut h);
+    let kept: Vec<_> = h.state.status.outputs.keys().cloned().collect();
+    assert_eq!(kept, [Some(PathBuf::from(CWD))]);
 }
 
 /// A format that runs the 16 commands `{prefix}0` to `{prefix}15`.
@@ -770,10 +858,7 @@ fn deferred_behind_sixteen(edit: impl FnOnce(&mut Options)) -> Harness {
 fn runs_a_reload_dropped_count_toward_the_limit() {
     let mut h = deferred_behind_sixteen(|_| {});
     report(&mut h, "c0", Some("late"));
-    assert!(
-        h.state.status.outputs.is_empty(),
-        "c0 is not shown any more"
-    );
+    assert_eq!(printed(&h), [] as [&String; 0], "c0 is not shown any more");
     next_tick(&mut h);
     assert_eq!(runs(&mut h), ["d0"]);
 }
@@ -837,7 +922,7 @@ fn a_run_a_reload_dropped_holds_its_command_and_its_line_is_ignored_once_it_is_r
     h.state.status_tick();
     assert_eq!(runs(&mut h), [] as [String; 0], "the dropped run goes on");
     report(&mut h, "a", Some("old"));
-    assert!(h.state.status.outputs.is_empty(), "its line is ignored");
+    assert_eq!(printed(&h), [] as [&String; 0], "its line is ignored");
     assert_eq!(runs(&mut h), ["a"], "the restored a starts as it ends");
 }
 
@@ -966,7 +1051,7 @@ fn check_starts(h: &mut Harness, events: &[Event]) {
     assert!(started.iter().all(|c| commands.contains(c)), "{events:?}");
     let running = &h.state.status.running;
     assert!(running.len() <= MAX_STATUS_COMMANDS, "{events:?}");
-    let mut names: Vec<&String> = running.values().map(|run| &run.command).collect();
+    let mut names: Vec<&String> = running.values().map(|run| &run.job.command).collect();
     names.sort();
     names.dedup();
     assert_eq!(
@@ -993,7 +1078,7 @@ fn check_every_command_runs(h: &mut Harness, reloads: &[ServerConfig; 3], events
         check_starts(h, events);
     }
     let missing: Vec<&String> = (h.state.config.status.commands.iter())
-        .filter(|command| !h.state.status.outputs.contains_key(*command))
+        .filter(|command| !printed(h).contains(command))
         .collect();
     assert_eq!(missing, [] as [&String; 0], "{events:?}");
 }
