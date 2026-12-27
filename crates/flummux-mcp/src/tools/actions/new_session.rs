@@ -1,14 +1,11 @@
 //! `new-session`: starts a detached session.
 
 use super::params::check_spawn;
-use crate::tools::{Hints, InvalidParams, ReplyKind, Tool};
+use crate::tools::{Hints, ReplyKind};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
-
-/// The `new-session` tool.
-pub(crate) struct NewSession;
 
 /// What the new session is called and runs.
 #[derive(Deserialize, JsonSchema)]
@@ -29,17 +26,17 @@ pub(crate) struct Params {
     cwd: Option<PathBuf>,
 }
 
-impl Tool for NewSession {
-    const NAME: &'static str = "new-session";
-    const DESCRIPTION: &'static str = "Starts a new flummux session, detached, at the size the \
+params_tool!(
+    NewSession,
+    "new-session",
+    Params,
+    "Starts a new flummux session, detached, at the size the \
         `default-size` option sets (80 columns by 24 rows unless configured), like tmux \
         `new-session -d`. Returns the new ids, like {\"session\": \"$1\", \
-        \"window\": \"@4\", \"pane\": \"%6\"}. Kind session.new: allowed by default.";
-    const REPLY: ReplyKind = ReplyKind::SessionCreated;
-    const HINTS: Hints = Hints::DESTROYS;
-    type Params = Params;
-
-    fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
+        \"window\": \"@4\", \"pane\": \"%6\"}. Kind session.new: allowed by default.",
+    reply: ReplyKind::SessionCreated,
+    hints: Hints::DESTROYS,
+    |params| {
         let (command, cwd) = check_spawn(params.command, params.cwd)?;
         Ok(AgentRequest::NewSession {
             name: params.name,
@@ -47,4 +44,4 @@ impl Tool for NewSession {
             cwd,
         })
     }
-}
+);

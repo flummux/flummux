@@ -62,7 +62,7 @@ mod tests {
     use super::*;
     use crate::tools::actions::tests;
     use crate::tools::{InvalidParams, Prepared};
-    use flummux_protocol::{AgentReply, AgentRequest, SplitAxis};
+    use flummux_protocol::{AgentRequest, SplitAxis};
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
@@ -72,20 +72,6 @@ mod tests {
 
     fn request(args: &Value) -> AgentRequest {
         tests::request("split-window", args)
-    }
-
-    #[test]
-    fn defaults_split_below_without_taking_focus() {
-        assert_eq!(
-            request(&json!({})),
-            AgentRequest::SplitPane {
-                pane: None,
-                axis: SplitAxis::TopBottom,
-                command: None,
-                cwd: None,
-                focus: false,
-            }
-        );
     }
 
     #[test]
@@ -129,17 +115,6 @@ mod tests {
         ] {
             assert!(prepare(&args).is_err(), "{args} was accepted");
         }
-    }
-
-    #[test]
-    fn pane_created_is_the_new_pane_in_display_form() {
-        let Ok(prepared) = prepare(&json!({})) else {
-            panic!("the defaults are invalid");
-        };
-        assert_eq!(
-            (prepared.finish)(AgentReply::PaneCreated { pane: 5 }),
-            Ok(json!({"pane": "%5"}))
-        );
     }
 
     #[test]

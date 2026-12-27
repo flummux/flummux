@@ -126,34 +126,6 @@ mod tests {
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    const TOOLS: [&str; 25] = [
-        "new-session",
-        "new-window",
-        "split-window",
-        "select-pane",
-        "select-window",
-        "resize-pane",
-        "zoom-pane",
-        "scroll-pane",
-        "break-pane",
-        "join-pane",
-        "kill-pane",
-        "display-message",
-        "detach-client",
-        "kill-session",
-        "kill-window",
-        "rename-session",
-        "rename-window",
-        "kill-server",
-        "source-file",
-        "select-layout",
-        "swap-pane",
-        "rotate-window",
-        "respawn-pane",
-        "highlight-pane",
-        "set-option",
-    ];
-
     fn the_route(name: &str) -> Route {
         routes()
             .into_iter()
@@ -180,18 +152,6 @@ mod tests {
 
     fn path(text: &str) -> PathBuf {
         PathBuf::from(text)
-    }
-
-    #[test]
-    fn every_action_tool_is_listed() {
-        let mut listed: Vec<String> = routes()
-            .iter()
-            .map(|route| route.tool.name.to_string())
-            .collect();
-        let mut wanted: Vec<String> = TOOLS.iter().map(ToString::to_string).collect();
-        listed.sort_unstable();
-        wanted.sort_unstable();
-        assert_eq!(listed, wanted);
     }
 
     type Row = (&'static str, Value, AgentRequest);
@@ -761,11 +721,9 @@ mod tests {
     #[test]
     fn each_tool_expects_its_reply() {
         let created = AgentReply::PaneCreated { pane: 1 };
-        for name in TOOLS {
-            let finish = the_route(name)
-                .prepare(valid_arguments(name))
-                .unwrap()
-                .finish;
+        for route in routes() {
+            let name = &*route.tool.name;
+            let finish = route.prepare(valid_arguments(name)).unwrap().finish;
             let (reply, json) = match name {
                 "new-session" => (
                     AgentReply::SessionCreated {

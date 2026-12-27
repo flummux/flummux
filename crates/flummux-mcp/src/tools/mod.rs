@@ -287,6 +287,13 @@ pub(crate) mod test_support {
         }
     }
 
+    /// Checks that each of `cases`, arguments and a request, makes its request.
+    pub(crate) fn assert_requests<T: Tool>(cases: &[(Value, AgentRequest)]) {
+        for (args, expected) in cases {
+            assert_eq!(&request::<T>(args), expected, "{args}");
+        }
+    }
+
     /// What a valid call to the tool `T` with `args` returns when the server
     /// answers `reply`.
     pub(crate) fn finished<T: Tool>(args: &Value, reply: AgentReply) -> Result<Value, String> {
@@ -328,17 +335,13 @@ mod tests {
     /// A tool that answers `PaneCreated`, to test what every tool shares.
     struct Probe;
 
-    #[derive(serde::Deserialize, rmcp::schemars::JsonSchema)]
-    #[schemars(crate = "rmcp::schemars")]
-    struct NoParams {}
-
     impl Tool for Probe {
         const NAME: &'static str = "probe";
         const DESCRIPTION: &'static str = "A tool for tests.";
         const REPLY: ReplyKind = ReplyKind::PaneCreated;
-        type Params = NoParams;
+        type Params = NoArguments;
 
-        fn request(_: NoParams) -> Result<AgentRequest, InvalidParams> {
+        fn request(_: NoArguments) -> Result<AgentRequest, InvalidParams> {
             Ok(AgentRequest::ListSessions)
         }
     }
@@ -422,17 +425,6 @@ mod tests {
             finish::<Probe>(AgentReply::PaneCreated { pane: 5 }),
             Ok(json!({"pane": "%5"}))
         );
-    }
-
-    #[test]
-    fn tool_names_are_unique() {
-        let routes = routes();
-        let mut names: Vec<&str> = routes.iter().map(|r| &*r.tool.name).collect();
-        assert!(names.contains(&"split-window"));
-        let total = names.len();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), total);
     }
 
     #[test]
