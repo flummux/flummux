@@ -1,19 +1,18 @@
 //! Connecting to the server, starting it first when it is not running.
 
 use std::fmt::Display;
-use std::io;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
+use flummux_config::ConfigSource;
 use flummux_protocol::{SocketPaths, ensure_private_dir};
 use flummux_server::ConfigLoader;
 use rustix::io::Errno;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
 
-use crate::command::{PANE_VAR, SERVER_VAR};
-use crate::config::explicit_arg;
+use crate::command::{PANE_VAR, SERVER_VAR, try_connect};
 
 /// How often to retry while a freshly started server comes up.
 const RETRY_EVERY: Duration = Duration::from_millis(10);
@@ -43,15 +42,8 @@ pub(crate) async fn connect_or_start(
     name: &str,
     config: &ConfigLoader,
 ) -> anyhow::Result<UnixStream> {
-    match UnixStream::connect(&paths.socket).await {
-        Ok(stream) => return Ok(stream),
-        // No socket, or one nobody is listening on any more.
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) => {}
-        Err(e) => return Err(e).context("cannot connect to the server"),
+    if let Some(stream) = try_connect(&paths.socket).await? {
+        return Ok(stream);
     }
     check_config(config)?;
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
@@ -148,7 +140,7 @@ fn server_command(name: &str, config: &ConfigLoader) -> anyhow::Result<Command> 
     let exe = std::env::current_exe().context("cannot find the flummux executable")?;
     let mut command = Command::new(exe);
     command.args(["-L", name]);
-    if let Some(path) = explicit_arg(config.source.as_ref()) {
+    if let Some(ConfigSource::Explicit(path)) = &config.source {
         command.arg("-f").arg(path);
     }
     command
@@ -166,7 +158,6 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::net::UnixListener;
 
-    use flummux_config::ConfigSource;
     use flummux_protocol::resolve;
     use rustix::process::{Pid, WaitOptions, waitpid};
     use tempfile::TempDir;

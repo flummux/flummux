@@ -64,14 +64,6 @@ fn default_locations(env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     in_config_home.chain(in_home).collect()
 }
 
-/// The path to hand to a server we start, if the user named one.
-pub(crate) fn explicit_arg(source: Option<&ConfigSource>) -> Option<&PathBuf> {
-    match source {
-        Some(ConfigSource::Explicit(path)) => Some(path),
-        Some(ConfigSource::Search(_)) | None => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::os::unix::ffi::OsStringExt;
