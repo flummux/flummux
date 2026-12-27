@@ -132,11 +132,9 @@ impl State {
     /// The pane numbers `client` shows over `session`: none unless its
     /// numbers are up for the window on show.
     fn numbers_shown(&self, client: ClientId, session: SessionId) -> Vec<Numbered> {
-        let picker = self.clients.get(&client).and_then(|entry| entry.picker);
-        let on_show = self.sessions.get(&session).map(|session| session.active);
-        match picker {
-            Some(picker) if Some(picker.window) == on_show => self.numbered_view(session),
-            _ => Vec::new(),
+        match self.picker_on_show(client) {
+            Some(_) => self.numbered_view(session),
+            None => Vec::new(),
         }
     }
 

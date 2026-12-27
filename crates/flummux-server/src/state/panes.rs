@@ -76,8 +76,8 @@ impl State {
         pane: PaneId,
         lines: i32,
     ) -> Result<Outcome, CommandError> {
-        if let Some(scrolled) = self.scroll_copy_view(pane, lines) {
-            return scrolled;
+        if self.scroll_copy_view(pane, lines) {
+            return Ok(Outcome::PaneScrolled);
         }
         let (session, target) = self.pane_in_session_mut(pane)?;
         let before = target.screen.scroll_position();
