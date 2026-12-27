@@ -12,13 +12,13 @@ use std::ops::Range;
 
 pub(crate) use flummux_protocol::MouseReport;
 use flummux_protocol::{Cell, CellWidth, Cursor, Marks, Size, TermModes};
+#[cfg(test)]
+pub(crate) use flummux_term::MAX_TITLE_BYTES;
 pub(crate) use flummux_term::{char_width, joined_width};
 
 pub(crate) use frozen::FrozenLines;
 #[cfg(test)]
 pub(crate) use frozen::frozen_lines;
-#[cfg(test)]
-pub(crate) use term::MAX_TITLE_BYTES;
 use term::TermScreen;
 
 /// A copy of everything visible on a screen at one instant.

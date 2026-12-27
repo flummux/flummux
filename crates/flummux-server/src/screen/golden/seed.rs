@@ -138,26 +138,26 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// that cost a composed stream its golden file (X23, X24 and X42 are the
 /// others): one feed clears the stops and a later one sends CBT. Keeping TBC
 /// out would change every stream, so the seeds that reach it run without a
-/// golden file (`X21_COMPOSED`).
+/// golden file (`NO_FILE_COMPOSED`).
 ///
 /// X23, margins that cut to fewer than two rows being ignored, needs a top
 /// on or past the last row, which on two rows or more is a top below row 1
 /// and so kept out by the X5 rule: no feed sets such a margin. At one row,
 /// which composed resizes reach, `CSI 1;N r` cuts to one row, so the seeds
-/// that reach it run without a golden file (`X23_COMPOSED`), as X21's do.
+/// that reach it run without a golden file (`NO_FILE_COMPOSED`), as X21's do.
 ///
 /// X24, the saved cursor moving up with its row when rows shrink: feeds
 /// save and restore the cursor and composed resizes shrink the rows, so a
 /// restore after a shrink that lifted rows reaches it. Keeping DECSC and
 /// DECRC out would change most streams, so the seeds that reach it run
-/// without a golden file (`X24_COMPOSED`), as X21's do.
+/// without a golden file (`NO_FILE_COMPOSED`), as X21's do.
 ///
 /// X42, a wrap pending putting the cursor past the last column, is reached.
 /// In 20 columns, feeds of the cases `cbt`, `tbc`, `tab stops` and `tabs past
 /// the last stop` print in the last column and then tab, or tab back, by
 /// themselves; others can tab where an earlier feed left the cursor. Keeping
 /// them out would change every stream, so the seeds whose answer it changes
-/// run without a golden file (`X42_COMPOSED`), as X21's do.
+/// run without a golden file (`NO_FILE_COMPOSED`), as X21's do.
 ///
 /// X37, RIS keeping the history, is not reached: a feed may hold RIS only
 /// with `CSI 3 J` straight after it, ending the feed, which leaves the state

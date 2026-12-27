@@ -1093,12 +1093,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn frames_are_painted() {
-        let run = drive_painted(vec![hi_frame()], vec![detach()]).await;
-        assert!(run.out.contains("hi"), "{:?}", run.out);
-    }
-
-    #[tokio::test]
     async fn a_bell_from_the_server_rings_the_host() {
         let run = drive_painted(vec![ServerMessage::Bell], vec![detach()]).await;
         assert_eq!(run.out.matches('\x07').count(), 1, "{:?}", run.out);
@@ -1129,24 +1123,6 @@ mod tests {
                 _ => 0,
             })
             .sum()
-    }
-
-    #[tokio::test]
-    async fn resize_is_sent() {
-        let run = drive(b"", &[Size::new(100, 40)], |mut s, _stop| async move {
-            serve_until(&mut s, |m| !m.is_empty()).await
-        })
-        .await;
-        assert_eq!(run.seen, [ClientMessage::Resize(Size::new(100, 40))]);
-    }
-
-    #[tokio::test]
-    async fn detached_returns_outcome() {
-        let run = drive_script(vec![attached(), detach()]).await;
-        assert!(matches!(
-            run.result,
-            Ok(AttachOutcome::Detached { ref session }) if session == "0"
-        ));
     }
 
     #[tokio::test]

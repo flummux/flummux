@@ -11,7 +11,6 @@
 
 use crate::AttachOutcome;
 use crate::clipboard::osc52;
-use crate::exit_line::write_exit_line;
 use crate::fold::fold;
 use crate::paint::Painter;
 use crossterm::cursor::Show;
@@ -251,14 +250,9 @@ impl Renderer {
     /// Puts `update` in the frame slot, folded into the frame not yet painted.
     /// Does nothing once closed.
     pub(crate) fn frame(&self, update: FrameUpdate) {
-        self.shared.update(|slots| {
-            if !slots.open() {
-                return;
-            }
-            match &mut slots.frame {
-                Some(pending) => fold(pending, update),
-                None => slots.frame = Some(update),
-            }
+        self.put(|slots| match &mut slots.frame {
+            Some(pending) => fold(pending, update),
+            None => slots.frame = Some(update),
         });
     }
 
@@ -370,18 +364,6 @@ impl Renderer {
     pub(crate) fn failure(&mut self) -> Option<io::Error> {
         self.shared.lock().failure.take()
     }
-
-    /// The host modes not yet written.
-    #[cfg(test)]
-    fn pending_host_modes(&self) -> Option<HostModes> {
-        self.shared.lock().host_modes
-    }
-
-    /// The title not yet written.
-    #[cfg(test)]
-    fn pending_title(&self) -> Option<String> {
-        self.shared.lock().title.clone()
-    }
 }
 
 impl Drop for Renderer {
@@ -479,7 +461,7 @@ fn serve<W: Write>(
     let closed_first = shared.lock().closing.clone();
     if let Some(closing) = closed_first {
         if let Some(outcome) = &closing.exit_line {
-            write_exit_line(buf, outcome)?;
+            write!(buf, "{outcome}\r\n")?;
         }
         return write_out(out, buf);
     }
@@ -555,7 +537,8 @@ fn write_last_clipboard<W: Write>(shared: &Shared, buf: &mut Vec<u8>, out: &mut 
 }
 
 /// Renders the teardown into `buf`: every mirrored mode off, leave the
-/// alternate screen, show the cursor, then the exit line if given.
+/// alternate screen, show the cursor, then the exit line if given. Raw mode is
+/// still on, so the line brings its own carriage return.
 fn queue_teardown(
     painter: &mut Painter,
     buf: &mut Vec<u8>,
@@ -564,7 +547,7 @@ fn queue_teardown(
     painter.reset_modes(buf)?;
     queue!(buf, LeaveAlternateScreen, Show)?;
     if let Some(outcome) = exit_line {
-        write_exit_line(buf, outcome)?;
+        write!(buf, "{outcome}\r\n")?;
     }
     Ok(())
 }
@@ -1041,7 +1024,7 @@ mod tests {
             mouse: MouseReport::Motion,
             focus_events: false,
         };
-        assert_eq!(r.pending_host_modes(), Some(last));
+        assert_eq!(r.shared.lock().host_modes, Some(last));
         let modes = format!("{MOUSE_ON}\x1b[?1003h");
         assert_one_wake_writes(&mut r, &mut probe, &modes).await;
     }
@@ -1064,7 +1047,7 @@ mod tests {
         assert!(!out.contains("\x1b[22;0t"), "{out:?}");
         assert!(!out.contains("\x1b[23;0t"), "{out:?}");
         r.title("after".into());
-        assert_eq!(r.pending_title(), None, "nothing is taken once closed");
+        assert_eq!(r.shared.lock().title, None, "nothing is taken once closed");
     }
 
     #[tokio::test]

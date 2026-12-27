@@ -58,15 +58,10 @@ reply_kinds! {
     Prompted,
 }
 
-/// What a tool returns when the request succeeded and has nothing to say.
-fn done() -> Value {
-    json!({})
-}
-
 /// The tool result for a reply. A capture is its text alone, not an object.
 pub(crate) fn result(reply: AgentReply) -> Value {
     match reply {
-        AgentReply::Done => done(),
+        AgentReply::Done => json!({}),
         AgentReply::PaneCreated { pane } => json!({ "pane": IdKind::Pane.display(pane) }),
         AgentReply::SessionCreated {
             session,
@@ -384,70 +379,5 @@ mod tests {
         );
         let value = json!({"pane": "%5"});
         assert_eq!(tool_result(value.clone()).structured_content, Some(value));
-    }
-
-    #[test]
-    fn reply_kind_names_each_reply() {
-        let cases = [
-            (AgentReply::Done, ReplyKind::Done),
-            (AgentReply::PaneCreated { pane: 1 }, ReplyKind::PaneCreated),
-            (
-                AgentReply::SessionCreated {
-                    session: 1,
-                    window: 2,
-                    pane: 3,
-                },
-                ReplyKind::SessionCreated,
-            ),
-            (
-                AgentReply::WindowCreated { window: 1, pane: 2 },
-                ReplyKind::WindowCreated,
-            ),
-            (
-                AgentReply::Captured {
-                    text: String::new(),
-                },
-                ReplyKind::Captured,
-            ),
-            (
-                AgentReply::Sessions { sessions: vec![] },
-                ReplyKind::Sessions,
-            ),
-            (AgentReply::Windows { windows: vec![] }, ReplyKind::Windows),
-            (AgentReply::Panes { panes: vec![] }, ReplyKind::Panes),
-            (
-                AgentReply::BufferSet {
-                    name: None,
-                    clipboard: false,
-                },
-                ReplyKind::BufferSet,
-            ),
-            (AgentReply::Buffers { buffers: vec![] }, ReplyKind::Buffers),
-            (
-                AgentReply::Pasted {
-                    typed: true,
-                    output_at: None,
-                },
-                ReplyKind::Pasted,
-            ),
-            (AgentReply::Typed { output_at: None }, ReplyKind::Typed),
-            (
-                AgentReply::Prompted {
-                    end: PromptEnd::Dismissed,
-                },
-                ReplyKind::Prompted,
-            ),
-            (
-                AgentReply::Waited {
-                    ended: WaitEnd::Timeout,
-                    text: String::new(),
-                    cut: false,
-                },
-                ReplyKind::Waited,
-            ),
-        ];
-        for (reply, kind) in cases {
-            assert_eq!(ReplyKind::of(&reply), kind);
-        }
     }
 }

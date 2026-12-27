@@ -884,6 +884,14 @@ mod tests {
 
     type Table<T> = Vec<(T, &'static [u8])>;
 
+    fn assert_encodings<T: Serialize + std::fmt::Debug>(
+        table: impl IntoIterator<Item = (T, &'static [u8])>,
+    ) {
+        for (value, expected) in table {
+            assert_eq!(bytes(&value), expected, "{value:?}");
+        }
+    }
+
     fn session_requests() -> Table<AgentRequest> {
         vec![
             (
@@ -1313,9 +1321,7 @@ mod tests {
                 b"\x24\x00\x02@x\x00",
             ),
         ];
-        for (request, expected) in table {
-            assert_eq!(bytes(&request), expected, "{request:?}");
-        }
+        assert_encodings(table);
     }
 
     #[test]
@@ -1363,9 +1369,7 @@ mod tests {
                 b"\x27\x01q\xe8\x07",
             ),
         ];
-        for (request, expected) in table {
-            assert_eq!(bytes(&request), expected, "{request:?}");
-        }
+        assert_encodings(table);
     }
 
     #[test]
@@ -1390,10 +1394,8 @@ mod tests {
             (PromptEnd::Pending, b"\x0d\x08"),
             (PromptEnd::PaneVisible, b"\x0d\x09"),
         ];
-        for (end, expected) in table {
-            let reply = AgentReply::Prompted { end };
-            assert_eq!(bytes(&reply), expected, "{reply:?}");
-        }
+        let replies = table.into_iter();
+        assert_encodings(replies.map(|(end, bytes)| (AgentReply::Prompted { end }, bytes)));
     }
 
     #[test]
@@ -1401,13 +1403,6 @@ mod tests {
         assert_eq!(PROMPT_MS_RANGE, 1_000..=86_400_000);
         assert_eq!(MAX_PROMPT_OPTIONS, 9);
         assert_eq!(MAX_PROMPT_ID, 64);
-    }
-
-    #[test]
-    fn the_highlight_request_encoding_is_frozen() {
-        for (request, expected) in highlight_requests() {
-            assert_eq!(bytes(&request), expected, "{request:?}");
-        }
     }
 
     #[test]
@@ -1434,10 +1429,9 @@ mod tests {
             join_requests(),
             arrange_requests(),
             respawn_requests(),
+            highlight_requests(),
         ];
-        for (request, expected) in tables.into_iter().flatten() {
-            assert_eq!(bytes(&request), expected, "{request:?}");
-        }
+        assert_encodings(tables.into_iter().flatten());
     }
 
     fn waited_replies() -> Table<AgentReply> {
@@ -1584,9 +1578,7 @@ mod tests {
             ),
         ];
         let tables = [table, pane_replies(), waited_replies()];
-        for (reply, expected) in tables.into_iter().flatten() {
-            assert_eq!(bytes(&reply), expected, "{reply:?}");
-        }
+        assert_encodings(tables.into_iter().flatten());
     }
 
     #[test]
@@ -1653,9 +1645,7 @@ mod tests {
             (AgentRequest::DeleteBuffer { name: None }, b"\x1c\x00"),
             (AgentRequest::ListBuffers, b"\x1d"),
         ];
-        for (request, expected) in table {
-            assert_eq!(bytes(&request), expected, "{request:?}");
-        }
+        assert_encodings(table);
     }
 
     #[test]
@@ -1711,8 +1701,6 @@ mod tests {
             ),
             (AgentReply::Typed { output_at: None }, b"\x0c\x00"),
         ];
-        for (reply, expected) in table {
-            assert_eq!(bytes(&reply), expected, "{reply:?}");
-        }
+        assert_encodings(table);
     }
 }

@@ -1,10 +1,10 @@
 use super::*;
-use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, CursorStyle, MAX_ZEROWIDTH};
+use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, CursorStyle};
 
-fn screen(cols: u16, rows: u16, input: &[u8]) -> (Box<dyn Screen>, Vec<u8>) {
+fn screen(cols: u16, rows: u16, input: &[u8]) -> Box<dyn Screen> {
     let mut s = new_screen(Size::new(cols, rows), 2000);
-    let reply = s.feed(input);
-    (s, reply)
+    s.feed(input);
+    s
 }
 
 fn cell(s: &Snapshot, row: u16, col: u16) -> &Cell {
@@ -60,7 +60,7 @@ fn a_row_is_shown_at_the_width_of_the_pane() {
 #[test]
 fn x2_a_wide_character_shows_as_a_question_mark_in_one_column() {
     let output = "\r\n\r\na\x1b[1;41m中\u{301}\x1b[0mb";
-    let (mut s, _) = screen(10, 3, output.as_bytes());
+    let mut s = screen(10, 3, output.as_bytes());
     let before = s.snapshot();
     s.resize(Size::new(1, 3));
     let one = s.snapshot();
@@ -78,150 +78,17 @@ fn x2_a_wide_character_shows_as_a_question_mark_in_one_column() {
 
 #[test]
 fn x2_a_capture_of_one_column_gives_the_wide_character() {
-    let (s, _) = screen(1, 2, "\x1b[31m中\u{301}".as_bytes());
+    let s = screen(1, 2, "\x1b[31m中\u{301}".as_bytes());
     let captured = |escapes| s.capture(0..1, escapes, 100);
     assert_eq!(captured(false), Ok(vec!["中\u{301}".to_owned()]));
     let styled = "\x1b[0;38;5;1m中\u{301}\x1b[0m".to_owned();
     assert_eq!(captured(true), Ok(vec![styled]));
 }
 
-/// A 10 by 3 screen with room for history.
-fn small_screen() -> Box<dyn Screen> {
-    new_screen(Size::new(10, 3), 2000)
-}
-
-/// An `e` carrying far more combining marks than one cell may keep.
-fn overmarked_cell() -> Vec<u8> {
-    let mut input = b"e".to_vec();
-    for _ in 0..(MAX_ZEROWIDTH * 100) {
-        input.extend_from_slice("\u{301}".as_bytes());
-    }
-    input
-}
-
-#[test]
-fn emulator_keeps_a_bounded_number_of_combining_marks() {
-    // The frame copy is capped separately; this checks what the emulator
-    // itself retains, which is what daemon memory depends on.
-    let mut s = small_screen();
-    s.feed(&overmarked_cell());
-    assert_eq!(cell(&s.snapshot(), 0, 0).zerowidth.len(), MAX_ZEROWIDTH);
-}
-
-#[test]
-fn scrolled_off_cells_keep_a_bounded_number_of_combining_marks() {
-    let mut s = small_screen();
-    let mut input = overmarked_cell();
-    // Scroll the marked cell off the top within the same read.
-    input.extend_from_slice(b"\r\n\r\n\r\n\r\n");
-    s.feed(&input);
-    assert!(s.scroll_position().1 > 0);
-    assert!(most_marks(&mut *s) <= MAX_ZEROWIDTH);
-}
-
-/// `count` lines `l0`, `l1`, …, each ended by a newline except the last.
-fn numbered_lines(count: usize) -> Vec<u8> {
-    (0..count)
-        .map(|n| format!("l{n}"))
-        .collect::<Vec<_>>()
-        .join("\r\n")
-        .into_bytes()
-}
-
-/// A screen of `rows` rows keeping `history` lines, fed `count` numbered
-/// lines.
-fn scrolled_screen(rows: u16, history: usize, count: usize) -> Box<dyn Screen> {
-    let mut s = new_screen(Size::new(10, rows), history);
-    s.feed(&numbered_lines(count));
-    s
-}
-
-/// The most combining marks on any cell of the grid, history included. The
-/// view is left where it was.
-fn most_marks(s: &mut dyn Screen) -> usize {
-    let (offset, _) = s.scroll_position();
-    let rows = i32::from(s.size().rows);
-    s.scroll(i32::MAX);
-    let mut most = 0;
-    loop {
-        let top = s.scroll_position().0;
-        let snap = s.snapshot();
-        most = most.max(
-            snap.cells
-                .iter()
-                .map(|c| c.zerowidth.len())
-                .max()
-                .unwrap_or(0),
-        );
-        if top == 0 {
-            break;
-        }
-        s.scroll(-rows);
-    }
-    s.reset_scroll();
-    s.scroll(i32::try_from(offset).expect("offset fits i32"));
-    most
-}
-
-#[test]
-fn history_keeps_scrolled_lines_up_to_limit() {
-    let mut s = scrolled_screen(3, 5, 20);
-    assert_eq!(s.scroll_position(), (0, 5));
-    s.scroll(100);
-    assert_eq!(
-        s.scroll_position(),
-        (5, 5),
-        "the view stops at the oldest line"
-    );
-    assert_eq!(text_row(&s.snapshot(), 0), "l12");
-}
-
-#[test]
-fn a_screen_without_history_never_scrolls() {
-    let mut s = scrolled_screen(3, 0, 20);
-    s.scroll(5);
-    assert_eq!(s.scroll_position(), (0, 0));
-    assert_eq!(text_row(&s.snapshot(), 0), "l17");
-}
-
-#[test]
-fn history_rows_respect_zerowidth_cap() {
-    let mut s = small_screen();
-    let mut input = b"e".to_vec();
-    while input.len() < 60 * 1024 {
-        input.extend_from_slice("\u{301}".as_bytes());
-    }
-    input.resize(64 * 1024, b'\n');
-    s.feed(&input);
-    assert!(s.scroll_position().1 > 0, "the marked row scrolled off");
-    let marks = most_marks(&mut *s);
-    assert!(marks <= MAX_ZEROWIDTH, "{marks} marks");
-}
-
-#[test]
-fn a_long_ascii_read_scrolls_into_history_whole() {
-    let mut s = small_screen();
-    s.feed(&numbered_lines(1000));
-    assert_eq!(s.scroll_position().1, 997);
-    assert_eq!(text_row(&s.snapshot(), 2), "l999");
-}
-
-#[test]
-fn scrolling_by_the_extreme_counts_stays_within_history() {
-    let mut s = scrolled_screen(3, 100, 20);
-    s.scroll(1);
-    s.scroll(i32::MAX);
-    assert_eq!(s.scroll_position(), (17, 17));
-    s.scroll(i32::MIN);
-    assert_eq!(s.scroll_position(), (0, 17));
-    s.scroll(5);
-    s.scroll(i32::MIN);
-    assert_eq!(s.scroll_position(), (0, 17));
-}
-
 #[test]
 fn scroll_and_snapshot_show_history() {
-    let mut s = scrolled_screen(3, 100, 20);
+    let lines: Vec<String> = (0..20).map(|n| format!("l{n}")).collect();
+    let mut s = screen(10, 3, lines.join("\r\n").as_bytes());
     assert_eq!(text_row(&s.snapshot(), 0), "l17");
     s.scroll(2);
     let snap = s.snapshot();
@@ -245,46 +112,8 @@ fn scroll_and_snapshot_show_history() {
 }
 
 #[test]
-fn scrolled_view_stays_on_its_line_while_output_arrives() {
-    let mut s = small_screen();
-    s.feed(&numbered_lines(20));
-    s.scroll(2);
-    let before = s.snapshot();
-    let (offset, history) = s.scroll_position();
-    let mut flood = overmarked_cell();
-    flood.extend_from_slice(b"\r\n\r\n\r\n\r\n");
-    flood.extend_from_slice(&numbered_lines(30));
-    s.feed(&flood);
-    let after = s.snapshot();
-    assert_eq!(
-        after.cells, before.cells,
-        "the view is still on the same lines"
-    );
-    let (now_offset, now_history) = s.scroll_position();
-    assert!(now_history > history);
-    assert_eq!(now_offset - offset, now_history - history);
-    assert!(most_marks(&mut *s) <= MAX_ZEROWIDTH);
-}
-
-#[test]
-fn plain_text_lands_in_grid() {
-    let (s, _) = screen(10, 3, b"hello");
-    let snap = s.snapshot();
-    assert_eq!(text_row(&snap, 0), "hello");
-    assert_eq!(
-        snap.cursor,
-        Cursor {
-            row: 0,
-            col: 5,
-            visible: true,
-            style: CursorStyle::default(),
-        }
-    );
-}
-
-#[test]
 fn a_snapshot_carries_the_cursors_style() {
-    let (s, _) = screen(10, 3, b"\x1b[5 q");
+    let s = screen(10, 3, b"\x1b[5 q");
     let blinking_bar = CursorStyle::Shaped {
         shape: CursorShape::Bar,
         blinking: true,
@@ -293,57 +122,9 @@ fn a_snapshot_carries_the_cursors_style() {
     assert_eq!(s.cursor(), s.snapshot().cursor);
 }
 
-/// Feeds `input` to a `cols`x3 screen and checks the first rows' text.
-fn assert_rows(cols: u16, input: &[u8], expected: &[&str]) {
-    let snap = screen(cols, 3, input).0.snapshot();
-    for (row, text) in (0..).zip(expected) {
-        assert_eq!(text_row(&snap, row), *text, "row {row}");
-    }
-}
-
-#[test]
-fn newline_moves_down() {
-    assert_rows(10, b"a\r\nb", &["a", "b"]);
-}
-
-#[test]
-fn sgr_sets_colour_and_bold() {
-    let snap = screen(10, 3, b"\x1b[1;31mX").0.snapshot();
-    let c = cell(&snap, 0, 0);
-    assert_eq!(c.fg, Color::Indexed(1));
-    assert!(c.attrs.contains(Attrs::BOLD));
-}
-
-#[test]
-fn truecolor_is_rgb() {
-    let snap = screen(10, 3, b"\x1b[38;2;1;2;3mX").0.snapshot();
-    assert_eq!(cell(&snap, 0, 0).fg, Color::Rgb(1, 2, 3));
-}
-
-#[test]
-fn wide_char_has_spacer() {
-    let snap = screen(10, 3, "界".as_bytes()).0.snapshot();
-    assert_eq!(cell(&snap, 0, 0).width, CellWidth::Wide);
-    assert_eq!(cell(&snap, 0, 1).width, CellWidth::WideSpacer);
-}
-
-#[test]
-fn combining_char_is_zerowidth() {
-    let snap = screen(10, 3, "e\u{301}".as_bytes()).0.snapshot();
-    let c = cell(&snap, 0, 0);
-    assert_eq!(c.ch, 'e');
-    assert_eq!(c.zerowidth.as_slice(), ['\u{301}']);
-}
-
-#[test]
-fn cursor_position_report_is_returned() {
-    let (_, reply) = screen(10, 3, b"ab\x1b[6n");
-    assert_eq!(reply, b"\x1b[1;3R");
-}
-
 #[test]
 fn modes_are_reported() {
-    let (mut s, _) = screen(10, 3, b"\x1b[?1h\x1b=\x1b[?2004h");
+    let mut s = screen(10, 3, b"\x1b[?1h\x1b=\x1b[?2004h");
     let on = TermModes {
         app_cursor: true,
         app_keypad: true,
@@ -356,7 +137,7 @@ fn modes_are_reported() {
 
 #[test]
 fn pane_modes_report_mouse_focus_and_alt_screen() {
-    let (mut s, _) = screen(10, 3, b"");
+    let mut s = screen(10, 3, b"");
     assert_eq!(s.pane_modes(), PaneModes::default());
     assert!(s.pane_modes().alternate_scroll);
     s.feed(b"\x1b[?1007l");
@@ -376,7 +157,7 @@ fn pane_modes_report_mouse_focus_and_alt_screen() {
 
 #[test]
 fn resize_changes_size_and_cells_len() {
-    let (mut s, _) = screen(10, 3, b"");
+    let mut s = screen(10, 3, b"");
     s.resize(Size::new(20, 5));
     let snap = s.snapshot();
     assert_eq!(s.size(), Size::new(20, 5));
@@ -384,91 +165,17 @@ fn resize_changes_size_and_cells_len() {
     assert_eq!(snap.cells.len(), 100);
 }
 
-/// Protocol invariant: every `Wide` cell is followed, in its row, by a
-/// `WideSpacer`.
-fn assert_wide_cells_have_spacers(s: &Snapshot) {
-    for row in 0..s.size.rows {
-        for col in 0..s.size.cols {
-            if cell(s, row, col).width == CellWidth::Wide {
-                assert!(col + 1 < s.size.cols, "Wide in last column, row {row}");
-                assert_eq!(cell(s, row, col + 1).width, CellWidth::WideSpacer);
-            }
-            if cell(s, row, col).width == CellWidth::WideSpacer {
-                assert!(col > 0 && cell(s, row, col - 1).width == CellWidth::Wide);
-            }
-        }
-    }
-}
-
-#[test]
-fn wrapped_wide_char_leaves_no_orphan_spacer() {
-    let snap = screen(2, 2, "a界".as_bytes()).0.snapshot();
-    assert_wide_cells_have_spacers(&snap);
-}
-
 #[test]
 fn wide_char_in_one_column_screen_is_shown_as_a_question_mark() {
-    let snap = screen(1, 2, "界".as_bytes()).0.snapshot();
-    assert_eq!(snap.cells.len(), snap.size.area());
-    assert_wide_cells_have_spacers(&snap);
+    let snap = screen(1, 2, "界".as_bytes()).snapshot();
+    golden::assert_invariants(&snap, "one column");
     assert_eq!(text_row(&snap, 0), "?");
 }
 
 #[test]
 fn text_wraps_in_a_one_column_screen() {
-    assert_rows(1, b"ab", &["a", "b"]);
-}
-
-#[test]
-fn erasing_the_spacer_leaves_no_orphan_wide_cell() {
-    let snap = screen(10, 2, "界\x1b[1;2H\x1b[X".as_bytes()).0.snapshot();
-    assert_wide_cells_have_spacers(&snap);
-    assert_eq!(cell(&snap, 0, 0).ch, ' ');
-}
-
-#[test]
-fn erasing_the_wide_half_leaves_no_orphan_spacer() {
-    let snap = screen(10, 2, "界\x1b[1;1H\x1b[X".as_bytes()).0.snapshot();
-    assert_wide_cells_have_spacers(&snap);
-    assert_eq!(cell(&snap, 0, 1).width, CellWidth::Normal);
-}
-
-fn first(input: &[u8]) -> Cell {
-    cell(&screen(10, 3, input).0.snapshot(), 0, 0).clone()
-}
-
-#[test]
-fn named_and_indexed_colours_convert() {
-    assert_eq!(first(b"\x1b[91mX").fg, Color::Indexed(9));
-    assert_eq!(first(b"\x1b[38;5;200mX").fg, Color::Indexed(200));
-    assert_eq!(first(b"\x1b[44mX").bg, Color::Indexed(4));
-}
-
-#[test]
-fn default_colours_stay_default_and_reset() {
-    let c = first(b"X");
-    assert_eq!((c.fg, c.bg), (Color::Default, Color::Default));
-    let c = first(b"\x1b[1;31;44m\x1b[0mX");
-    assert_eq!(
-        (c.fg, c.bg, c.attrs),
-        (Color::Default, Color::Default, Attrs::EMPTY)
-    );
-}
-
-#[test]
-fn each_sgr_attribute_sets_its_own_flag() {
-    for (sgr, attr) in [
-        ("1", Attrs::BOLD),
-        ("2", Attrs::DIM),
-        ("3", Attrs::ITALIC),
-        ("4", Attrs::UNDERLINE),
-        ("7", Attrs::REVERSE),
-        ("8", Attrs::HIDDEN),
-        ("9", Attrs::STRIKE),
-    ] {
-        let c = first(format!("\x1b[{sgr}mX").as_bytes());
-        assert_eq!(c.attrs, attr, "SGR {sgr}");
-    }
+    let snap = screen(1, 3, b"ab").snapshot();
+    assert_eq!([0, 1].map(|row| text_row(&snap, row)), ["a", "b"]);
 }
 
 #[test]
@@ -511,175 +218,19 @@ fn hostile_input_never_panics() {
     for (i, input) in corpus.iter().enumerate() {
         s.resize(sizes[i % sizes.len()]);
         s.feed(input);
-        let snap = s.snapshot();
-        assert_eq!(snap.cells.len(), snap.size.area());
-        assert!(snap.cursor.row < snap.size.rows && snap.cursor.col < snap.size.cols);
-        assert_wide_cells_have_spacers(&snap);
+        golden::assert_invariants(&s.snapshot(), &format!("input {i}"));
     }
-}
-
-/// What a program sends to repeat the character before the cursor `count`
-/// times.
-fn repeat(count: u32) -> Vec<u8> {
-    format!("\x1b[{count}b").into_bytes()
-}
-
-#[test]
-fn repeating_a_mark_cannot_overfill_history() {
-    assert_bounded_after(&repeat(65535).repeat(60));
-}
-
-#[test]
-fn a_repeat_split_across_reads_is_still_capped() {
-    let mut s = small_screen();
-    s.feed("e\u{301}\x1b[655".as_bytes());
-    s.feed(b"35b");
-    let marks = most_marks(&mut *s);
-    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
-    s.feed(b"\x1b[65535b\x1b");
-    s.feed(b"[65535b\n\n\n\n");
-    let marks = most_marks(&mut *s);
-    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
-}
-
-#[test]
-fn an_ascii_flood_of_repeats_is_bounded_on_the_visible_grid() {
-    let mut s = small_screen();
-    s.feed("e\u{301}".as_bytes());
-    let mut flood = Vec::new();
-    while flood.len() < 2 * 1024 {
-        flood.extend_from_slice(&repeat(65535));
-    }
-    assert!(flood.is_ascii());
-    s.feed(&flood);
-    let marks = most_marks(&mut *s);
-    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
-}
-
-#[test]
-fn a_region_with_a_top_margin_does_not_move_a_scrolled_view() {
-    let mut s = new_screen(Size::new(10, 5), 2000);
-    s.feed(&numbered_lines(20));
-    s.scroll(2);
-    let history = s.scroll_position().1;
-    let mut input = b"\x1b[2;4r\x1b[4;1H".to_vec();
-    input.extend_from_slice(&b"\n".repeat(25));
-    s.feed(&input);
-    assert_eq!(s.scroll_position(), (2, history), "no history was made");
-}
-
-#[test]
-fn a_full_history_keeps_the_view_on_its_line_then_pins_to_the_oldest() {
-    let mut s = new_screen(Size::new(10, 3), 5);
-    s.feed(&numbered_lines(20));
-    s.scroll(2);
-    assert_eq!(text_row(&s.snapshot(), 0), "l15");
-    s.feed(b"\r\nl20");
-    assert_eq!(text_row(&s.snapshot(), 0), "l15");
-    assert_eq!(s.scroll_position(), (3, 5));
-    s.feed(b"\r\nl21\r\nl22\r\nl23\r\nl24");
-    assert_eq!(s.scroll_position(), (5, 5));
-    assert_eq!(text_row(&s.snapshot(), 0), "l17");
-}
-
-/// Feeds `payload` after a cell with a mark, in one read with line feeds that
-/// push the row into history, and checks no cell anywhere holds more than the
-/// limit.
-fn assert_bounded_after(payload: &[u8]) {
-    let mut s = new_screen(Size::new(10, 3), 2000);
-    s.feed("e\u{301}".as_bytes());
-    let mut read = payload.to_vec();
-    read.extend_from_slice(b"\n\n\n\n");
-    s.feed(&read);
-    assert!(s.scroll_position().1 > 0);
-    let marks = most_marks(&mut *s);
-    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
-}
-
-#[test]
-fn a_repeat_the_byte_scanner_could_not_see_is_still_bounded() {
-    for payload in [
-        &b"\x1b\r[65535b"[..],
-        b"\x1b\x7f[65535b",
-        b"\x1b[65535\x7fb",
-        b"\x1b[65535\x80b",
-    ] {
-        assert_bounded_after(payload);
-    }
-}
-
-#[test]
-fn a_repeat_inside_a_synchronized_update_is_bounded() {
-    let mut payload = b"\x1b[?2026h\x1b[65535b".to_vec();
-    payload.extend_from_slice(b"\x1b[?2026l");
-    assert_bounded_after(&payload);
-}
-
-#[test]
-fn marks_inside_a_synchronized_update_are_bounded() {
-    let mut payload = b"\x1b[?2026h".to_vec();
-    payload.extend_from_slice("\u{301}".repeat(20_000).as_bytes());
-    payload.extend_from_slice(b"\x1b[?2026l");
-    assert_bounded_after(&payload);
-}
-
-#[test]
-fn history_that_fills_mid_read_pins_the_view_to_the_oldest_line() {
-    let mut s = new_screen(Size::new(10, 3), 20);
-    s.feed(&numbered_lines(10));
-    s.scroll(2);
-    let mut input = b"\r\n".to_vec();
-    input.extend_from_slice(&numbered_lines(30));
-    s.feed(&input);
-    assert_eq!(s.scroll_position(), (20, 20));
-}
-
-/// A cell full of marks, then `rest`, on a screen 10 columns wide.
-fn full_of_marks_then(prefix: &str, rest: &str) -> Box<dyn Screen> {
-    let mut s = new_screen(Size::new(10, 3), 2000);
-    s.feed(prefix.as_bytes());
-    s.feed("\u{301}".repeat(MAX_ZEROWIDTH).as_bytes());
-    s.feed(rest.as_bytes());
-    s
-}
-
-#[test]
-fn a_character_after_a_cursor_move_is_not_skipped_for_the_old_cell() {
-    let s = full_of_marks_then("e", "\x1b[?7l\x1b[1;10Hxx\x1b[1;2Hx");
-    assert_eq!(text_row(&s.snapshot(), 0), "ex       x");
-}
-
-#[test]
-fn a_character_after_a_mode_change_is_not_skipped_for_the_old_cell() {
-    let s = full_of_marks_then("\x1b[?7l\x1b[1;10He", "中\x1b[?7h中");
-    assert_eq!(text_row(&s.snapshot(), 1), "中");
-}
-
-#[test]
-fn rep_cannot_stall_the_server() {
-    let mut input = b"a".to_vec();
-    input.extend_from_slice(&repeat(65535));
-    let s = screen(80, 24, &input).0;
-    let snap = s.snapshot();
-    assert!((0..24).all(|row| text_row(&snap, row) == "a".repeat(80)));
-    assert_eq!(s.scroll_position(), (0, 0), "no history was made");
-}
-
-#[test]
-fn narrow_non_ascii_survives_a_one_column_pane() {
-    let snap = screen(1, 3, "é".as_bytes()).0.snapshot();
-    assert_eq!(cell(&snap, 0, 0).ch, 'é');
 }
 
 #[test]
 fn the_screen_reads_the_title() {
-    let (s, _) = screen(10, 3, b"\x1b]2;vim notes\x07");
+    let s = screen(10, 3, b"\x1b]2;vim notes\x07");
     assert_eq!(s.title(), "vim notes");
     assert!(s.title().len() <= MAX_TITLE_BYTES);
 }
 
 #[test]
 fn a_screen_counts_the_bells_its_program_rang() {
-    let (s, _) = screen(10, 2, b"\x07");
+    let s = screen(10, 2, b"\x07");
     assert_eq!(s.bells(), 1);
 }

@@ -17,19 +17,20 @@ use crate::terminal::{Emulator, filled};
 /// Acts on one OSC string, already split at `;`, when it sets the
 /// clipboard: the text waits to be taken, replacing any not yet taken.
 pub(crate) fn osc(emu: &mut Emulator, params: &[&[u8]]) {
-    if let Some(text) = decode(params, filled(params)) {
+    if !filled(params)
+        && let Some(text) = decode(params)
+    {
         emu.clipboard = Some(text);
     }
 }
 
 /// The text an OSC 52 string puts on the clipboard, or `None` if it is not
-/// one or is to be ignored. `filled` is whether the string filled the
-/// parser's limit.
-pub(crate) fn decode(params: &[&[u8]], filled: bool) -> Option<String> {
+/// one or is to be ignored.
+fn decode(params: &[&[u8]]) -> Option<String> {
     let [code, _selection, data] = params else {
         return None;
     };
-    if *code != b"52" || filled {
+    if *code != b"52" {
         return None;
     }
     String::from_utf8(base64(data)?)
@@ -104,10 +105,8 @@ mod tests {
             (&[b"52", b"c", b"aGk=", b"x"], None),
         ];
         for (params, want) in cases {
-            assert_eq!(decode(params, false).as_deref(), want, "{params:?}");
+            assert_eq!(decode(params).as_deref(), want, "{params:?}");
         }
-        let filled: &[&[u8]] = &[b"52", b"c", b"aGk="];
-        assert_eq!(decode(filled, true), None);
     }
 
     #[test]

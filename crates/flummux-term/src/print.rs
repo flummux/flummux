@@ -3,6 +3,7 @@
 use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 
 use crate::cell::{clear_wide, printed, push_mark};
+use crate::cursor::last_reachable_row;
 use crate::grid::End;
 use crate::join::join;
 use crate::terminal::Emulator;
@@ -178,35 +179,23 @@ fn insert_copies(emu: &mut Emulator, c: char, width: usize, mut copies: usize) {
     }
 }
 
-/// The last row printing can reach from the cursor without scrolling: the
-/// bottom of the region if the cursor is above it, otherwise the bottom of
-/// the screen.
-fn last_reachable_row(emu: &Emulator) -> usize {
-    let bottom = if emu.cursor.row < emu.region.bottom {
-        emu.region.bottom
-    } else {
-        emu.grid.rows()
-    };
-    usize::from(bottom) - 1
-}
-
 /// The cells from the cursor to the end of the last row printing can reach
 /// without scrolling. While a wrap is pending they start on the next row.
 fn cells_left(emu: &Emulator) -> usize {
     let cols = usize::from(emu.grid.cols());
-    let (row, col) = (usize::from(emu.cursor.row), usize::from(emu.cursor.col));
+    let col = usize::from(emu.cursor.col);
+    let rows_below = usize::from(last_reachable_row(emu) - emu.cursor.row);
     let on_row = if emu.cursor.pending_wrap {
         0
     } else {
         cols - col
     };
-    on_row + (last_reachable_row(emu) - row) * cols
+    on_row + rows_below * cols
 }
 
 /// Whether a character `width` columns wide prints without scrolling.
 fn fits(emu: &Emulator, width: usize) -> bool {
-    let row = usize::from(emu.cursor.row);
-    let on_last_row = row >= last_reachable_row(emu);
+    let on_last_row = emu.cursor.row >= last_reachable_row(emu);
     if emu.cursor.pending_wrap {
         return !on_last_row;
     }
@@ -234,11 +223,7 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
     if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
         row.set(col, End::Wrap);
     }
-    if emu.cursor.row + 1 >= emu.region.bottom {
-        edit::linefeed(emu);
-    } else {
-        emu.cursor.row += 1;
-    }
+    edit::linefeed(emu);
     emu.cursor.col = 0;
     emu.cursor.pending_wrap = false;
 }
@@ -256,23 +241,22 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
 /// two columns takes the padding from the end of the line above, unless the
 /// row still starts with a wide character, which keeps it (X29).
 pub(crate) fn write_cell(emu: &mut Emulator, cell: Cell) {
-    let (row, col) = (emu.cursor.row, emu.cursor.col);
+    let (row, col) = (emu.cursor.row, usize::from(emu.cursor.col));
     let last = emu.grid.cols() - 1;
-    let old = emu
-        .grid
-        .cell(row, col)
-        .map_or(CellWidth::Normal, |cell| cell.width);
     let Some(line) = emu.grid.row_mut(row) else {
         return;
     };
-    let col = usize::from(col);
+    let old = line
+        .cells
+        .get(col)
+        .map_or(CellWidth::Normal, |cell| cell.width);
     match old {
-        CellWidth::Wide if col < usize::from(last) => {
+        CellWidth::Wide => {
             if let Some(spacer) = line.cells.get_mut(col + 1) {
                 spacer.width = CellWidth::Normal;
             }
         }
-        CellWidth::Wide | CellWidth::WideSpacer if col > 0 => {
+        CellWidth::WideSpacer if col > 0 => {
             if let Some(wide) = line.cells.get_mut(col - 1) {
                 clear_wide(wide);
             }
@@ -283,16 +267,14 @@ pub(crate) fn write_cell(emu: &mut Emulator, cell: Cell) {
     if let Some(target) = line.cells.get_mut(col) {
         *target = cell;
     }
-    let starts_wide = line
-        .cells
-        .first()
-        .is_some_and(|first| first.width == CellWidth::Wide);
-    emu.wrote(1);
-    if old != CellWidth::Normal
+    let unpad = old != CellWidth::Normal
         && col <= 1
-        && !starts_wide
-        && let Some(above) = emu.line_before(row)
-    {
+        && line
+            .cells
+            .first()
+            .is_none_or(|first| first.width != CellWidth::Wide);
+    emu.wrote(1);
+    if unpad && let Some(above) = emu.line_before(row) {
         above.unset(last, End::Padding);
     }
 }
@@ -541,6 +523,45 @@ mod tests {
     fn rep_of_a_mark_is_capped_by_the_mark_limit() {
         let t = term(10, 2, "e\u{301}\x1b[99b".as_bytes());
         assert_eq!(cell(&t, 0, 0).zerowidth.len(), MAX_ZEROWIDTH);
+    }
+
+    /// The most marks any cell of `t` holds, on the screen or in history.
+    fn most_marks(t: &Terminal) -> usize {
+        let emu = t.emulator();
+        let rows = emu.history.rows().iter().cloned();
+        rows.chain(emu.grid.shared_rows())
+            .filter_map(|row| row.cells.iter().map(|c| c.zerowidth.len()).max())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Marks printed or repeated without end, in REPs a scan of the bytes
+    /// would miss too, fed whole and cut inside the last sequence.
+    #[test]
+    fn a_flood_of_marks_stays_within_the_cap_on_the_screen_and_in_history() {
+        let floods: [&[u8]; 6] = [
+            &"\u{301}".repeat(20_000).into_bytes(),
+            &b"\x1b[65535b".repeat(250),
+            b"\x1b\r[65535b",
+            b"\x1b\x7f[65535b",
+            b"\x1b[65535\x7fb",
+            b"\x1b[65535\x80b",
+        ];
+        for flood in floods {
+            let synced = [b"\x1b[?2026h", flood, b"\x1b[?2026l"].concat();
+            for output in [flood, &synced] {
+                let whole = [output, b"\n\n\n\n"].concat();
+                let (start, end) = whole.split_at(output.len() - 3);
+                for reads in [&[&whole[..]][..], &[start, end]] {
+                    let mut t = term(10, 3, "e\u{301}".as_bytes());
+                    for read in reads {
+                        t.feed(read);
+                        assert!(most_marks(&t) <= MAX_ZEROWIDTH, "{:?}", &whole[..12]);
+                    }
+                    assert!(t.scroll_position().1 > 0);
+                }
+            }
+        }
     }
 
     #[test]

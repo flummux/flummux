@@ -6,38 +6,29 @@
 //! on before `flummux-term`, written out before it was removed: each
 //! hand-written and captured case at split seed 0, each composed stream at
 //! its own seed. Where flummux-term deliberately differs from it, its own
-//! tests pin the behaviour, and no case here reaches it, with five kinds of
-//! exception. X19 depends on the split, and the blessing splits avoid it.
-//! The few cases that reach X20, X21, X23, X24 or X27, found after the
-//! oracle was gone, still run with their invariants checked but have no
-//! file. And cases and composed streams that ask DECRQM about mode 3 (X25)
-//! keep their files: there the state digit of that one answer is
-//! flummux-term's, and the rest is the oracle's. Those that ask for the
-//! secondary device attributes (X34) keep theirs too, with flummux-term's
-//! answer in place of the oracle's and the rest the oracle's. Cases and
-//! composed streams that reach X28 or X30 keep their files too, since they
-//! end with the oracle's answer; `a wrap pending on the alternate screen`
-//! reaches X30, but its last steps overwrite the character X30 moved, so it
-//! ends as the oracle did; `column mode on a single row` passes through X23
-//! and X28 together, which home the cursor where the oracle's one-row
-//! DECSTBM did.
-//! `the cursor style changes whether the cursor blinks` reaches X40, since
-//! it resets a terminal whose cursor has a shape, and keeps its file because
-//! the dump leaves the cursor's style out.
-//! The two reply cases that ask for the cursor's position in origin mode
-//! (X32) lost their files when flummux-term began counting from the region;
-//! they too run with their invariants checked.
-//! The case that sets every attribute and then sends SGR 21 (X33) lost its
-//! file when 21 became an underline; it too runs with its invariants
-//! checked.
-//! The two cases that clear the row a line wrapped onto and then show where
-//! that line ends (X36) lost their files the same way.
-//! So did the two cases where ED 2 clears a blank screen or counts styled
-//! blanks (X38).
-//! So did the four cases that erase, or tab, with a wrap pending (X42), and
-//! the line of emoji that holds some made of several characters (X43).
-//! So did the case that deletes lines from the top row of a primary screen
-//! that keeps history (X44).
+//! tests pin the behaviour, and no case here reaches it, with these
+//! exceptions:
+//!
+//! - X19 depends on the split, and the blessing splits avoid it.
+//! - The cases in [`NO_FILE`] and the composed streams in
+//!   [`NO_FILE_COMPOSED`] have no file, since a difference found or made after
+//!   the oracle was gone changes their answer. They still run, with their
+//!   invariants checked.
+//! - Cases and composed streams that ask DECRQM about mode 3 (X25) keep their
+//!   files: there the state digit of that one answer is flummux-term's, and
+//!   the rest is the oracle's. Those that ask for the secondary device
+//!   attributes (X34) keep theirs too, with flummux-term's answer in place of
+//!   the oracle's and the rest the oracle's.
+//! - Cases and composed streams that reach X28 or X30 keep their files too,
+//!   since they end with the oracle's answer; `a wrap pending on the alternate
+//!   screen` reaches X30, but its last steps overwrite the character X30
+//!   moved, so it ends as the oracle did; `column mode on a single row` passes
+//!   through X23 and X28 together, which home the cursor where the oracle's
+//!   one-row DECSTBM did.
+//! - `the cursor style changes whether the cursor blinks` reaches X40, since
+//!   it resets a terminal whose cursor has a shape, and keeps its file because
+//!   the dump leaves the cursor's style out.
+//!
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
 //! Nor does any move the cursor up or down past a scroll margin (X45).
@@ -314,95 +305,54 @@ fn assert_golden(expected: &str, actual: &str, at: &str) {
     );
 }
 
-/// Cases whose answer X20 changes: the cursor goes with cells that
-/// narrowing carries to the next row or moves past a wide character's
-/// padding, where the oracle left it behind. They still run, with the
-/// invariants checked, and their feeds still make up composed streams, but
-/// they have no golden file; flummux-term's own tests pin the behaviour.
-const X20: &[&str] = &[
+/// Cases with no golden file, under the difference that changes their answer.
+const NO_FILE: &[&str] = &[
+    // X20: the cursor goes with cells that narrowing carries to the next row
+    // or moves past a wide character's padding; the oracle left it behind.
     "a wide character that wrapped leaves padding",
     "padding is dropped when the wide character is overwritten",
     "the cursor in the middle of a wrapped line",
     "a wide character moves down and back up",
-];
-
-/// Cases whose answer X23 changes: margins that, cut to the screen, span
-/// fewer than two rows are ignored, where the oracle set an empty or
-/// one-row region and homed the cursor. They still run, with the
-/// invariants checked, but have no golden file.
-const X23: &[&str] = &[
+    // X23: margins that, cut to the screen, span fewer than two rows are
+    // ignored; the oracle set an empty or one-row region and homed the cursor.
     "decstbm entirely past the screen",
     "origin mode on an empty region",
-];
-
-/// Cases whose answer X27 changes: widening joins the cursor's line onto
-/// the newest line of history, and the cursor follows its character there
-/// with that line back on screen, where the oracle clamped the cursor onto
-/// the screen first and left the line in history. They still run, with
-/// the invariants checked, but have no golden file.
-const X27: &[&str] = &["a deleted character moves the wrap along the row"];
-
-/// Cases whose answer X32 changes: in origin mode the cursor report counts
-/// the row from the region's top margin, where the oracle counted it from
-/// the top of the screen. They still run, with the invariants checked,
-/// but have no golden file.
-const X32: &[&str] = &[
+    // X27: widening joins the cursor's line onto the newest line of history
+    // and brings it back on screen with the cursor; the oracle clamped the
+    // cursor onto the screen first and left the line in history.
+    "a deleted character moves the wrap along the row",
+    // X32: in origin mode the cursor report counts the row from the region's
+    // top margin; the oracle counted from the top of the screen.
     "the cursor report in origin mode",
     "a query inside a scroll region and origin mode",
-];
-
-/// Cases whose answer X33 changes: SGR 21 sets the underline and keeps bold,
-/// where the oracle cleared bold. They still run, with the invariants
-/// checked, but have no golden file.
-const X33: &[&str] = &["sgr 1;2;3;4;7;8;9 then 21"];
-
-/// Cases whose answer X36 changes: clearing a whole row ends the line that
-/// wrapped onto it, where the oracle kept the wrap, so a moved wrap does
-/// not come back and ED 2 counts a row of spaces as blank. They still run,
-/// with the invariants checked, but have no golden file.
-const X36: &[&str] = &[
+    // X33: SGR 21 sets the underline and keeps bold; the oracle cleared bold.
+    "sgr 1;2;3;4;7;8;9 then 21",
+    // X36: clearing a whole row ends the line that wrapped onto it, so a moved
+    // wrap does not come back and ED 2 counts a row of spaces as blank; the
+    // oracle kept the wrap.
     "a moved wrap whose next row is cleared",
     "ed 2 after the row a blank row wrapped onto is erased",
-];
-
-/// Cases whose answer X38 changes: ED 2 moves only the rows down to the
-/// last that shows something into history, where the oracle counted a space
-/// in a text colour or with a wrap mark, and moved one row of a blank screen
-/// into an empty history. They still run, with the invariants checked, but
-/// have no golden file.
-const X38: &[&str] = &["ed 2 on a blank screen", "ed 2 counts styled blanks"];
-
-/// Cases whose answer X42 changes: with a wrap pending, erasing to the end
-/// of the screen leaves the character in the last column, where the oracle
-/// erased it, a tab does nothing, where the oracle wrapped, and a tab back
-/// cancels the wrap, where the oracle kept it. A tab in the last column also
-/// leaves a blank cell as it is, where the oracle put a tab character in it.
-/// They still run, with the invariants checked, but have no golden file.
-const X42: &[&str] = &[
+    // X38: ED 2 moves only the rows down to the last that shows something into
+    // history; the oracle counted a space in a text colour or with a wrap
+    // mark, and moved one row of a blank screen into an empty history.
+    "ed 2 on a blank screen",
+    "ed 2 counts styled blanks",
+    // X42: with a wrap pending, erasing to the end of the screen leaves the
+    // character in the last column, a tab does nothing and a tab back cancels
+    // the wrap; the oracle erased it, wrapped and kept the wrap. A tab in the
+    // last column leaves a blank cell as it is; the oracle put a tab
+    // character in it.
     "ed below with a pending wrap",
     "cbt",
     "tbc",
     "tabs past the last stop",
+    // X43: an emoji made of several characters is one wide cell; the oracle
+    // gave each character with columns a cell of its own.
+    "an emoji line",
+    // X44: lines deleted from the top row are gone; the oracle moved them into
+    // history.
+    "deleting lines from the top row while scrolled back",
 ];
-
-/// Cases whose answer X43 changes: an emoji made of several characters is
-/// one wide cell, where the oracle gave each character with columns a cell
-/// of its own. They still run, with the invariants checked, but have no
-/// golden file.
-const X43: &[&str] = &["an emoji line"];
-
-/// Cases whose answer X44 changes: lines deleted from the top row are gone,
-/// where the oracle moved them into history. They still run, with the
-/// invariants checked, but have no golden file.
-const X44: &[&str] = &["deleting lines from the top row while scrolled back"];
-
-/// Whether `case` has no golden file because X20, X23, X27, X32, X33, X36,
-/// X38, X42, X43 or X44 changes its answer.
-fn has_no_file(case: &Case<'_>) -> bool {
-    [X20, X23, X27, X32, X33, X36, X38, X42, X43, X44]
-        .iter()
-        .any(|cases| cases.contains(&case.name))
-}
 
 /// Runs `case`, which has no golden file, once per seed in `splits`, fed in
 /// turns of `budget` cells, and asserts each dump equals the dump of the
@@ -434,7 +384,7 @@ fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
 fn check_features(features: &[Feature], splits: Range<u64>, budget: usize) {
     for &feature in features {
         for case in cases_of(feature) {
-            if has_no_file(case) {
+            if NO_FILE.contains(&case.name) {
                 check_against_whole(case, splits.clone(), budget);
             } else {
                 check(case, &case.file_name(), splits.clone(), 1, budget);
@@ -465,38 +415,20 @@ fn composed_file(seed: u64) -> String {
     format!("composed-{seed:02}.txt")
 }
 
-/// Composed streams whose answer X21 changes: a CBT with no tab stop left
-/// of the cursor, after TBC cleared them, goes to the first column, where
-/// the oracle stayed put. They still run, with the invariants checked, but
-/// have no golden file.
-const X21_COMPOSED: &[u64] = &[25];
-
-/// Composed streams whose answer X23 changes: at one row they send
-/// `CSI 1;N r`, which the oracle applied as a one-row region with the
-/// cursor homed. They still run, with the invariants checked, but have no
-/// golden file.
-const X23_COMPOSED: &[u64] = &[48, 54];
-
-/// Composed streams whose answer X24 changes: the stream saves the cursor,
-/// a row shrink lifts rows into history, and a later restore lands on the
-/// row the saved line moved to, where the oracle kept the saved row and
-/// only clamped it. They still run, with the invariants checked, but have
-/// no golden file.
-const X24_COMPOSED: &[u64] = &[0];
-
-/// Composed streams whose answer X42 changes: they tab, or tab back, with a
-/// wrap pending or in the last column, where the oracle wrapped, kept the
-/// wrap or put a tab character in the cell. They still run, with the
-/// invariants checked, but have no golden file.
-const X42_COMPOSED: &[u64] = &[3, 9, 10, 29, 34, 35, 49];
-
-/// Whether the composed stream of `seed` has no golden file because X21,
-/// X23, X24 or X42 changes its answer.
-fn composed_has_no_file(seed: u64) -> bool {
-    [X21_COMPOSED, X23_COMPOSED, X24_COMPOSED, X42_COMPOSED]
-        .iter()
-        .any(|seeds| seeds.contains(&seed))
-}
+/// Seeds of the composed streams with no golden file, by the difference that
+/// changes their answer:
+///
+/// - X21 (25): a CBT with no tab stop left of the cursor, after TBC cleared
+///   them, goes to the first column; the oracle stayed put.
+/// - X23 (48 and 54): at one row they send `CSI 1;N r`, which the oracle
+///   applied as a one-row region with the cursor homed.
+/// - X24 (0): the stream saves the cursor, a row shrink lifts rows into
+///   history, and a later restore lands on the row the saved line moved to;
+///   the oracle kept the saved row and only clamped it.
+/// - X42 (the rest): they tab, or tab back, with a wrap pending or in the
+///   last column; the oracle wrapped, kept the wrap or put a tab character in
+///   the cell.
+const NO_FILE_COMPOSED: &[u64] = &[25, 48, 54, 0, 3, 9, 10, 29, 34, 35, 49];
 
 /// Checks every composed stream, each split by its own seed and fed in
 /// turns of `budget` cells.
@@ -510,7 +442,7 @@ fn check_composed(budget: usize) {
             history: 30,
             steps: &steps,
         };
-        if composed_has_no_file(seed) {
+        if NO_FILE_COMPOSED.contains(&seed) {
             check_against_whole(&case, seed..seed + 1, budget);
         } else {
             check(&case, &composed_file(seed), seed..seed + 1, 1, budget);
@@ -522,7 +454,7 @@ fn check_composed(budget: usize) {
 /// is followed by its `WideSpacer` and every spacer follows a `Wide`; no
 /// cell has more than [`MAX_ZEROWIDTH`] marks; the cursor is on the grid.
 /// `at` says where in a case this is.
-fn assert_invariants(s: &Snapshot, at: &str) {
+pub(super) fn assert_invariants(s: &Snapshot, at: &str) {
     let cols = usize::from(s.size.cols);
     assert_eq!(s.cells.len(), s.size.area(), "{at}: cell count");
     for (r, row) in s.cells.chunks(cols).enumerate() {
@@ -650,11 +582,11 @@ mod tests {
             .iter()
             .copied()
             .flatten()
-            .filter(|case| !has_no_file(case))
+            .filter(|case| !NO_FILE.contains(&case.name))
             .map(Case::file_name)
             .chain(
                 (0..COMPOSED_SEEDS)
-                    .filter(|&seed| !composed_has_no_file(seed))
+                    .filter(|&seed| !NO_FILE_COMPOSED.contains(&seed))
                     .map(composed_file),
             )
             .collect();
