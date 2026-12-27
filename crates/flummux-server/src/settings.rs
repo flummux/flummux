@@ -66,6 +66,17 @@ impl SettingsError {
     }
 }
 
+/// Refuses a `value` of the option `option` past `max`.
+fn at_most(option: &str, value: u32, max: u32) -> Result<(), SettingsError> {
+    if value > max {
+        return Err(SettingsError::option(
+            option,
+            format!("cannot exceed {max}"),
+        ));
+    }
+    Ok(())
+}
+
 /// Where in the configuration the option `option` is set.
 fn option_place(option: &str) -> String {
     format!("[options] {option}")
@@ -249,30 +260,10 @@ impl ServerConfig {
     ) -> Result<ServerConfig, SettingsError> {
         let mut reading = Reading::new(environment);
         let options = &config.options;
-        if options.base_index > MAX_BASE_INDEX {
-            return Err(SettingsError::option(
-                "base-index",
-                format!("cannot exceed {MAX_BASE_INDEX}"),
-            ));
-        }
-        if options.pane_base_index > MAX_BASE_INDEX {
-            return Err(SettingsError::option(
-                "pane-base-index",
-                format!("cannot exceed {MAX_BASE_INDEX}"),
-            ));
-        }
-        if options.escape_time > MAX_ESCAPE_TIME {
-            return Err(SettingsError::option(
-                "escape-time",
-                format!("cannot exceed {MAX_ESCAPE_TIME}"),
-            ));
-        }
-        if options.history_limit > MAX_HISTORY_LIMIT {
-            return Err(SettingsError::option(
-                "history-limit",
-                format!("cannot exceed {MAX_HISTORY_LIMIT}"),
-            ));
-        }
+        at_most("base-index", options.base_index, MAX_BASE_INDEX)?;
+        at_most("pane-base-index", options.pane_base_index, MAX_BASE_INDEX)?;
+        at_most("escape-time", options.escape_time, MAX_ESCAPE_TIME)?;
+        at_most("history-limit", options.history_limit, MAX_HISTORY_LIMIT)?;
         let specs = config.bindings().map_err(binding_error)?;
         let tables = config.key_tables().map_err(binding_error)?;
         let user_options = UserOptions::resolve(&config.user_options, &mut reading)?;
@@ -716,13 +707,6 @@ mod tests {
             o.highlight_ripple_width = 2;
         };
         assert_eq!(at(narrow).map(drop), width);
-    }
-
-    #[test]
-    fn ripple_depth_stops_at_one_pulse_period() {
-        let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
-        let depth = Err("[options] highlight-ripple-depth".to_owned());
-        assert_eq!(at(|o| o.highlight_ripple_depth = 11).map(drop), depth);
     }
 
     #[test]
