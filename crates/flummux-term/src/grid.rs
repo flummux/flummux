@@ -684,6 +684,7 @@ mod tests {
     #[test]
     fn scrolling_stops_at_the_oldest_line_and_the_live_screen() {
         let mut t = with_history(100, TEN);
+        t.scroll(1);
         t.scroll(i32::MAX);
         assert_eq!(t.scroll_position(), (7, 7));
         t.scroll(-2);
@@ -703,12 +704,16 @@ mod tests {
     }
 
     #[test]
-    fn a_full_history_holds_the_view_at_its_oldest_line() {
+    fn a_full_history_keeps_the_view_on_its_line_then_holds_it_at_the_oldest() {
         let mut t = with_history(4, TEN);
-        t.scroll(3);
-        t.feed(b"\r\nk\r\nl");
+        t.scroll(2);
+        let before = rows(&t);
+        t.feed(b"\r\nk");
+        assert_eq!(t.scroll_position(), (3, 4));
+        assert_eq!(rows(&t), before);
+        t.feed(b"\r\nl\r\nm");
         assert_eq!(t.scroll_position(), (4, 4));
-        assert_eq!(rows(&t), ["f", "g", "h"]);
+        assert_eq!(rows(&t), ["g", "h", "i"]);
     }
 
     /// X5: the oracle moves the view by the lines a region scrolls once its

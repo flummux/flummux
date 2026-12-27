@@ -522,7 +522,7 @@ fn check_composed(budget: usize) {
 /// is followed by its `WideSpacer` and every spacer follows a `Wide`; no
 /// cell has more than [`MAX_ZEROWIDTH`] marks; the cursor is on the grid.
 /// `at` says where in a case this is.
-fn assert_invariants(s: &Snapshot, at: &str) {
+pub(super) fn assert_invariants(s: &Snapshot, at: &str) {
     let cols = usize::from(s.size.cols);
     assert_eq!(s.cells.len(), s.size.area(), "{at}: cell count");
     for (r, row) in s.cells.chunks(cols).enumerate() {

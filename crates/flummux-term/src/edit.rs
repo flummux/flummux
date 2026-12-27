@@ -391,10 +391,12 @@ mod tests {
 
     #[test]
     fn erasing_half_a_wide_char_blanks_both_halves() {
-        let t = term(10, 2, "a中\x1b[3G\x1b[X".as_bytes());
-        assert_eq!(text(&t, 0), "a");
-        assert_eq!(cell(&t, 0, 1).width, CellWidth::Normal);
-        assert_eq!(cell(&t, 0, 2).width, CellWidth::Normal);
+        for half in [2, 3] {
+            let t = term(10, 2, format!("a中\x1b[{half}G\x1b[X").as_bytes());
+            assert_eq!(text(&t, 0), "a");
+            assert_eq!(cell(&t, 0, 1).width, CellWidth::Normal);
+            assert_eq!(cell(&t, 0, 2).width, CellWidth::Normal);
+        }
     }
 
     #[test]

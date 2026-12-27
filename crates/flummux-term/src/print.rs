@@ -543,6 +543,45 @@ mod tests {
         assert_eq!(cell(&t, 0, 0).zerowidth.len(), MAX_ZEROWIDTH);
     }
 
+    /// The most marks any cell of `t` holds, on the screen or in history.
+    fn most_marks(t: &Terminal) -> usize {
+        let emu = t.emulator();
+        let rows = emu.history.rows().iter().cloned();
+        rows.chain(emu.grid.shared_rows())
+            .filter_map(|row| row.cells.iter().map(|c| c.zerowidth.len()).max())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Marks printed or repeated without end, in REPs a scan of the bytes
+    /// would miss too, fed whole and cut inside the last sequence.
+    #[test]
+    fn a_flood_of_marks_stays_within_the_cap_on_the_screen_and_in_history() {
+        let floods: [&[u8]; 6] = [
+            &"\u{301}".repeat(20_000).into_bytes(),
+            &b"\x1b[65535b".repeat(250),
+            b"\x1b\r[65535b",
+            b"\x1b\x7f[65535b",
+            b"\x1b[65535\x7fb",
+            b"\x1b[65535\x80b",
+        ];
+        for flood in floods {
+            let synced = [b"\x1b[?2026h", flood, b"\x1b[?2026l"].concat();
+            for output in [flood, &synced] {
+                let whole = [output, b"\n\n\n\n"].concat();
+                let (start, end) = whole.split_at(output.len() - 3);
+                for reads in [&[&whole[..]][..], &[start, end]] {
+                    let mut t = term(10, 3, "e\u{301}".as_bytes());
+                    for read in reads {
+                        t.feed(read);
+                        assert!(most_marks(&t) <= MAX_ZEROWIDTH, "{:?}", &whole[..12]);
+                    }
+                    assert!(t.scroll_position().1 > 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn rep_with_nothing_printed_does_nothing() {
         let t = term(10, 2, b"\x1b[3b");
