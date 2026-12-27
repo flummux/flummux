@@ -5,9 +5,9 @@ use std::iter::repeat;
 use std::ops::Range;
 
 use flummux_config::StatusPosition;
-use flummux_protocol::{Cell, Size};
+use flummux_protocol::{Cell, Size, Style};
 
-use super::{BorderStyle, Grid, clusters, styled_cells, text_width};
+use super::{Grid, clusters, styled_cells, text_width};
 use crate::format::Span;
 
 mod list;
@@ -34,7 +34,7 @@ pub(crate) struct Bar<'a> {
     /// What the bar shows.
     pub(crate) line: &'a StatusLine,
     /// The style of the cells the parts leave, and of the list's markers.
-    pub(crate) style: BorderStyle,
+    pub(crate) style: Style,
     /// The most cells the left takes.
     pub(crate) left_length: u16,
     /// The most cells the right takes.
@@ -215,13 +215,13 @@ mod tests {
     use crate::render::tests::{at, snapshot, text};
     use crate::render::text::padded_row;
 
-    const STYLE: BorderStyle = BorderStyle {
+    const STYLE: Style = Style {
         fg: Color::Indexed(0),
         bg: Color::Indexed(2),
         attrs: Attrs::EMPTY,
     };
 
-    fn span(text: &str, style: BorderStyle) -> Span {
+    fn span(text: &str, style: Style) -> Span {
         Span {
             style,
             text: text.to_owned(),
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn unused_cells_are_spaces_in_the_bar_style() {
         let line = StatusLine {
-            left: vec![span("x", BorderStyle::PLAIN)],
+            left: vec![span("x", Style::DEFAULT)],
             ..StatusLine::default()
         };
         let cells = status_row(&bar(&line, 10, 40), 5).cells;
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn the_end_of_spans_drops_what_a_cut_splits() {
-        let parts = [span("ae\u{301}", STYLE), span("世b", BorderStyle::PLAIN)];
+        let parts = [span("ae\u{301}", STYLE), span("世b", Style::DEFAULT)];
         let texts = |cells| -> Vec<String> {
             spans_end(&parts, cells)
                 .into_iter()
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(texts(3), ["世b"]);
         assert_eq!(texts(4), ["e\u{301}", "世b"]);
         assert_eq!(texts(9), ["ae\u{301}", "世b"]);
-        assert_eq!(spans_end(&parts, 1)[0].style, BorderStyle::PLAIN);
+        assert_eq!(spans_end(&parts, 1)[0].style, Style::DEFAULT);
         assert_eq!(spans_end(&spans("ae\u{301}b"), 1)[0].text, "b");
     }
 

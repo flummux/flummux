@@ -16,7 +16,7 @@ mod words;
 use std::ops::Range;
 
 use flummux_config::ModeKeys;
-use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size, TermModes};
+use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size, Style, TermModes};
 
 pub(crate) use action::{Acted, CopyLimits};
 pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
@@ -28,7 +28,7 @@ pub(crate) use search::{
 pub(crate) use select::Selection;
 
 use self::select::Span;
-use crate::render::{BorderStyle, Look, restyle};
+use crate::render::{Look, restyle};
 use crate::screen::{FrozenLines, Snapshot, push_row};
 
 /// A place in the copy: a line, numbered from the oldest line of history,
@@ -223,7 +223,7 @@ impl CopyMode {
     /// Draws the cells of `row`, line `line` of the copy, that `span`
     /// selects in `style`. The right half of a wide character goes with its
     /// left half.
-    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: BorderStyle) {
+    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: Style) {
         for (col, cell) in (0..=u16::MAX).zip(row.iter_mut()) {
             let col = self.off_spacer(line, col);
             if span.contains(Pos { line, col }) {

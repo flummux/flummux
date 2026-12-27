@@ -384,7 +384,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use flummux_config::{BorderLines, RippleDirection};
-    use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, TermModes};
+    use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, Style, TermModes};
 
     /// The default look's active border colour (palette green).
     const ACTIVE_BORDER: Color = Color::Indexed(2);
@@ -1116,11 +1116,11 @@ mod tests {
     #[test]
     fn active_border_uses_configured_style() {
         let look = Look {
-            border: BorderStyle {
+            border: Style {
                 bg: Color::Indexed(7),
-                ..BorderStyle::PLAIN
+                ..Style::DEFAULT
             },
-            active_border: BorderStyle {
+            active_border: Style {
                 fg: Color::Indexed(4),
                 bg: Color::Rgb(1, 2, 3),
                 attrs: Attrs::ITALIC,
@@ -1213,9 +1213,9 @@ mod tests {
     #[test]
     fn a_larger_client_sees_dots_outside_the_window() {
         let look = Look {
-            border: BorderStyle {
+            border: Style {
                 bg: Color::Indexed(7),
-                ..BorderStyle::PLAIN
+                ..Style::DEFAULT
             },
             ..Look::default()
         };

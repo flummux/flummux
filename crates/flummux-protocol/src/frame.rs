@@ -340,6 +340,17 @@ impl Style {
             attrs: cell.attrs,
         }
     }
+
+    /// `ch` as a normal cell in this style.
+    pub fn cell(self, ch: char) -> Cell {
+        Cell {
+            ch,
+            fg: self.fg,
+            bg: self.bg,
+            attrs: self.attrs,
+            ..Cell::blank()
+        }
+    }
 }
 
 impl Default for Cell {

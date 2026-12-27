@@ -1,12 +1,12 @@
 //! Drawing the preview under a tree's list: the screens of panes side by
 //! side, each cut to its column, with a label over it.
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Size, TermModes};
+use flummux_protocol::{Attrs, Cell, CellWidth, Size, Style, TermModes};
 
 use super::compose::{blank_cut_halves, hidden_cursor};
 use super::floating::{draw_panel, index, label_box};
 use super::glyphs::{Neighbours, float_glyph};
-use super::style::{BorderStyle, Look};
+use super::style::Look;
 use super::{Grid, row_of};
 use crate::floating::tree::preview::Strip;
 use crate::layout::Rect;
@@ -50,9 +50,9 @@ pub(crate) fn preview_rows(
         } else {
             picker.colour
         };
-        let style = BorderStyle {
+        let style = Style {
             fg: colour,
-            ..BorderStyle::PLAIN
+            ..Style::DEFAULT
         };
         let label = column.label.as_deref();
         if let Some(panel) = label.and_then(|text| label_box(text, style, within)) {

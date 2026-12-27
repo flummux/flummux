@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flummux_protocol::{Cell, Size};
+use flummux_protocol::{Cell, Size, Style};
 
 use super::preview::previewed;
 
@@ -12,7 +12,7 @@ use crate::floating::tree::preview::Split;
 use crate::floating::tree::{Item, Line, Node, Tree, nodes, shortcut_label};
 use crate::format::{Budget, Context, Fields, Format, Span, Variable};
 use crate::model::{ClientId, SessionId};
-use crate::render::{BorderStyle, Glyphs, MESSAGE_STYLE, Panel, line_cells};
+use crate::render::{Glyphs, MESSAGE_STYLE, Panel, line_cells};
 use crate::state::State;
 use crate::state::reads::{by_index, fill_costly, pane_rows, session_row, window_row};
 
@@ -309,7 +309,7 @@ impl State {
         let base = if selected {
             MESSAGE_STYLE
         } else {
-            BorderStyle::default()
+            Style::DEFAULT
         };
         let filled;
         let fields = match row {

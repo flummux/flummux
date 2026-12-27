@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use flummux_protocol::{Attrs, Color, Size};
+use flummux_protocol::{Attrs, Color, Size, Style};
 
 use super::*;
 use crate::command::{PaneRow, SessionRow, WindowRow};
 use crate::model::{PaneExit, PaneId, SessionId, WindowId};
-use crate::render::{BorderStyle, MESSAGE_STYLE};
+use crate::render::MESSAGE_STYLE;
 
 pub(super) fn sample() -> PaneRow {
     PaneRow {
@@ -820,11 +820,11 @@ fn reaches_follows_e_through_each_user_option_once() {
 #[test]
 fn styled_expansion_gives_spans() {
     let base = MESSAGE_STYLE;
-    let red = BorderStyle {
+    let red = Style {
         fg: Color::Indexed(1),
         ..base
     };
-    let bold = BorderStyle {
+    let bold = Style {
         attrs: Attrs::REVERSE | Attrs::BOLD,
         ..base
     };
@@ -883,12 +883,12 @@ fn styled_expansion_within_a_budget_takes_its_steps() {
         user: UserValues::new(&user, None),
     };
     let mut budget = one();
-    let spans = format.expand_styled_within(&ctx, BorderStyle::default(), &mut budget);
-    assert_eq!(spans, format.expand_styled(&ctx, BorderStyle::default()));
+    let spans = format.expand_styled_within(&ctx, Style::DEFAULT, &mut budget);
+    assert_eq!(spans, format.expand_styled(&ctx, Style::DEFAULT));
     assert_ne!(budget, one());
     let mut empty = Budget::new(0);
     assert_eq!(
-        format.expand_styled_within(&ctx, BorderStyle::default(), &mut empty),
+        format.expand_styled_within(&ctx, Style::DEFAULT, &mut empty),
         Err(ExpandError::BudgetSpent)
     );
 }

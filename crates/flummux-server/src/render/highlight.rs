@@ -1,9 +1,8 @@
 //! Border styles for highlighted panes, including the pulse.
 
-use flummux_protocol::{Attrs, Color};
+use flummux_protocol::{Attrs, Color, Style};
 
 use super::ripple::Ripple;
-use super::style::BorderStyle;
 
 /// Which pulse effects are on and what colour a highlight is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +39,7 @@ pub(crate) struct Pulse {
 
 impl Pulse {
     /// The style of a border cell drawn in `base` without the highlight.
-    pub(crate) fn style(self, base: BorderStyle) -> BorderStyle {
+    pub(crate) fn style(self, base: Style) -> Style {
         border_style(self.options, base, self.age, self.length)
     }
 
@@ -98,8 +97,8 @@ pub(crate) const PULSE_TICKS: u64 = 30;
 ///
 /// The wave is a triangle: at the start of each period the border is fully
 /// highlighted, half a period later fully base, and back again.
-fn border_style(options: PulseOptions, base: BorderStyle, age: u64, length: u64) -> BorderStyle {
-    let steady = BorderStyle {
+fn border_style(options: PulseOptions, base: Style, age: u64, length: u64) -> Style {
+    let steady = Style {
         fg: options.highlight,
         ..base
     };
@@ -109,7 +108,7 @@ fn border_style(options: PulseOptions, base: BorderStyle, age: u64, length: u64)
     let phase = age % PULSE_PERIOD;
     let first_half = phase < HALF_PERIOD;
     let distance = phase.min(PULSE_PERIOD - phase);
-    BorderStyle {
+    Style {
         fg: if options.colour {
             pulse_colour(base.fg, options.highlight, distance, first_half)
         } else {
@@ -157,17 +156,17 @@ mod tests {
     use super::*;
 
     const BASE: Color = Color::Default;
-    const STEADY: BorderStyle = BorderStyle {
+    const STEADY: Style = Style {
         fg: Color::Indexed(3),
-        ..BorderStyle::PLAIN
+        ..Style::DEFAULT
     };
 
-    fn style(options: PulseOptions, base: Color, age: u64) -> BorderStyle {
+    fn style(options: PulseOptions, base: Color, age: u64) -> Style {
         border_style(
             options,
-            BorderStyle {
+            Style {
                 fg: base,
-                ..BorderStyle::PLAIN
+                ..Style::DEFAULT
             },
             age,
             PULSE_TICKS,
@@ -176,9 +175,9 @@ mod tests {
 
     #[test]
     fn the_pulse_keeps_the_borders_background() {
-        let base = BorderStyle {
+        let base = Style {
             bg: Color::Indexed(4),
-            ..BorderStyle::PLAIN
+            ..Style::DEFAULT
         };
         let options = PulseOptions::default();
         for age in [0, 5, PULSE_TICKS] {
@@ -301,9 +300,9 @@ mod tests {
 
     #[test]
     fn pulse_keeps_configured_attributes() {
-        let base = BorderStyle {
+        let base = Style {
             attrs: Attrs::BOLD | Attrs::UNDERLINE,
-            ..BorderStyle::PLAIN
+            ..Style::DEFAULT
         };
         let colour = PulseOptions {
             brightness: false,
@@ -342,7 +341,7 @@ mod tests {
     #[test]
     fn a_pulse_turns_steady_at_its_own_length() {
         let options = PulseOptions::default();
-        let base = BorderStyle::PLAIN;
+        let base = Style::DEFAULT;
         assert_eq!(
             border_style(options, base, 4, 5),
             border_style(options, base, 4, PULSE_TICKS)
