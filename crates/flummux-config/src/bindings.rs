@@ -88,6 +88,11 @@ impl fmt::Display for Origin {
 /// Most bytes the name of a table declared under `[key-tables]` may have.
 pub const MAX_TABLE_NAME: usize = 32;
 
+/// The name of copy mode's table under `mode-keys = "emacs"`.
+pub const COPY_MODE_TABLE: &str = "copy-mode";
+/// The name of copy mode's table under `mode-keys = "vi"`.
+pub const COPY_MODE_VI_TABLE: &str = "copy-mode-vi";
+
 /// The key table a binding lives in.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub enum Table {
@@ -110,8 +115,8 @@ pub enum Table {
 /// `name` is one.
 fn builtin_table(name: &str) -> Option<Table> {
     match name {
-        "copy-mode" => Some(Table::CopyMode),
-        "copy-mode-vi" => Some(Table::CopyModeVi),
+        COPY_MODE_TABLE => Some(Table::CopyMode),
+        COPY_MODE_VI_TABLE => Some(Table::CopyModeVi),
         _ => None,
     }
 }
@@ -174,8 +179,8 @@ fn raw_spec(key: &str, value: &toml::Value, table: Table) -> Result<BindingSpec,
         Table::Prefix => Origin::Binding { key: key.into() },
         Table::Root => Origin::RootBinding { key: key.into() },
         Table::Named(name) => declared(name),
-        Table::CopyMode => declared("copy-mode"),
-        Table::CopyModeVi => declared("copy-mode-vi"),
+        Table::CopyMode => declared(COPY_MODE_TABLE),
+        Table::CopyModeVi => declared(COPY_MODE_VI_TABLE),
     };
     let at = || origin.to_string();
     let (command, repeat) = match value {

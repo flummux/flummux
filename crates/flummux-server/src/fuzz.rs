@@ -463,21 +463,7 @@ fn table(flags: u8) -> Option<KeyTable> {
     let config = flummux_config::parse(&text).ok()?;
     let specs = config.bindings().ok()?;
     let tables = config.key_tables().ok()?;
-    let options = &config.options;
-    let keys = KeyTable::from_specs(
-        &options.prefix,
-        &options.prefix2,
-        options.repeat_time,
-        options.escape_time,
-        &tables,
-        &specs,
-        &mut Reading::default(),
-    )
-    .ok()?;
-    Some(
-        keys.with_mouse(options.mouse)
-            .with_focus_events(options.focus_events),
-    )
+    KeyTable::from_specs(&config.options, &tables, &specs, &mut Reading::default()).ok()
 }
 
 /// Whether every byte of `sub` appears in `of`, in order, each matched to a

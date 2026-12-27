@@ -1,7 +1,7 @@
 //! The built-in copy-mode key tables, `copy-mode` (emacs keys) and
 //! `copy-mode-vi`.
 
-use crate::bindings::{BindingSpec, Origin, Table};
+use crate::bindings::{BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, Origin, Table};
 
 /// Each copy-mode command with its keys in `copy-mode` and in
 /// `copy-mode-vi`. Every key runs `send-keys -X` with the command's name.
@@ -74,9 +74,9 @@ pub(crate) fn default_specs() -> Vec<BindingSpec> {
     COPY_KEYS
         .iter()
         .flat_map(|&(command, emacs, vi)| {
-            specs_of(Table::CopyMode, "copy-mode", command, emacs).chain(specs_of(
+            specs_of(Table::CopyMode, COPY_MODE_TABLE, command, emacs).chain(specs_of(
                 Table::CopyModeVi,
-                "copy-mode-vi",
+                COPY_MODE_VI_TABLE,
                 command,
                 vi,
             ))

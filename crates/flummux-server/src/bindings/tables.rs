@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use flummux_config::{BindingSpec, Origin, Table};
+use flummux_config::{BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, Origin, Table};
 
 use super::{Binding, Bound, parse};
 use crate::command::CommandError;
@@ -51,8 +51,8 @@ pub(super) fn find(names: &HashMap<String, TableId>, name: &str) -> Option<Table
     match name {
         "prefix" => Some(TableId::PREFIX),
         "root" => Some(TableId::ROOT),
-        "copy-mode" => Some(TableId::COPY_MODE),
-        "copy-mode-vi" => Some(TableId::COPY_MODE_VI),
+        COPY_MODE_TABLE => Some(TableId::COPY_MODE),
+        COPY_MODE_VI_TABLE => Some(TableId::COPY_MODE_VI),
         _ => names.get(name).copied(),
     }
 }
@@ -100,13 +100,10 @@ fn leaf_check(leaf: &Binding, names: &HashMap<String, TableId>) -> Result<(), St
     Ok(())
 }
 
-/// The key and binding `spec` stands for, or `None` for an unbind. A switch
-/// to a key table must name one of `names`, `prefix` or `root`. The command
-/// of a `choose-tree` template is checked as the binding's own is. The
-/// formats of both read `environment`.
+/// The key and binding `spec` stands for, or `None` for an unbind. The
+/// binding's formats read `environment`.
 fn resolve(
     spec: &BindingSpec,
-    names: &HashMap<String, TableId>,
     environment: &Environment,
 ) -> Result<(Key, Option<Binding>), SettingsError> {
     let at = || spec.origin.to_string();
@@ -123,10 +120,6 @@ fn resolve(
             at: at(),
             message: e.to_string(),
         })?;
-    if let Some(binding) = &binding {
-        each_runnable(binding, &mut |leaf| leaf_check(leaf, names))
-            .map_err(|message| SettingsError { at: at(), message })?;
-    }
     Ok((key, binding))
 }
 
@@ -193,18 +186,11 @@ impl<'a> Builder<'a> {
         prefix2: Option<u8>,
     ) -> Result<(), SettingsError> {
         let table = self.table_of(spec)?;
-        let (key, binding) = resolve(spec, self.names, self.reading.environment())?;
-        if spec.origin.is_user()
-            && let Some(first) = self.written_by.insert((table, key), &spec.origin)
-        {
-            return Err(SettingsError {
-                at: spec.origin.to_string(),
-                message: format!("key {:?} is already bound by {first}", spec.key),
-            });
-        }
+        let (key, binding) = resolve(spec, self.reading.environment())?;
         let mut sends_prefix2 = false;
         if let Some(binding) = &binding {
             each_runnable(binding, &mut |leaf| {
+                leaf_check(leaf, self.names)?;
                 sends_prefix2 |= *leaf == Binding::SendPrefix { second: true };
                 if let Some(format) = leaf.own_format() {
                     self.reading
@@ -216,6 +202,14 @@ impl<'a> Builder<'a> {
                 at: spec.origin.to_string(),
                 message,
             })?;
+        }
+        if spec.origin.is_user()
+            && let Some(first) = self.written_by.insert((table, key), &spec.origin)
+        {
+            return Err(SettingsError {
+                at: spec.origin.to_string(),
+                message: format!("key {:?} is already bound by {first}", spec.key),
+            });
         }
         if sends_prefix2 && prefix2.is_none() {
             return Err(SettingsError {

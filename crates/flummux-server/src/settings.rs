@@ -277,17 +277,7 @@ impl ServerConfig {
         let tables = config.key_tables().map_err(binding_error)?;
         let user_options = UserOptions::resolve(&config.user_options, &mut reading)?;
         Ok(ServerConfig {
-            keys: KeyTable::from_specs(
-                &options.prefix,
-                &options.prefix2,
-                options.repeat_time,
-                options.escape_time,
-                &tables,
-                &specs,
-                &mut reading,
-            )?
-            .with_mouse(options.mouse)
-            .with_focus_events(options.focus_events),
+            keys: KeyTable::from_specs(options, &tables, &specs, &mut reading)?,
             policy: Policy::from_config(&config.agents)?,
             look: look(options)?,
             windows: WindowOptions {
