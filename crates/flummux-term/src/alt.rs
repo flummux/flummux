@@ -18,7 +18,7 @@ use crate::terminal::{CursorState, Emulator, Size};
 /// The screen that is not on show.
 #[derive(Debug, Clone)]
 pub(crate) struct Stash {
-    grid: Grid,
+    pub(crate) grid: Grid,
     cursor: CursorState,
     pen: Pen,
     charsets: [Charset; 4],
@@ -35,11 +35,6 @@ impl Stash {
             charsets: [Charset::Ascii; 4],
             saved: Saved::default(),
         }
-    }
-
-    /// The hidden screen's grid.
-    pub(crate) fn grid(&self) -> &Grid {
-        &self.grid
     }
 
     /// Changes the hidden screen to `size`, with `history` above it. It

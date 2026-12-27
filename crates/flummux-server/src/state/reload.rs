@@ -9,7 +9,6 @@ use flummux_protocol::ServerMessage;
 use super::warnings::{log_unshown, reload_text};
 use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
-use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
 use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig};
 
@@ -192,10 +191,6 @@ impl State {
             }
         }
         for (id, actions) in held {
-            let taker = self.taker(id, self.now());
-            let used = actions.iter().any(InputAction::is_use);
-            self.note_input(id, taker, used, &actions);
-            self.clear_message_on_keys(id, &actions);
             if let Err(err) = self.act_on(id, actions) {
                 tracing::warn!(client = %id, "typed input lost on reload: {err}");
             }
@@ -218,7 +213,6 @@ mod tests {
     use crate::command::{Axis, Command, CommandKind, PaneTarget};
     use crate::model::ClientId;
     use crate::policy::Policy;
-    use crate::settings::ServerConfig;
     use crate::testing::{config_from, load_error, loaded_config};
 
     fn source(path: &str) -> ConfigSource {
@@ -518,9 +512,8 @@ mod tests {
     fn reload_clears_a_message_when_it_forwards_a_half_typed_key() {
         let text =
             "[options.message]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
-        let resolved =
-            ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
-        let (mut h, _rx) = Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) =
+            Harness::viewing_configured(config_from(text), INPUT_BACKLOG, Size::new(80, 24));
         h.show_message(1, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b[1;"), []);
         assert_eq!(h.shown(1).as_deref(), Some("hi"));

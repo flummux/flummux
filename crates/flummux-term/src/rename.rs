@@ -82,16 +82,12 @@ pub(crate) fn end(emu: &mut Emulator) {
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{CONFIG, text};
-    use crate::{MAX_TITLE_BYTES, Size, Terminal};
-
-    fn terminal() -> Terminal {
-        Terminal::new(Size::new(20, 4), CONFIG)
-    }
+    use crate::MAX_TITLE_BYTES;
+    use crate::testing::{term, text};
 
     #[test]
     fn esc_k_names_the_window_and_draws_nothing() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         t.feed(b"\x1bkbuild\x1b\\after");
         assert_eq!(t.take_window_name().as_deref(), Some("build"));
         assert_eq!(t.take_window_name(), None);
@@ -109,7 +105,7 @@ mod tests {
 
     #[test]
     fn a_name_string_leaves_rep_and_a_reset_alone() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         t.feed(b"a\x1bkzz\x07\x1b[3b");
         assert_eq!(text(&t, 0), "aaaa");
         t.feed(b"\x1bkkept\x1bc");
@@ -118,7 +114,7 @@ mod tests {
 
     #[test]
     fn any_escape_ends_a_name_string_and_acts() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         t.feed(b"\x1bkhidden\x1b[2;1Hshown");
         assert_eq!(t.take_window_name().as_deref(), Some("hidden"));
         assert_eq!(text(&t, 1), "shown");
@@ -133,7 +129,7 @@ mod tests {
 
     #[test]
     fn an_escape_sequence_the_parser_ignores_still_ends_a_name_string() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         t.feed(b"\x1bkfoo\x1b[1$2mbar\r\nmore");
         assert_eq!(t.take_window_name().as_deref(), Some("foo"));
         assert_eq!((text(&t, 0), text(&t, 1)), ("bar".into(), "more".into()));
@@ -151,7 +147,7 @@ mod tests {
         ];
         for input in inputs {
             for at in 0..=input.len() {
-                let mut t = terminal();
+                let mut t = term(20, 4, b"");
                 t.feed(&input[..at]);
                 t.feed(&input[at..]);
                 let case = format!("{input:?} cut at {at}");
@@ -163,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_name_string_is_bounded() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         let mut long = b"\x1bk".to_vec();
         long.extend(std::iter::repeat_n(b'a', 1_000_000));
         long.extend(b"\x1b\\");
@@ -187,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_name_string_survives_a_feed_cut_and_a_budget() {
-        let mut t = terminal();
+        let mut t = term(20, 4, b"");
         t.feed(b"\x1bkab");
         t.feed(b"c\x1b\\");
         assert_eq!(t.take_window_name().as_deref(), Some("abc"));

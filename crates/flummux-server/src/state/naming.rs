@@ -73,7 +73,6 @@ impl State {
                 }
             }
         }
-        let mut renamed = false;
         for (session, window, pane) in checks {
             let Some(command) = self.pane_command(pane).filter(|name| !name.is_empty()) else {
                 continue;
@@ -83,12 +82,9 @@ impl State {
                 let name = visible_label(&command);
                 if window.name != name {
                     window.name = name;
-                    renamed = true;
+                    self.status.stale = true;
                 }
             }
-        }
-        if renamed {
-            self.status.stale = true;
         }
     }
 
@@ -138,6 +134,7 @@ mod tests {
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, agent, human};
+    use crate::testing::config_from;
 
     fn names_after(h: &mut Harness, output: &[u8]) {
         h.state.pane_output(P0, output);
@@ -241,12 +238,11 @@ mod tests {
     #[test]
     fn a_check_that_comes_while_automatic_renaming_is_off_is_owed() {
         let (mut h, _rx) = printed_while_running("vim");
-        let off =
-            flummux_config::parse("[options]\nstatus = \"off\"\nautomatic-rename = false").unwrap();
-        h.state
-            .apply_config(ServerConfig::resolve(&off, Some("/bin/sh")).unwrap());
+        let off = "[options]\nstatus = \"off\"\nautomatic-rename = false";
+        h.state.apply_config(config_from(off));
         h.clock.advance(RENAME_DELAY);
         h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "sh", "the check due renames nothing");
         assert_eq!(h.state.next_deadline(), None, "no wake-up while off");
         h.state
             .apply_config(ServerConfig::defaults(Some("/bin/sh")));
@@ -375,13 +371,8 @@ mod tests {
     fn a_name_set_while_allow_rename_is_off_is_gone() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.state.pane_output(P0, b"\x1bklate\x1b\\");
-        h.state.apply_config(
-            ServerConfig::resolve(
-                &flummux_config::parse("[options]\nallow-rename = true").unwrap(),
-                Some("/bin/sh"),
-            )
-            .unwrap(),
-        );
+        h.state
+            .apply_config(config_from("[options]\nallow-rename = true"));
         h.state.pane_output(P0, b"x");
         assert_eq!(h.window_of(0).name, "sh");
     }
@@ -410,36 +401,5 @@ mod tests {
         let (_, pane) = h.new_window(0, false);
         h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
         assert_eq!(h.window_of(pane.0).name, "hidden");
-    }
-
-    #[test]
-    fn a_reload_turns_automatic_renaming_off_and_on() {
-        let (mut h, _rx) = printed_while_running("vim");
-        h.state.apply_config(
-            ServerConfig::resolve(
-                &flummux_config::parse("[options]\nstatus = \"off\"\nautomatic-rename = false")
-                    .unwrap(),
-                Some("/bin/sh"),
-            )
-            .unwrap(),
-        );
-        h.clock.advance(RENAME_DELAY);
-        h.state.rename_due();
-        assert_eq!(
-            h.window_of(0).name,
-            "sh",
-            "a check due when it went off renames nothing"
-        );
-        assert_eq!(h.state.next_deadline(), None);
-        h.state
-            .apply_config(ServerConfig::defaults(Some("/bin/sh")));
-        names_after(&mut h, b"x");
-        h.clock.advance(RENAME_DELAY);
-        h.state.rename_due();
-        assert_eq!(
-            h.window_of(0).name,
-            "vim",
-            "a window never named by hand follows again"
-        );
     }
 }

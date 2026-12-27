@@ -203,17 +203,13 @@ impl PendingReplies {
         &mut self,
         wanted: impl Fn(&T) -> bool,
     ) -> Option<(Ticket, Box<T>)> {
-        let index = self.entries.iter().position(|(_, entry)| {
-            let any: &dyn Any = entry.as_ref();
-            any.downcast_ref::<T>().is_some_and(&wanted)
-        })?;
-        let (ticket, entry) = self.entries.remove(index);
-        let any: Box<dyn Any> = entry;
-        let Ok(found) = any.downcast::<T>() else {
-            tracing::warn!(?ticket, "a pending reply changed kind while taken");
-            return None;
+        let mut found = false;
+        let first = |entry: &T| {
+            let first = !found && wanted(entry);
+            found |= first;
+            first
         };
-        Some((ticket, found))
+        self.take_each(first).pop()
     }
 
     /// Takes every entry of kind `T` that `wanted` picks, in arrival order.
@@ -364,14 +360,6 @@ impl State {
     /// an entry's [`Awaiting::end`] may hold new entries or read the
     /// registry.
     fn settle(&mut self, ends: impl Fn(&State, Ticket, &dyn Awaiting) -> Option<End>) {
-        let any_ends = self
-            .pending
-            .entries
-            .iter()
-            .any(|(ticket, entry)| ends(self, *ticket, entry.as_ref()).is_some());
-        if !any_ends {
-            return;
-        }
         let mut ended = Vec::new();
         for (ticket, entry) in std::mem::take(&mut self.pending.entries) {
             match ends(self, ticket, entry.as_ref()) {

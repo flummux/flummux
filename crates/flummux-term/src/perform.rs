@@ -13,9 +13,6 @@ const VT: u8 = 0x0b;
 const FF: u8 = 0x0c;
 const CR: u8 = 0x0d;
 
-/// The most intermediate bytes a sequence may have and still be acted on.
-const MAX_INTERMEDIATES: usize = 2;
-
 /// The emulator, for the length of one
 /// [`vte::Parser::advance_until_terminated`].
 pub(crate) struct Performer<'a> {
@@ -53,12 +50,12 @@ impl vte::Perform for Performer<'_> {
 
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
         rename::end(self.emu);
-        if ignore || intermediates.len() > MAX_INTERMEDIATES {
+        if ignore {
             return;
         }
         let emu = &mut *self.emu;
         if action == 'c' {
-            reply::device_attributes(emu, params, intermediates.first().copied());
+            reply::device_attributes(emu, param(params, 0, 0), intermediates.first().copied());
             return;
         }
         match (intermediates, action) {
@@ -135,10 +132,7 @@ fn csi(emu: &mut Emulator, params: &Params, action: char) {
         'b' => print::repeat(emu, count),
         'h' => modes::set_ansi(emu, params, true),
         'l' => modes::set_ansi(emu, params, false),
-        'r' => {
-            let bottom = usize::from(param(params, 1, 0));
-            edit::set_region(emu, usize::from(count), (bottom != 0).then_some(bottom));
-        }
+        'r' => edit::set_region(emu, count, param(params, 1, u16::MAX)),
         'S' => edit::scroll_up(emu, count),
         'T' => edit::scroll_down(emu, count),
         'm' => sgr::apply(params, &mut emu.pen),

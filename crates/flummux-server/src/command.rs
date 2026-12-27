@@ -231,9 +231,8 @@ pub enum Command {
     AttachClient {
         /// The client to attach.
         client: ClientId,
-        /// The session's target (`$N`, `NAME` or `=NAME`); the session a
-        /// person created or attached to last when `None`.
-        target: Option<String>,
+        /// The session.
+        session: SessionId,
     },
     /// Stop showing a session on a client.
     DetachClient {
@@ -648,28 +647,8 @@ pub enum Command {
 }
 
 impl Command {
-    /// What copying `text` runs: a new automatic buffer holding `text`, or
-    /// with `append` the newest automatic buffer with `text` added, also
-    /// sent to `client`'s host clipboard, if there is a client, unless
-    /// `set-clipboard` is `off`. The one way copy mode hands over what it
-    /// copied.
-    #[must_use]
-    pub fn copy(client: Option<ClientId>, text: String, append: bool) -> Command {
-        Command::SetBuffer {
-            name: None,
-            text,
-            append,
-            clipboard: client,
-            shown: None,
-            pin: None,
-        }
-    }
-
-    /// The attach that shows `session`, named by its id, on `client`.
+    /// The attach that shows `session` on `client`.
     pub(crate) fn show_session(client: ClientId, session: SessionId) -> Command {
-        Command::AttachClient {
-            client,
-            target: Some(session.to_string()),
-        }
+        Command::AttachClient { client, session }
     }
 }

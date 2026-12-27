@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use super::Activity;
 use crate::bindings::{KeyTable, TableId};
 use crate::keys::{InputAction, Key, MouseEvent};
 
@@ -24,6 +25,8 @@ pub(super) struct Output<'a> {
     pub(super) paste: Vec<u8>,
     /// Whether `paste` holds the paste's start bracket.
     starts: bool,
+    /// What the client did besides the actions.
+    pub(super) activity: Activity,
 }
 
 impl<'a> Output<'a> {
@@ -36,6 +39,7 @@ impl<'a> Output<'a> {
             forward: Vec::new(),
             paste: Vec::new(),
             starts: false,
+            activity: Activity::default(),
         }
     }
 

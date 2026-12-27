@@ -4,6 +4,7 @@ use flummux_protocol::{Cell, Cursor, FrameUpdate, Size};
 
 use crate::render::{Grid, Look, View, compose, diff};
 use crate::screen::{Screen, new_screen};
+use crate::settings::ServerConfig;
 
 /// One pane's terminal emulator with no PTY, session or client around it, and
 /// the frames a client exactly its size would be sent.
@@ -15,6 +16,7 @@ use crate::screen::{Screen, new_screen};
 pub struct LonePane {
     screen: Box<dyn Screen>,
     sent: Option<Grid>,
+    look: Look,
 }
 
 impl LonePane {
@@ -24,6 +26,7 @@ impl LonePane {
         Self {
             screen: new_screen(size, history),
             sent: None,
+            look: ServerConfig::defaults(None).look,
         }
     }
 
@@ -48,7 +51,7 @@ impl LonePane {
         let grid = compose(
             self.screen.size(),
             &View::single(self.screen.snapshot()),
-            &Look::default(),
+            &self.look,
         );
         let update = diff(self.sent.as_ref(), &grid);
         self.sent = Some(grid);

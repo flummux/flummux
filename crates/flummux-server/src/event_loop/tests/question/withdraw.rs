@@ -113,9 +113,7 @@ fn a_question_still_being_confirmed_is_withdrawn() {
 #[test]
 fn a_denied_agent_does_not_learn_that_its_question_was_withdrawn() {
     let mut s = withdrawn_beforehand("");
-    let denial = "client.prompt denied: agents may not ask a person questions unless allowed in \
-                  [agents] allow";
-    s.assert_over(&[done(1), denied(2, denial)]);
+    s.assert_over(&[done(1), denied(2, DENIED)]);
 }
 
 #[test]
@@ -132,15 +130,7 @@ fn a_withdrawal_runs_with_the_most_requests_waiting() {
     let mut s = Scene::outside("allow = [\"client.prompt\", \"pane.read\"]");
     s.send(AGENT, 1, prompt("a"));
     for id in 2..=32 {
-        let wait = AgentRequest::WaitPane {
-            pane: Some(0),
-            pattern: None,
-            quiet_ms: None,
-            until_exit: false,
-            timeout_ms: 1_000,
-            after: None,
-        };
-        s.send(AGENT, id, wait);
+        s.send(AGENT, id, long_wait());
     }
     s.send(AGENT, 33, AgentRequest::ListSessions);
     let refused = s.replies(AGENT);

@@ -33,6 +33,16 @@ pub(crate) struct Rect {
 }
 
 impl Rect {
+    /// The rectangle of `size` whose top left is the origin.
+    pub(crate) const fn at_origin(size: Size) -> Self {
+        Self {
+            col: 0,
+            row: 0,
+            cols: size.cols,
+            rows: size.rows,
+        }
+    }
+
     /// The rectangle's dimensions.
     pub(crate) fn size(self) -> Size {
         Size {

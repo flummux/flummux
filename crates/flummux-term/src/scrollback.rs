@@ -99,13 +99,10 @@ impl Scrollback {
 
 #[cfg(test)]
 mod tests {
+    use crate::testing::term;
     use crate::{Config, Size, Terminal};
 
     use super::Scrollback;
-
-    fn term(cols: u16, rows: u16, history: usize) -> Terminal {
-        Terminal::new(Size::new(cols, rows), Config { history })
-    }
 
     fn text(s: &Scrollback, line: usize) -> String {
         let line: String = s
@@ -119,8 +116,7 @@ mod tests {
 
     #[test]
     fn holds_history_then_screen() {
-        let mut t = term(10, 3, 100);
-        t.feed(b"a\r\nb\r\nc\r\nd\r\ne");
+        let t = term(10, 3, b"a\r\nb\r\nc\r\nd\r\ne");
         let s = t.scrollback();
         assert_eq!((s.len(), s.history(), s.cols()), (5, 2, 10));
         assert_eq!(text(&s, 0), "a");
@@ -131,8 +127,7 @@ mod tests {
 
     #[test]
     fn marks_wrapped_rows_and_drops_padding() {
-        let mut t = term(4, 3, 100);
-        t.feed("abcdef\r\nabc漢x".as_bytes());
+        let t = term(4, 3, "abcdef\r\nabc漢x".as_bytes());
         let s = t.scrollback();
         assert!(s.wraps(0));
         assert!(!s.wraps(1));
@@ -142,14 +137,12 @@ mod tests {
 
     #[test]
     fn a_wrap_moved_off_the_last_column_does_not_join_lines_in_history() {
-        let mut t = term(10, 3, 100);
-        t.feed(b"abcdefghijkl\x1b[1;1H\x1b[5P\x1b[3;1H\r\n\r\n\r\n");
+        let t = term(10, 3, b"abcdefghijkl\x1b[1;1H\x1b[5P\x1b[3;1H\r\n\r\n\r\n");
         let s = t.scrollback();
         assert_eq!((text(&s, 0), text(&s, 1)), ("fghij".into(), "kl".into()));
         assert!(!s.wraps(0));
 
-        let mut t = term(10, 3, 100);
-        t.feed(b"abcdefghijkl\r\n\r\n\r\n");
+        let t = term(10, 3, b"abcdefghijkl\r\n\r\n\r\n");
         let s = t.scrollback();
         assert!(s.wraps(0));
         assert!(!s.wraps(1));
@@ -158,8 +151,7 @@ mod tests {
     /// X36, as copy mode sees it.
     #[test]
     fn x36_a_clear_ends_the_wrap_but_not_in_a_copy_taken_before() {
-        let mut t = term(4, 2, 100);
-        t.feed(b"abcdef\r\ng");
+        let mut t = term(4, 2, b"abcdef\r\ng");
         let before = t.scrollback();
         t.feed(b"\x1b[1;1H\x1b[2K");
         assert!(before.wraps(0));
@@ -168,7 +160,7 @@ mod tests {
 
     #[test]
     fn later_output_eviction_and_clears_do_not_change_it() {
-        let mut t = term(10, 2, 3);
+        let mut t = Terminal::new(Size::new(10, 2), Config { history: 3 });
         t.feed(b"one\r\ntwo\r\nthree");
         let s = t.scrollback();
         let before: Vec<String> = (0..s.len()).map(|l| text(&s, l)).collect();
@@ -179,8 +171,7 @@ mod tests {
 
     #[test]
     fn alternate_screen_has_no_history() {
-        let mut t = term(10, 2, 100);
-        t.feed(b"a\r\nb\r\nc\x1b[?1049h\x1b[Hz");
+        let t = term(10, 2, b"a\r\nb\r\nc\x1b[?1049h\x1b[Hz");
         let s = t.scrollback();
         assert_eq!((s.len(), s.history()), (2, 0));
         assert_eq!(text(&s, 0), "z");

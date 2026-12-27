@@ -14,23 +14,16 @@ use super::State;
 use crate::model::{Pane, SessionId};
 use crate::render::window_area;
 
-/// What became of a resize offered to a pane.
-enum Resize {
-    /// The pane, its PTY and its screen have the new size.
-    Done,
-    /// The pane is gone, so there is nothing to resize.
-    Gone,
-}
-
 /// Hands `pane` the new `size` and commits it, so the screen and the PTY
 /// never disagree. The size travels apart from the pane's input, so it is
 /// never held back by input the pane has not read, and sending it never
 /// waits. A dead pane's screen is resized though nothing takes its sizes,
-/// as no process is behind it.
-fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
+/// as no process is behind it. False when the pane is gone, which leaves it
+/// as it was.
+fn offer_resize(pane: &mut Pane, size: Size) -> bool {
     if pane.handle.size.send(size).is_err() && !pane.is_dead() {
         tracing::debug!(pane = %pane.id, "pane is gone; not resizing");
-        return Resize::Gone;
+        return false;
     }
     pane.size = size;
     pane.screen.resize(size);
@@ -41,7 +34,7 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
         pane.sync_since = None;
     }
     pane.screen_changed();
-    Resize::Done
+    true
 }
 
 impl State {
@@ -118,10 +111,7 @@ impl State {
                 let Some(pane) = window.panes.get_mut(&id).filter(|p| p.size != size) else {
                     continue;
                 };
-                match offer_resize(pane, size) {
-                    Resize::Done => session.dirty = true,
-                    Resize::Gone => {}
-                }
+                session.dirty |= offer_resize(pane, size);
             }
         }
     }

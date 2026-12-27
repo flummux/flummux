@@ -14,7 +14,7 @@ use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
 
 /// A new search for `text` going `direction` on `pane`.
-fn search(pane: PaneId, text: &str, direction: SearchDirection) -> Command {
+pub(super) fn search(pane: PaneId, text: &str, direction: SearchDirection) -> Command {
     Command::CopyModeSearch {
         pane,
         search: CopySearch::New {
@@ -26,7 +26,7 @@ fn search(pane: PaneId, text: &str, direction: SearchDirection) -> Command {
 }
 
 /// `search` repeated once on `pane`.
-fn repeat(pane: PaneId, search: CopySearch) -> Command {
+pub(super) fn repeat(pane: PaneId, search: CopySearch) -> Command {
     Command::CopyModeSearch {
         pane,
         search,

@@ -1,19 +1,42 @@
-//! A client's input: decoding its keys one action at a time under what takes
-//! them, what they are bound to, the messages a key takes down, and the keys
-//! a box takes before anything else sees them. [`State::taker`] alone decides
-//! what takes the next key. A prompt swallows every key but its answer. Any
-//! key, or the key after the prefix, closes a warning's box; a message's box
-//! takes none of them.
+//! A client's input, from the bytes of a read to what they do, one action at
+//! a time and in this order:
+//!
+//! 1. [`State::client_input`] is given the read, and [`State::run_read`] goes
+//!    through it.
+//! 2. [`State::decode_step`] decodes the next action under what takes the
+//!    client's keys at that moment, which [`State::taker`] alone decides, and
+//!    takes down the messages a key takes down.
+//! 3. `boxes` offers it to the boxes on the client's screen. A prompt swallows
+//!    every key but its answer. Any key, or the key after the prefix, closes a
+//!    warning's box; a message's box takes none of them.
+//! 4. `action` does what is left: the pane numbers take it, a bound key runs
+//!    its command ([`State::command_for_binding`]), or it is typed into the
+//!    pane.
+//! 5. `failures` picks which failure of the whole read is shown.
+//!
+//! A reload resets the decoders. The keys one gives back are decoded already,
+//! so [`State::act_on`] takes them from there.
 
 use std::time::Instant;
 
-use flummux_protocol::TermModes;
-
-use crate::bindings::{Binding, Bound, TableId};
-use crate::floating::{Ending, ReadSoFar, Take};
-use crate::keys::{BoxKind, Decoded, InputAction, Key, Taker};
-use crate::model::{ClientId, Focus, Life, PaneId};
+use self::failures::Failures;
+use crate::command::CommandError;
+use crate::floating::ReadSoFar;
+use crate::keys::{Activity, BoxKind, Decoded, InputAction, Taker, Under};
+use crate::model::{ClientId, Life};
 use crate::state::State;
+use crate::state::tree::BoxTake;
+
+mod action;
+mod boxes;
+mod failures;
+
+/// Whether `actions` hold a pasted part of a read.
+fn holds_paste_action(actions: &[InputAction]) -> bool {
+    actions
+        .iter()
+        .any(|action| matches!(action, InputAction::Paste { .. }))
+}
 
 /// Whether `taker` is a warning's box.
 fn is_warning(taker: Taker) -> bool {
@@ -27,64 +50,152 @@ fn is_warning(taker: Taker) -> bool {
 }
 
 impl State {
-    /// Decodes all of `bytes` as `client`'s input, one
-    /// [`State::decode_step`] after another, as if each key ran and changed
-    /// nothing but the repeat window it opens.
-    #[cfg(test)]
-    pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
-        let now = self.now();
-        let mut read = ReadSoFar::new(false, now);
-        let mut actions = Vec::new();
-        let mut used = 0;
+    /// Runs one read of `client`'s input, as [`State::run_read`] does,
+    /// logging what failed. Under `window-size = "latest"` its session is
+    /// fitted to it only once the whole read has been acted on: a click is
+    /// placed in the layout the client was shown, not in one refitted to it.
+    pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
+        if let Err(err) = self.run_read(client, bytes) {
+            tracing::debug!(%client, "key press failed: {err}");
+        }
+        self.fit_to_latest(client);
+    }
+
+    /// Decodes one action of `client`'s read of `bytes`, acts on it, then
+    /// decodes the next, so that whatever a key changes (a key table, the
+    /// focus, copy mode, a box or the pane numbers coming or going) holds
+    /// for every key after it, wherever the client's reads happen to split.
+    /// The whole read arrived at one moment, however long its commands take,
+    /// and a key the decoder held from an earlier read, given up on at its
+    /// deadline, was typed when that read arrived.
+    ///
+    /// A read that held a paste, or began inside one, never lets a key in it
+    /// answer or close a box. The keys after one that ends a box act on
+    /// whatever is there then: the pane, a chord, or the box or the pane
+    /// numbers that came up.
+    ///
+    /// # Errors
+    ///
+    /// The one failure of the read that [`State::show_failures`] picks, for
+    /// the caller to log, never to send back.
+    pub(in crate::state) fn run_read(
+        &mut self,
+        client: ClientId,
+        bytes: &[u8],
+    ) -> Result<(), CommandError> {
+        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes), self.now());
+        let mut failures = Failures::default();
+        let mut typed_before = false;
+        let mut rest = bytes;
         loop {
-            let step = self.decode_step(client, &bytes[used..], now, &mut read);
-            if let Some(entry) = self.clients.get_mut(&client) {
-                entry.keys.keys_ran(&step.actions, now, &self.config.keys);
-            }
-            actions.extend(step.actions);
-            used += step.used;
+            let step = self.decode_step(client, rest, &mut read);
+            read.pasted |= holds_paste_action(&step.actions);
+            let typed = ReadSoFar {
+                at: step.typed_at,
+                alone: step.done && !typed_before,
+                ..read
+            };
+            typed_before |= step.actions.iter().any(InputAction::is_typed);
+            self.act_on_read(client, step.actions, typed, &mut failures);
             if step.done {
-                return actions;
+                break;
+            }
+            rest = rest.get(step.used..).unwrap_or_default();
+        }
+        self.show_failures(client, failures)
+    }
+
+    /// Acts on `actions`, which a reset of `client`'s decoder gave back, as
+    /// one read that arrived now, with nothing left to decode. As the decoder
+    /// has started over, the actions alone say whether the client was used,
+    /// and no question's pause starts again. The caller fits the session to
+    /// the client afterwards, as [`State::client_input`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`State::run_read`].
+    pub(in crate::state) fn act_on(
+        &mut self,
+        client: ClientId,
+        actions: Vec<InputAction>,
+    ) -> Result<(), CommandError> {
+        let mut read = ReadSoFar::new(holds_paste_action(&actions), self.now());
+        let taker = self.taker(client, read.at);
+        let activity = Activity {
+            prefix_pressed: false,
+            used: actions.iter().any(InputAction::is_use),
+        };
+        self.note_decoded(client, taker, &actions, activity, &mut read);
+        let mut failures = Failures::default();
+        self.act_on_read(client, actions, read, &mut failures);
+        self.show_failures(client, failures)
+    }
+
+    /// Acts on what `client`'s input decoded to, in order, so bytes typed
+    /// after a detach go nowhere. `read` says whether the read they came
+    /// from held a paste, whatever part of it `actions` are, and when it
+    /// arrived, which is when each of them was typed (see
+    /// [`ReadSoFar::at`]). The failures of the actions are added to
+    /// `failures`, which the caller shows with [`State::show_failures`] once
+    /// the whole read has been acted on.
+    fn act_on_read(
+        &mut self,
+        client: ClientId,
+        actions: Vec<InputAction>,
+        read: ReadSoFar,
+        failures: &mut Failures,
+    ) {
+        for action in actions {
+            let Some(focus) = self.focus(client) else {
+                continue;
+            };
+            let result = match self.box_takes(client, &action, read) {
+                BoxTake::Taken => continue,
+                BoxTake::Chose(choice) => Some((true, self.run_choice(client, &choice))),
+                BoxTake::Pass => self.run_action(client, focus, action, read.at),
+            };
+            // A failure must not stop later actions, such as a detach, so
+            // the one to report is kept until every action has run.
+            if let Some((is_key, Err(err))) = result {
+                failures.note(client, err, is_key);
             }
         }
     }
 
+    /// Shows one failure of a read on `client`'s screen: the last bound
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
+    fn show_failures(&mut self, client: ClientId, failures: Failures) -> Result<(), CommandError> {
+        let (shown, lost) = failures.settle(client);
+        if let Some(err) = shown {
+            self.show_failed_key(client, &err);
+            return Err(err);
+        }
+        lost.map_or(Ok(()), Err)
+    }
+
     /// Whether a read of `bytes` from `client` holds a bracketed paste: the
     /// client is inside one or the read holds a start bracket.
-    pub(crate) fn read_holds_paste(&self, client: ClientId, bytes: &[u8]) -> bool {
+    fn read_holds_paste(&self, client: ClientId, bytes: &[u8]) -> bool {
         self.clients
             .get(&client)
             .is_some_and(|entry| entry.keys.holds_paste(bytes))
     }
 
-    /// Decodes the next action of `bytes`, the rest of a read of `client`'s
-    /// that arrived at `now`, as
+    /// Decodes the next action of `bytes`, the rest of `client`'s `read`, as
     /// [`PrefixDecoder::decode_next`](crate::keys::PrefixDecoder::decode_next)
     /// does; the caller acts on it, then decodes the next. The base table
     /// and what is on the client's screen are those of this moment, so each
     /// action is decoded under what the one before it left.
     ///
-    /// The client is marked the one used most recently if its decoder says
-    /// it was used, as
-    /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
-    /// does, but its session is not fitted to it here:
-    /// [`State::client_input`] does that once the whole read has been acted
-    /// on. The session is marked used as [`State::note_input`] says. The
-    /// first step of `read` that types something no warning's box takes, as
-    /// [`State::typed_past_warnings`] says, takes down what
-    /// [`State::clear_message`] does; no later one does, so a message the
-    /// read itself shows stays.
-    /// Whatever it shows to be typed, an action or not, restarts the pause of
-    /// a question that has the keys or just had them, as
-    /// [`Boxes::note_typed`] says.
-    /// An unknown client gets no actions and its read is done.
-    pub(crate) fn decode_step(
-        &mut self,
-        client: ClientId,
-        bytes: &[u8],
-        now: Instant,
-        read: &mut ReadSoFar,
-    ) -> Decoded {
+    /// What the step says of the client is noted as [`State::note_decoded`]
+    /// does. Whatever it shows to be typed, an action or not, restarts the
+    /// pause of a question that has the keys or just had them, as
+    /// [`Boxes::note_typed`] says. An unknown client gets no actions and its
+    /// read is done.
+    fn decode_step(&mut self, client: ClientId, bytes: &[u8], read: &mut ReadSoFar) -> Decoded {
+        let now = read.at;
         self.drop_stale_picker(client);
         let base = self.base_table(client, now);
         let taker = self.taker(client, now);
@@ -94,21 +205,42 @@ impl State {
                 used: bytes.len(),
                 typed_at: now,
                 typed: Vec::new(),
+                activity: Activity::default(),
                 done: true,
             };
         };
-        entry.keys.set_base(base);
-        entry.keys.set_taker(taker);
-        let step = entry.keys.decode_next(bytes, now, &self.config.keys);
+        let under = Under { base, taker };
+        let step = entry.keys.decode_next(bytes, now, &self.config.keys, under);
         entry.boxes.note_typed(&step.typed);
-        let used = entry.keys.take_use();
-        self.note_input(client, taker, used, &step.actions);
-        let typed = self.typed_past_warnings(client, &step.actions, now);
+        self.note_decoded(client, taker, &step.actions, step.activity, read);
+        step
+    }
+
+    /// Notes what a part of `client`'s `read` came to, before any of it is
+    /// acted on: `actions`, decoded while `taker` took the keys, and
+    /// `activity`.
+    ///
+    /// The client is marked the one used most recently if it was used, but its
+    /// session is not fitted to it here: that waits until the whole read has
+    /// been acted on. The session is marked used as [`State::note_input`]
+    /// says. The first part of `read` that types something no warning's box
+    /// takes, as [`State::typed_past_warnings`] says, takes down what
+    /// [`State::clear_message`] does; no later one does, so a message the read
+    /// itself shows stays.
+    fn note_decoded(
+        &mut self,
+        client: ClientId,
+        taker: Taker,
+        actions: &[InputAction],
+        activity: Activity,
+        read: &mut ReadSoFar,
+    ) {
+        self.note_input(client, taker, activity.used, actions);
+        let typed = self.typed_past_warnings(client, actions, activity.prefix_pressed, read.at);
         if typed && !read.message_cleared {
             read.message_cleared = true;
             self.clear_message(client);
         }
-        step
     }
 
     /// What takes a key `client` typed `at`: the topmost box on its screen
@@ -147,45 +279,19 @@ impl State {
         }
     }
 
-    /// Notes that `client` has `key`, decoded for `table`, run now, as
-    /// [`PrefixDecoder::key_ran`](crate::keys::PrefixDecoder::key_ran) does.
-    pub(crate) fn key_ran(&mut self, client: ClientId, key: &Key, table: TableId) {
-        let now = self.now();
-        if let Some(entry) = self.clients.get_mut(&client) {
-            entry.keys.key_ran(key, table, now, &self.config.keys);
-        }
-    }
-
-    /// Takes `client`'s messages down as [`State::clear_message`] does if the
-    /// decoder just reported a key typed that no warning's box takes, as
-    /// [`State::typed_past_warnings`] says.
-    pub(in crate::state) fn clear_message_on_keys(
-        &mut self,
-        client: ClientId,
-        actions: &[InputAction],
-    ) {
-        let now = self.now();
-        if self.typed_past_warnings(client, actions, now) {
-            self.clear_message(client);
-        }
-    }
-
-    /// Whether `client` typed something `at` that no warning's box takes in the
-    /// input that decoded to `actions`, none of them acted on yet: the prefix,
-    /// or an action that is a key, the bytes of one or a paste. Host focus
-    /// reports and mouse events are not typed. What a warning's box takes does
-    /// nothing but close it, so it takes no message down. Forgets that the
-    /// prefix was pressed, so it counts once.
+    /// Whether `client` typed something `at` that no warning's box takes in
+    /// the input that decoded to `actions`, none of them acted on yet: the
+    /// prefix (`prefix_pressed`), or an action that is a key, the bytes of one
+    /// or a paste. Host focus reports and mouse events are not typed. What a
+    /// warning's box takes does nothing but close it, so it takes no message
+    /// down.
     fn typed_past_warnings(
-        &mut self,
+        &self,
         client: ClientId,
         actions: &[InputAction],
+        prefix_pressed: bool,
         at: Instant,
     ) -> bool {
-        let prefix_pressed = self
-            .clients
-            .get_mut(&client)
-            .is_some_and(|entry| entry.keys.take_prefix_press());
         let typed = actions.iter().any(|action| match action {
             InputAction::Mouse(_) | InputAction::Focus(_) => false,
             InputAction::Key { .. }
@@ -205,204 +311,30 @@ impl State {
         is_warning(self.taker(client, at))
     }
 
-    /// Whether the topmost box on `client`'s screen that takes keys took
-    /// `action`, ending the box if it should. A tree is for
-    /// [`State::tree_takes`]. A key of a `read` that held a paste never
-    /// answers or closes a box, which swallows it: pasted text can hold its
-    /// own end and start brackets around a `y`. Typed bytes that the read
-    /// follows with part of a key do not answer one either: they were not
-    /// typed alone. A key that ends a box does nothing else; the keys after
-    /// it act on what is there then, a prefix the decoder holds after it
-    /// among them.
-    pub(crate) fn float_takes(
-        &mut self,
-        client: ClientId,
-        action: &InputAction,
-        read: ReadSoFar,
-    ) -> bool {
-        let modes = self
-            .focus(client)
-            .and_then(|focus| self.pane_modes(focus.pane))
-            .unwrap_or_default();
-        let typed = self.type_into_float(client, action, modes, read);
-        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read)) else {
-            return false;
-        };
-        match take {
-            Take::Pass => false,
-            Take::Swallow => true,
-            Take::End(ending) => {
-                self.end_shown_float(client, ending);
-                self.hand_on(client, read.at);
-                true
-            }
-        }
-    }
-
-    /// Hands what `client`'s decoder holds, typed `at`, which came after the
-    /// key that just ended a box, to what takes the keys now, as
-    /// [`PrefixDecoder::hand_on`](crate::keys::PrefixDecoder::hand_on) does.
-    fn hand_on(&mut self, client: ClientId, at: Instant) {
-        let taker = self.taker(client, at);
-        if let Some(entry) = self.clients.get_mut(&client) {
-            entry.keys.hand_on(taker);
-        }
-    }
-
-    /// What the topmost box on `client`'s screen that takes keys does with
-    /// `action`, for a box that is not typed into. `None` when there is none.
-    /// A key of `read` is judged typed when `read` arrived, however long the
-    /// keys before it took, so a box that a key of the read uncovered is
-    /// never answered by the rest of it. A key in a read that held a paste is
-    /// swallowed, and so are typed bytes that would answer if the decoder,
-    /// which has just decoded them, holds part of another key that came
-    /// after them.
-    fn judge_float(
-        &self,
-        client: ClientId,
-        action: &InputAction,
-        modes: TermModes,
-        read: ReadSoFar,
-    ) -> Option<Take> {
-        let entry = self.clients.get(&client)?;
-        let shown = entry.boxes.top_taking_keys()?;
-        let runs_on = matches!(action, InputAction::Forward(_)) && entry.keys.is_inside_key();
-        Some(match shown.takes(action, modes, read.at) {
-            Take::Pass => Take::Pass,
-            _ if read.pasted => Take::Swallow,
-            Take::End(Ending::Answered(_)) if runs_on => Take::Swallow,
-            take => take,
-        })
-    }
-
-    /// Gives `action` of `read` to the topmost box on `client`'s screen that
-    /// takes keys if it is a question, or types it there if the box takes a
-    /// line of text and the read held no paste, and has the client redrawn
-    /// when the box swallowed it. `None` when it is neither, or there is none.
-    fn type_into_float(
-        &mut self,
-        client: ClientId,
-        action: &InputAction,
-        modes: TermModes,
-        read: ReadSoFar,
-    ) -> Option<Take> {
-        let now = self.now();
-        let (boxes, screen, position) = self.boxes_and_place(client)?;
-        let top = boxes.top_taking_keys_mut()?;
-        let take = match top.press_question(action, read, now, screen, position) {
-            Some(take) => take,
-            None if read.pasted => return None,
-            None => boxes.type_into(action, modes, screen, position)?,
-        };
-        if take == Take::Swallow {
-            self.redraw_client(client);
-        }
-        Some(take)
-    }
-
-    /// Whether bytes of `client`'s paste, typed `at`, are swallowed: all of a
-    /// paste that began, at the bytes that hold its start bracket (`starts`),
-    /// while a box that takes keys or the pane numbers were on the client's
-    /// screen, even once they have gone, or while [`Taker::Nobody`] took the
-    /// keys; none of one that began otherwise, even once they are up. A
-    /// question may take it as text ([`State::paste_into_question`]). It never
-    /// answers a box nor closes one, and one that begins at the numbers takes
-    /// them down.
-    pub(crate) fn paste_swallowed(&mut self, client: ClientId, starts: bool, at: Instant) -> bool {
-        if starts {
-            let taker = self.taker(client, at);
-            if let Taker::Numbers { .. } = taker {
-                self.close_picker(client);
-            }
-            if let Some(entry) = self.clients.get_mut(&client) {
-                entry.paste_taker = taker;
-            }
-        }
-        self.clients
-            .get(&client)
-            .is_some_and(|entry| entry.paste_taker.covers_pane())
-    }
-
-    /// Gives `bytes` of `client`'s paste, typed at `at`, to the question on
-    /// its screen that had the keys when the paste began, if one had, and has
-    /// the client redrawn. `starts` is as for [`State::paste_swallowed`],
-    /// which judges the paste first.
-    pub(crate) fn paste_into_question(
+    /// Decodes all of `bytes` as `client`'s input, one
+    /// [`State::decode_step`] after another, as if each key ran and changed
+    /// nothing but the repeat window it opens.
+    #[cfg(test)]
+    pub(in crate::state) fn feed_keys(
         &mut self,
         client: ClientId,
         bytes: &[u8],
-        starts: bool,
-        at: Instant,
-    ) {
-        let taker = self.clients.get(&client).map(|entry| entry.paste_taker);
-        if let Some(Taker::Box {
-            nth,
-            kind: BoxKind::Every,
-        }) = taker
-            && let Some((boxes, screen, position)) = self.boxes_and_place(client)
-        {
-            if let Some(up) = boxes.nth_mut(nth) {
-                up.paste_into_question((bytes, starts), at, screen, position);
+    ) -> Vec<InputAction> {
+        let now = self.now();
+        let mut read = ReadSoFar::new(false, now);
+        let mut actions = Vec::new();
+        let mut used = 0;
+        loop {
+            let step = self.decode_step(client, &bytes[used..], &mut read);
+            if let Some(entry) = self.clients.get_mut(&client) {
+                entry.keys.keys_ran(&step.actions, now, &self.config.keys);
             }
-            self.redraw_client(client);
+            actions.extend(step.actions);
+            used += step.used;
+            if step.done {
+                return actions;
+            }
         }
-    }
-
-    /// Has `client`'s session redrawn, so what is drawn over its panes
-    /// alone, its message or its floating box, appears or goes.
-    pub(in crate::state) fn redraw_client(&mut self, client: ClientId) {
-        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
-        if let Some(session) = attached {
-            self.mark_dirty(session);
-        }
-    }
-
-    /// What `key` is bound to in `table`.
-    pub(crate) fn binding(&self, key: Key, table: TableId) -> Option<&Bound> {
-        self.config.keys.get(table, &key)
-    }
-
-    /// The name of the process in `pane`'s foreground, if it can be read.
-    pub(crate) fn pane_command(&self, pane: PaneId) -> Option<String> {
-        self.probe(pane)?.command()
-    }
-
-    /// The binding that runs for `binding` when a client is looking at
-    /// `focus`: `binding` itself, or the branch of each `if-pane-command` that
-    /// the active pane's foreground process selects. `None` when the branch
-    /// taken is missing. A process whose name cannot be read matches nothing.
-    pub(crate) fn resolve_binding<'a>(
-        &self,
-        binding: &'a Binding,
-        focus: Focus,
-    ) -> Option<&'a Binding> {
-        let Binding::IfPaneCommand {
-            pattern,
-            then,
-            otherwise,
-        } = binding
-        else {
-            return Some(binding);
-        };
-        let matched = self
-            .pane_command(focus.pane)
-            .is_some_and(|name| pattern.is_match(&name));
-        let branch = if matched {
-            Some(then)
-        } else {
-            otherwise.as_ref()
-        };
-        self.resolve_binding(branch?, focus)
-    }
-
-    /// The byte `send-prefix` types: the first prefix key.
-    pub(crate) fn prefix_byte(&self) -> u8 {
-        self.config.keys.prefix()
-    }
-
-    /// The byte `send-prefix -2` types, if `prefix2` is set.
-    pub(crate) fn prefix2_byte(&self) -> Option<u8> {
-        self.config.keys.prefix2()
     }
 }
 
@@ -424,9 +356,9 @@ mod tests {
     use crate::command::MessageOverrides;
     use crate::floating::tests::{ESCAPE, N, Y, float, line_box};
     use crate::floating::{ANSWER_GUARD, Shown};
+    use crate::keys::Key;
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
-    use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
     use crate::testing::config_from;
 
@@ -526,9 +458,7 @@ mod tests {
 
     /// Client 1 viewing a session under `config_text`, showing a message.
     fn viewing_under(config_text: &str) -> (Harness, OutboxReceiver) {
-        let config = flummux_config::parse(config_text).unwrap();
-        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        showing_message(Harness::configured(resolved, INPUT_BACKLOG))
+        showing_message(Harness::configured(config_from(config_text), INPUT_BACKLOG))
     }
 
     /// Client 1 viewing a session under `config_text`, with a line box up.
@@ -710,22 +640,12 @@ mod tests {
         assert_eq!(err.to_string(), "can't find client: client 7");
     }
 
-    /// Shows client 1 the message `text`.
-    fn show_message(h: &mut Harness, text: &str) {
-        let cmd = Command::DisplayMessage {
-            client: ClientId(1),
-            text: text.into(),
-            overrides: MessageOverrides::default(),
-        };
-        h.run(human(1), cmd).unwrap();
-    }
-
     /// `h` with client 1 attached to a session, showing the message "hi".
     fn showing_message(mut h: Harness) -> (Harness, OutboxReceiver) {
         let rx = h.client(1, 80, 24);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
-        show_message(&mut h, "hi");
+        h.show_message(1, "hi");
         (h, rx)
     }
 
@@ -759,11 +679,10 @@ mod tests {
     /// `first` and then `read`: nothing comes of `read`, and when the deadline
     /// passes it is forwarded as typed and the message goes.
     fn assert_deadline_clears_the_message(config_text: &str, first: &[u8], read: &[u8]) {
-        let config = flummux_config::parse(config_text).unwrap();
-        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        let (mut h, _rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
+        let (mut h, _rx) =
+            showing_message(Harness::configured(config_from(config_text), INPUT_BACKLOG));
         h.state.feed_keys(ClientId(1), first);
-        show_message(&mut h, "hi");
+        h.show_message(1, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), read), []);
         assert!(has_message(&h));
         h.clock.advance(Duration::from_millis(10));
@@ -805,7 +724,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_with_options(|o| {
             o.message.kind = MessageType::Line;
         });
-        show_message(&mut h, "a long message");
+        h.show_message(1, "a long message");
         let cells = |h: &Harness| {
             h.state.clients[&ClientId(1)]
                 .message

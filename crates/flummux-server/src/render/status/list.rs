@@ -2,9 +2,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, CellWidth};
-
-use crate::render::BorderStyle;
+use flummux_protocol::{Cell, CellWidth, Style};
 
 /// What goes between two entries of the window list.
 #[derive(Debug, Clone, Copy)]
@@ -37,7 +35,7 @@ pub(super) fn list_cells(
     separators: Separators<'_>,
     current: Option<usize>,
     cols: u16,
-    style: BorderStyle,
+    style: Style,
 ) -> List {
     let cols = usize::from(cols);
     if cols == 0 {
@@ -48,7 +46,6 @@ pub(super) fn list_cells(
     }
     let mut all = Vec::new();
     let mut spans = Vec::with_capacity(entries.len());
-    let mut shown = 0..0;
     for (index, entry) in entries.iter().enumerate() {
         if index > 0 {
             let before = current.is_some_and(|current| index <= current);
@@ -59,9 +56,6 @@ pub(super) fn list_cells(
             });
         }
         spans.push(all.len()..all.len() + entry.len());
-        if current == Some(index) {
-            shown = all.len()..all.len() + entry.len();
-        }
         all.extend_from_slice(entry);
     }
     if all.len() <= cols {
@@ -73,6 +67,8 @@ pub(super) fn list_cells(
             cells: all,
         };
     }
+    let shown = current.and_then(|at| spans.get(at).cloned());
+    let shown = shown.unwrap_or(0..0);
     let offset = if shown.len() > cols {
         shown.start
     } else {
@@ -122,7 +118,7 @@ fn clip(span: Range<usize>, offset: usize, usable: Range<usize>) -> Range<u16> {
 /// Puts `ch` in `style` at `at` in `cells`, and a space in `style` in place
 /// of the other half of a wide character it cuts. Returns the columns it
 /// wrote.
-fn mark(cells: &mut [Cell], at: usize, ch: char, style: BorderStyle) -> Range<usize> {
+fn mark(cells: &mut [Cell], at: usize, ch: char, style: Style) -> Range<usize> {
     let partner = match cells[at].width {
         CellWidth::Wide => at.checked_add(1),
         CellWidth::WideSpacer => at.checked_sub(1),
@@ -145,7 +141,7 @@ mod tests {
     use crate::format::Span;
     use crate::render::styled_cells;
 
-    const STYLE: BorderStyle = BorderStyle {
+    const STYLE: Style = Style {
         fg: Color::Indexed(0),
         bg: Color::Indexed(2),
         attrs: flummux_protocol::Attrs::EMPTY,
@@ -153,7 +149,7 @@ mod tests {
 
     fn entry(text: &str) -> Vec<Cell> {
         let span = Span {
-            style: BorderStyle::PLAIN,
+            style: Style::DEFAULT,
             text: text.to_owned(),
         };
         styled_cells(&[span], 100)

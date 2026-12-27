@@ -308,7 +308,7 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
     let runtime = Runtime::new()?;
     // The client's stdin is read on a blocking thread that only ends when a
     // key is pressed. Not waiting for it is what makes detaching immediate.
-    let result = run_then_abandon(runtime, async {
+    run_then_abandon(runtime, async {
         let stream = greeting::connect_and_greet(&paths.socket, || {
             autostart::connect_or_start(paths, name, config)
         })
@@ -316,15 +316,14 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
         match action {
             Action::Attach(target) => {
                 let outcome = flummux_client::attach(stream, target).await?;
-                Ok(Some(outcome))
+                Ok(exit_code(&outcome))
             }
-            Action::CreateDetached(new) => create_detached(stream, new).await.map(|()| None),
+            Action::CreateDetached(new) => {
+                create_detached(stream, new).await?;
+                Ok(ExitCode::SUCCESS)
+            }
         }
-    });
-    match result? {
-        Some(outcome) => Ok(exit_code(&outcome)),
-        None => Ok(ExitCode::SUCCESS),
-    }
+    })
 }
 
 /// Runs `future` to completion, then shuts the runtime down without waiting

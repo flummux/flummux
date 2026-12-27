@@ -96,7 +96,7 @@ impl Processes for Kernel {
 
 /// `pid` as the kernel calls take it; `None` for 0, which they read as the
 /// calling process.
-fn to_pid(pid: u32) -> Option<Pid> {
+pub(crate) fn to_pid(pid: u32) -> Option<Pid> {
     Pid::from_raw(i32::try_from(pid).ok()?)
 }
 

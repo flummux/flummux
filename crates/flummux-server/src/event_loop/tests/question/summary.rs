@@ -49,8 +49,6 @@ type End = (fn(&mut Scene), Vec<(u64, Result<AgentReply, String>)>);
 
 #[test]
 fn a_question_ends_by_itself_from_its_summary_and_the_next_keys_go_nowhere() {
-    let denial = "client.prompt denied: agents may not ask a person questions unless allowed in \
-                  [agents] allow";
     let ways: [End; 4] = [
         (|s| s.after(LASTS), vec![ended(1, PromptEnd::Timeout)]),
         (
@@ -61,7 +59,7 @@ fn a_question_ends_by_itself_from_its_summary_and_the_next_keys_go_nowhere() {
             |s| s.send(AGENT, 2, AgentRequest::Cancel { id: 1 }),
             vec![denied(1, "request cancelled"), done(2)],
         ),
-        (|s| s.reload(""), vec![denied(1, denial)]),
+        (|s| s.reload(""), vec![denied(1, DENIED)]),
     ];
     for (end, replies) in ways {
         let mut s = Scene::summed_up(&[b"1"]);

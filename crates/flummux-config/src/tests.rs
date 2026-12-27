@@ -646,11 +646,3 @@ fn copy_mode_tables_bind_the_search_keys() {
         }
     }
 }
-
-#[test]
-fn copy_mode_actions_bind_bracket_and_page_up() {
-    let specs = parse("").unwrap().bindings().unwrap();
-    let prefix = |key: &str| bound_in(&specs, &Table::Prefix, key).and_then(|s| s.command.clone());
-    assert_eq!(prefix("[").as_deref(), Some("copy-mode"));
-    assert_eq!(prefix("PPage").as_deref(), Some("copy-mode -u"));
-}

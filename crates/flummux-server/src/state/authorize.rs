@@ -363,8 +363,8 @@ impl State {
             Check::UnzoomAround(pane) => unzoom(self.locate(pane).and_then(|loc| self.window(loc))),
             Check::Stop(pane) => on_any(CommandKind::KillPane, self.stopped_owner(pane)),
             Check::Leave(client) => on_any(CommandKind::KillSession, self.left_owner(client)),
-            Check::MoveTo(client, target) => {
-                on_any(CommandKind::KillSession, self.moved_owner(client, target))
+            Check::MoveTo(client, session) => {
+                on_any(CommandKind::KillSession, self.moved_owner(client, session))
             }
             Check::Paste(kind, name) => on_any(kind, self.pasted_owner(name)),
             Check::PaneLimit => {

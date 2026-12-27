@@ -79,7 +79,7 @@ fn open_showing(h: &mut Harness, client: u64, args: &[&str]) {
 fn select(h: &mut Harness, item: Item) {
     let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
     let tree = entry.boxes.shown_tree_mut().unwrap();
-    tree.view = TreeView::new(Collapsed::Nothing, item).with_preview(tree.options.preview());
+    tree.view = TreeView::new(Collapsed::Nothing, item).with_preview(tree.options.preview);
     h.state.trees_stale = true;
 }
 

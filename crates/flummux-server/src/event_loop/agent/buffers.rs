@@ -10,25 +10,20 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, BufferInfo};
 
-use super::{Reply, unmapped};
+use super::Reply;
 use crate::buffers::PASTE_SEPARATOR;
 use crate::command::{Actor, BufferRow, Command, CommandError, Outcome};
 use crate::model::{ClientId, PaneId, hidden_marked};
 use crate::state::State;
 
 /// The reply to `request`, a paste buffer request from `actor`, whose
-/// origin pane is `origin`. A request that is not one is answered by
-/// [`unmapped`]: [`route`](super::State::route) never sends one here.
+/// origin pane is `origin`.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
     origin: Option<PaneId>,
     request: AgentRequest,
 ) -> Reply {
-    let renamed = match &request {
-        AgentRequest::RenameBuffer { new_name, .. } => Some(new_name.clone()),
-        _ => None,
-    };
     let cmd = match request {
         AgentRequest::SetBuffer {
             name,
@@ -67,9 +62,9 @@ pub(super) fn answer(
             }),
         AgentRequest::DeleteBuffer { name } => Ok(Command::DeleteBuffer { name, pin: None }),
         AgentRequest::ListBuffers => Ok(Command::ListBuffers),
-        request => return unmapped(state, actor, origin, request),
+        _ => return Reply::Internal,
     };
-    state.run(actor, cmd, move |_, outcome| reply(outcome, renamed))
+    state.run(actor, cmd, |_, outcome| reply(outcome))
 }
 
 /// The client whose host clipboard a `set-buffer` with `clipboard` sets:
@@ -90,13 +85,13 @@ fn clipboard_client(state: &State, clipboard: bool) -> Result<Option<ClientId>, 
 }
 
 /// The reply to a buffer command's `outcome`. A rename answers as a write
-/// of the buffer by its new name, `renamed`, so `set-buffer` has one reply
-/// whether it writes or renames.
-fn reply(outcome: Outcome, renamed: Option<String>) -> Result<Reply, Outcome> {
+/// of the buffer by its new name, so `set-buffer` has one reply whether it
+/// writes or renames.
+fn reply(outcome: Outcome) -> Reply {
     let reply = match outcome {
         Outcome::BufferSet { name, clipboard } => AgentReply::BufferSet { name, clipboard },
-        Outcome::BufferRenamed => AgentReply::BufferSet {
-            name: renamed,
+        Outcome::BufferRenamed { name } => AgentReply::BufferSet {
+            name: Some(name),
             clipboard: false,
         },
         Outcome::BufferDeleted => AgentReply::Done,
@@ -104,9 +99,9 @@ fn reply(outcome: Outcome, renamed: Option<String>) -> Result<Reply, Outcome> {
         Outcome::BuffersListed { rows } => AgentReply::Buffers {
             buffers: rows.into_iter().map(buffer_info).collect(),
         },
-        other => return Err(other),
+        _ => return Reply::Internal,
     };
-    Ok(Reply::Now(Ok(reply)))
+    Reply::Now(Ok(reply))
 }
 
 /// `row` as the wire describes a buffer. Its text can come from anyone, a

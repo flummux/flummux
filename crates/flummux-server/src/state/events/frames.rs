@@ -13,7 +13,7 @@ use crate::outbox::FrameDelivery;
 use crate::render::{
     Bar, Cue, Grid, Look, Numbered, PaneView, Panel, Pulse, PulseOptions, View, bar_row,
     compose_window, diff, draw_panel, fit_window, frame_with_status, overlay_float,
-    overlay_message, overlay_message_at, overlay_pane_numbers, status_row, window_area,
+    overlay_message_at, overlay_pane_numbers, status_row, window_area,
 };
 use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
@@ -132,11 +132,9 @@ impl State {
     /// The pane numbers `client` shows over `session`: none unless its
     /// numbers are up for the window on show.
     fn numbers_shown(&self, client: ClientId, session: SessionId) -> Vec<Numbered> {
-        let picker = self.clients.get(&client).and_then(|entry| entry.picker);
-        let on_show = self.sessions.get(&session).map(|session| session.active);
-        match picker {
-            Some(picker) if Some(picker.window) == on_show => self.numbered_view(session),
-            _ => Vec::new(),
+        match self.picker_on_show(client) {
+            Some(_) => self.numbered_view(session),
+            None => Vec::new(),
         }
     }
 
@@ -367,13 +365,9 @@ fn overlay_messages(
     look: &Look,
 ) {
     let draw_line = |grid: &mut Grid, warning: bool| {
-        let line = message.filter(|m| m.warning == warning);
-        match (bar_at, line) {
-            (Some(row), Some(line)) => {
-                overlay_message_at(&mut grid.cells, grid.size, row, &line.cells);
-            }
-            (None, Some(line)) => overlay_message(&mut grid.cells, grid.size, &line.cells),
-            (_, None) => {}
+        let row = bar_at.or(grid.size.rows.checked_sub(1));
+        if let (Some(row), Some(line)) = (row, message.filter(|m| m.warning == warning)) {
+            overlay_message_at(&mut grid.cells, grid.size, row, &line.cells);
         }
     };
     draw_line(grid, false);

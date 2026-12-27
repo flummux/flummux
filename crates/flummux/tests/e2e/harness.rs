@@ -359,6 +359,15 @@ impl Harness {
         self.server_exits().await;
     }
 
+    /// Stops the server from the command line and checks that `term`, its
+    /// one attached client, says so and exits cleanly. `term` is held, so
+    /// its last words survive it exiting while `kill-server` runs.
+    pub(crate) async fn stop_server_under(&self, mut term: Terminal) {
+        self.script_ok(&["kill-server"]).await;
+        term.release_after("[server exited]").await;
+        self.server_exits().await;
+    }
+
     /// Runs `invocation` to completion with no input and both output
     /// streams piped.
     async fn piped(&self, invocation: &[OsString], extra: &[(&str, &str)]) -> Output {

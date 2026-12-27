@@ -39,21 +39,9 @@ pub(crate) fn resize(screen: &mut Screen<'_>, size: Size) {
     let rows = screen.grid.rows();
     let mut top = view_top(screen.history);
     if size.rows > rows {
-        grow_rows(
-            screen.grid,
-            screen.cursor,
-            screen.saved,
-            screen.history,
-            size.rows,
-        );
+        grow_rows(screen, size.rows);
     } else if size.rows < rows {
-        shrink_rows(
-            screen.grid,
-            screen.cursor,
-            screen.saved,
-            screen.history,
-            size.rows,
-        );
+        shrink_rows(screen, size.rows);
         top = view_top(screen.history);
     }
     if size.cols != screen.grid.cols() {
@@ -75,25 +63,20 @@ fn view_top(history: &History) -> Option<usize> {
 /// clear (X39), and blank rows at the bottom after that. The cursors move
 /// down with the lines above them, and a view scrolled back keeps its top
 /// line while that line is in history.
-fn grow_rows(
-    grid: &mut Grid,
-    cursor: &mut CursorState,
-    saved: &mut CursorState,
-    history: &mut History,
-    rows: u16,
-) {
+fn grow_rows(screen: &mut Screen<'_>, rows: u16) {
+    let Screen { grid, history, .. } = screen;
     let added = usize::from(rows - grid.rows());
     let pulled = added.min(history.len() - history.settled());
     let cols = grid.cols();
     let mut lines = Vec::with_capacity(usize::from(rows));
     lines.extend(history.take_newest(pulled, cols));
     lines.extend(grid.take_rows());
-    lines.resize_with(usize::from(rows), || blank_row(usize::from(cols)));
+    lines.resize_with(usize::from(rows), || Row::filled(cols, &Cell::default()));
     grid.set_rows(lines, cols);
     history.set_offset(history.offset().saturating_sub(pulled));
     let pulled = u16::try_from(pulled).unwrap_or(u16::MAX);
-    cursor.row += pulled;
-    saved.row += pulled;
+    screen.cursor.row += pulled;
+    screen.saved.row += pulled;
 }
 
 /// Removes rows. When the cursor would fall off the bottom, the top rows
@@ -102,13 +85,14 @@ fn grow_rows(
 /// (X17, X31). The saved cursor moves up with its row (X24): to the top
 /// row if its row went into history, to the last row if its row went from
 /// the bottom.
-fn shrink_rows(
-    grid: &mut Grid,
-    cursor: &mut CursorState,
-    saved: &mut CursorState,
-    history: &mut History,
-    rows: u16,
-) {
+fn shrink_rows(screen: &mut Screen<'_>, rows: u16) {
+    let Screen {
+        grid,
+        cursor,
+        saved,
+        history,
+        ..
+    } = screen;
     let lifted = (cursor.row + 1).saturating_sub(rows);
     let mut lines = grid.take_rows().into_iter();
     for row in lines.by_ref().take(usize::from(lifted)) {
@@ -123,11 +107,6 @@ fn shrink_rows(
     grid.set_rows(kept, grid.cols());
     cursor.row = cursor.row.min(rows - 1);
     saved.row = saved.row.saturating_sub(lifted).min(rows - 1);
-}
-
-/// A row of `cols` default cells.
-fn blank_row(cols: usize) -> Row {
-    Row::of(vec![Cell::default(); cols])
 }
 
 /// A cell during reflow, with the row ends it carries: the end of a row

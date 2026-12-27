@@ -1,8 +1,9 @@
 //! The `[offset/history]` marker in the corner of a pane that is scrolled
 //! back.
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Size};
+use flummux_protocol::{Cell, CellWidth, Size};
 
+use super::MESSAGE_STYLE;
 use crate::layout::Rect;
 
 /// Draws `[offset/history]` in reverse video over the top-right corner of
@@ -31,8 +32,6 @@ pub(super) fn overlay_scroll_marker(
         row[start - 1] = Cell::blank();
     }
     for (cell, ch) in row[start..].iter_mut().zip(label) {
-        *cell = Cell::blank();
-        cell.ch = ch;
-        cell.attrs = Attrs::REVERSE;
+        *cell = MESSAGE_STYLE.cell(ch);
     }
 }

@@ -451,7 +451,7 @@ impl State {
                 }
             }
             Found::CaughtUp => {
-                if let Some(wait) = self.pending.each_mut::<Wait>().find(|wait| mine(wait)) {
+                if let Some(wait) = self.pending.find_mut(mine) {
                     wait.feed.afresh(&wait.kept);
                 }
             }

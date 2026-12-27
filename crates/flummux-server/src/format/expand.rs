@@ -1,6 +1,8 @@
 //! The evaluator: a parsed format's [`Node`]s, expanded against a
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
+use flummux_protocol::Style;
+
 use super::fit;
 use super::parse::modifiers::Modifiers;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
@@ -10,7 +12,7 @@ use super::{
     Variable,
 };
 use crate::host;
-use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
+use crate::render::{StyleWord, apply_style, parse_style_words};
 
 /// What a format is expanded against.
 pub(crate) struct Context<'a> {
@@ -24,7 +26,7 @@ pub(crate) struct Context<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Span {
     /// The colours and attributes of the text.
-    pub(crate) style: BorderStyle,
+    pub(crate) style: Style,
     /// The text, with values as they are.
     pub(crate) text: String,
 }
@@ -118,16 +120,16 @@ impl Sink for TextSink<'_> {
 /// A sink that gathers text into [`Span`]s by style, values unescaped.
 pub(super) struct StyledSink {
     /// The style `#[default]` returns to.
-    base: BorderStyle,
+    base: Style,
     /// The style of the text written next.
-    current: BorderStyle,
+    current: Style,
     /// The text so far; neighbours differ in style and none is empty.
     spans: Vec<Span>,
 }
 
 impl StyledSink {
     /// A sink whose text starts in `base`.
-    pub(super) fn new(base: BorderStyle) -> StyledSink {
+    pub(super) fn new(base: Style) -> StyledSink {
         StyledSink {
             base,
             current: base,

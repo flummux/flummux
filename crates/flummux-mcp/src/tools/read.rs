@@ -95,36 +95,12 @@ pub(super) fn routes() -> Vec<Route> {
     ]
 }
 
-/// The helpers the read tools' tests add to the shared ones.
-#[cfg(test)]
-mod test_support {
-    use crate::tools::Tool;
-    use crate::tools::test_support::{prepare, request};
-    use flummux_protocol::AgentRequest;
-    use serde_json::Value;
-
-    /// Checks that each arguments object makes its request.
-    pub(super) fn assert_requests<T: Tool>(cases: &[(Value, AgentRequest)]) {
-        for (args, expected) in cases {
-            assert_eq!(&request::<T>(args), expected, "{args}");
-        }
-    }
-
-    /// Checks that the tool `T` refuses each arguments object.
-    pub(super) fn assert_refused<T: Tool>(cases: &[Value]) {
-        for args in cases {
-            assert!(prepare::<T>(args).is_err(), "{args} was accepted");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tools::read::list_panes::ListPanes;
     use crate::tools::read::list_windows::ListWindows;
-    use crate::tools::read::test_support::{assert_refused, assert_requests};
-    use crate::tools::test_support::prepare;
+    use crate::tools::test_support::{assert_invalid, assert_requests, prepare};
     use flummux_protocol::{AgentRequest, PanesOf, WindowsOf};
     use serde_json::{Value, json};
 
@@ -150,11 +126,11 @@ mod tests {
 
     #[test]
     fn listings_refuse_what_they_cannot_read() {
-        assert_refused::<ListWindows>(&[
+        assert_invalid::<ListWindows>(&[
             json!({"target": "$2", "all": true}),
             json!({"target": "@1"}),
         ]);
-        assert_refused::<ListPanes>(&[
+        assert_invalid::<ListPanes>(&[
             json!({"target": "@1", "all": true}),
             json!({"target": "@x"}),
             json!({"target": "%1"}),

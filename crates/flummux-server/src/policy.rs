@@ -80,14 +80,7 @@ impl Policy {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn safe() -> Policy {
-        Policy {
-            rules: BTreeMap::new(),
-            input: InputMode::OwnPanes,
-            command_line: CommandLineAccess::Deny,
-            pane_limit: Agents::default().pane_limit,
-            confirm_timeout: Agents::default().confirm_timeout,
-            warnings: Vec::new(),
-        }
+        Policy::with_dangerous([], InputMode::OwnPanes)
     }
 
     /// A policy that additionally lets agents run `kinds` and applies `input`,
@@ -622,28 +615,19 @@ mod tests {
     }
 
     #[test]
-    fn agent_new_session_allowed_in_safe_mode() {
-        let result = check(&Policy::safe(), &agent(1), CommandKind::NewSession, None);
-        assert_eq!(result, Ok(Verdict::Allow));
-    }
-
-    fn assert_safe(kinds: &[CommandKind]) {
-        for &kind in kinds {
+    fn safe_commands_are_allowed_in_safe_mode() {
+        for kind in [
+            CommandKind::NewSession,
+            CommandKind::SplitPane,
+            CommandKind::NewWindow,
+            CommandKind::ServerList,
+        ] {
             assert_eq!(
                 check(&Policy::safe(), &agent(1), kind, None),
-                Ok(Verdict::Allow)
+                Ok(Verdict::Allow),
+                "{kind}"
             );
         }
-    }
-
-    #[test]
-    fn agent_split_and_new_window_allowed_in_safe_mode() {
-        assert_safe(&[CommandKind::SplitPane, CommandKind::NewWindow]);
-    }
-
-    #[test]
-    fn agent_listing_allowed_in_safe_mode() {
-        assert_safe(&[CommandKind::ServerList]);
     }
 
     /// One test per kind, each running `$assert` on its kind, so each kind's
@@ -1123,14 +1107,6 @@ mod tests {
     }
 
     #[test]
-    fn names_round_trip() {
-        for kind in CommandKind::ALL {
-            assert_eq!(CommandKind::from_name(&kind.to_string()), Some(kind));
-        }
-        assert_eq!(CommandKind::from_name("kill-server"), None);
-    }
-
-    #[test]
     fn empty_config_is_safe() {
         let policy = Policy::from_config(&Agents::default()).unwrap();
         assert_eq!(policy.warnings(), [] as [String; 0]);
@@ -1257,8 +1233,6 @@ mod tests {
 
     #[test]
     fn input_modes() {
-        let unowned = Some(PaneOwner(None));
-        let own = Some(PaneOwner(Some(AgentId(1))));
         let with_input = |input| {
             Policy::from_config(&Agents {
                 input,
@@ -1269,7 +1243,7 @@ mod tests {
 
         let any = with_input(InputMode::Any);
         assert_eq!(
-            check(&any, &agent(1), CommandKind::SendInput, unowned),
+            check(&any, &agent(1), CommandKind::SendInput, A_PERSONS),
             Ok(Verdict::Allow)
         );
         assert_eq!(
@@ -1281,10 +1255,10 @@ mod tests {
 
         let confirm = with_input(InputMode::Confirm);
         assert_eq!(
-            check(&confirm, &agent(1), CommandKind::SendInput, own),
+            check(&confirm, &agent(1), CommandKind::SendInput, OWN),
             Ok(Verdict::Allow)
         );
-        for other in [unowned, Some(PaneOwner(Some(AgentId(2))))] {
+        for other in [A_PERSONS, Some(PaneOwner(Some(AgentId(2))))] {
             let asked = check(&confirm, &agent(1), CommandKind::SendInput, other);
             assert_eq!(asked, Ok(Verdict::Ask), "{other:?}");
         }

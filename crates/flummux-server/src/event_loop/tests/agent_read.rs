@@ -5,15 +5,10 @@ use flummux_protocol::{
     AgentReply, AgentRequest, PaneInfo, PanesOf, SessionInfo, WindowInfo, WindowsOf,
 };
 
-use super::agent::split;
+use super::agent::{NO_ORIGIN, NOT_YOURS, created, hello, reply, split};
 use super::wire::Wire;
 use super::*;
 
-/// What a capture of a pane the agent may not read is refused with.
-const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
-                         unless allowed in [agents] allow";
-/// What an agent started outside any pane is told when it names no target.
-const NO_ORIGIN: &str = "no target pane: this agent was not started inside a pane";
 /// The person's client.
 const PERSON: u64 = 1;
 /// The agent's client, agent 0.
@@ -385,19 +380,11 @@ fn reads_past_their_bounds_are_refused_whole() {
     assert_eq!(refused, Err(text.to_owned()));
 }
 
-/// An agent's hello from a bridge started in `origin`.
-fn hello_from(origin: Option<u32>) -> ClientMessage {
-    ClientMessage::AgentHello {
-        origin_pane: origin,
-        name: None,
-    }
-}
-
 /// Connects client `n` through a real outbox and has it say hello from
 /// `origin`, welcomed as agent `agent`.
 async fn real_agent(rig: &Rig, n: u64, origin: Option<u32>, agent: u64) -> OutboxReceiver {
     let mut rx = rig.connect_real(n, OUTBOX).await;
-    rig.request(n, hello_from(origin)).await;
+    rig.request(n, hello(origin, None)).await;
     assert_eq!(recv(&mut rx).await, ServerMessage::AgentWelcome { agent });
     rx
 }
@@ -413,7 +400,7 @@ async fn replied(
 ) {
     rig.request(n, ClientMessage::AgentRequest { id, request })
         .await;
-    assert_eq!(recv(rx).await, ServerMessage::AgentReply { id, result });
+    assert_eq!(recv(rx).await, reply(id, result));
 }
 
 #[tokio::test]
@@ -440,11 +427,7 @@ async fn every_reply_to_an_agent_read_settles_it() {
     replied(&rig, &mut agent, 2, missing, gone).await;
     assert_eq!(agent.answers_settled(), 3, "a missing target");
     rig.request(2, split(4, Some(0), false)).await;
-    let created = ServerMessage::AgentReply {
-        id: 4,
-        result: Ok(AgentReply::PaneCreated { pane: 1 }),
-    };
-    assert_eq!(recv(&mut agent).await, created);
+    assert_eq!(recv(&mut agent).await, created(4, 1));
     assert_eq!(agent.answers_settled(), 3, "a split is not counted");
 
     let mut outside = real_agent(&rig, 3, None, 1).await;
@@ -459,7 +442,7 @@ async fn every_reply_to_an_agent_read_settles_it() {
     assert_eq!(stranger.answers_settled(), 1, "not an agent");
 
     let mut full = rig.connect_real(5, 1).await;
-    rig.request(5, hello_from(None)).await;
+    rig.request(5, hello(None, None)).await;
     let request = ClientMessage::AgentRequest {
         id: 1,
         request: AgentRequest::ListSessions,

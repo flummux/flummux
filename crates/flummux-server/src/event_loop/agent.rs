@@ -30,12 +30,7 @@ use crate::state::{Awaiting, MAX_PENDING, State, Then, Ticket, Waited};
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
 /// What an agent is told when it sends a request meant for a person.
 pub(super) const AGENT_ONLY: &str = "an agent connection sends only agent requests";
-/// What an agent is told for a request this server does not answer. Every
-/// request is mapped by the group [`State::route`] hands it to, so this is a
-/// guard that nothing reaches.
-const UNSUPPORTED: &str = "this flummux server does not support this request yet";
-/// What an agent is told when its command made an outcome its request has no
-/// reply for: a bug in the server.
+/// What an agent is told for [`Reply::Internal`].
 const NO_REPLY: &str = "internal error: no reply for this request";
 
 /// How an agent narrows a listing: the listing tools' `target`.
@@ -54,8 +49,9 @@ enum Reply {
     /// Once the user has answered for these commands, which the policy asks
     /// about.
     Confirm(Confirming),
-    /// The command's outcome is one its request has no reply for: a bug in
-    /// the server, logged with the request's id when it is delivered.
+    /// The command's outcome is one its request has no reply for, or
+    /// [`State::route`] sent the request to the wrong group: a bug in the
+    /// server, logged with the request's id when it is delivered.
     Internal,
 }
 
@@ -85,13 +81,6 @@ struct Confirming {
 /// How the outcomes of confirmed commands, one per command in order, become
 /// the reply.
 type Map = Box<dyn FnOnce(&mut State, Vec<Outcome>) -> Reply + Send>;
-
-/// A group's answer to a request that is not its own: that this server does
-/// not support it. A match over every [`AgentRequest`] needs the arm, and
-/// [`State::route`] never sends a request to the wrong group.
-fn unmapped(_: &mut State, _: &Actor, _: Option<PaneId>, _: AgentRequest) -> Reply {
-    Reply::Now(Err(UNSUPPORTED.to_owned()))
-}
 
 impl State {
     /// Makes `client` an agent started in `origin_pane` by an MCP client
@@ -187,11 +176,10 @@ impl State {
     /// [`buffers::answer`], and every other request, the actions, to
     /// [`actions::answer`], whose `match` names every request.
     /// `Cancel`, `WithdrawPrompt` and `AwaitPrompt` never come here:
-    /// [`State::admit`] answers them. Each group maps every request it is
-    /// handed, so none reaches [`unmapped`] through here.
+    /// [`State::admit`] answers them.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
-            request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
+            AgentRequest::SendKeys { pane, keys } => input::answer(self, actor, origin, pane, keys),
             request @ (AgentRequest::CapturePane { .. }
             | AgentRequest::ListSessions
             | AgentRequest::ListWindows { .. }
@@ -314,17 +302,15 @@ impl State {
 
     /// Dispatches `cmd` as `actor` and turns its outcome into a reply with
     /// `reply`. A command that could not be made or failed is answered with
-    /// its error, in the tools' terms ([`in_tool_terms`]). An outcome `reply`
-    /// hands back is a server bug: it is answered [`Reply::Internal`]. A
-    /// command the policy asks the user about waits for the answer, as
+    /// its error, in the tools' terms ([`in_tool_terms`]). A command the
+    /// policy asks the user about waits for the answer, as
     /// [`Reply::Confirm`].
     fn run(
         &mut self,
         actor: &Actor,
         cmd: Result<Command, CommandError>,
-        reply: impl FnOnce(&mut State, Outcome) -> Result<Reply, Outcome> + Send + 'static,
+        reply: impl FnOnce(&mut State, Outcome) -> Reply + Send + 'static,
     ) -> Reply {
-        let one = |state: &mut State, outcome| reply(state, outcome).unwrap_or(Reply::Internal);
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
             Err(CommandError::NeedsConfirmation(ask)) => {
                 let Ask { command, kinds } = *ask;
@@ -334,13 +320,13 @@ impl State {
                     kinds,
                     map: Box::new(move |state, outcomes| {
                         match <[Outcome; 1]>::try_from(outcomes) {
-                            Ok([outcome]) => one(state, outcome),
+                            Ok([outcome]) => reply(state, outcome),
                             Err(_) => Reply::Internal,
                         }
                     }),
                 })
             }
-            outcome => replied(self, outcome, one),
+            outcome => replied(self, outcome, reply),
         }
     }
 }

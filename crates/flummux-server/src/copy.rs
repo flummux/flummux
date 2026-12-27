@@ -16,7 +16,7 @@ mod words;
 use std::ops::Range;
 
 use flummux_config::ModeKeys;
-use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size, TermModes};
+use flummux_protocol::{Cell, CellWidth, Cursor, CursorStyle, Size, Style, TermModes};
 
 pub(crate) use action::{Acted, CopyLimits};
 pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
@@ -28,7 +28,7 @@ pub(crate) use search::{
 pub(crate) use select::Selection;
 
 use self::select::Span;
-use crate::render::{BorderStyle, Look};
+use crate::render::{Look, restyle};
 use crate::screen::{FrozenLines, Snapshot, push_row};
 
 /// A place in the copy: a line, numbered from the oldest line of history,
@@ -74,13 +74,6 @@ fn is_blank(cell: &Cell) -> bool {
     cell.width != CellWidth::WideSpacer
         && matches!(cell.ch, ' ' | '\t' | '\0')
         && cell.zerowidth.is_empty()
-}
-
-/// Gives `cell` the colours and attributes of `style`.
-fn restyle(cell: &mut Cell, style: &BorderStyle) {
-    cell.fg = style.fg;
-    cell.bg = style.bg;
-    cell.attrs = style.attrs;
 }
 
 impl CopyMode {
@@ -174,8 +167,9 @@ impl CopyMode {
     /// show on a view of `rows` rows, with no blank rows below the copy's
     /// end: after a move, or after the pane is resized.
     pub(crate) fn fit(&mut self, rows: u16) {
-        let rows = usize::from(rows.max(1));
-        self.top = self.top.min(self.max_top_rows(rows));
+        let rows = rows.max(1);
+        self.top = self.top.min(self.max_top(rows));
+        let rows = usize::from(rows);
         if self.cursor.line < self.top {
             self.top = self.cursor.line;
         } else if self.cursor.line >= self.top + rows {
@@ -206,7 +200,7 @@ impl CopyMode {
             push_row(&mut cells, self.lines.cells(line), size.cols);
             search::paint_marks(&mut cells[start..], line, &mut marks, look);
             if let Some(span) = &span {
-                self.paint(&mut cells[start..], line, span, &look.mode);
+                self.paint(&mut cells[start..], line, span, look.mode);
             }
         }
         let row = self.cursor.line.checked_sub(self.top);
@@ -229,7 +223,7 @@ impl CopyMode {
     /// Draws the cells of `row`, line `line` of the copy, that `span`
     /// selects in `style`. The right half of a wide character goes with its
     /// left half.
-    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: &BorderStyle) {
+    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: Style) {
         for (col, cell) in (0..=u16::MAX).zip(row.iter_mut()) {
             let col = self.off_spacer(line, col);
             if span.contains(Pos { line, col }) {
@@ -240,11 +234,7 @@ impl CopyMode {
 
     /// The highest top: the view's top when it is at the bottom.
     fn max_top(&self, rows: u16) -> usize {
-        self.max_top_rows(usize::from(rows))
-    }
-
-    fn max_top_rows(&self, rows: usize) -> usize {
-        self.lines.len().saturating_sub(rows)
+        self.lines.len().saturating_sub(usize::from(rows))
     }
 
     /// The copy's last line.

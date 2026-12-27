@@ -2,7 +2,7 @@
 
 use flummux_protocol::HIGHLIGHT_MS_RANGE;
 
-use super::{Build, CommandLineError, Spec, optional_target, plain};
+use super::{Build, CommandLineError, Spec, plain, target};
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Binding, HighlightBinding};
@@ -30,7 +30,7 @@ fn build_highlight(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
         })
         .transpose()?;
     Ok(Binding::HighlightPane(HighlightBinding {
-        target: optional_target(scanned)?,
+        target: target(scanned)?,
         duration_ms,
     }))
 }

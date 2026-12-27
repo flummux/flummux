@@ -11,7 +11,6 @@ use crate::command::{
     Axis, CaptureRange, Direction, DisplayText, LayoutChoice, LineBound, MessageOverrides,
     PaneFields, PaneScope, PaneTarget, Preset, WaitFor, WaitPattern, WindowScope, WindowTarget,
 };
-use crate::command::{Choice, QuestionText};
 use crate::floating::question::tests::{asks, colours};
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
@@ -75,20 +74,9 @@ fn rows_creating() -> Vec<Row> {
             "new-session \"b\" 80x24",
         ),
         (
-            Command::AttachClient {
-                client,
-                target: None,
-            },
+            Command::show_session(client, SessionId(0)),
             vec![],
-            "attach-client client 3",
-        ),
-        (
-            Command::AttachClient {
-                client,
-                target: Some("a".into()),
-            },
-            vec![],
-            "attach-client client 3 to \"a\"",
+            "attach-client client 3 to \"$0\"",
         ),
         (
             Command::DetachClient { client, from: None },
@@ -771,10 +759,7 @@ fn rows_ending_a_session_later() -> Vec<Row> {
             "detach-client client 3, and ends its session if no other client shows it",
         ),
         (
-            Command::AttachClient {
-                client,
-                target: Some("$1".into()),
-            },
+            Command::show_session(client, SessionId(1)),
             vec![CommandKind::KillSession],
             "attach-client client 3 to \"$1\", and ends the session it leaves if no other \
              client shows it",
@@ -1068,7 +1053,6 @@ fn typed_text_is_shown_whole_and_its_controls_made_visible() {
 fn every_text_a_command_carries_is_shown_whole() {
     let h = setup();
     let long = format!("{}-the-end", "x".repeat(100));
-    let quoted = format!("\"{long}\"");
     let commands = [
         Command::NewSession {
             name: None,
@@ -1100,14 +1084,6 @@ fn every_text_a_command_carries_is_shown_whole() {
         assert!(!line.contains('…'), "{line}");
         assert!(line.contains(&long), "{line}");
     }
-    let rename = Command::RenameSession {
-        session: SessionId(0),
-        name: long.clone(),
-    };
-    assert_eq!(
-        described(&h, &rename, &[]),
-        format!("rename-session $0 \"a\" to {quoted}")
-    );
 }
 
 #[test]

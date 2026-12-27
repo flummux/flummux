@@ -23,13 +23,13 @@ use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::{FEED_BUDGET, MouseReport};
 use crate::settings::{ConfigLoader, ServerConfig};
 
-/// The limits a test may shrink.
-#[cfg(test)]
+/// The limits on what one pane, read or listing may take. A test may shrink
+/// them.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
     /// Cells of output fed to a pane in one turn.
     pub(crate) feed_budget: usize,
-    /// Bytes of typed input an input backlog holds.
+    /// Bytes of writes that may queue for one pane before it is busy.
     pub(crate) input_backlog: usize,
     /// Bytes of text one read may print.
     pub(crate) output_bytes: usize,
@@ -39,7 +39,6 @@ pub(crate) struct Limits {
     pub(crate) listing_rows: usize,
 }
 
-#[cfg(test)]
 impl Default for Limits {
     fn default() -> Limits {
         Limits {
@@ -107,12 +106,10 @@ pub(crate) use pending::{
 };
 #[cfg(test)]
 pub(crate) use pending::{ORPHAN_LIMIT, Probe};
-pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use sessions::is_safe_name;
 pub(crate) use status::{StatusReport, StatusWork};
 use tree::Listings;
-pub(crate) use tree::{Choice, TreeTake};
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits: not on the disk, not on a process starting, and not on a search.
@@ -210,10 +207,8 @@ pub(crate) struct State {
     /// The output read from panes and not yet fed, in the order the panes'
     /// turns come. At most one per pane.
     backlogs: VecDeque<Backlog>,
-    /// How many cells one turn of a pane's output may write.
-    feed_budget: usize,
-    /// How many bytes of writes may queue for one pane before it is busy.
-    input_backlog: usize,
+    /// The bounds on a pane's input and output, a read and a listing.
+    limits: Limits,
     /// Every reply owed later than its request arrived.
     pub(crate) pending: PendingReplies,
     /// How many waits' matchers have been started: the last one's number.
@@ -229,12 +224,6 @@ pub(crate) struct State {
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
-    /// How many bytes of text one read may print.
-    output_bytes: usize,
-    /// How many cells, lines times columns, one capture may read.
-    capture_cells: usize,
-    /// How many rows one listing may have.
-    listing_rows: usize,
     /// The paste buffers, which outlive every session and client.
     buffers: Buffers,
     /// The windows whose panes rang a bell since the last render, each once,
@@ -285,17 +274,13 @@ impl State {
             pending_reload: None,
             start_warnings: Vec::new(),
             backlogs: VecDeque::new(),
-            feed_budget: FEED_BUDGET,
-            input_backlog: INPUT_BACKLOG,
+            limits: Limits::default(),
             pending: PendingReplies::default(),
             matchers_started: 0,
             touches: 0,
             next_prompt: 0,
             questions: Questions::default(),
             stopping: false,
-            output_bytes: MAX_OUTPUT_BYTES,
-            capture_cells: CAPTURE_CELLS,
-            listing_rows: MAX_LISTING_ROWS,
             buffers: Buffers::default(),
             rung: Vec::new(),
             trees_stale: false,
@@ -310,17 +295,13 @@ impl State {
     /// how many rows a listing has.
     #[cfg(test)]
     pub(crate) fn with_limits(mut self, limits: Limits) -> State {
-        self.feed_budget = limits.feed_budget;
-        self.input_backlog = limits.input_backlog;
-        self.output_bytes = limits.output_bytes;
-        self.capture_cells = limits.capture_cells;
-        self.listing_rows = limits.listing_rows;
+        self.limits = limits;
         self
     }
 
     /// The most bytes of text one read may print.
     pub(crate) fn output_bytes(&self) -> usize {
-        self.output_bytes
+        self.limits.output_bytes
     }
 
     /// The user options that formats showing something of `session` read: its
@@ -387,7 +368,7 @@ impl State {
                 cwd,
                 size,
             } => self.new_session(actor, name, command, cwd, size),
-            Command::AttachClient { client, target } => self.attach_client(client, target),
+            Command::AttachClient { client, session } => self.attach_client(client, session),
             Command::DetachClient { client, .. } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
             Command::SendInput { pane, bytes, typed } => self.type_into(actor, pane, bytes, typed),
@@ -707,14 +688,6 @@ impl State {
         let id = WindowId(self.next_window);
         self.next_window += 1;
         id
-    }
-
-    /// Marks `session` as needing new frames after one of its windows'
-    /// layouts changed. The panes of its active window are fitted to their
-    /// layouts at the next render, those of a hidden window when it is next
-    /// shown.
-    fn relayout(&mut self, session: SessionId) {
-        self.mark_dirty(session);
     }
 
     /// Marks `session` as needing new frames.

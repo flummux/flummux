@@ -217,12 +217,6 @@ fn a_reload_rejudges_a_wait_from_a_cursor_as_any_wait() {
     w.ends(&[waited(2, WaitEnd::Pattern, "mine\nok", false)]);
 }
 
-/// Has agent 0 respawn `%1`, hanging up its process, and the new program
-/// start once the old one has exited.
-fn respawned(w: &mut Watch) {
-    respawn(w, true);
-}
-
 /// Has agent 0 ask, as request 20, to respawn `%1`, with `kill` when its
 /// process runs.
 fn ask_respawn(w: &mut Watch, kill: bool) {
@@ -251,7 +245,7 @@ fn a_respawned_programs_output_is_read_afresh_after_one_that_ended_in_a_string()
     let mut w = Watch::standard();
     let before = typed(&mut w, 10, P1);
     w.print(P1, b"old\x1b]0;");
-    respawned(&mut w);
+    respawn(&mut w, true);
     let after_respawn = typed(&mut w, 11, P1);
     w.hold(after(wait_ok(1, P1), after_respawn));
     w.hold(after(wait_ok(2, P1), before));
@@ -282,7 +276,7 @@ fn a_wait_from_before_a_respawn_never_matches_across_it() {
     let mut w = Watch::standard();
     let before = typed(&mut w, 10, P1);
     w.print(P1, b"o");
-    respawned(&mut w);
+    respawn(&mut w, true);
     w.print(P1, b"k");
     w.hold(after(wait_ok(1, P1), before));
     ok_ends_not_the_join(&mut w);

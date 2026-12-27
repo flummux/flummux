@@ -15,6 +15,5 @@ async fn a_programs_cursor_shape_reaches_the_terminal_and_is_undone_on_detach() 
     let undone = out.rfind("\x1b[0 q").expect("the style is undone");
     assert!(undone > out.find("\x1b[6 q").expect("the style is written"));
     assert!(undone < out.find("\x1b[?1049l").expect("the screen is left"));
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }

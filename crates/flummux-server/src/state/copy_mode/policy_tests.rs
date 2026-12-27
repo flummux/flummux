@@ -8,9 +8,10 @@ use flummux_protocol::Size;
 use super::super::harness::{
     Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, Policy, agent, denied_kind, human,
 };
+use super::search_tests::{repeat, search};
 use super::tests::{act, acting, acts, enter};
 use crate::command::{Actor, CommandError, CommandKind, Outcome};
-use crate::copy::{AtCell, CopySearch, SearchDirection, SearchText};
+use crate::copy::{AtCell, CopySearch, SearchDirection};
 use crate::model::{AgentId, ClientId};
 use crate::testing::{capture_info, config_from};
 
@@ -146,18 +147,6 @@ fn agent_append_to_its_own_newest_buffer_is_its_own() {
     assert_eq!(denied_kind(&result), Some(CommandKind::BufferWrite));
 }
 
-/// A search for `x` going down on `pane`.
-fn search_x(pane: PaneId) -> Command {
-    Command::CopyModeSearch {
-        pane,
-        search: CopySearch::New {
-            text: SearchText::new("x").unwrap(),
-            direction: SearchDirection::Down,
-        },
-        count: 1,
-    }
-}
-
 /// `with_agent_pane` with `x` printed in both panes and both in copy mode.
 fn searchable() -> Harness {
     let mut h = with_agent_pane();
@@ -171,7 +160,7 @@ fn searchable() -> Harness {
 #[test]
 fn agent_search_allowed_on_own_pane_denied_on_a_persons() {
     let mut h = searchable();
-    assert_allowed_on_own_pane_only(&mut h, search_x);
+    assert_allowed_on_own_pane_only(&mut h, |pane| searching(pane, "x"));
     assert!(h.pane(0).last_search.is_none());
 }
 
@@ -185,17 +174,17 @@ fn assert_agent_denied(h: &mut Harness, cmd: Command, kind: CommandKind) {
 fn agent_search_of_a_persons_pane_also_needs_pane_read() {
     let mut h = searchable();
     allowing(&mut h, &[CommandKind::ScrollPane]);
-    assert_agent_denied(&mut h, search_x(P0), CommandKind::CapturePane);
+    assert_agent_denied(&mut h, searching(P0, "x"), CommandKind::CapturePane);
     assert!(h.pane(0).last_search.is_none());
     allowing(&mut h, &[CommandKind::ScrollPane, CommandKind::CapturePane]);
-    assert!(h.run(agent(7), search_x(P0)).is_ok());
+    assert!(h.run(agent(7), searching(P0, "x")).is_ok());
 }
 
 #[test]
 fn denying_pane_read_refuses_a_search_on_the_agents_own_pane() {
     let mut h = searchable();
     h.state.config.policy = config_from("[agents]\ndeny = [\"pane.read\"]\n").policy;
-    assert_agent_denied(&mut h, search_x(P1), CommandKind::CapturePane);
+    assert_agent_denied(&mut h, searching(P1, "x"), CommandKind::CapturePane);
 }
 
 /// What a person searches agent 7's pane `%1` for in the tests of whose
@@ -204,23 +193,7 @@ const PHRASE: &str = "hunter2";
 
 /// A search for `text` going down on `pane`.
 fn searching(pane: PaneId, text: &str) -> Command {
-    Command::CopyModeSearch {
-        pane,
-        search: CopySearch::New {
-            text: SearchText::new(text).unwrap(),
-            direction: SearchDirection::Down,
-        },
-        count: 1,
-    }
-}
-
-/// `search` repeated once on `%1`.
-fn repeating(search: CopySearch) -> Command {
-    Command::CopyModeSearch {
-        pane: P1,
-        search,
-        count: 1,
-    }
+    search(pane, text, SearchDirection::Down)
 }
 
 /// Client 1 viewing `%0` at 200x24 with a history of 30,000 lines, and
@@ -242,7 +215,7 @@ fn agent_pane_printing(output: &[u8]) -> Harness {
 fn assert_repeat_refused(h: &mut Harness, agent_actor: &Actor) {
     let cursor = h.pane(1).copy.as_ref().map(|c| c.cursor());
     for search in [CopySearch::Again, CopySearch::Reverse] {
-        let (result, lines) = capture_info(|| h.run(*agent_actor, repeating(search)));
+        let (result, lines) = capture_info(|| h.run(*agent_actor, repeat(P1, search)));
         assert!(matches!(result, Err(CommandError::NoSearch)), "{result:?}");
         let said = result.unwrap_err().to_string();
         assert!(!said.contains(PHRASE), "{said}");
@@ -293,7 +266,7 @@ fn agent_repeats_its_own_search_and_a_person_repeats_any() {
     let err = h.run(agent(7), searching(P1, "zzz")).unwrap_err();
     assert_eq!(err.to_string(), "no match for \"zzz\"", "its own phrase");
     h.run(agent(7), searching(P1, "one")).unwrap();
-    h.run(agent(7), repeating(CopySearch::Again)).unwrap();
+    h.run(agent(7), repeat(P1, CopySearch::Again)).unwrap();
     let at = |h: &Harness| {
         h.pane(1)
             .copy
@@ -301,14 +274,14 @@ fn agent_repeats_its_own_search_and_a_person_repeats_any() {
             .map(|c| (c.cursor().line, c.cursor().col))
     };
     assert_eq!(at(&h), Some((0, 0)));
-    h.run(human(1), repeating(CopySearch::Again)).unwrap();
+    h.run(human(1), repeat(P1, CopySearch::Again)).unwrap();
     assert_eq!(at(&h), Some((1, 4)), "a person's n after an agent's search");
     allowing(&mut h, &[CommandKind::ScrollPane, CommandKind::CapturePane]);
     h.run(agent(8), searching(P1, PHRASE)).unwrap_err();
     assert_repeat_refused(&mut h, &agent(7));
     h.run(agent(7), searching(P1, "one")).unwrap();
     let before = at(&h);
-    let err = h.run(agent(8), repeating(CopySearch::Again));
+    let err = h.run(agent(8), repeat(P1, CopySearch::Again));
     assert!(matches!(err, Err(CommandError::NoSearch)), "{err:?}");
     assert_eq!(at(&h), before);
 }

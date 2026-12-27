@@ -121,7 +121,7 @@ impl CopyMode {
     }
 
     /// How many cells line `line` has.
-    fn row_len(&self, line: usize) -> u16 {
+    pub(super) fn row_len(&self, line: usize) -> u16 {
         u16::try_from(self.lines.cells(line).len()).unwrap_or(u16::MAX)
     }
 

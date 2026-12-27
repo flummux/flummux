@@ -91,7 +91,9 @@ impl State {
         new_name: &str,
     ) -> Result<Outcome, CommandError> {
         self.buffers.rename(name, new_name, actor.agent())?;
-        Ok(Outcome::BufferRenamed)
+        Ok(Outcome::BufferRenamed {
+            name: new_name.to_owned(),
+        })
     }
 
     /// Deletes the paste buffer `name`, or the newest automatic one.
@@ -262,6 +264,21 @@ pub(super) mod tests {
 
     pub(super) fn copied(name: Option<&str>, text: &str, client: u64) -> Command {
         writing(name, text, false, Some(client))
+    }
+
+    pub(super) fn rename(name: Option<&str>, new_name: &str) -> Command {
+        Command::RenameBuffer {
+            name: name.map(str::to_owned),
+            new_name: new_name.to_owned(),
+            pin: None,
+        }
+    }
+
+    pub(super) fn delete(name: Option<&str>) -> Command {
+        Command::DeleteBuffer {
+            name: name.map(str::to_owned),
+            pin: None,
+        }
     }
 
     /// `paste-buffer` into `%pane`, each linefeed typed as a carriage return.
@@ -682,7 +699,14 @@ pub(super) mod tests {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         drain(&mut rx);
         h.run(human(1), set(Some("buffer0"), "taken")).unwrap();
-        let copy = Command::copy(Some(ClientId(1)), "yank".into(), false);
+        let copy = Command::SetBuffer {
+            name: None,
+            text: "yank".into(),
+            append: false,
+            clipboard: Some(ClientId(1)),
+            shown: None,
+            pin: None,
+        };
         assert_set(&mut h, copy, Some("buffer1"), true);
         assert_eq!(clipboards(drain(&mut rx)), ["yank"]);
         let rows = list(&mut h);
@@ -709,7 +733,10 @@ pub(super) mod tests {
             new_name: "kept".into(),
             pin: None,
         };
-        assert_eq!(h.run(human(1), rename).ok(), Some(Outcome::BufferRenamed));
+        let renamed = Outcome::BufferRenamed {
+            name: "kept".into(),
+        };
+        assert_eq!(h.run(human(1), rename).ok(), Some(renamed));
         assert_eq!(names(&mut h), ["kept"]);
         let delete = Command::DeleteBuffer {
             name: Some("kept".into()),

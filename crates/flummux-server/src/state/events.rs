@@ -101,9 +101,7 @@ impl State {
 
     /// What the program in `pane` asked of its terminal, if it exists.
     pub(crate) fn pane_input_modes(&self, pane: PaneId) -> Option<PaneModes> {
-        let loc = self.locate(pane)?;
-        let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
-        Some(window.panes.get(&pane)?.screen.pane_modes())
+        Some(self.pane(pane)?.screen.pane_modes())
     }
 
     /// Tells `client` which reporting modes its terminal should have on. If

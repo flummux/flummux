@@ -121,11 +121,7 @@ impl State {
         self.mark_dirty(session);
         let text = || run.last.text.as_str().to_owned();
         match end {
-            SearchEnd::Found => Ok(Outcome::CopyModeActed {
-                buffer: None,
-                clipboard: false,
-                left: false,
-            }),
+            SearchEnd::Found => Ok(super::acted_outcome(None, false, false)),
             SearchEnd::Absent => Err(CommandError::SearchNotFound(text())),
             SearchEnd::Stopped => Err(CommandError::SearchStopped(text())),
         }

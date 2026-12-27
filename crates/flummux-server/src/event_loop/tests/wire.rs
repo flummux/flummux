@@ -110,6 +110,34 @@ impl Wire {
         self.outboxes[index_of(n)].answers_settled()
     }
 
+    /// What has been typed into `%pane` since the last look.
+    pub(super) fn typed(&self, pane: u32) -> Vec<u8> {
+        let mut receivers = self.receivers.lock().unwrap();
+        let writer = receivers.get_mut(&PaneId(pane)).expect("the pane started");
+        writer.take_written()
+    }
+
+    /// The texts of the clipboards queued for client `n` since the last look.
+    pub(super) fn clipboards(&mut self, n: u64) -> Vec<String> {
+        self.queued(n)
+            .into_iter()
+            .filter_map(|msg| match msg {
+                ServerMessage::SetClipboard { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Has client `n` run the command line `line` in `pane` and returns its
+    /// error, if any.
+    pub(super) fn run(&mut self, n: u64, line: &[&str], pane: Option<u32>) -> Option<String> {
+        self.request(n, command(line, pane));
+        match self.queued(n).as_slice() {
+            [ServerMessage::CommandResult { error, .. }] => error.clone(),
+            told => panic!("{line:?}: {told:?}"),
+        }
+    }
+
     /// Has client `n` run the command line `line` in no pane and returns
     /// what it printed, checking it succeeded.
     pub(super) fn command_line(&mut self, n: u64, line: &[&str]) -> String {

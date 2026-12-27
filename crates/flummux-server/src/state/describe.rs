@@ -130,10 +130,9 @@ impl State {
                     dimensions(*size)
                 )
             }
-            Command::AttachClient {
-                target: Some(target),
-                ..
-            } => format!(" to {}", quoted(target)),
+            Command::AttachClient { session, .. } => {
+                format!(" to {}", quoted(&session.to_string()))
+            }
             Command::ResizeClient { size, .. } => format!(" to {}", dimensions(*size)),
             Command::SendInput { bytes, .. } => {
                 format!(": {}", quoted(&String::from_utf8_lossy(bytes)))
@@ -213,7 +212,8 @@ impl State {
                 text, overrides, ..
             } => format!("{}: {}", message_flags(overrides), quoted(text.source())),
             Command::ChooseTree { options, .. } => options
-                .template()
+                .template
+                .as_ref()
                 .map(|template| format!(": runs {}", quoted(template.source())))
                 .unwrap_or_default(),
             Command::SourceFile { path, .. } => self.reload_path(path.as_deref()),

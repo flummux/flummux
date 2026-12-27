@@ -9,10 +9,6 @@ use super::{
     Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot, push_row,
 };
 
-/// The most bytes of a title a pane keeps.
-#[cfg(test)]
-pub(crate) const MAX_TITLE_BYTES: usize = term::MAX_TITLE_BYTES;
-
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
     term: term::Terminal,
@@ -80,8 +76,17 @@ impl Screen for TermScreen {
     }
 
     fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed {
+        let bells = self.term.bells();
+        let epoch = self.term.sync_epoch();
         let term::Fed { consumed, replies } = self.term.feed_within(bytes, budget);
-        Fed { consumed, replies }
+        Fed {
+            consumed,
+            replies,
+            clipboard: self.term.take_clipboard(),
+            window_name: self.term.take_window_name(),
+            rang: self.term.bells() != bells,
+            sync_began: self.term.sync_epoch() != epoch,
+        }
     }
 
     fn resize(&mut self, size: Size) {
@@ -148,22 +153,6 @@ impl Screen for TermScreen {
 
     fn title(&self) -> &str {
         self.term.title()
-    }
-
-    fn take_clipboard(&mut self) -> Option<String> {
-        self.term.take_clipboard()
-    }
-
-    fn take_window_name(&mut self) -> Option<String> {
-        self.term.take_window_name()
-    }
-
-    fn sync_epoch(&self) -> u64 {
-        self.term.sync_epoch()
-    }
-
-    fn bells(&self) -> u64 {
-        self.term.bells()
     }
 
     fn capture(

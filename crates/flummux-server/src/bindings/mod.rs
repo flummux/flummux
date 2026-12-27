@@ -25,7 +25,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::BindingSpec;
+#[cfg(test)]
+use flummux_config::Config;
+use flummux_config::{BindingSpec, Options};
 use flummux_protocol::TermModes;
 
 use crate::command::{
@@ -49,7 +51,7 @@ pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
-pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef};
+pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef, decimal};
 pub(crate) use template::Template;
 
 /// What a bound key does, before it is aimed at where a client is looking.
@@ -262,7 +264,7 @@ impl Binding {
     pub(super) fn own_format(&self) -> Option<&Format> {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
-            Binding::ChooseTree(options) => Some(options.format()),
+            Binding::ChooseTree(options) => Some(&options.format),
             Binding::NewWindow { cwd }
             | Binding::RespawnPane { cwd, .. }
             | Binding::SplitPane { cwd, .. } => cwd.as_ref(),
@@ -340,7 +342,7 @@ impl Binding {
 
     /// Whether it is a `choose-tree` that runs a template on its choice.
     pub(crate) fn opens_a_tree_with_a_template(&self) -> bool {
-        matches!(self, Binding::ChooseTree(options) if options.template().is_some())
+        matches!(self, Binding::ChooseTree(options) if options.template.is_some())
     }
 
     /// Every binding that can run: this one, or the branches of an
@@ -425,28 +427,28 @@ impl KeyTable {
     /// The built-in configuration's key table.
     #[cfg(test)]
     pub(crate) fn defaults() -> KeyTable {
-        let config = flummux_config::Config::default();
-        let specs = config
-            .bindings()
-            .expect("the built-in defaults are valid: pinned by defaults_match_m2");
-        KeyTable::from_specs(
-            &config.options.prefix,
-            &config.options.prefix2,
-            config.options.repeat_time,
-            config.options.escape_time,
-            &[],
-            &specs,
-            &mut Reading::default(),
-        )
-        .expect("the built-in defaults are valid: pinned by defaults_match_m2")
+        KeyTable::of(&Config::default())
+            .expect("the built-in defaults are valid: pinned by defaults_match_m2")
     }
 
-    /// Builds the table from the prefix options and `specs`, applied in order
-    /// so that later ones replace earlier ones on the same key. `tables` names
-    /// the tables declared under `[key-tables]`; the specs may bind keys in
-    /// those, the prefix table and the root table only. The formats of the
-    /// bindings read the environment of `reading`, which gathers a warning
-    /// for each variable that is not set.
+    /// The key table of `config`, whose bindings flatten, in an empty
+    /// environment.
+    #[cfg(test)]
+    pub(crate) fn of(config: &Config) -> Result<KeyTable, SettingsError> {
+        KeyTable::from_specs(
+            &config.options,
+            &config.key_tables().expect("valid table names"),
+            &config.bindings().expect("the bindings flatten"),
+            &mut Reading::default(),
+        )
+    }
+
+    /// Builds the table from the prefix, timing, mouse and focus `options`
+    /// and `specs`, applied in order so that later ones replace earlier ones
+    /// on the same key. `tables` names the tables declared under
+    /// `[key-tables]`; the specs may bind keys in those and the built-in
+    /// tables only. The formats of the bindings read the environment of
+    /// `reading`, which gathers a warning for each variable that is not set.
     ///
     /// # Errors
     ///
@@ -454,19 +456,16 @@ impl KeyTable {
     /// binding of a table that is not declared, or the second of two user
     /// bindings on one key.
     pub(crate) fn from_specs(
-        prefix: &str,
-        prefix2: &str,
-        repeat_time_ms: u32,
-        escape_time_ms: u32,
+        options: &Options,
         tables: &[String],
         specs: &[BindingSpec],
         reading: &mut Reading,
     ) -> Result<KeyTable, SettingsError> {
-        let prefix = parse_prefix(prefix, "prefix")?;
-        let prefix2 = if prefix2 == "none" {
+        let prefix = parse_prefix(&options.prefix, "prefix")?;
+        let prefix2 = if options.prefix2 == "none" {
             None
         } else {
-            Some(parse_prefix(prefix2, "prefix2")?)
+            Some(parse_prefix(&options.prefix2, "prefix2")?)
         };
         let names = tables::named_ids(tables);
         let mut builder = tables::Builder::new(&names, reading);
@@ -479,21 +478,23 @@ impl KeyTable {
             prefix2,
             tables,
             names,
-            repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
-            escape_time: Duration::from_millis(u64::from(escape_time_ms)),
-            mouse: false,
-            focus_events: false,
+            repeat_time: Duration::from_millis(options.repeat_time.into()),
+            escape_time: Duration::from_millis(options.escape_time.into()),
+            mouse: options.mouse,
+            focus_events: options.focus_events,
             warnings,
         })
     }
 
     /// The table with the mouse option on or off.
+    #[cfg(test)]
     pub(crate) fn with_mouse(mut self, mouse: bool) -> KeyTable {
         self.mouse = mouse;
         self
     }
 
     /// The table with focus events on or off.
+    #[cfg(test)]
     pub(crate) fn with_focus_events(mut self, focus_events: bool) -> KeyTable {
         self.focus_events = focus_events;
         self

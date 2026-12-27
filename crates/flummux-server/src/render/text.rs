@@ -9,9 +9,8 @@ mod wrap;
 
 use std::iter::repeat_n;
 
-use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
+use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH, Style};
 
-use super::BorderStyle;
 use crate::format::Span;
 use crate::model::is_hidden;
 use crate::screen::{char_width, joined_width};
@@ -92,7 +91,7 @@ pub(crate) fn text_width(text: &str) -> usize {
 /// `cols` cells.
 pub(crate) fn padded_row(text: &str, cols: u16) -> Vec<Cell> {
     let mut cells = Vec::with_capacity(usize::from(cols));
-    push_text(&mut cells, text, cols, BorderStyle::PLAIN);
+    push_text(&mut cells, text, cols, Style::DEFAULT);
     cells.resize(usize::from(cols), Cell::blank());
     cells
 }
@@ -121,7 +120,7 @@ pub(crate) fn styled_cells(spans: &[Span], cols: u16) -> Vec<Cell> {
 /// Lays `text` out in `style` after `cells`, on a row of `cols` columns.
 /// Returns whether all of it fitted: it stops at the first cluster wider
 /// than the columns left, and fills those with spaces.
-fn push_text(cells: &mut Vec<Cell>, text: &str, cols: u16, style: BorderStyle) -> bool {
+fn push_text(cells: &mut Vec<Cell>, text: &str, cols: u16, style: Style) -> bool {
     for cluster in clusters(text) {
         let left = usize::from(cols).saturating_sub(cells.len());
         if cluster.width > left {
@@ -141,7 +140,7 @@ fn push_text(cells: &mut Vec<Cell>, text: &str, cols: u16, style: BorderStyle) -
 
 /// Adds the cell of `ch`, which takes `width` columns, in `style`, and the
 /// spacer of a wide one.
-fn push_char(cells: &mut Vec<Cell>, ch: char, width: usize, style: BorderStyle) {
+fn push_char(cells: &mut Vec<Cell>, ch: char, width: usize, style: Style) {
     let mut cell = style.cell(ch);
     if width < 2 {
         cells.push(cell);

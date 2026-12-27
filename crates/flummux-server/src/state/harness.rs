@@ -4,7 +4,7 @@ use crate::outbox::{self, OutboxReceiver};
 use std::time::Duration;
 
 use flummux_protocol::{
-    AgentReply, Attrs, Cell, Color, DetachReason, ServerMessage, Size, WaitEnd,
+    AgentReply, Attrs, Cell, Color, DetachReason, ServerMessage, Size, Style, WaitEnd,
 };
 
 use super::{Limits, StartReply, State, Ticket};
@@ -20,7 +20,7 @@ use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
 use crate::pty::{NextRead, PaneStart, SpawnSpec};
-use crate::render::{BorderStyle, Pulse};
+use crate::render::Pulse;
 use crate::settings::ServerConfig;
 use crate::start_dir::StartDir;
 pub(super) use crate::testing::PaneRequest;
@@ -90,7 +90,7 @@ impl Harness {
     /// The colour and attributes `pane`'s border has in session `$0`'s view
     /// once any pulse is over.
     pub(super) fn steady_mark(&self, pane: PaneId) -> (Color, Attrs) {
-        let drawn = self.border(pane).unwrap().style(BorderStyle::PLAIN);
+        let drawn = self.border(pane).unwrap().style(Style::DEFAULT);
         (drawn.fg, drawn.attrs)
     }
 
@@ -318,11 +318,7 @@ impl Harness {
 
     /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
     pub(super) fn viewed_twice(second: Size) -> (Harness, [OutboxReceiver; 2]) {
-        let config = ServerConfig {
-            policy: Policy::safe(),
-            ..test_config()
-        };
-        Harness::viewed_twice_configured(config, second)
+        Harness::viewed_twice_configured(test_config(), second)
     }
 
     /// Like [`Harness::viewed_twice`], run by `config`.
@@ -444,11 +440,8 @@ impl Harness {
     }
 
     pub(super) fn attach(&mut self, n: u64, target: Option<&str>) -> Result<Outcome, CommandError> {
-        let cmd = Command::AttachClient {
-            client: ClientId(n),
-            target: target.map(str::to_owned),
-        };
-        self.run(human(n), cmd)
+        let session = self.state.find_session(target.map(str::to_owned))?;
+        self.run(human(n), Command::show_session(ClientId(n), session))
     }
 
     pub(super) fn detach(&mut self, n: u64) {
@@ -1002,8 +995,7 @@ pub(super) fn assert_start_answered(h: &mut Harness, cli: &mut OutboxReceiver) {
 
 /// The text on client 1's message line, if it shows one.
 pub(super) fn row_message(h: &Harness) -> Option<String> {
-    let message = h.state.clients[&ClientId(1)].message.as_ref();
-    message.map(crate::model::Message::text)
+    h.state.line_on(ClientId(1))
 }
 
 /// A wait of up to 30 s with no other end, from output cursor `after` when

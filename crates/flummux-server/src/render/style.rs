@@ -2,56 +2,26 @@
 //! draws with.
 
 use flummux_config::{BorderLines, Options, PulseEffect};
-use flummux_protocol::{Attrs, Cell, Color};
+use flummux_protocol::{Attrs, Cell, Color, Style};
 
-use super::highlight::{HIGHLIGHT_PANE_COLOUR, PulseOptions};
+use super::highlight::PulseOptions;
 use super::ripple::Ripple;
 use crate::settings::SettingsError;
 
-/// How a border cell is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BorderStyle {
-    /// The border's foreground colour.
-    pub(crate) fg: Color,
-    /// The border's background colour.
-    pub(crate) bg: Color,
-    /// The border's text attributes.
-    pub(crate) attrs: Attrs,
-}
-
-impl BorderStyle {
-    /// The terminal's default colours and no attributes.
-    pub(crate) const PLAIN: Self = Self {
-        fg: Color::Default,
-        bg: Color::Default,
-        attrs: Attrs::EMPTY,
-    };
-
-    /// `ch` as a normal cell in this style.
-    pub(crate) fn cell(self, ch: char) -> Cell {
-        Cell {
-            ch,
-            fg: self.fg,
-            bg: self.bg,
-            attrs: self.attrs,
-            ..Cell::blank()
-        }
-    }
-}
-
-impl Default for BorderStyle {
-    fn default() -> Self {
-        Self::PLAIN
-    }
+/// Gives `cell` the colours and attributes of `style`.
+pub(crate) fn restyle(cell: &mut Cell, style: Style) {
+    cell.fg = style.fg;
+    cell.bg = style.bg;
+    cell.attrs = style.attrs;
 }
 
 /// Everything configurable about how borders are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Look {
     /// The style of ordinary border cells.
-    pub(crate) border: BorderStyle,
+    pub(crate) border: Style,
     /// The style of border cells next to the active pane.
-    pub(crate) active_border: BorderStyle,
+    pub(crate) active_border: Style,
     /// The line-drawing set.
     pub(crate) lines: BorderLines,
     /// The highlight pulse.
@@ -59,40 +29,18 @@ pub(crate) struct Look {
     /// The colour of a pulse someone asked for with `highlight-pane`.
     pub(crate) highlight_pane: Color,
     /// The style of the selection in copy mode.
-    pub(crate) mode: BorderStyle,
+    pub(crate) mode: Style,
     /// The style of the search matches on show in copy mode.
-    pub(crate) copy_match: BorderStyle,
+    pub(crate) copy_match: Style,
     /// The style of the search match that holds the copy-mode cursor.
-    pub(crate) copy_current_match: BorderStyle,
+    pub(crate) copy_current_match: Style,
 }
 
+#[cfg(test)]
 impl Default for Look {
+    /// The look of the built-in options.
     fn default() -> Self {
-        Self {
-            border: BorderStyle::PLAIN,
-            active_border: BorderStyle {
-                fg: Color::Indexed(2),
-                ..BorderStyle::PLAIN
-            },
-            lines: BorderLines::Single,
-            pulse: PulseOptions::default(),
-            highlight_pane: HIGHLIGHT_PANE_COLOUR,
-            mode: BorderStyle {
-                fg: Color::Indexed(0),
-                bg: Color::Indexed(3),
-                ..BorderStyle::PLAIN
-            },
-            copy_match: BorderStyle {
-                fg: Color::Indexed(0),
-                bg: Color::Indexed(6),
-                ..BorderStyle::PLAIN
-            },
-            copy_current_match: BorderStyle {
-                fg: Color::Indexed(0),
-                bg: Color::Indexed(5),
-                ..BorderStyle::PLAIN
-            },
-        }
+        Self::from_options(&Options::default()).expect("the default options are valid")
     }
 }
 
@@ -178,11 +126,11 @@ pub(crate) enum StyleWord {
 ///
 /// Words are separated by commas or spaces. `default` resets everything
 /// before it and `none` clears the attributes. The error has no location.
-pub(crate) fn parse_style(s: &str) -> Result<BorderStyle, String> {
+pub(crate) fn parse_style(s: &str) -> Result<Style, String> {
     Ok(apply_style(
-        BorderStyle::PLAIN,
+        Style::DEFAULT,
         &parse_style_words(s)?,
-        BorderStyle::PLAIN,
+        Style::DEFAULT,
     ))
 }
 
@@ -235,11 +183,7 @@ fn is_status_line_word(word: &str) -> bool {
 }
 
 /// `style` with `words` applied in order, where `default` returns to `base`.
-pub(crate) fn apply_style(
-    mut style: BorderStyle,
-    words: &[StyleWord],
-    base: BorderStyle,
-) -> BorderStyle {
+pub(crate) fn apply_style(mut style: Style, words: &[StyleWord], base: Style) -> Style {
     for word in words {
         match *word {
             StyleWord::Fg(colour) => style.fg = colour,
@@ -291,14 +235,14 @@ mod tests {
     use super::*;
     use flummux_config::RippleDirection;
 
-    fn style(fg: Color, bg: Color, attrs: Attrs) -> BorderStyle {
-        BorderStyle { fg, bg, attrs }
+    fn style(fg: Color, bg: Color, attrs: Attrs) -> Style {
+        Style { fg, bg, attrs }
     }
 
     #[test]
     fn parses_tmux_styles() {
-        let plain = BorderStyle::PLAIN;
-        let fg = |fg| BorderStyle { fg, ..plain };
+        let plain = Style::DEFAULT;
+        let fg = |fg| Style { fg, ..plain };
         assert_eq!(parse_style("fg=green"), Ok(fg(Color::Indexed(2))));
         assert_eq!(
             parse_style("fg=colour238,bg=#1e1e2e,bold"),
@@ -367,7 +311,7 @@ mod tests {
             parse_style("bold,reverse,noreverse"),
             Ok(style(Color::Default, Color::Default, Attrs::BOLD))
         );
-        assert_eq!(parse_style("nobold"), Ok(BorderStyle::PLAIN));
+        assert_eq!(parse_style("nobold"), Ok(Style::DEFAULT));
         assert_eq!(
             parse_style("noblod"),
             Err("unknown style \"noblod\"".into())
@@ -376,9 +320,9 @@ mod tests {
 
     #[test]
     fn default_returns_to_the_base() {
-        let base = BorderStyle {
+        let base = Style {
             attrs: Attrs::REVERSE,
-            ..BorderStyle::PLAIN
+            ..Style::DEFAULT
         };
         let red_bold = style(Color::Indexed(1), Color::Default, Attrs::BOLD);
         let words = parse_style_words("default dim").unwrap();
@@ -394,7 +338,7 @@ mod tests {
     #[test]
     fn the_default_look_is_todays_look() {
         let look = Look::default();
-        assert_eq!(look.border, BorderStyle::PLAIN);
+        assert_eq!(look.border, Style::DEFAULT);
         assert_eq!(look.active_border.fg, Color::Indexed(2));
         assert_eq!(look.lines, BorderLines::Single);
         assert_eq!(look.pulse.highlight, Color::Indexed(3));
@@ -403,12 +347,6 @@ mod tests {
         let ripple = look.pulse.ripple.expect("the default look ripples");
         assert_eq!((ripple.depth, ripple.width), (4, 2));
         assert_eq!(ripple.colour, look.highlight_pane);
-    }
-
-    #[test]
-    fn default_ripple_direction_is_in() {
-        let look = Look::from_options(&Options::default()).expect("the defaults are valid");
-        let ripple = look.pulse.ripple.expect("the default look ripples");
         assert_eq!(ripple.direction, RippleDirection::In);
     }
 }

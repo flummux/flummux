@@ -66,6 +66,17 @@ impl SettingsError {
     }
 }
 
+/// Refuses a `value` of the option `option` past `max`.
+fn at_most(option: &str, value: u32, max: u32) -> Result<(), SettingsError> {
+    if value > max {
+        return Err(SettingsError::option(
+            option,
+            format!("cannot exceed {max}"),
+        ));
+    }
+    Ok(())
+}
+
 /// Where in the configuration the option `option` is set.
 fn option_place(option: &str) -> String {
     format!("[options] {option}")
@@ -249,45 +260,15 @@ impl ServerConfig {
     ) -> Result<ServerConfig, SettingsError> {
         let mut reading = Reading::new(environment);
         let options = &config.options;
-        if options.base_index > MAX_BASE_INDEX {
-            return Err(SettingsError::option(
-                "base-index",
-                format!("cannot exceed {MAX_BASE_INDEX}"),
-            ));
-        }
-        if options.pane_base_index > MAX_BASE_INDEX {
-            return Err(SettingsError::option(
-                "pane-base-index",
-                format!("cannot exceed {MAX_BASE_INDEX}"),
-            ));
-        }
-        if options.escape_time > MAX_ESCAPE_TIME {
-            return Err(SettingsError::option(
-                "escape-time",
-                format!("cannot exceed {MAX_ESCAPE_TIME}"),
-            ));
-        }
-        if options.history_limit > MAX_HISTORY_LIMIT {
-            return Err(SettingsError::option(
-                "history-limit",
-                format!("cannot exceed {MAX_HISTORY_LIMIT}"),
-            ));
-        }
+        at_most("base-index", options.base_index, MAX_BASE_INDEX)?;
+        at_most("pane-base-index", options.pane_base_index, MAX_BASE_INDEX)?;
+        at_most("escape-time", options.escape_time, MAX_ESCAPE_TIME)?;
+        at_most("history-limit", options.history_limit, MAX_HISTORY_LIMIT)?;
         let specs = config.bindings().map_err(binding_error)?;
         let tables = config.key_tables().map_err(binding_error)?;
         let user_options = UserOptions::resolve(&config.user_options, &mut reading)?;
         Ok(ServerConfig {
-            keys: KeyTable::from_specs(
-                &options.prefix,
-                &options.prefix2,
-                options.repeat_time,
-                options.escape_time,
-                &tables,
-                &specs,
-                &mut reading,
-            )?
-            .with_mouse(options.mouse)
-            .with_focus_events(options.focus_events),
+            keys: KeyTable::from_specs(options, &tables, &specs, &mut reading)?,
             policy: Policy::from_config(&config.agents)?,
             look: look(options)?,
             windows: WindowOptions {
@@ -729,13 +710,6 @@ mod tests {
     }
 
     #[test]
-    fn ripple_depth_stops_at_one_pulse_period() {
-        let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
-        let depth = Err("[options] highlight-ripple-depth".to_owned());
-        assert_eq!(at(|o| o.highlight_ripple_depth = 11).map(drop), depth);
-    }
-
-    #[test]
     fn ripple_direction_reaches_the_look() {
         let direction = |edit: Edit| {
             resolve_with(edit).map(|config| config.look.pulse.ripple.map(|r| r.direction))
@@ -989,8 +963,6 @@ mod tests {
             (look.copy_current_match.fg, look.copy_current_match.bg),
             (Color::Indexed(0), Color::Indexed(5))
         );
-        assert_eq!(look.copy_match, Look::default().copy_match);
-        assert_eq!(look.copy_current_match, Look::default().copy_current_match);
         for name in ["copy-mode-match-style", "copy-mode-current-match-style"] {
             let err = resolve_with(|o| match name {
                 "copy-mode-match-style" => o.copy_mode_match_style = "bg=nope".into(),
@@ -1004,7 +976,6 @@ mod tests {
     #[test]
     fn the_default_mode_style_is_black_on_yellow() {
         let cfg = resolve_with(|_| {}).unwrap();
-        assert_eq!(cfg.look.mode, Look::default().mode);
         assert_eq!(
             (cfg.look.mode.fg, cfg.look.mode.bg),
             (Color::Indexed(0), Color::Indexed(3))

@@ -24,11 +24,13 @@ thiserror = "2"
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 tokio = "1.54"
 tracing = "0.1"
-crossterm = "0.29"
+# No code reads crossterm's events, but the feature is what makes mio log, and
+# those records are the only TRACE lines of a client.
+crossterm = { version = "0.29", default-features = false, features = ["events"] }
 tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
 libc = "0.2"
 nix = { version = "0.32", default-features = false }
 regex-lite = "0.1"

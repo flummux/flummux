@@ -1,11 +1,12 @@
 //! Drawing the preview under a tree's list: the screens of panes side by
 //! side, each cut to its column, with a label over it.
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size, TermModes};
+use flummux_protocol::{Attrs, Cell, CellWidth, Size, Style, TermModes};
 
+use super::compose::{blank_cut_halves, hidden_cursor};
 use super::floating::{draw_panel, index, label_box};
 use super::glyphs::{Neighbours, float_glyph};
-use super::style::{BorderStyle, Look};
+use super::style::Look;
 use super::{Grid, row_of};
 use crate::floating::tree::preview::Strip;
 use crate::layout::Rect;
@@ -49,9 +50,9 @@ pub(crate) fn preview_rows(
         } else {
             picker.colour
         };
-        let style = BorderStyle {
+        let style = Style {
             fg: colour,
-            ..BorderStyle::PLAIN
+            ..Style::DEFAULT
         };
         let label = column.label.as_deref();
         if let Some(panel) = label.and_then(|text| label_box(text, style, within)) {
@@ -81,12 +82,7 @@ fn blank_grid(size: Size) -> Grid {
     Grid {
         size,
         cells: vec![Cell::blank(); size.area()],
-        cursor: Cursor {
-            row: 0,
-            col: 0,
-            visible: false,
-            style: CursorStyle::default(),
-        },
+        cursor: hidden_cursor(),
         modes: TermModes::default(),
     }
 }
@@ -122,11 +118,7 @@ fn draw_screen(grid: &mut Grid, within: Rect, screen: &dyn Screen) {
             cells.get(usize::from(first_col)..).unwrap_or_default(),
             within.cols,
         );
-        if let Some(half) = shown.first_mut()
-            && half.width == CellWidth::WideSpacer
-        {
-            *half = Cell::blank();
-        }
+        blank_cut_halves(&mut shown);
         if let Some((col, _)) = cursor.filter(|&(_, at)| at == first_row + row) {
             reverse(&mut shown, usize::from(col - first_col));
         }

@@ -124,15 +124,23 @@ fn print_output(out: &mut impl Write, output: &str) -> io::Result<()> {
 
 /// Connects to the server at `socket`, which must already be running.
 pub(crate) async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
+    try_connect(socket)
+        .await?
+        .with_context(|| format!("no server running on {}", socket.display()))
+}
+
+/// Connects to the server at `socket`; `None` when there is no socket, or
+/// one nobody is listening on any more.
+pub(crate) async fn try_connect(socket: &Path) -> anyhow::Result<Option<UnixStream>> {
     match UnixStream::connect(socket).await {
-        Ok(stream) => Ok(stream),
+        Ok(stream) => Ok(Some(stream)),
         Err(e)
             if matches!(
                 e.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            bail!("no server running on {}", socket.display())
+            Ok(None)
         }
         Err(e) => Err(e).context("cannot connect to the server"),
     }

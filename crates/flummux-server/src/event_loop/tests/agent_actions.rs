@@ -7,7 +7,7 @@ use flummux_protocol::{
     PanesOf, PresetLayout, SplitAxis, SwapWith,
 };
 
-use super::agent::{Scene, agent};
+use super::agent::{NO_ORIGIN, Scene, agent, reply};
 use super::keys::cell_at;
 use super::wire::Wire;
 use super::*;
@@ -42,8 +42,6 @@ const MESSAGE: &str =
 const DETACH: &str = "agents may not control clients unless allowed in [agents] allow";
 /// Why an agent may not stop the server.
 const STOP: &str = "agents may not stop the server unless allowed in [agents] allow";
-/// What an agent started outside any pane is told for a missing target.
-const NO_ORIGIN: &str = "no target pane: this agent was not started inside a pane";
 /// What an agent is told for a relative `cwd` of `rel`.
 const RELATIVE: &str = "cwd rel is relative: give an absolute directory";
 
@@ -169,11 +167,6 @@ fn highlight(pane: Option<u32>, duration_ms: Option<u32>) -> AgentRequest {
     AgentRequest::HighlightPane { pane, duration_ms }
 }
 
-/// The reply to request `id`.
-fn answered(id: u64, result: Result<AgentReply, String>) -> ServerMessage {
-    ServerMessage::AgentReply { id, result }
-}
-
 /// The safe kinds' requests, each on the person's session where it has a
 /// target, and their replies.
 fn safe_rows() -> [(AgentRequest, AgentReply); 2] {
@@ -252,8 +245,15 @@ fn arrange_rows() -> [OwnPanes; 2] {
 }
 
 /// The own-panes kinds' requests that aim at a pane.
-fn pane_rows() -> [OwnPanes; 5] {
+fn pane_rows() -> [OwnPanes; 6] {
     [
+        OwnPanes {
+            kind: "pane.highlight",
+            on: |pane| highlight(Some(pane), None),
+            own: 2,
+            made: AgentReply::Done,
+            reason: HIGHLIGHT,
+        },
         OwnPanes {
             kind: "pane.resize",
             on: |pane| AgentRequest::ResizePane {
@@ -660,7 +660,7 @@ async fn new_session_and_new_window_answer_once_started_with_real_ids() {
         window: 1,
         pane: 1,
     };
-    assert_eq!(recv(&mut agent_rx).await, answered(1, Ok(made)));
+    assert_eq!(recv(&mut agent_rx).await, reply(1, Ok(made)));
 
     let mut cli = rig.connect(3, OUTBOX).await;
     let ids = "#{session_id} #{window_id} #{pane_id}";
@@ -678,7 +678,7 @@ async fn new_session_and_new_window_answer_once_started_with_real_ids() {
 
     rig.request(2, ask(2, new_window_of(None, None))).await;
     let made = AgentReply::WindowCreated { window: 2, pane: 2 };
-    assert_eq!(recv(&mut agent_rx).await, answered(2, Ok(made)));
+    assert_eq!(recv(&mut agent_rx).await, reply(2, Ok(made)));
     rig.fail_next_spawn();
     rig.request(2, ask(3, new_window_of(None, None))).await;
     let failed = recv(&mut agent_rx).await;
@@ -716,7 +716,7 @@ fn an_agent_respawns_its_own_dead_pane_once_the_start_runs() {
     let before = w.wire.started();
     w.wire.state.start_queued_panes();
     assert_eq!(w.wire.started(), before + 1);
-    assert_eq!(w.wire.queued(AGENT), [answered(id, Ok(AgentReply::Done))]);
+    assert_eq!(w.wire.queued(AGENT), [reply(id, Ok(AgentReply::Done))]);
     let denied = Err(format!("pane.respawn denied: {RESPAWN}"));
     assert_eq!(w.ask(respawn_of(0, false, None)), denied, "a person's pane");
     let mut allowed = dead_stage("allow = [\"pane.respawn\"]");
@@ -744,7 +744,7 @@ fn an_agents_kill_respawn_into_a_bad_cwd_is_an_error_and_stops_nothing() {
         }),
     });
     let why = "%2 was not respawned: cannot use the directory \"/srv\": entity not found";
-    assert_eq!(w.wire.queued(AGENT), [answered(id, Err(why.to_owned()))]);
+    assert_eq!(w.wire.queued(AGENT), [reply(id, Err(why.to_owned()))]);
     w.wire.state.start_queued_panes();
     assert_eq!(w.wire.started(), before, "nothing was started");
     let rows = [0, 1, 2].map(|pane| (pane, false, None, None));
@@ -792,7 +792,7 @@ fn kill_server_answers_done_before_the_server_stops() {
         .wire
         .request(AGENT, ClientMessage::AgentRequest { id, request });
     assert_eq!(flow, Flow::Stop);
-    let done = answered(id, Ok(AgentReply::Done));
+    let done = reply(id, Ok(AgentReply::Done));
     assert_eq!(w.wire.queued(AGENT), [done]);
 }
 
@@ -1119,12 +1119,11 @@ fn an_agent_highlights_its_own_pane() {
 }
 
 #[test]
-fn an_agents_highlight_of_a_persons_pane_is_denied_until_listed() {
-    let denied = Err(format!("pane.highlight denied: {HIGHLIGHT}"));
-    let mut w = Stage::new("");
-    assert_eq!(w.ask(highlight(Some(0), None)), denied);
+fn an_agent_may_highlight_any_pane_when_listed() {
     let mut allowed = Stage::new("allow = [\"pane.highlight\"]");
     assert_eq!(allowed.ask(highlight(Some(0), None)), Ok(AgentReply::Done));
+    let missing = Err("can't find pane: %9".to_string());
+    assert_eq!(allowed.ask(highlight(Some(9), None)), missing);
 }
 
 #[test]
@@ -1132,16 +1131,6 @@ fn an_agents_highlight_without_a_target_is_its_origin_pane() {
     let denied = Err(format!("pane.highlight denied: {HIGHLIGHT}"));
     let mut w = Stage::new("");
     assert_eq!(w.ask(highlight(None, None)), denied);
-}
-
-#[test]
-fn an_agents_highlight_of_a_missing_pane_is_denied_or_not_found() {
-    let denied = Err(format!("pane.highlight denied: {HIGHLIGHT}"));
-    let mut w = Stage::new("");
-    assert_eq!(w.ask(highlight(Some(9), None)), denied);
-    let mut allowed = Stage::new("allow = [\"pane.highlight\"]");
-    let missing = Err("can't find pane: %9".to_string());
-    assert_eq!(allowed.ask(highlight(Some(9), None)), missing);
 }
 
 #[test]

@@ -8,17 +8,10 @@ use flummux_protocol::AgentReply;
 use super::{Awaiting, End, Ticket};
 use crate::state::State;
 
-/// The reply an agent is owed once the reload in force ends.
+/// The reply an agent is owed once the reload in force ends: `Done` once the
+/// file is applied, else why it was not.
 #[derive(Debug)]
 pub(crate) struct Reload;
-
-impl Reload {
-    /// A reload an agent waits for: answered `Done` once the file is
-    /// applied, or with why it was not.
-    pub(crate) fn agent() -> Box<dyn Awaiting> {
-        Box::new(Reload)
-    }
-}
 
 impl Awaiting for Reload {
     fn end(self: Box<Self>, state: &mut State, ticket: Ticket, why: End) {

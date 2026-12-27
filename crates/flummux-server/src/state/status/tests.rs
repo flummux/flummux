@@ -711,20 +711,14 @@ fn a_tick_starts_each_command_once() {
     assert_eq!(runs(&mut h), [] as [String; 0], "both still run");
 }
 
-/// Reports that the run of `a` printed `up`, checks the bar shows it and
-/// that the next tick runs `a` again.
-fn report_up_then_rerun(h: &mut Harness) {
-    report(h, "a", Some("up"));
-    assert!(h.state.status.stale);
-    assert_eq!(text(&line_of(h).right), "up");
-    next_tick(h);
-    assert_eq!(runs(h), ["a"]);
-}
-
 #[test]
 fn a_report_shows_the_output_and_frees_the_command() {
     let mut h = ticked("#(a)");
-    report_up_then_rerun(&mut h);
+    report(&mut h, "a", Some("up"));
+    assert!(h.state.status.stale);
+    assert_eq!(text(&line_of(&h).right), "up");
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["a"]);
 }
 
 #[test]
@@ -754,7 +748,7 @@ fn a_report_for_a_command_no_longer_configured_is_ignored() {
 
 /// A format that runs the 16 commands `{prefix}0` to `{prefix}15`.
 fn all(prefix: char) -> String {
-    let commands: Vec<String> = (0..16).map(|n| format!("#({prefix}{n})")).collect();
+    let commands: Vec<String> = named(prefix).iter().map(|c| format!("#({c})")).collect();
     commands.concat()
 }
 
@@ -935,29 +929,25 @@ fn shown(h: &Harness) -> bool {
 
 /// The configurations the reloads apply: `ReloadA`'s, `ReloadB`'s and
 /// `ReloadOff`'s.
-struct Reloads([ServerConfig; 3]);
-
-impl Reloads {
-    fn new() -> Reloads {
-        Reloads([
-            sixteen('a', 0, Status::On),
-            sixteen('b', 1, Status::On),
-            sixteen('b', 1, Status::Off),
-        ])
-    }
+fn reload_configs() -> [ServerConfig; 3] {
+    [
+        sixteen('a', 0, Status::On),
+        sixteen('b', 1, Status::On),
+        sixteen('b', 1, Status::Off),
+    ]
 }
 
 /// Makes `event` happen to `h`, reloading from `reloads`.
-fn happen(h: &mut Harness, reloads: &Reloads, event: Event) {
+fn happen(h: &mut Harness, reloads: &[ServerConfig; 3], event: Event) {
     match event {
         Event::Attach => {
             h.attach(1, Some("a")).unwrap();
         }
         Event::Detach if h.state.clients[&ClientId(1)].attached.is_some() => h.detach(1),
         Event::Detach => {}
-        Event::ReloadA => h.state.apply_config(reloads.0[0].clone()),
-        Event::ReloadB => h.state.apply_config(reloads.0[1].clone()),
-        Event::ReloadOff => h.state.apply_config(reloads.0[2].clone()),
+        Event::ReloadA => h.state.apply_config(reloads[0].clone()),
+        Event::ReloadB => h.state.apply_config(reloads[1].clone()),
+        Event::ReloadOff => h.state.apply_config(reloads[2].clone()),
         Event::RunsEnd => end_every_run(h),
         Event::Tick => {
             h.clock.advance(Duration::from_secs(1));
@@ -988,7 +978,7 @@ fn check_starts(h: &mut Harness, events: &[Event]) {
 
 /// Shows the bar, then ends runs and ticks if due, without the clock
 /// moving, until no run goes on: every configured command must have run.
-fn check_every_command_runs(h: &mut Harness, reloads: &Reloads, events: &[Event]) {
+fn check_every_command_runs(h: &mut Harness, reloads: &[ServerConfig; 3], events: &[Event]) {
     if h.state.config.status.position.is_none() {
         happen(h, reloads, Event::ReloadB);
     }
@@ -1022,9 +1012,9 @@ fn every_order_of_events_keeps_the_status_command_invariants() {
             })
             .collect();
     }
-    let reloads = Reloads::new();
+    let reloads = reload_configs();
     for events in orders {
-        let start = reloads.0[1].clone();
+        let start = reloads[1].clone();
         let (mut h, _rx) = Harness::viewing_configured(start, INPUT_BACKLOG, Size::new(80, 24));
         for (done, event) in events.iter().enumerate() {
             happen(&mut h, &reloads, *event);

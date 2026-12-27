@@ -116,13 +116,7 @@ impl Boxes {
         let at = self.insert(up);
         let rows = feed::layout(&self.shown, screen);
         if !rows.iter().any(|&(number, _)| number == nth) {
-            let expiry = self.shown.remove(at).due;
-            return vec![Unshown {
-                notice,
-                layer,
-                expiry,
-                nth,
-            }];
+            return Vec::from_iter(self.shown.remove(at).into_unshown());
         }
         self.apply_rows(&rows);
         self.note_who_has_keys(now);
@@ -146,15 +140,8 @@ impl Boxes {
             }
         });
         displaced
-            .filter_map(|up| match up.float.body {
-                Body::Message(notice) if up.float.layer == Layer::Warning => Some(Unshown {
-                    notice,
-                    layer: MessageLayer::Warning,
-                    expiry: up.due,
-                    nth: up.nth,
-                }),
-                _ => None,
-            })
+            .filter(|up| up.float.layer == Layer::Warning)
+            .filter_map(Shown::into_unshown)
             .collect()
     }
 
@@ -357,15 +344,8 @@ impl Boxes {
         for mut up in std::mem::take(&mut self.shown) {
             if up.lay_out_on(screen, position) {
                 self.shown.push(up);
-            } else if let Some(layer) = up.float.layer.of_messages()
-                && let Body::Message(notice) = up.float.body
-            {
-                unshown.push(Unshown {
-                    notice,
-                    layer,
-                    expiry: up.due,
-                    nth: up.nth,
-                });
+            } else if up.float.layer.holds_messages() {
+                unshown.extend(up.into_unshown());
             } else {
                 gone.push((up, Ending::CannotShow));
             }

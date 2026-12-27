@@ -7,33 +7,6 @@ use super::*;
 use crate::command::{Actor, Axis, Command};
 use crate::testing::config_from;
 
-/// The texts of the clipboards queued for client `n` since the last look.
-fn clipboards(wire: &mut Wire, n: u64) -> Vec<String> {
-    wire.queued(n)
-        .into_iter()
-        .filter_map(|msg| match msg {
-            ServerMessage::SetClipboard { text } => Some(text),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The error the command line `line` from client `n` gives.
-fn refusal(wire: &mut Wire, n: u64, line: &[&str]) -> Option<String> {
-    wire.request(n, command(line, None));
-    match wire.queued(n).as_slice() {
-        [ServerMessage::CommandResult { error, .. }] => error.clone(),
-        told => panic!("{line:?}: {told:?}"),
-    }
-}
-
-/// What has been typed into `%pane` since the last look.
-fn typed(wire: &Wire, pane: u32) -> Vec<u8> {
-    let mut receivers = wire.receivers.lock().unwrap();
-    let writer = receivers.get_mut(&PaneId(pane)).expect("the pane started");
-    writer.take_written()
-}
-
 /// Command-line client 1 and the detached sessions `names`, each with its
 /// pane started, `%0` first.
 fn detached(config: ServerConfig, names: &[&str]) -> Wire {
@@ -66,8 +39,8 @@ fn attached_twice() -> Wire {
 /// Asserts that client 2, used last, was sent `text` for its clipboard and
 /// client 3 nothing.
 fn assert_only_the_latest_got(wire: &mut Wire, text: &str) {
-    assert_eq!(clipboards(wire, 2), [text]);
-    assert_eq!(clipboards(wire, 3), [] as [&str; 0]);
+    assert_eq!(wire.clipboards(2), [text]);
+    assert_eq!(wire.clipboards(3), [] as [&str; 0]);
 }
 
 #[test]
@@ -84,10 +57,10 @@ fn set_buffer_from_the_cli_needs_no_session() {
     assert_eq!(wire.command_line(1, &["delete-buffer"]), "");
     assert_eq!(wire.command_line(1, &["lsb"]), "m: 3 bytes: \"a\\011b\"\n");
     let no_buffer = Some("no buffer".to_owned());
-    assert_eq!(refusal(&mut wire, 1, &["delete-buffer"]), no_buffer);
+    assert_eq!(wire.run(1, &["delete-buffer"], None), no_buffer);
     let no_sessions = Some("no sessions".to_owned());
     for line in [&["set-buffer", "-w", "x"][..], &["paste-buffer"]] {
-        assert_eq!(refusal(&mut wire, 1, line), no_sessions, "{line:?}");
+        assert_eq!(wire.run(1, line, None), no_sessions, "{line:?}");
     }
 }
 
@@ -124,8 +97,8 @@ fn set_buffer_w_from_a_key_goes_to_the_pressing_client() {
     wire.attach(2, "w");
     wire.attach(3, "w");
     press(&mut wire, 2, b'y');
-    assert_eq!(clipboards(&mut wire, 2), ["yank"]);
-    assert_eq!(clipboards(&mut wire, 3), [] as [&str; 0]);
+    assert_eq!(wire.clipboards(2), ["yank"]);
+    assert_eq!(wire.clipboards(3), [] as [&str; 0]);
 }
 
 #[test]
@@ -147,11 +120,11 @@ fn paste_buffer_from_the_cli_targets_the_active_pane() {
     wire.state.start_queued_panes();
     wire.command_line(1, &["set-buffer", "a\nb"]);
     assert_eq!(wire.command_line(1, &["paste-buffer"]), "");
-    assert_eq!(typed(&wire, 1), b"a\rb");
+    assert_eq!(wire.typed(1), b"a\rb");
     assert_eq!(wire.command_line(1, &["pasteb", "-r", "-t", "%0"]), "");
-    assert_eq!(typed(&wire, 0), b"a\nb");
-    assert_eq!(typed(&wire, 1), b"");
-    let gone = refusal(&mut wire, 1, &["paste-buffer", "-t", "%9"]);
+    assert_eq!(wire.typed(0), b"a\nb");
+    assert_eq!(wire.typed(1), b"");
+    let gone = wire.run(1, &["paste-buffer", "-t", "%9"], None);
     assert_eq!(gone, Some("can't find pane: %9".to_owned()));
 }
 
@@ -162,8 +135,8 @@ fn prefix_bracket_pastes_into_the_pressing_clients_pane() {
     wire.state.pane_output(PaneId(1), b"\x1b[?2004h");
     wire.command_line(1, &["set-buffer", "ls\n"]);
     press(&mut wire, 2, b']');
-    assert_eq!(typed(&wire, 1), b"\x1b[200~ls\r\x1b[201~");
-    assert_eq!(typed(&wire, 0), b"");
+    assert_eq!(wire.typed(1), b"\x1b[200~ls\r\x1b[201~");
+    assert_eq!(wire.typed(0), b"");
     press(&mut wire, 2, b'-');
     assert_eq!(wire.command_line(1, &["list-buffers"]), "");
 }

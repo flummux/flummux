@@ -17,7 +17,7 @@ impl State {
         if pane != found.active {
             found.zoomed = false;
             set_active(found, pane);
-            self.relayout(session);
+            self.mark_dirty(session);
         }
         Ok(Outcome::PaneSelected { pane })
     }
@@ -34,7 +34,7 @@ impl State {
             .resize_pane(pane, direction, cells)
             .map_err(layout_error)?;
         window.zoomed = false;
-        self.relayout(loc.session);
+        self.mark_dirty(loc.session);
         Ok(Outcome::PaneResized)
     }
 
@@ -45,7 +45,7 @@ impl State {
         }
         found.zoomed = !found.zoomed;
         let zoomed = found.zoomed;
-        self.relayout(session);
+        self.mark_dirty(session);
         Ok(Outcome::ZoomToggled { zoomed })
     }
 }

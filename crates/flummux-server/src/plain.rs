@@ -26,25 +26,6 @@ enum Mode {
     StrEscape,
 }
 
-/// Where the stripper puts the text it keeps.
-trait Sink {
-    /// Takes one character of text.
-    fn put(&mut self, c: char);
-}
-
-impl Sink for String {
-    fn put(&mut self, c: char) {
-        self.push(c);
-    }
-}
-
-/// A sink that keeps nothing.
-struct Discard;
-
-impl Sink for Discard {
-    fn put(&mut self, _: char) {}
-}
-
 /// Strips bytes to plain text, one read at a time.
 ///
 /// Where a read ends never changes the text: an unfinished sequence,
@@ -64,21 +45,21 @@ pub(crate) struct Plain {
 impl Plain {
     /// Appends the plain text of `bytes` to `out`.
     pub(crate) fn push(&mut self, bytes: &[u8], out: &mut String) {
-        self.strip(bytes, out);
+        self.strip(bytes, &mut |c| out.push(c));
     }
 
     /// Strips `bytes` only to keep its place, building no text.
     pub(crate) fn pass(&mut self, bytes: &[u8]) {
-        self.strip(bytes, &mut Discard);
+        self.strip(bytes, &mut |_| {});
     }
 
-    fn strip(&mut self, bytes: &[u8], out: &mut impl Sink) {
+    fn strip(&mut self, bytes: &[u8], out: &mut impl FnMut(char)) {
         for &byte in bytes {
             self.byte(byte, out);
         }
     }
 
-    fn byte(&mut self, byte: u8, out: &mut impl Sink) {
+    fn byte(&mut self, byte: u8, out: &mut impl FnMut(char)) {
         let after_cr = std::mem::take(&mut self.after_cr);
         if after_cr && byte == b'\r' {
             self.after_cr = true;
@@ -108,7 +89,7 @@ impl Plain {
         }
     }
 
-    fn ground(&mut self, byte: u8, out: &mut impl Sink) {
+    fn ground(&mut self, byte: u8, out: &mut impl FnMut(char)) {
         if !self.held.is_empty() {
             if byte & 0xc0 == 0x80 {
                 self.held.push(byte);
@@ -128,19 +109,19 @@ impl Plain {
     }
 
     /// A byte below 0x80 outside any sequence, or a control inside one.
-    fn control(&mut self, byte: u8, out: &mut impl Sink) {
+    fn control(&mut self, byte: u8, out: &mut impl FnMut(char)) {
         match byte {
-            b'\n' | b'\t' => out.put(char::from(byte)),
+            b'\n' | b'\t' => out(char::from(byte)),
             b'\r' => {
-                out.put('\n');
+                out('\n');
                 self.after_cr = true;
             }
             0x00..=0x1f | DEL => {}
-            _ => out.put(char::from(byte)),
+            _ => out(char::from(byte)),
         }
     }
 
-    fn escape(&mut self, byte: u8, out: &mut impl Sink) {
+    fn escape(&mut self, byte: u8, out: &mut impl FnMut(char)) {
         if self.interrupts(byte, out) {
             return;
         }
@@ -156,7 +137,7 @@ impl Plain {
         }
     }
 
-    fn csi(&mut self, byte: u8, out: &mut impl Sink) {
+    fn csi(&mut self, byte: u8, out: &mut impl FnMut(char)) {
         if !self.interrupts(byte, out) && (0x40..=0x7e).contains(&byte) {
             self.mode = Mode::Ground;
         }
@@ -166,7 +147,7 @@ impl Plain {
     /// that every such sequence treats alike, and says whether it was: ESC
     /// begins a new sequence, a C0 control acts as it does in text, and a
     /// byte past 0x7f ends the sequence and is text.
-    fn interrupts(&mut self, byte: u8, out: &mut impl Sink) -> bool {
+    fn interrupts(&mut self, byte: u8, out: &mut impl FnMut(char)) -> bool {
         match byte {
             ESC => self.mode = Mode::Escape,
             0x00..=0x1f => self.control(byte, out),
@@ -189,7 +170,7 @@ impl Plain {
 
     /// Emits the held bytes once they make a whole character, or once they
     /// are known to be invalid.
-    fn finish_held(&mut self, out: &mut impl Sink) {
+    fn finish_held(&mut self, out: &mut impl FnMut(char)) {
         let wanted = match self.held[0] {
             0xc2..=0xdf => 2,
             0xe0..=0xef => 3,
@@ -203,17 +184,17 @@ impl Plain {
                 Ok(text) => text
                     .chars()
                     .filter(|c| !('\u{80}'..='\u{9f}').contains(c))
-                    .for_each(|c| out.put(c)),
-                Err(_) => out.put(char::REPLACEMENT_CHARACTER),
+                    .for_each(out),
+                Err(_) => out(char::REPLACEMENT_CHARACTER),
             }
             self.held.clear();
         }
     }
 
     /// Emits a replacement character for held bytes that never completed.
-    fn flush_held(&mut self, out: &mut impl Sink) {
+    fn flush_held(&mut self, out: &mut impl FnMut(char)) {
         if !self.held.is_empty() {
-            out.put(char::REPLACEMENT_CHARACTER);
+            out(char::REPLACEMENT_CHARACTER);
             self.held.clear();
         }
     }

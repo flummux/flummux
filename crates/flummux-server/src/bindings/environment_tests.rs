@@ -40,7 +40,7 @@ fn a_binding_expands_its_formats_at_any_depth() {
         "choose-tree -F '#S $NAME'",
         environment,
     ) {
-        Ok(Binding::ChooseTree(options)) => options.format().clone(),
+        Ok(Binding::ChooseTree(options)) => options.format,
         other => panic!("{other:?}"),
     };
     for environment in [Some(&environment()), None] {
@@ -62,10 +62,9 @@ fn a_binding_leaves_the_groups_of_a_replacement_alone() {
 #[test]
 fn a_template_expands_when_a_line_is_chosen_only_if_the_config_holds_it() {
     let chosen = |tree: Result<Binding, CommandLineError>| match tree {
-        Ok(Binding::ChooseTree(options)) => options
-            .template()
-            .unwrap()
-            .binding_for(Item::Pane(PaneId(7))),
+        Ok(Binding::ChooseTree(options)) => {
+            options.template.unwrap().binding_for(Item::Pane(PaneId(7)))
+        }
         other => panic!("{other:?}"),
     };
     let template = "display-message '$NAME %%'";

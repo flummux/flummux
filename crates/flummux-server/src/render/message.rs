@@ -1,15 +1,14 @@
 //! The message row: text drawn over one row of a client's frame, the status
 //! bar's, or the bottom one without a bar.
 
-use flummux_protocol::{Attrs, Cell, Color, Size};
+use flummux_protocol::{Attrs, Cell, Color, Size, Style};
 
-use super::BorderStyle;
 use super::text::{Wrap, clusters, styled_cells, wrap};
 use crate::format::Span;
 
 /// The message row's own style: reverse video in the default colours. A
 /// message's `#[default]` returns to it, and the row is padded in it.
-pub(crate) const MESSAGE_STYLE: BorderStyle = BorderStyle {
+pub(crate) const MESSAGE_STYLE: Style = Style {
     fg: Color::Default,
     bg: Color::Default,
     attrs: Attrs::REVERSE,
@@ -21,14 +20,14 @@ pub(super) fn joined_text(spans: &[Span]) -> String {
 }
 
 /// Each character of `spans` in order, with its style.
-pub(super) fn styled_chars(spans: &[Span]) -> impl Iterator<Item = (char, BorderStyle)> {
+pub(super) fn styled_chars(spans: &[Span]) -> impl Iterator<Item = (char, Style)> {
     spans
         .iter()
         .flat_map(|span| span.text.chars().map(|c| (c, span.style)))
 }
 
 /// `chars` as spans, one for each run of characters in the same style.
-pub(super) fn spans_of(chars: impl Iterator<Item = (char, BorderStyle)>) -> Vec<Span> {
+pub(super) fn spans_of(chars: impl Iterator<Item = (char, Style)>) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     for (c, style) in chars {
         match spans.last_mut() {
@@ -52,8 +51,7 @@ pub(super) fn wrap_spans(spans: &[Span], cols: u16) -> Vec<Vec<Cell>> {
     let mut styles = styled_chars(spans).map(|(_, style)| style);
     let mut rows = Vec::new();
     for paragraph in text.split('\n') {
-        let in_paragraph: Vec<BorderStyle> =
-            styles.by_ref().take(paragraph.chars().count()).collect();
+        let in_paragraph: Vec<Style> = styles.by_ref().take(paragraph.chars().count()).collect();
         styles.next();
         rows.extend(wrap_paragraph(paragraph, &in_paragraph, cols));
     }
@@ -65,7 +63,7 @@ pub(super) fn wrap_spans(spans: &[Span], cols: u16) -> Vec<Vec<Cell>> {
 /// cluster of the text or puts one other in its place, but for the lone
 /// space a break is made at, so the clusters of its lines are paired with
 /// those of the text.
-fn wrap_paragraph(text: &str, styles: &[BorderStyle], cols: u16) -> Vec<Vec<Cell>> {
+fn wrap_paragraph(text: &str, styles: &[Style], cols: u16) -> Vec<Vec<Cell>> {
     let mut at = 0;
     let mut source = clusters(text)
         .map(|cluster| {
@@ -92,29 +90,16 @@ fn wrap_paragraph(text: &str, styles: &[BorderStyle], cols: u16) -> Vec<Vec<Cell
 }
 
 /// Draws `cells`, laid out by [`styled_cells`](super::styled_cells) for the
-/// width of `size`, over the last row of `frame`, a grid of `size`, and pads
+/// width of `size`, over the row `row` of `frame`, a grid of `size`, and pads
 /// the rest of the row with blanks in [`MESSAGE_STYLE`]: the whole row is the
-/// message's.
-pub(crate) fn overlay_message(frame: &mut [Cell], size: Size, cells: &[Cell]) {
-    if let Some(last) = size.rows.checked_sub(1) {
-        overlay_message_at(frame, size, last, cells);
-    }
-}
-
-/// Like [`overlay_message`], over the row `row` of `frame` instead of the
-/// last. A row outside the frame is left alone.
+/// message's. A row outside the frame is left alone.
 pub(crate) fn overlay_message_at(frame: &mut [Cell], size: Size, row: u16, cells: &[Cell]) {
     let cols = usize::from(size.cols);
     let first = usize::from(row) * cols;
     let Some(row) = frame.get_mut(first..first + cols) else {
         return;
     };
-    let pad = Cell {
-        fg: MESSAGE_STYLE.fg,
-        bg: MESSAGE_STYLE.bg,
-        attrs: MESSAGE_STYLE.attrs,
-        ..Cell::blank()
-    };
+    let pad = MESSAGE_STYLE.cell(' ');
     let mut laid_out = cells.iter();
     for cell in row {
         *cell = laid_out.next().cloned().unwrap_or_else(|| pad.clone());

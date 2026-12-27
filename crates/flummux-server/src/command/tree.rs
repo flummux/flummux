@@ -10,58 +10,25 @@ use crate::format::Format;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeOptions {
     /// Which items start folded.
-    collapsed: Collapsed,
+    pub(crate) collapsed: Collapsed,
     /// The text after each line's name, expanded against the line's row.
-    format: Format,
+    pub(crate) format: Format,
     /// The command line a choice runs; `None`: choosing goes to the item.
-    template: Option<Template>,
+    pub(crate) template: Option<Template>,
     /// What starts under the list.
-    preview: Preview,
+    pub(crate) preview: Preview,
 }
 
-impl TreeOptions {
-    /// Options that fold by `collapsed`, draw each line with `format` and
-    /// run `template` on a choice, with no preview.
-    pub(crate) fn new(collapsed: Collapsed, format: Format, template: Option<Template>) -> Self {
-        TreeOptions {
-            collapsed,
-            format,
-            template,
-            preview: Preview::Off,
-        }
-    }
-
-    /// These options with `preview` under the list.
-    pub(crate) fn with_preview(self, preview: Preview) -> Self {
-        TreeOptions { preview, ..self }
-    }
-
-    /// Which items start folded.
-    pub(crate) fn collapsed(&self) -> Collapsed {
-        self.collapsed
-    }
-
-    /// The text after each line's name.
-    pub(crate) fn format(&self) -> &Format {
-        &self.format
-    }
-
-    /// The command line a choice runs, if any.
-    pub(crate) fn template(&self) -> Option<&Template> {
-        self.template.as_ref()
-    }
-
-    /// What starts under the list.
-    pub(crate) fn preview(&self) -> Preview {
-        self.preview
-    }
-}
-
-/// Options for a tree with nothing folded, each line its pane id, and
-/// `template`.
+/// Options for a tree with nothing folded, each line its pane id, no
+/// preview, and `template`.
 #[cfg(test)]
 pub(crate) fn tree_options(template: Option<Template>) -> TreeOptions {
     use crate::format::Scope;
     let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree");
-    TreeOptions::new(Collapsed::Nothing, format.unwrap(), template)
+    TreeOptions {
+        collapsed: Collapsed::Nothing,
+        format: format.unwrap(),
+        template,
+        preview: Preview::Off,
+    }
 }

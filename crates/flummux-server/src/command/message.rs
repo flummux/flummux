@@ -17,9 +17,10 @@ pub struct MessageOverrides {
     pub lasts: Option<Option<Duration>>,
 }
 
-/// A setting whose values have names, those the configuration gives them.
+/// A set of values with names, those the configuration or a command line
+/// gives them.
 pub(crate) trait Named: Copy + 'static {
-    /// Every value, in the order an error lists them.
+    /// Every value, in the order an error lists them or a cycle visits them.
     const ALL: &'static [Self];
 
     /// The name of this value.
@@ -31,21 +32,23 @@ pub(crate) trait Named: Copy + 'static {
     }
 }
 
-/// Implements [`Named`] for `$setting`, whose every value is listed with its
+/// Implements [`Named`] for `$values`, whose every value is listed with its
 /// name.
 macro_rules! named {
-    ($setting:ident { $($value:ident => $name:literal),+ $(,)? }) => {
-        impl Named for $setting {
-            const ALL: &'static [Self] = &[$($setting::$value),+];
+    ($values:ident { $($value:ident => $name:literal),+ $(,)? }) => {
+        impl Named for $values {
+            const ALL: &'static [Self] = &[$($values::$value),+];
 
             fn name(self) -> &'static str {
                 match self {
-                    $($setting::$value => $name,)+
+                    $($values::$value => $name,)+
                 }
             }
         }
     };
 }
+
+pub(super) use named;
 
 named!(MessageType {
     Box => "box",

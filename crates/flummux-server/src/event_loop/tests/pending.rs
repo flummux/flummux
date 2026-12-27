@@ -4,7 +4,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, PanesOf};
 
-use super::agent::{created, reply, split};
+use super::agent::{FULL, created, reply, split};
 use super::wire::Wire;
 use super::*;
 use crate::state::{Probe, Ticket};
@@ -17,10 +17,6 @@ const AGENT: u64 = 2;
 const OUTSIDER: u64 = 3;
 /// What a cancelled request is answered.
 const CANCELLED: &str = "request cancelled";
-/// What an agent with 32 replies waiting is told for any request but
-/// `Cancel`.
-const FULL: &str = "too many requests waiting for a reply, at most 32 at once: \
-                    cancel one or wait for one to be answered";
 
 /// A state run step by step with client 1, a person attached to session
 /// `w`, whose `%0` has started, client 2, agent 0, started in `%0`, and

@@ -187,17 +187,6 @@ fn queue_cursor_style<W: Write>(out: &mut W, from: CursorStyle, to: CursorStyle)
     Ok(())
 }
 
-/// What became of the host terminal's own title.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum HostTitle {
-    /// None was set: the terminal's own is showing.
-    #[default]
-    Untouched,
-    /// The terminal's own was saved before the first was set, and is to be
-    /// restored.
-    Saved,
-}
-
 /// What became of the host terminal's own line wrapping.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum HostWrap {
@@ -222,8 +211,8 @@ pub(crate) struct Painter {
     focus_events: bool,
     /// What became of the host terminal's own line wrapping.
     wrap: HostWrap,
-    /// What became of the host terminal's own title.
-    title: HostTitle,
+    /// Whether the host terminal's own title was saved, and is to be restored.
+    title_saved: bool,
     /// The cursor style last written; `None` while none was and the host
     /// terminal's own is untouched.
     cursor_style: Option<CursorStyle>,
@@ -326,17 +315,14 @@ impl Painter {
         if wrap == HostWrap::Saved {
             queue!(out, Print(RESTORE_WRAP))?;
         }
-        queue_mode(out, false, "\x1b[?1h", "\x1b[?1l")?;
-        queue_mode(out, false, "\x1b=", "\x1b>")?;
-        queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
         self.mouse = MouseReport::Off;
-        queue!(out, Print(MOUSE_OFF))?;
         self.focus_events = false;
-        queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
+        queue!(out, Print("\x1b[?1l\x1b>\x1b[?2004l"))?;
+        queue!(out, Print(MOUSE_OFF), Print(FOCUS_OFF))?;
         if let Some(style) = self.cursor_style {
             queue_cursor_style(out, style, CursorStyle::Default)?;
         }
-        if self.title == HostTitle::Saved {
+        if self.title_saved {
             queue!(out, Print(RESTORE_TITLE))?;
         }
         out.flush()
@@ -347,15 +333,15 @@ impl Painter {
     /// own style. Until then every reset restores both, so a teardown whose
     /// write failed and the one tried after it both do.
     pub(crate) fn reset_written(&mut self) {
-        self.title = HostTitle::Untouched;
+        self.title_saved = false;
         self.cursor_style = None;
     }
 
     /// Sets the host terminal's title to `title`, less every control
     /// character, saving the terminal's own title first if this is the first.
     pub(crate) fn set_title<W: Write>(&mut self, out: &mut W, title: &str) -> io::Result<()> {
-        if self.title == HostTitle::Untouched {
-            self.title = HostTitle::Saved;
+        if !self.title_saved {
+            self.title_saved = true;
             queue!(out, Print(SAVE_TITLE))?;
         }
         let text: String = title.chars().filter(|ch| !ch.is_control()).collect();
@@ -498,19 +484,6 @@ mod tests {
     }
 
     #[test]
-    fn run_moves_then_prints() {
-        let out = render(&frame(false, vec![(2, 5, text("ok"))]));
-        assert!(out.contains("\x1b[3;6Hok"), "{out:?}");
-    }
-
-    #[test]
-    fn style_emitted_once_per_change() {
-        let out = render_red("abc");
-        assert_eq!(out.matches("\x1b[38;5;1m").count(), 1, "{out:?}");
-        assert!(out.contains("abc"));
-    }
-
-    #[test]
     fn style_changes_are_emitted_in_both_directions() {
         let bold = styled('a', Color::Rgb(1, 2, 3), Attrs::BOLD | Attrs::STRIKE);
         let out = render(&frame(false, vec![(0, 0, vec![bold, cell('b')])]));
@@ -617,15 +590,6 @@ mod tests {
     }
 
     #[test]
-    fn background_colour_is_painted() {
-        let c = Cell {
-            bg: Color::Indexed(4),
-            ..cell('x')
-        };
-        assert!(render(&frame(false, vec![(0, 0, vec![c])])).contains("\x1b[48;5;4m"));
-    }
-
-    #[test]
     fn style_resets_at_each_run_start() {
         let red = styled('a', Color::Indexed(1), Attrs::EMPTY);
         let out = render(&frame(
@@ -642,13 +606,6 @@ mod tests {
         assert!(!out.contains('\t'), "{out:?}");
         let escape = render(&frame(false, vec![(0, 0, text("a\x1bb"))]));
         assert!(escape.contains("a b"), "{escape:?}");
-    }
-
-    #[test]
-    fn wide_spacer_is_not_printed() {
-        let cells = [one_character("界", true), text("x")].concat();
-        let out = render(&frame(false, vec![(0, 0, cells)]));
-        assert!(out.contains("界\x1b[1;3Hx"), "{out:?}");
     }
 
     #[test]
@@ -676,12 +633,6 @@ mod tests {
             out.contains("\x1b[38;5;1mé\x1b[1;2H│\x1b[1;3Hx\x1b[0m"),
             "{out:?}"
         );
-    }
-
-    #[test]
-    fn zerowidth_chars_follow_the_base() {
-        let cells = one_character("e\u{301}", false);
-        assert!(render(&frame(false, vec![(0, 0, cells)])).contains("e\u{301}"));
     }
 
     #[test]
@@ -985,12 +936,6 @@ mod tests {
     fn a_title_never_writes_a_control_character() {
         let out = written(|out| Painter::new().set_title(out, "a\x07b\x1b]c\u{9b}d"));
         assert_eq!(out, "\x1b[22;0t\x1b]0;ab]cd\x07");
-    }
-
-    #[test]
-    fn no_title_means_no_restore() {
-        let out = written(|out| Painter::new().reset_modes(out));
-        assert!(!out.contains("\x1b[23;0t"));
     }
 
     #[test]

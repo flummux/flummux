@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use flummux_config::{Options, Status, StatusPosition};
+use flummux_protocol::Style;
 
 use crate::command::PaneFields;
 use crate::format::{Format, Reading, UserOptions, Variable};
-use crate::render::{BorderStyle, parse_style};
-use crate::settings::{SettingsError, option_place};
+use crate::render::parse_style;
+use crate::settings::{SettingsError, at_most, option_place};
 
 /// The most different `#(command)`s the status formats may hold together.
 pub(crate) const MAX_STATUS_COMMANDS: usize = 16;
@@ -26,7 +27,7 @@ pub(crate) struct StatusOptions {
     /// Time between ticks; `None` ticks once only.
     pub(crate) interval: Option<Duration>,
     /// The style every part starts in, and of the cells the parts leave.
-    pub(crate) style: BorderStyle,
+    pub(crate) style: Style,
     /// `status-left`.
     pub(crate) left: Format,
     /// The most cells `status-left` takes.
@@ -66,12 +67,11 @@ impl StatusOptions {
         user: &UserOptions,
         reading: &mut Reading,
     ) -> Result<StatusOptions, SettingsError> {
-        if options.status_interval > MAX_STATUS_INTERVAL {
-            return Err(SettingsError::option(
-                "status-interval",
-                format!("cannot exceed {MAX_STATUS_INTERVAL}"),
-            ));
-        }
+        at_most(
+            "status-interval",
+            options.status_interval,
+            MAX_STATUS_INTERVAL,
+        )?;
         let style = parse_style(&options.status_style)
             .map_err(|message| SettingsError::option("status-style", message))?;
         let mut commands = Vec::new();

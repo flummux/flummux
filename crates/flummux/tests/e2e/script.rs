@@ -22,15 +22,6 @@ async fn work_showing(h: &Harness, script: &str, shown: &str) -> Terminal {
     term
 }
 
-/// Stops the server from the command line and checks `term`, its one
-/// attached client, held so its last words survive it exiting while
-/// `kill-server` runs, says so and exits cleanly.
-async fn kill_server(h: &Harness, mut term: Terminal) {
-    h.script_ok(&["kill-server"]).await;
-    term.release_after("[server exited]").await;
-    h.server_exits().await;
-}
-
 #[tokio::test]
 async fn a_script_lists_and_captures_what_it_created_then_stops_the_server() {
     let h = Harness::new("sc");
@@ -67,7 +58,7 @@ async fn a_script_lists_and_captures_what_it_created_then_stops_the_server() {
         stderr(&no_p)
     );
 
-    kill_server(&h, term).await;
+    h.stop_server_under(term).await;
 }
 
 #[tokio::test]
@@ -79,8 +70,7 @@ async fn a_failed_read_writes_its_error_to_stderr_only() {
     assert!(failed.stdout.is_empty(), "{:?}", failed.stdout);
     assert_eq!(stderr(&failed), "flummux: can't find session: nope\n");
 
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 #[tokio::test]
@@ -113,5 +103,5 @@ async fn capture_with_escapes_keeps_the_colours_a_pane_printed() {
     let plain = h.script_ok(&["capture-pane", "-p", "-t", "work"]).await;
     assert_eq!(plain.lines().next(), Some("RED plain"), "{plain:?}");
 
-    kill_server(&h, term).await;
+    h.stop_server_under(term).await;
 }

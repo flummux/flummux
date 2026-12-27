@@ -29,16 +29,15 @@ pub(crate) use floating::{
     NoticeLabels, Panel, draw_panel, full_panel, lay_out, lay_out_notice, overlay_float,
 };
 pub(crate) use highlight::{Cue, PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
-pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at};
+pub(crate) use message::{MESSAGE_STYLE, overlay_message_at};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
 pub(crate) use preview::{Column, preview_rows};
 pub(crate) use question::{lay_out_question, lay_out_summary};
 pub(crate) use ripple::MAX_RIPPLE_DEPTH;
 pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};
-pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
-pub(crate) use style::{StyleWord, apply_style, parse_style, parse_style_words};
+pub(crate) use style::{StyleWord, apply_style, parse_style, parse_style_words, restyle};
 pub(crate) use text::{Cluster, Wrap, clusters, styled_cells, text_width};
 pub(crate) use tree::{Glyphs, line_cells};
 
@@ -78,31 +77,6 @@ pub(crate) fn diff(prev: Option<&Grid>, next: &Grid) -> FrameUpdate {
     }
 }
 
-/// Marks the partner of every dirty half of a wide character dirty too, so
-/// a `Wide` cell and its `WideSpacer` are always sent together.
-fn pair_wide_halves(row: &[Cell], dirty: &mut [bool]) {
-    // Reading from a copy keeps the result independent of the scan order.
-    let changed = dirty.to_vec();
-    for (col, cell) in row.iter().enumerate() {
-        if !changed[col] {
-            continue;
-        }
-        match cell.width {
-            CellWidth::Wide => {
-                if let Some(d) = dirty.get_mut(col + 1) {
-                    *d = true;
-                }
-            }
-            CellWidth::WideSpacer => {
-                if let Some(d) = col.checked_sub(1).and_then(|c| dirty.get_mut(c)) {
-                    *d = true;
-                }
-            }
-            CellWidth::Normal => {}
-        }
-    }
-}
-
 /// Builds a run from `cells` starting at `col`.
 fn run(row: usize, col: usize, cells: &[Cell]) -> CellRun {
     CellRun {
@@ -113,18 +87,26 @@ fn run(row: usize, col: usize, cells: &[Cell]) -> CellRun {
     }
 }
 
-/// Appends one run per maximal changed span of a row.
+/// Appends one run per maximal changed span of a row. The partner of a
+/// changed half of a wide character counts as changed too, so a `Wide` cell
+/// and its `WideSpacer` are always sent together.
 fn changed_runs(row: usize, old: &[Cell], new: &[Cell], runs: &mut Vec<CellRun>) {
-    let mut dirty: Vec<bool> = old.iter().zip(new).map(|(a, b)| a != b).collect();
-    pair_wide_halves(new, &mut dirty);
+    let changed = |col: usize| old[col] != new[col];
+    let half_changed =
+        |col: usize, half| new.get(col).is_some_and(|c| c.width == half) && changed(col);
+    let dirty = |col: usize| {
+        changed(col)
+            || (col > 0 && half_changed(col - 1, CellWidth::Wide))
+            || half_changed(col + 1, CellWidth::WideSpacer)
+    };
     let mut col = 0;
-    while col < dirty.len() {
-        if !dirty[col] {
+    while col < new.len() {
+        if !dirty(col) {
             col += 1;
             continue;
         }
         let start = col;
-        while col < dirty.len() && dirty[col] {
+        while col < new.len() && dirty(col) {
             col += 1;
         }
         runs.push(run(row, start, &new[start..col]));

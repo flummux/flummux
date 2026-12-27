@@ -44,12 +44,7 @@ impl View {
         let size = snapshot.size;
         Self {
             panes: vec![PaneView {
-                rect: Rect {
-                    col: 0,
-                    row: 0,
-                    cols: size.cols,
-                    rows: size.rows,
-                },
+                rect: Rect::at_origin(size),
                 snapshot,
                 border: None,
                 scroll: None,
@@ -168,7 +163,7 @@ pub(crate) fn fit_to_client(
     if window.size == client && offset == (0, 0) {
         return window;
     }
-    let outside = outside_cell(look);
+    let outside = look.border.cell(OUTSIDE);
     let mut cells = Vec::with_capacity(client.area());
     for row in 0..client.rows {
         let start = cells.len();
@@ -192,20 +187,9 @@ pub(crate) fn fit_to_client(
     }
 }
 
-/// A cell outside the window.
-fn outside_cell(look: &Look) -> Cell {
-    Cell {
-        ch: OUTSIDE,
-        fg: look.border.fg,
-        bg: look.border.bg,
-        attrs: look.border.attrs,
-        ..Cell::blank()
-    }
-}
-
 /// Blanks the half of a wide character that lost its partner to an edge
 /// of `row`; the protocol requires the halves together.
-fn blank_cut_halves(row: &mut [Cell]) {
+pub(super) fn blank_cut_halves(row: &mut [Cell]) {
     if let Some(first) = row.first_mut().filter(|c| c.width == CellWidth::WideSpacer) {
         *first = Cell::blank();
     }
@@ -232,7 +216,7 @@ fn shifted_cursor(cursor: Cursor, client: Size, offset: (u16, u16)) -> Cursor {
 }
 
 /// A cursor that is not drawn.
-fn hidden_cursor() -> Cursor {
+pub(super) fn hidden_cursor() -> Cursor {
     Cursor {
         row: 0,
         col: 0,
@@ -296,8 +280,6 @@ fn draw_borders(cells: &mut [Cell], window: Size, view: &View, look: &Look) {
         for row in sep.rect.row..sep.rect.bottom().min(window.rows) {
             for col in sep.rect.col..sep.rect.right().min(window.cols) {
                 let index = usize::from(row) * usize::from(window.cols) + usize::from(col);
-                let mut cell = Cell::blank();
-                cell.ch = border_glyph(&view.separators, look, sep.axis, col, row);
                 let mut style = if is_active_border(view, sep.axis, col, row) {
                     look.active_border
                 } else {
@@ -306,10 +288,8 @@ fn draw_borders(cells: &mut [Cell], window: Size, view: &View, look: &Look) {
                 if let Some(pulse) = highlight_at(&view.panes, col, row) {
                     style = pulse.style(style);
                 }
-                cell.fg = style.fg;
-                cell.bg = style.bg;
-                cell.attrs = style.attrs;
-                cells[index] = cell;
+                let ch = border_glyph(&view.separators, look, sep.axis, col, row);
+                cells[index] = style.cell(ch);
             }
         }
     }
@@ -404,7 +384,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use flummux_config::{BorderLines, RippleDirection};
-    use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, TermModes};
+    use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, Style, TermModes};
 
     /// The default look's active border colour (palette green).
     const ACTIVE_BORDER: Color = Color::Indexed(2);
@@ -1136,11 +1116,11 @@ mod tests {
     #[test]
     fn active_border_uses_configured_style() {
         let look = Look {
-            border: BorderStyle {
+            border: Style {
                 bg: Color::Indexed(7),
-                ..BorderStyle::PLAIN
+                ..Style::DEFAULT
             },
-            active_border: BorderStyle {
+            active_border: Style {
                 fg: Color::Indexed(4),
                 bg: Color::Rgb(1, 2, 3),
                 attrs: Attrs::ITALIC,
@@ -1233,9 +1213,9 @@ mod tests {
     #[test]
     fn a_larger_client_sees_dots_outside_the_window() {
         let look = Look {
-            border: BorderStyle {
+            border: Style {
                 bg: Color::Indexed(7),
-                ..BorderStyle::PLAIN
+                ..Style::DEFAULT
             },
             ..Look::default()
         };

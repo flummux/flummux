@@ -210,14 +210,6 @@ async fn an_agent_that_sends_no_initialize_is_named_in_the_listing() {
     assert_row(agents, &[r#""agent":0"#, r#""agent_label":"modern-agent""#]);
 }
 
-/// What `tools/list` answers a fresh bridge on a server of its own, `socket`.
-async fn tools_listing(socket: &str) -> String {
-    let h = Harness::new(socket);
-    let mut bridge = h.bridge();
-    bridge.initialize().await;
-    bridge.request("tools/list", "{}").await
-}
-
 /// Each tool in a `tools/list` response: its name, and the rest of its
 /// fields after the name's closing quote.
 fn listed_tools(listing: &str) -> Vec<(&str, &str)> {
@@ -230,7 +222,10 @@ fn listed_tools(listing: &str) -> Vec<(&str, &str)> {
 
 #[tokio::test]
 async fn the_bridge_offers_exactly_its_tools_each_described_and_annotated() {
-    let listing = tools_listing("mcp-tools").await;
+    let h = Harness::new("mcp-tools");
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let listing = bridge.request("tools/list", "{}").await;
     let tools = listed_tools(&listing);
     let mut names: Vec<&str> = tools.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
@@ -246,13 +241,10 @@ async fn the_bridge_offers_exactly_its_tools_each_described_and_annotated() {
     }
 }
 
-#[tokio::test]
-async fn the_guide_names_every_tool_the_bridge_offers() {
-    let listing = tools_listing("mcp-guide").await;
+#[test]
+fn the_guide_names_every_tool_the_bridge_offers() {
     let guide_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/mcp.md");
     let guide = std::fs::read_to_string(guide_path).expect("docs/mcp.md");
-    let tools = listed_tools(&listing);
-    assert!(!tools.is_empty(), "{listing}");
     let section: Vec<&str> = guide
         .lines()
         .skip_while(|line| *line != "## Tools")
@@ -260,9 +252,8 @@ async fn the_guide_names_every_tool_the_bridge_offers() {
         .take_while(|line| !line.starts_with("## "))
         .collect();
     assert!(!section.is_empty(), "docs/mcp.md has no ## Tools section");
-    let missing: Vec<&str> = tools
-        .iter()
-        .map(|(name, _)| *name)
+    let missing: Vec<&str> = TOOLS
+        .into_iter()
         .filter(|name| {
             let row = format!("| `{name}` |");
             !section.iter().any(|line| line.starts_with(&row))

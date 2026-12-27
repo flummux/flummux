@@ -75,6 +75,7 @@ impl State {
         Ok(Outcome::SessionCreated {
             session: id,
             name,
+            window,
             pane: pane_id,
         })
     }
@@ -119,19 +120,18 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// Shows the session `target` names, or the one a person created or
-    /// attached to last when it is `None`, on `client`, which counts as a use
-    /// of the session and of the client. Only if it showed another session or
-    /// none are its pane numbers taken down and its screen redrawn whole.
+    /// Shows `session` on `client`, which counts as a use of the session and
+    /// of the client. Only if it showed another session or none are its pane
+    /// numbers taken down and its screen redrawn whole.
     pub(super) fn attach_client(
         &mut self,
         client: ClientId,
-        target: Option<String>,
+        session: SessionId,
     ) -> Result<Outcome, CommandError> {
         if !self.clients.contains_key(&client) {
             return Err(CommandError::ClientNotFound(client));
         }
-        let session = self.find_session(target)?;
+        self.session(session)?;
         let old = self.clients.get_mut(&client).and_then(|c| {
             let old = c.attached.replace(session);
             if old != Some(session) {
@@ -164,7 +164,7 @@ impl State {
 
     /// The session `target` names, or the one a person created or attached to
     /// last when it is `None`.
-    pub(super) fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
+    pub(crate) fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
         if self.sessions.is_empty() {
             return Err(CommandError::NoSessions);
         }
@@ -358,6 +358,15 @@ mod tests {
     }
 
     #[test]
+    fn a_client_stays_where_it_is_when_the_session_to_show_has_gone() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let gone = Command::show_session(ClientId(1), SessionId(9));
+        let err = h.run(human(1), gone).unwrap_err();
+        assert_eq!(err.to_string(), "can't find session: $9");
+        assert_eq!(h.state.clients[&ClientId(1)].attached, Some(SessionId(0)));
+    }
+
+    #[test]
     fn attach_resolves_its_target() {
         let mut h = Harness::safe();
         let _rx = h.client(9, 80, 24);
@@ -402,10 +411,7 @@ mod tests {
 
     #[test]
     fn a_detach_names_the_session_as_it_is_then() {
-        let switch = Command::AttachClient {
-            client: ClientId(1),
-            target: Some("b".into()),
-        };
+        let switch = Command::show_session(ClientId(1), SessionId(1));
         let rename = Command::RenameSession {
             session: SessionId(0),
             name: "c".into(),

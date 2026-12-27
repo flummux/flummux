@@ -18,7 +18,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 rmcp = { workspace = true, features = ["client"] }
-tokio = { workspace = true, features = ["io-util", "macros", "rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [lints]
 workspace = true

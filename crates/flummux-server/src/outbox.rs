@@ -104,7 +104,6 @@ fn open(capacity: usize, frames: Frames) -> (OutboxSender, OutboxReceiver) {
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
             queue: VecDeque::new(),
-            answers: VecDeque::new(),
             answers_settled: 0,
             capacity,
             frame: None,
@@ -149,7 +148,11 @@ impl OutboxSender {
     pub(crate) fn send_bell(&self) -> Delivery {
         let queued = {
             let inner = self.shared.lock();
-            !inner.receiver_gone && inner.queue.contains(&ServerMessage::Bell)
+            !inner.receiver_gone
+                && inner
+                    .queue
+                    .iter()
+                    .any(|(msg, _)| *msg == ServerMessage::Bell)
         };
         if queued {
             return Delivery::Sent;
@@ -172,8 +175,7 @@ impl OutboxSender {
             inner.answers_settled += u64::from(answer);
             return Delivery::Full;
         }
-        inner.queue.push_back(msg);
-        inner.answers.push_back(answer);
+        inner.queue.push_back((msg, answer));
         drop(inner);
         self.shared.wake.notify_one();
         Delivery::Sent
@@ -201,8 +203,7 @@ impl OutboxSender {
             }
             #[cfg(test)]
             Frames::Every => {
-                inner.queue.push_back(ServerMessage::Frame(update));
-                inner.answers.push_back(false);
+                inner.queue.push_back((ServerMessage::Frame(update), false));
                 None
             }
         };
@@ -310,11 +311,9 @@ impl Shared {
 #[derive(Debug)]
 struct Inner {
     /// Messages in the order they were sent; frames too when every frame
-    /// is kept.
-    queue: VecDeque<ServerMessage>,
-    /// For each message in `queue`, whether it is an answer to a request
+    /// is kept. Each with whether it is an answer to a request
     /// [`is_answered`] counts.
-    answers: VecDeque<bool>,
+    queue: VecDeque<(ServerMessage, bool)>,
     /// How many answers have been taken from `queue` or refused.
     answers_settled: u64,
     /// How many messages other than frames `queue` may hold.
@@ -340,7 +339,7 @@ impl Inner {
             Frames::Every => self
                 .queue
                 .iter()
-                .filter(|msg| !matches!(msg, ServerMessage::Frame(_)))
+                .filter(|(msg, _)| !matches!(msg, ServerMessage::Frame(_)))
                 .count(),
         }
     }
@@ -363,10 +362,8 @@ impl Inner {
 
     /// Takes the head of the queue, settling it if it is an answer.
     fn pop_queued(&mut self) -> Option<ServerMessage> {
-        let msg = self.queue.pop_front()?;
-        if self.answers.pop_front() == Some(true) {
-            self.answers_settled += 1;
-        }
+        let (msg, answer) = self.queue.pop_front()?;
+        self.answers_settled += u64::from(answer);
         Some(msg)
     }
 }
