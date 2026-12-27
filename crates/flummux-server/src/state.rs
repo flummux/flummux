@@ -112,7 +112,7 @@ use reads::MAX_LISTING_ROWS;
 pub(crate) use sessions::is_safe_name;
 pub(crate) use status::{StatusReport, StatusWork};
 use tree::Listings;
-pub(crate) use tree::{Choice, TreeTake};
+pub(crate) use tree::{BoxTake, Choice};
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits: not on the disk, not on a process starting, and not on a search.
