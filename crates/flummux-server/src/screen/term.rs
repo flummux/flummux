@@ -9,10 +9,6 @@ use super::{
     Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot, push_row,
 };
 
-/// The most bytes of a title a pane keeps.
-#[cfg(test)]
-pub(crate) const MAX_TITLE_BYTES: usize = term::MAX_TITLE_BYTES;
-
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
     term: term::Terminal,
