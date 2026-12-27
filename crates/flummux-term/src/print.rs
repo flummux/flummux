@@ -241,23 +241,22 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
 /// two columns takes the padding from the end of the line above, unless the
 /// row still starts with a wide character, which keeps it (X29).
 pub(crate) fn write_cell(emu: &mut Emulator, cell: Cell) {
-    let (row, col) = (emu.cursor.row, emu.cursor.col);
+    let (row, col) = (emu.cursor.row, usize::from(emu.cursor.col));
     let last = emu.grid.cols() - 1;
-    let old = emu
-        .grid
-        .cell(row, col)
-        .map_or(CellWidth::Normal, |cell| cell.width);
     let Some(line) = emu.grid.row_mut(row) else {
         return;
     };
-    let col = usize::from(col);
+    let old = line
+        .cells
+        .get(col)
+        .map_or(CellWidth::Normal, |cell| cell.width);
     match old {
-        CellWidth::Wide if col < usize::from(last) => {
+        CellWidth::Wide => {
             if let Some(spacer) = line.cells.get_mut(col + 1) {
                 spacer.width = CellWidth::Normal;
             }
         }
-        CellWidth::Wide | CellWidth::WideSpacer if col > 0 => {
+        CellWidth::WideSpacer if col > 0 => {
             if let Some(wide) = line.cells.get_mut(col - 1) {
                 clear_wide(wide);
             }
@@ -268,16 +267,14 @@ pub(crate) fn write_cell(emu: &mut Emulator, cell: Cell) {
     if let Some(target) = line.cells.get_mut(col) {
         *target = cell;
     }
-    let starts_wide = line
-        .cells
-        .first()
-        .is_some_and(|first| first.width == CellWidth::Wide);
-    emu.wrote(1);
-    if old != CellWidth::Normal
+    let unpad = old != CellWidth::Normal
         && col <= 1
-        && !starts_wide
-        && let Some(above) = emu.line_before(row)
-    {
+        && line
+            .cells
+            .first()
+            .is_none_or(|first| first.width != CellWidth::Wide);
+    emu.wrote(1);
+    if unpad && let Some(above) = emu.line_before(row) {
         above.unset(last, End::Padding);
     }
 }
