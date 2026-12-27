@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::harness::{Harness, Terminal};
+use crate::harness::Harness;
 
 #[tokio::test]
 async fn a_session_whose_directory_was_deleted_still_opens_panes() {
@@ -36,7 +36,7 @@ async fn a_session_whose_directory_was_deleted_still_opens_panes() {
     h.script_ok(&["respawn-pane", "-k", "-t", "%0", back]).await;
     term.read_until(&format!("back:{}", gone.display())).await;
 
-    end(&h, term).await;
+    h.stop_server_under(term).await;
 }
 
 #[tokio::test]
@@ -51,7 +51,7 @@ async fn a_kill_respawn_into_a_missing_directory_leaves_the_program_running() {
     assert!(stderr.contains(why), "{stderr}");
     h.script_ok(&["send-keys", "still-here", "Enter"]).await;
     term.read_until("still-here").await;
-    end(&h, term).await;
+    h.stop_server_under(term).await;
 }
 
 #[tokio::test]
@@ -69,7 +69,7 @@ async fn a_format_shows_the_directory_a_pane_is_in_now() {
     term.read_until("moved").await;
     let display = ["display-message", "-p", "#{pane_current_path}"];
     assert_eq!(h.script_ok(&display).await, "/usr/bin\n");
-    end(&h, term).await;
+    h.stop_server_under(term).await;
 }
 
 #[tokio::test]
@@ -121,12 +121,5 @@ async fn a_pane_and_a_window_open_where_another_pane_is() {
     }
     let left = h.script_ok(&["list-panes", "-a", "-F", "#{pane_id}"]).await;
     assert_eq!(left, "%0\n%1\n%2\n");
-    end(&h, term).await;
-}
-
-/// Stops the server and checks that the client on `term` says so.
-async fn end(h: &Harness, mut term: Terminal) {
-    h.script_ok(&["kill-server"]).await;
-    term.release_after("[server exited]").await;
-    h.server_exits().await;
+    h.stop_server_under(term).await;
 }

@@ -10,8 +10,7 @@ async fn detach_and_stop(h: &Harness, mut term: Terminal, session: &str) {
     term.write(DETACH).await;
     term.release_after(&format!("[detached (from session {session})]"))
         .await;
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 /// Lists the windows of `session` by index and name.
@@ -40,8 +39,7 @@ async fn targets_reach_a_window_of_another_session() {
         .await;
     assert_eq!(current, "here 0\n", "the current session is untouched");
 
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 #[tokio::test]
@@ -221,8 +219,7 @@ async fn switch_client_in_a_pane_moves_the_client_watching_it() {
 
     term.write(DETACH).await;
     term.release_after("[detached (from session moved)]").await;
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 #[tokio::test]
@@ -246,8 +243,7 @@ async fn a_script_creates_an_unnamed_session_and_targets_it_by_id() {
     let names = h.script_ok(&["list-sessions", "-F", "#S"]).await;
     assert_eq!(names, "0\n1\n", "the bad format created nothing");
 
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 #[tokio::test]
@@ -258,8 +254,7 @@ async fn launchers_that_race_for_one_session_all_get_it() {
     let (a, b, c) = tokio::join!(h.script_ok(&new), h.script_ok(&new), h.script_ok(&new));
     let started = "$0 started\n";
     assert_eq!([a, b, c], [started; 3], "no server ran before");
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
 
 #[tokio::test]

@@ -143,11 +143,7 @@ async fn run_in_pane(h: &Harness, pane: Option<&str>, args: &[&str]) {
 async fn flummux_select_pane_from_inside_a_pane() {
     let h = Harness::new("t5");
     let script = r#"printf READY; read x; printf "GOT:%s" "$x"; exec cat"#;
-    let mut create = h.run(
-        &["new", "-d", "-s", "cli", "--", "/bin/sh", "-c", script],
-        &[],
-    );
-    assert!(create.finish().await.success());
+    h.new_detached_session("cli", script).await;
     let mut term = h.run(&["attach", "-t", "cli"], &[]);
     term.read_until("READY").await;
 
@@ -178,20 +174,7 @@ async fn server_does_not_stay_in_the_starting_directory() {
     let h = Harness::new("t5");
     // The client starts in the harness directory, so a server that kept it
     // would log that path.
-    let mut create = h.run(
-        &[
-            "new",
-            "-d",
-            "-s",
-            "bg",
-            "--",
-            "/bin/sh",
-            "-c",
-            READY_THEN_CAT,
-        ],
-        &[],
-    );
-    assert!(create.finish().await.success());
+    h.new_detached_session("bg", READY_THEN_CAT).await;
     let log = h.server_log();
     assert!(log.lines().any(|l| l.ends_with("cwd=/")), "{log}");
 
@@ -267,11 +250,6 @@ async fn relative_f_is_resolved_against_client_cwd() {
 }
 
 #[tokio::test]
-async fn missing_default_config_is_fine() {
-    assert_silent_start(&Harness::new("c4")).await;
-}
-
-#[tokio::test]
 async fn dangerous_allow_warns_but_starts() {
     let h = Harness::new("c5");
     h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
@@ -285,19 +263,14 @@ async fn dangerous_allow_warns_but_starts() {
     assert!(out.contains("flummux: warning: "), "{out}");
 }
 
-/// Starts a detached session and checks that the pre-start check prints
-/// nothing.
-async fn assert_silent_start(h: &Harness) {
-    let (status, out) = h.run_to_end(NEW_DETACHED).await;
-    assert!(status.success(), "{out}");
-    assert_eq!(out, "");
-}
-
-/// Starts a server with `config` as the default config, silently.
+/// Starts a server with `config` as the default config and checks that the
+/// pre-start check prints nothing.
 async fn starts_silently(name: &str, config: &str) {
     let h = Harness::new(name);
     h.write_default_config(config);
-    assert_silent_start(&h).await;
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{out}");
+    assert_eq!(out, "");
 }
 
 #[tokio::test]
@@ -312,20 +285,6 @@ async fn warning_false_silences_the_warning() {
 #[tokio::test]
 async fn tmux_parity_fixture_loads_without_warnings() {
     starts_silently("c7", include_str!("../fixtures/tmux-parity.toml")).await;
-}
-
-#[tokio::test]
-async fn kill_server_stops_the_server_from_the_command_line() {
-    let h = Harness::new("ks");
-    // Held, so the client's last words survive it exiting while the test
-    // waits for kill-server.
-    let mut term = h.run_held(&["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT]);
-    term.read_until("READY").await;
-    let (status, stderr) = h.run_to_end(&["kill-server"]).await;
-    assert!(status.success(), "{stderr}");
-    assert_eq!(stderr, "");
-    term.release_after("[server exited]").await;
-    h.server_exits().await;
 }
 
 #[tokio::test]

@@ -36,6 +36,5 @@ async fn a_client_of_the_previous_protocol_is_refused_and_the_server_keeps_servi
     assert_eq!(next_message(&mut stream).await, None);
 
     assert_eq!(h.script_ok(&["has-session", "-t", "work"]).await, "");
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.stop_server().await;
 }
