@@ -1,6 +1,5 @@
 //! Border styles for highlighted panes, including the pulse.
 
-use flummux_config::{DEFAULT_RIPPLE_DEPTH, DEFAULT_RIPPLE_WIDTH, RippleDirection};
 use flummux_protocol::{Attrs, Color};
 
 use super::ripple::Ripple;
@@ -19,22 +18,10 @@ pub(crate) struct PulseOptions {
     pub(crate) ripple: Option<Ripple>,
 }
 
-/// The default `highlight-pane-colour`, magenta.
-pub(super) const HIGHLIGHT_PANE_COLOUR: Color = Color::Indexed(5);
-
+#[cfg(test)]
 impl Default for PulseOptions {
     fn default() -> Self {
-        Self {
-            colour: true,
-            brightness: true,
-            highlight: Color::Indexed(3),
-            ripple: Some(Ripple {
-                depth: DEFAULT_RIPPLE_DEPTH,
-                width: DEFAULT_RIPPLE_WIDTH,
-                colour: HIGHLIGHT_PANE_COLOUR,
-                direction: RippleDirection::default(),
-            }),
-        }
+        super::Look::default().pulse
     }
 }
 

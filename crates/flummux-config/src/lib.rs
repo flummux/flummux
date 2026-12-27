@@ -21,5 +21,5 @@ pub use schema::{
     MessageType, ModeKeys, Options, PromptOptions, PulseEffect, RemainOnExit, RippleDirection,
     SetClipboard, Status, StatusPosition,
 };
-pub use schema::{BellAction, DEFAULT_RIPPLE_DEPTH, DEFAULT_RIPPLE_WIDTH, VisualBell, WindowSize};
+pub use schema::{BellAction, VisualBell, WindowSize};
 pub use source::ConfigSource;
