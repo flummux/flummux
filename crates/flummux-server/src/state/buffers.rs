@@ -264,6 +264,21 @@ pub(super) mod tests {
         writing(name, text, false, Some(client))
     }
 
+    pub(super) fn rename(name: Option<&str>, new_name: &str) -> Command {
+        Command::RenameBuffer {
+            name: name.map(str::to_owned),
+            new_name: new_name.to_owned(),
+            pin: None,
+        }
+    }
+
+    pub(super) fn delete(name: Option<&str>) -> Command {
+        Command::DeleteBuffer {
+            name: name.map(str::to_owned),
+            pin: None,
+        }
+    }
+
     /// `paste-buffer` into `%pane`, each linefeed typed as a carriage return.
     pub(super) fn pasting(pane: u32, name: Option<&str>, delete: bool, bracket: bool) -> Command {
         Command::PasteBuffer {

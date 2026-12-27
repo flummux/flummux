@@ -133,7 +133,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::super::authorize::Confirmed;
-    use super::super::harness::{Harness, INPUT_BACKLOG, agent, human, row_message};
+    use super::super::harness::{Harness, INPUT_BACKLOG, agent, drain, human, row_message};
     use super::*;
     use crate::command::{Command, CommandKind};
     use crate::outbox::OutboxReceiver;
@@ -193,10 +193,6 @@ mod tests {
         let (mut h, rx) = reloading(Size::new(300, 24));
         reload_from(&mut h, Requester::Attached(ClientId(1)), config);
         (h, rx)
-    }
-
-    fn sent(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
-        std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
 
     /// All a command-line client is sent for a reload that succeeded with
@@ -326,7 +322,7 @@ mod tests {
         let (mut h, _rx) = reloading(Size::new(80, 24));
         let mut cli = h.client(2, 80, 24);
         reload_from(&mut h, Requester::Cli(ClientId(2)), GRANT);
-        assert_eq!(sent(&mut cli), success_with(&[W]));
+        assert_eq!(drain(&mut cli), success_with(&[W]));
     }
 
     /// What client 1 is shown when its reload of [`two_locations`] finds
@@ -357,7 +353,7 @@ mod tests {
         let mut cli = h.client(2, 80, 24);
         let requester = Requester::Cli(ClientId(2));
         reload_finding(&mut h, requester, two_locations(), file, "");
-        sent(&mut cli)
+        drain(&mut cli)
     }
 
     #[test]
@@ -386,7 +382,7 @@ mod tests {
         let seq = h.state.reloads_issued;
         h.state.config_loaded(seq, Err(load_error(CONFIG)));
         assert_eq!(
-            sent(&mut cli),
+            drain(&mut cli),
             [ServerMessage::CommandResult {
                 error: Some(shown),
                 output: String::new()
