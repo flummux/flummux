@@ -31,7 +31,8 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    fn filled(cols: u16, blank: &Cell) -> Row {
+    /// A row of `cols` copies of `blank` with no ends.
+    pub(crate) fn filled(cols: u16, blank: &Cell) -> Row {
         Row::of(vec![blank.clone(); usize::from(cols)])
     }
 
@@ -517,11 +518,6 @@ impl History {
     /// The newest line for writing, copied first if it is shared.
     pub(crate) fn newest_mut(&mut self) -> Option<&mut Row> {
         self.rows.back_mut().map(Arc::make_mut)
-    }
-
-    /// Returns the view to the live screen.
-    pub(crate) fn reset_view(&mut self) {
-        self.offset = 0;
     }
 
     /// Drops every line and returns the view to the live screen.

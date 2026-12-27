@@ -3,6 +3,7 @@
 use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 
 use crate::cell::{clear_wide, printed, push_mark};
+use crate::cursor::last_reachable_row;
 use crate::grid::End;
 use crate::join::join;
 use crate::terminal::Emulator;
@@ -178,35 +179,23 @@ fn insert_copies(emu: &mut Emulator, c: char, width: usize, mut copies: usize) {
     }
 }
 
-/// The last row printing can reach from the cursor without scrolling: the
-/// bottom of the region if the cursor is above it, otherwise the bottom of
-/// the screen.
-fn last_reachable_row(emu: &Emulator) -> usize {
-    let bottom = if emu.cursor.row < emu.region.bottom {
-        emu.region.bottom
-    } else {
-        emu.grid.rows()
-    };
-    usize::from(bottom) - 1
-}
-
 /// The cells from the cursor to the end of the last row printing can reach
 /// without scrolling. While a wrap is pending they start on the next row.
 fn cells_left(emu: &Emulator) -> usize {
     let cols = usize::from(emu.grid.cols());
-    let (row, col) = (usize::from(emu.cursor.row), usize::from(emu.cursor.col));
+    let col = usize::from(emu.cursor.col);
+    let rows_below = usize::from(last_reachable_row(emu) - emu.cursor.row);
     let on_row = if emu.cursor.pending_wrap {
         0
     } else {
         cols - col
     };
-    on_row + (last_reachable_row(emu) - row) * cols
+    on_row + rows_below * cols
 }
 
 /// Whether a character `width` columns wide prints without scrolling.
 fn fits(emu: &Emulator, width: usize) -> bool {
-    let row = usize::from(emu.cursor.row);
-    let on_last_row = row >= last_reachable_row(emu);
+    let on_last_row = emu.cursor.row >= last_reachable_row(emu);
     if emu.cursor.pending_wrap {
         return !on_last_row;
     }
@@ -234,11 +223,7 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
     if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
         row.set(col, End::Wrap);
     }
-    if emu.cursor.row + 1 >= emu.region.bottom {
-        edit::linefeed(emu);
-    } else {
-        emu.cursor.row += 1;
-    }
+    edit::linefeed(emu);
     emu.cursor.col = 0;
     emu.cursor.pending_wrap = false;
 }

@@ -106,26 +106,25 @@ fn row_limits(emu: &Emulator) -> (u16, u16) {
 
 /// Moves to (`row`, `col`), clamped to the screen, or in origin mode to
 /// the region's rows. `row` counts from the top of the screen.
-pub(crate) fn goto(emu: &mut Emulator, row: usize, col: usize) {
+pub(crate) fn goto(emu: &mut Emulator, row: u16, col: u16) {
     let (first, last) = row_limits(emu);
-    let clamp = |n: usize, len: u16| u16::try_from(n).map_or(len - 1, |n| n.min(len - 1));
     emu.cursor = CursorState {
-        row: u16::try_from(row).map_or(last, |row| row.clamp(first, last)),
-        col: clamp(col, emu.grid.cols()),
+        row: row.clamp(first, last),
+        col: col.min(emu.grid.cols() - 1),
         pending_wrap: false,
     };
 }
 
 /// Moves to (`row`, `col`), counted from the region's top row in origin
 /// mode and from the screen's otherwise.
-pub(crate) fn goto_origin(emu: &mut Emulator, row: usize, col: usize) {
-    goto(emu, row + usize::from(origin_row(emu)), col);
+pub(crate) fn goto_origin(emu: &mut Emulator, row: u16, col: u16) {
+    goto(emu, row.saturating_add(origin_row(emu)), col);
 }
 
 /// CUP and HVP: moves to (`row`, `col`) as [`goto_origin`] does, and notes
 /// whether that is the top left.
 pub(crate) fn address(emu: &mut Emulator, row: u16, col: u16) {
-    goto_origin(emu, usize::from(row), usize::from(col));
+    goto_origin(emu, row, col);
     let home = emu.cursor == CursorState::default();
     emu.homed_at = home.then_some(emu.cells_written);
 }
@@ -142,9 +141,15 @@ pub(crate) fn origin_row(emu: &Emulator) -> u16 {
     if emu.dec.origin { emu.region.top } else { 0 }
 }
 
-/// The cursor's (row, column).
-fn position(emu: &Emulator) -> (usize, usize) {
-    (usize::from(emu.cursor.row), usize::from(emu.cursor.col))
+/// The last row the cursor can reach without scrolling: the bottom of the
+/// region if the cursor is above it, otherwise the bottom of the screen.
+pub(crate) fn last_reachable_row(emu: &Emulator) -> u16 {
+    let end = if emu.cursor.row < emu.region.bottom {
+        emu.region.bottom
+    } else {
+        emu.grid.rows()
+    };
+    end - 1
 }
 
 /// CUU: `count` rows up. It stops at the top margin from there or below, and
@@ -164,26 +169,21 @@ pub(crate) fn up(emu: &mut Emulator, count: u16) {
 /// or above, and at the screen's last row from below it, whatever origin mode
 /// is (X45).
 pub(crate) fn down(emu: &mut Emulator, count: u16) {
-    let row = emu.cursor.row;
-    let end = if row < emu.region.bottom {
-        emu.region.bottom
-    } else {
-        emu.grid.rows()
-    };
-    emu.cursor.row = row.saturating_add(count).min(end - 1);
+    let row = emu.cursor.row.saturating_add(count);
+    emu.cursor.row = row.min(last_reachable_row(emu));
     emu.cursor.pending_wrap = false;
 }
 
 /// CUF and HPR: `count` columns right.
 pub(crate) fn forward(emu: &mut Emulator, count: u16) {
-    let (row, col) = position(emu);
-    goto(emu, row, col + usize::from(count));
+    let CursorState { row, col, .. } = emu.cursor;
+    goto(emu, row, col.saturating_add(count));
 }
 
 /// CUB: `count` columns left.
 pub(crate) fn backward(emu: &mut Emulator, count: u16) {
-    let (row, col) = position(emu);
-    goto(emu, row, col.saturating_sub(usize::from(count)));
+    let CursorState { row, col, .. } = emu.cursor;
+    goto(emu, row, col.saturating_sub(count));
 }
 
 /// CNL: to the first column, `count` rows down as [`down`] goes.
@@ -200,14 +200,12 @@ pub(crate) fn previous_line(emu: &mut Emulator, count: u16) {
 
 /// CHA and HPA: to column `col` of the cursor's row.
 pub(crate) fn to_col(emu: &mut Emulator, col: u16) {
-    let (row, _) = position(emu);
-    goto(emu, row, usize::from(col));
+    goto(emu, emu.cursor.row, col);
 }
 
 /// VPA: to row `row`, keeping the column.
 pub(crate) fn to_row(emu: &mut Emulator, row: u16) {
-    let (_, col) = position(emu);
-    goto_origin(emu, usize::from(row), col);
+    goto_origin(emu, row, emu.cursor.col);
 }
 
 /// HT: from the [effective column](effective_col) to the next tab stop, or

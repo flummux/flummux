@@ -4,22 +4,8 @@
 //! The target makes a terminal of a size the input picks, then feeds it
 //! output within budgets, resizes it, scrolls its view and ends its
 //! synchronized updates, as the input says. Output from a pane is untrusted,
-//! so after every step it checks the terminal from the inside:
-//!
-//! - every size holds: each row of the live screen, the stashed screen and
-//!   a frozen view is as wide as the terminal, each of those screens is as
-//!   high, and there is a tab stop flag per column;
-//! - no half of a wide character stands alone, in any row of those screens
-//!   or of history; only in a terminal of one column does a wide character
-//!   have no spacer;
-//! - the cursor, as tracked and as drawn, is inside the screen;
-//! - the view is no further back than history goes, and history holds every
-//!   line it counts as settled;
-//! - the title, and a name string open or finished, are at most
-//!   [`MAX_TITLE_BYTES`] bytes;
-//! - a budgeted feed takes at most the bytes it is given, stops early only
-//!   once its budget is spent, and never takes nothing twice in a row, so
-//!   feeding always gets through its input.
+//! so after every step it checks the terminal from the inside; [`feed`] lists
+//! the checks.
 
 use flummux_protocol::fuzz::FuzzInput;
 use flummux_protocol::{Cell, CellWidth};
@@ -142,7 +128,7 @@ fn check(t: &Terminal) {
     let emu = t.emulator();
     let size = t.size();
     check_screen(&emu.grid, size, "the screen");
-    check_screen(emu.stash.grid(), size, "the stashed screen");
+    check_screen(&emu.stash.grid, size, "the stashed screen");
     if let Some(frozen) = &emu.frozen {
         check_screen(&frozen.grid, size, "the frozen view");
     }

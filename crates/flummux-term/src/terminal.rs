@@ -156,7 +156,6 @@ pub(crate) struct Emulator {
     pub(crate) cursor: CursorState,
     /// The colours and attributes printed characters take.
     pub(crate) pen: Pen,
-    pub(crate) config: Config,
     /// Whether each column is a tab stop.
     pub(crate) tabs: Vec<bool>,
     pub(crate) region: Region,
@@ -233,7 +232,6 @@ impl Emulator {
             grid: Grid::new(size.cols, size.rows),
             cursor: CursorState::default(),
             pen: Pen::default(),
-            config,
             tabs,
             region: Region::full(size.rows),
             modes: Modes::default(),
@@ -341,8 +339,11 @@ impl Emulator {
     pub(crate) fn reset(&mut self) {
         alt::leave(self, Switch::Plain);
         edit::retire_screen(self);
-        self.history.reset_view();
-        let fresh = Emulator::new(self.size(), self.config);
+        self.history.set_offset(0);
+        let config = Config {
+            history: self.history.limit(),
+        };
+        let fresh = Emulator::new(self.size(), config);
         *self = Emulator {
             history: std::mem::replace(&mut self.history, History::new(0)),
             preceding: self.preceding,
@@ -648,7 +649,7 @@ impl Terminal {
     /// view where it was.
     pub fn reset_scroll(&mut self) {
         if !self.emu.modes.alt_screen {
-            self.emu.history.reset_view();
+            self.emu.history.set_offset(0);
         }
     }
 }

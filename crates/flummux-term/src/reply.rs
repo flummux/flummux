@@ -1,8 +1,6 @@
 //! What the terminal writes back to the program: status and attribute
 //! reports, and the answer to the window size query.
 
-use vte::Params;
-
 use crate::cursor;
 use crate::terminal::Emulator;
 
@@ -50,9 +48,8 @@ pub(crate) fn device_status(emu: &mut Emulator, request: u16) {
 /// DA: answers `CSI c` with the primary attributes and `CSI > c` with the
 /// secondary ones, when the request's first parameter is 0 or absent. Any
 /// other mark gets no answer.
-pub(crate) fn device_attributes(emu: &mut Emulator, params: &Params, mark: Option<u8>) {
-    let first = params.iter().next().and_then(|p| p.first()).copied();
-    if first.is_some_and(|p| p != 0) {
+pub(crate) fn device_attributes(emu: &mut Emulator, request: u16, mark: Option<u8>) {
+    if request != 0 {
         return;
     }
     match mark {
