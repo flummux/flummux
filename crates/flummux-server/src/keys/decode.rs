@@ -190,6 +190,16 @@ pub(crate) struct Activity {
     pub(crate) used: bool,
 }
 
+/// What a step is decoded under, which may change between any two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Under {
+    /// The table keys typed without the prefix are looked up in: the root
+    /// table, or copy mode's.
+    pub(crate) base: TableId,
+    /// What takes the keys.
+    pub(crate) taker: Taker,
+}
+
 /// What one step of decoding came to.
 #[derive(Debug)]
 pub(crate) struct Decoded {
@@ -251,13 +261,22 @@ impl PrefixDecoder {
         let mut actions = Vec::new();
         let mut rest = bytes;
         loop {
-            let step = self.decode_next(rest, now, keys);
+            let step = self.decode_next(rest, now, keys, self.under());
             self.keys_ran(&step.actions, now, keys);
             actions.extend(step.actions);
             if step.done {
                 return actions;
             }
             rest = &rest[step.used..];
+        }
+    }
+
+    /// What the last step was decoded under, or what a test has set since.
+    #[cfg(test)]
+    pub(super) fn under(&self) -> Under {
+        Under {
+            base: self.next_base.unwrap_or(self.base),
+            taker: self.taker,
         }
     }
 
@@ -272,13 +291,13 @@ impl PrefixDecoder {
         }
     }
 
-    /// Decodes `bytes`, which arrived at `now`, under `keys`, up to and
-    /// including the first action they come to, so that the caller can act
+    /// Decodes `bytes`, which arrived at `now`, by `keys` and under `under`
+    /// (see [`PrefixDecoder::set_base`] and [`PrefixDecoder::set_taker`] for
+    /// what a change of it does to a key in progress), up to and including the first action they come to, so that the caller can act
     /// on it before the rest is decoded: acting may switch the table with
     /// [`PrefixDecoder::switch_table`], change the base table, or change what
     /// takes the keys. The caller calls again with the bytes not used until
-    /// the read is done, having said before each call what takes the keys
-    /// ([`PrefixDecoder::set_taker`]) and after it which keys ran
+    /// the read is done, having said after each call which keys ran
     /// ([`PrefixDecoder::key_ran`]).
     ///
     /// A run of bytes forwarded to a live pane is one action however long,
@@ -295,7 +314,15 @@ impl PrefixDecoder {
     /// anything but a live pane takes them: that is then given only whole
     /// keys and whole characters, and never part of a paste, however the
     /// input is split across reads.
-    pub(crate) fn decode_next(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Decoded {
+    pub(crate) fn decode_next(
+        &mut self,
+        bytes: &[u8],
+        now: Instant,
+        keys: &KeyTable,
+        under: Under,
+    ) -> Decoded {
+        self.set_base(under.base);
+        self.set_taker(under.taker);
         self.take_next_base();
         let decodes_all = keys.decodes_all() || self.expects_mouse || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
@@ -390,7 +417,7 @@ impl PrefixDecoder {
     /// what came after. The held rest of a start bracket that something on
     /// the client's screen is owed is forgotten with it, unless the bracket
     /// completes. A repeat window and a paste are left alone.
-    pub(crate) fn set_taker(&mut self, taker: Taker) {
+    pub(super) fn set_taker(&mut self, taker: Taker) {
         let before = std::mem::replace(&mut self.taker, taker);
         if before.covers_pane() && before != taker {
             self.forget_owed();
@@ -496,7 +523,7 @@ impl PrefixDecoder {
     /// came: begun under the root table, it reaches the pane whole, typed
     /// and then pasted, and the first byte that does not carry it on is
     /// read in `base`.
-    pub(crate) fn set_base(&mut self, base: TableId) {
+    pub(super) fn set_base(&mut self, base: TableId) {
         let in_base_key = self.typed.is_some() && self.table == self.base;
         if base != self.base && (in_base_key || self.reads_start()) {
             self.next_base = Some(base);

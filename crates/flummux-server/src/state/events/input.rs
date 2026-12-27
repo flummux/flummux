@@ -11,7 +11,7 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::floating::{Ending, ReadSoFar, Take};
-use crate::keys::{Activity, BoxKind, Decoded, InputAction, Key, Taker};
+use crate::keys::{Activity, BoxKind, Decoded, InputAction, Key, Taker, Under};
 use crate::model::{ClientId, Focus, Life, PaneId};
 use crate::state::State;
 
@@ -96,9 +96,8 @@ impl State {
                 done: true,
             };
         };
-        entry.keys.set_base(base);
-        entry.keys.set_taker(taker);
-        let step = entry.keys.decode_next(bytes, now, &self.config.keys);
+        let under = Under { base, taker };
+        let step = entry.keys.decode_next(bytes, now, &self.config.keys, under);
         entry.boxes.note_typed(&step.typed);
         let Activity {
             prefix_pressed,

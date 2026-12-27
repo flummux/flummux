@@ -8,8 +8,8 @@
 //! a pane, a dead pane that a key closes, the pane numbers, a warning's box or
 //! one of the kinds of floating box, some of which go after one key. It feeds
 //! the input in chunks, moves the clock, lets deadlines pass, resets the
-//! decoder and has it expect mouse reports, as the input says, and checks
-//! that:
+//! decoder, has it expect mouse reports and puts copy mode's tables in place of
+//! the root table and back, as the input says, and checks that:
 //!
 //! - the bytes the decoder holds stay within a fixed bound after every step,
 //!   however long the input;
@@ -19,7 +19,8 @@
 //!   apart because a paste whose first bytes went to a box as a key given up
 //!   on still reaches the pane whole;
 //! - once a final expiry an hour after the last step has run, the pane has
-//!   been given exactly the input when no input byte is a prefix byte, and
+//!   been given exactly the input when no input byte is a prefix byte, copy
+//!   mode was never entered, and
 //!   either the table decodes nothing, mouse reports were never expected and
 //!   a live pane takes the keys, or the mouse is off and its reports never
 //!   expected, no key, mouse event or focus report was decoded and nothing
@@ -40,9 +41,9 @@ use std::time::{Duration, Instant};
 
 use flummux_protocol::fuzz::FuzzInput;
 
-use crate::bindings::{Binding, KeyTable};
+use crate::bindings::{Binding, KeyTable, TableId};
 use crate::format::Reading;
-use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Taker};
+use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Taker, Under};
 
 /// The op that resets the decoder.
 const RESET: u8 = 0xFF;
@@ -50,6 +51,9 @@ const RESET: u8 = 0xFF;
 const JUMP: u8 = 0xFE;
 /// The op that has the decoder expect mouse reports from then on.
 const EXPECT_MOUSE: u8 = 0xFD;
+/// The op that puts the next base table in place: `copy-mode` for the root
+/// table, `copy-mode-vi` for that, then the root table again.
+const NEXT_BASE: u8 = 0xFC;
 /// How far the clock moves on [`JUMP`].
 const JUMP_BY: Duration = Duration::from_secs(10);
 /// How long after the last op the final expiry runs.
@@ -104,6 +108,9 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// - `0xFE` moves the clock 10 s on and lets every deadline due pass;
 /// - `0xFD` has the decoder expect mouse reports, as it does once the
 ///   client's terminal was asked for them;
+/// - `0xFC` puts the next base table in place, as entering and leaving copy
+///   mode does: the root table at first, then `copy-mode`, `copy-mode-vi` and
+///   the root table again;
 /// - `ms len data` moves the clock `ms` milliseconds on, lets a deadline
 ///   pass if it is due, as the server's timer would, then feeds the `len`
 ///   bytes of `data`.
@@ -122,7 +129,8 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// - K2, nothing invented or doubled: the bytes given to the pane, or those
 ///   given to what covers it, are not a subsequence of the input;
 /// - K3, nothing lost: the bytes given to the pane differ from the input
-///   although no input byte is a prefix byte, and either the table decodes
+///   although no input byte is a prefix byte, copy mode was never entered,
+///   and either the table decodes
 ///   nothing, mouse reports were never expected and a live pane takes the
 ///   keys, or the mouse is off and its reports never expected, no key, mouse
 ///   event or focus report was decoded and nothing covering the pane was
@@ -171,6 +179,8 @@ enum Op<'a> {
     Jump,
     /// Have the decoder expect mouse reports.
     ExpectMouse,
+    /// Put the next base table in place (see [`NEXT_BASE`]).
+    NextBase,
     /// Move the clock `ms` milliseconds on, let a deadline due pass, then
     /// feed `bytes`.
     Feed { ms: u8, bytes: &'a [u8] },
@@ -183,6 +193,7 @@ impl<'a> Op<'a> {
             RESET => Op::Reset,
             JUMP => Op::Jump,
             EXPECT_MOUSE => Op::ExpectMouse,
+            NEXT_BASE => Op::NextBase,
             ms => {
                 let len = usize::from(input.byte());
                 Op::Feed {
@@ -197,15 +208,18 @@ impl<'a> Op<'a> {
 /// One run of the decoder over a fuzz input, and what it has done so far.
 struct Run<'a> {
     keys: &'a KeyTable,
-    /// What takes the keys.
-    taker: Taker,
-    /// Whether the first thing typed takes it away, leaving the pane.
-    taker_goes: bool,
+    /// The base table, and what takes the keys.
+    under: Under,
+    /// What takes the keys once something was typed.
+    next_taker: Taker,
     /// What took the keys at the start: anything but the pane has every
     /// byte decoded.
     first_taker: Taker,
     /// Whether the decoder was told to expect mouse reports.
     expects_mouse: bool,
+    /// Whether the base table was ever one of copy mode's, which gives the
+    /// pane no typing.
+    copied: bool,
     decoder: PrefixDecoder,
     now: Instant,
     /// Every byte fed, in order.
@@ -227,13 +241,17 @@ struct Run<'a> {
 
 impl<'a> Run<'a> {
     fn new(keys: &'a KeyTable, flags: u8) -> Self {
-        let (taker, taker_goes) = taker(flags);
+        let (taker, next_taker) = takers(flags);
         Run {
             keys,
-            taker,
-            taker_goes,
+            under: Under {
+                base: TableId::ROOT,
+                taker,
+            },
+            next_taker,
             first_taker: taker,
             expects_mouse: false,
+            copied: false,
             decoder: PrefixDecoder::default(),
             now: Instant::now(),
             fed: Vec::new(),
@@ -267,6 +285,14 @@ impl<'a> Run<'a> {
             Op::ExpectMouse => {
                 self.decoder.expect_mouse();
                 self.expects_mouse = true;
+            }
+            Op::NextBase => {
+                self.under.base = match self.under.base {
+                    TableId::ROOT => TableId::COPY_MODE,
+                    TableId::COPY_MODE => TableId::COPY_MODE_VI,
+                    _ => TableId::ROOT,
+                };
+                self.copied = true;
             }
             Op::Feed { ms, bytes } => {
                 self.now += Duration::from_millis(u64::from(ms));
@@ -306,8 +332,9 @@ impl<'a> Run<'a> {
     fn run_read(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
         loop {
-            self.decoder.set_taker(self.taker);
-            let step = self.decoder.decode_next(rest, self.now, self.keys);
+            let step = self
+                .decoder
+                .decode_next(rest, self.now, self.keys, self.under);
             self.act(step.actions);
             if step.done {
                 break;
@@ -335,11 +362,11 @@ impl<'a> Run<'a> {
             _ => None,
         });
         self.record(actions);
-        if typed && self.taker_goes {
-            if matches!(self.taker, Taker::Box { .. }) {
-                self.decoder.hand_on(Taker::Pane);
+        if typed && self.under.taker != self.next_taker {
+            if matches!(self.under.taker, Taker::Box { .. }) {
+                self.decoder.hand_on(self.next_taker);
             }
-            self.taker = Taker::Pane;
+            self.under.taker = self.next_taker;
         }
         if let Some(table) = switch {
             self.decoder.switch_table(table);
@@ -350,7 +377,7 @@ impl<'a> Run<'a> {
         for action in actions {
             self.log(&action);
             match action {
-                InputAction::Forward(bytes) if self.taker.covers_pane() => {
+                InputAction::Forward(bytes) if self.under.taker.covers_pane() => {
                     self.covered.extend(bytes);
                 }
                 InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
@@ -408,7 +435,7 @@ impl<'a> Run<'a> {
         let reads_mouse = self.keys.mouse() || self.expects_mouse;
         let nothing_consumed =
             !decodes_all || (!reads_mouse && !self.decoded && self.covered.is_empty());
-        if no_prefix && nothing_consumed {
+        if no_prefix && !self.copied && nothing_consumed {
             assert_eq!(
                 self.forwarded, self.fed,
                 "K3: the pane was not given the input as typed"
@@ -417,20 +444,21 @@ impl<'a> Run<'a> {
     }
 }
 
-/// What takes the keys for `flags` (see [`decode_keys`]), and whether the
-/// first thing typed takes it away.
-fn taker(flags: u8) -> (Taker, bool) {
+/// What takes the keys for `flags` (see [`decode_keys`]), and what does once
+/// something was typed.
+fn takers(flags: u8) -> (Taker, Taker) {
     let shown = |kind| Taker::Box { nth: 1, kind };
-    match flags >> TAKER_SHIFT {
-        0 => (Taker::Pane, false),
-        1 => (shown(BoxKind::Unprefixed), false),
-        2 => (Taker::ClosingPane, false),
-        3 => (Taker::Numbers { nth: 1 }, false),
-        4 => (shown(BoxKind::Every), false),
-        5 => (shown(BoxKind::Named), false),
-        6 => (shown(BoxKind::AnyCloses), true),
-        _ => (Taker::Numbers { nth: 1 }, true),
-    }
+    let first = match flags >> TAKER_SHIFT {
+        0 => Taker::Pane,
+        1 => shown(BoxKind::Unprefixed),
+        2 => Taker::ClosingPane,
+        4 => shown(BoxKind::Every),
+        5 => shown(BoxKind::Named),
+        6 => return (shown(BoxKind::AnyCloses), Taker::Pane),
+        7 => return (Taker::Numbers { nth: 1 }, Taker::Pane),
+        _ => Taker::Numbers { nth: 1 },
+    };
+    (first, first)
 }
 
 /// The key table for `flags` (see [`decode_keys`]), built from a config the
@@ -479,7 +507,9 @@ mod tests {
 
     use flummux_protocol::fuzz::check_seeds;
 
-    use super::{JUMP, JUMP_BY, Run, TABLES, TAKER_SHIFT, decode_keys, is_subsequence, table};
+    use super::{
+        JUMP, JUMP_BY, NEXT_BASE, Op, Run, TABLES, TAKER_SHIFT, decode_keys, is_subsequence, table,
+    };
     use crate::keys::{MAX_PENDING, PrefixDecoder};
 
     #[test]
@@ -529,6 +559,39 @@ mod tests {
         let mut run = Run::new(&keys, TABLES);
         run.feed(b"\x02Th");
         assert_eq!(run.forwarded, b"");
+    }
+
+    #[test]
+    fn copy_mode_reads_keys_in_its_table_until_the_root_table_is_back() {
+        let keys = table(0).expect("no flags build a table");
+        let mut run = Run::new(&keys, 0);
+        run.apply(Op::NextBase);
+        run.feed(b"zq");
+        assert!(run.decoded, "`q` is a key of copy mode");
+        assert_eq!(run.forwarded, b"", "`z`, bound to nothing, is dropped");
+        run.apply(Op::NextBase);
+        run.apply(Op::NextBase);
+        run.feed(b"z");
+        assert_eq!(run.forwarded, b"z");
+    }
+
+    #[test]
+    fn a_base_table_changed_part_way_through_a_sequence_holds_the_properties() {
+        let paste = b"\x1b[200~hi\x1b[201~";
+        for flags in 0..=255 {
+            for cut in 1..6 {
+                for wait in [&[][..], &[JUMP]] {
+                    let mut data = vec![flags];
+                    for part in [&paste[..cut], &paste[cut..], b"j\x1b", b"[A"] {
+                        data.extend([0, u8::try_from(part.len()).expect("a short read")]);
+                        data.extend_from_slice(part);
+                        data.push(NEXT_BASE);
+                        data.extend(wait);
+                    }
+                    decode_keys(&data);
+                }
+            }
+        }
     }
 
     #[test]

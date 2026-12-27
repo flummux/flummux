@@ -10,7 +10,7 @@ mod name;
 mod paste;
 mod taker;
 
-pub(crate) use decode::{Activity, Decoded, MAX_PENDING, PrefixDecoder};
+pub(crate) use decode::{Activity, Decoded, MAX_PENDING, PrefixDecoder, Under};
 pub(crate) use encode::encode_key;
 pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;

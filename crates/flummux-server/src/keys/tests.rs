@@ -46,7 +46,7 @@ fn step(
     now: Instant,
     keys: &KeyTable,
 ) -> (Vec<InputAction>, usize, bool) {
-    let decoded = d.decode_next(bytes, now, keys);
+    let decoded = d.decode_next(bytes, now, keys, d.under());
     (decoded.actions, decoded.used, decoded.done)
 }
 

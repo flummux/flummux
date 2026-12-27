@@ -530,8 +530,9 @@ fn a_press_tmux_does_not_bind_is_swallowed_right_after_the_prefix() {
     ] {
         let mut decoder = PrefixDecoder::default();
         let keys = mouse_on();
-        assert!(decoder.decode_next(b"\x02", t0(), &keys).activity.used);
-        let swallowed = decoder.decode_next(report, t0(), &keys);
+        let prefix = decoder.decode_next(b"\x02", t0(), &keys, decoder.under());
+        assert!(prefix.activity.used);
+        let swallowed = decoder.decode_next(report, t0(), &keys, decoder.under());
         assert_eq!(swallowed.actions, [], "{report:?}");
         assert!(
             swallowed.activity.used,
