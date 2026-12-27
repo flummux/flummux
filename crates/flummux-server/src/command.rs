@@ -648,23 +648,6 @@ pub enum Command {
 }
 
 impl Command {
-    /// What copying `text` runs: a new automatic buffer holding `text`, or
-    /// with `append` the newest automatic buffer with `text` added, also
-    /// sent to `client`'s host clipboard, if there is a client, unless
-    /// `set-clipboard` is `off`. The one way copy mode hands over what it
-    /// copied.
-    #[must_use]
-    pub fn copy(client: Option<ClientId>, text: String, append: bool) -> Command {
-        Command::SetBuffer {
-            name: None,
-            text,
-            append,
-            clipboard: client,
-            shown: None,
-            pin: None,
-        }
-    }
-
     /// The attach that shows `session`, named by its id, on `client`.
     pub(crate) fn show_session(client: ClientId, session: SessionId) -> Command {
         Command::AttachClient {

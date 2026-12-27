@@ -682,7 +682,14 @@ pub(super) mod tests {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         drain(&mut rx);
         h.run(human(1), set(Some("buffer0"), "taken")).unwrap();
-        let copy = Command::copy(Some(ClientId(1)), "yank".into(), false);
+        let copy = Command::SetBuffer {
+            name: None,
+            text: "yank".into(),
+            append: false,
+            clipboard: Some(ClientId(1)),
+            shown: None,
+            pin: None,
+        };
         assert_set(&mut h, copy, Some("buffer1"), true);
         assert_eq!(clipboards(drain(&mut rx)), ["yank"]);
         let rows = list(&mut h);
