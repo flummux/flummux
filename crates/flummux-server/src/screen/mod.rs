@@ -68,7 +68,7 @@ pub(crate) fn push_row(cells: &mut Vec<Cell>, row: &[Cell], cols: u16) {
 /// the step that spends it.
 pub(crate) const FEED_BUDGET: usize = 65_536;
 
-/// What one [`Screen::feed_within`] did.
+/// Everything one [`Screen::feed_within`] caused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fed {
     /// How many bytes of the input were taken. The rest is for the next
@@ -77,6 +77,17 @@ pub(crate) struct Fed {
     /// The bytes the terminal wants written back to the PTY (cursor-position
     /// and device-attribute replies).
     pub(crate) replies: Vec<u8>,
+    /// The text the pane's program put on the clipboard (OSC 52), the newest
+    /// if it set it more than once.
+    pub(crate) clipboard: Option<String>,
+    /// The name the pane's program set with `ESC k`, if it finished one; the
+    /// latest wins.
+    pub(crate) window_name: Option<String>,
+    /// Whether bells rang.
+    pub(crate) rang: bool,
+    /// Whether a held update began: the view is a whole frame, and any
+    /// update held before has ended.
+    pub(crate) sync_began: bool,
 }
 
 /// A capture's text would pass the most bytes it may take.
@@ -100,8 +111,8 @@ pub(crate) trait Screen: Send {
     /// from the previous call spent the budget; the next call gets further.
     fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed;
     /// Parses all of `bytes` at any cost, for input whose cost the caller
-    /// bounds and for tests. Returns the replies, as [`Screen::feed_within`]
-    /// does.
+    /// bounds and for tests. Returns the replies alone of what
+    /// [`Screen::feed_within`] does.
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.feed_within(bytes, usize::MAX).replies
     }
@@ -137,24 +148,11 @@ pub(crate) trait Screen: Send {
     /// The title the pane's program last set (OSC 0 or 2), at most
     /// `MAX_TITLE_BYTES` bytes; empty until it sets one.
     fn title(&self) -> &str;
-    /// The text the pane's program put on the clipboard (OSC 52) since the
-    /// last take, the newest if it set it more than once.
-    fn take_clipboard(&mut self) -> Option<String>;
-    /// The name the pane's program set with `ESC k` since the last call, if
-    /// it finished one; the latest wins.
-    fn take_window_name(&mut self) -> Option<String>;
     /// Whether the view is held back by a synchronized update that has not
     /// ended.
     fn sync_open(&self) -> bool;
     /// Ends a held update early, so the view shows what has arrived.
     fn release_sync(&mut self);
-    /// How many held updates have begun, wrapping. A change across a feed
-    /// means one began in it: the view is a whole frame, and any update
-    /// held before has ended.
-    fn sync_epoch(&self) -> u64;
-    /// How many bells the pane's program rang, wrapping. A change across a
-    /// feed means bells rang in it.
-    fn bells(&self) -> u64;
     /// The text of `lines`, one string per line, numbered from the oldest
     /// line of history: lines `0..h` are history, `h` being the second
     /// number of [`Screen::scroll_position`], and the screen's rows follow.

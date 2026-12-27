@@ -1,6 +1,6 @@
 use super::message::wrap_spans;
 use super::*;
-use flummux_protocol::{Attrs, Color, Cursor, CursorStyle, Size, TermModes};
+use flummux_protocol::{Attrs, Color, Cursor, CursorStyle, Size, Style, TermModes};
 
 use crate::format::Span;
 
@@ -238,13 +238,13 @@ fn styled_cells_keep_their_styles() {
 }
 
 /// A red style, apart from the message row's own.
-pub(super) const RED: BorderStyle = BorderStyle {
+pub(super) const RED: Style = Style {
     fg: Color::Indexed(1),
     ..MESSAGE_STYLE
 };
 
 /// A span of `text` in `style`.
-pub(super) fn span(style: BorderStyle, text: &str) -> Span {
+pub(super) fn span(style: Style, text: &str) -> Span {
     Span {
         style,
         text: text.into(),
@@ -327,7 +327,7 @@ fn every_wrapped_character_keeps_the_style_it_came_with() {
             .zip(&chars)
             .map(|(nth, c)| {
                 let fg = Color::Indexed(nth);
-                span(BorderStyle { fg, ..RED }, &c.to_string())
+                span(Style { fg, ..RED }, &c.to_string())
             })
             .collect();
         for cols in 2..=4 {

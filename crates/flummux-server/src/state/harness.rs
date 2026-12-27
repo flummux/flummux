@@ -4,7 +4,7 @@ use crate::outbox::{self, OutboxReceiver};
 use std::time::Duration;
 
 use flummux_protocol::{
-    AgentReply, Attrs, Cell, Color, DetachReason, ServerMessage, Size, WaitEnd,
+    AgentReply, Attrs, Cell, Color, DetachReason, ServerMessage, Size, Style, WaitEnd,
 };
 
 use super::{Limits, StartReply, State, Ticket};
@@ -20,7 +20,7 @@ use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
 use crate::pty::{NextRead, PaneStart, SpawnSpec};
-use crate::render::{BorderStyle, Pulse};
+use crate::render::Pulse;
 use crate::settings::ServerConfig;
 use crate::start_dir::StartDir;
 pub(super) use crate::testing::PaneRequest;
@@ -90,7 +90,7 @@ impl Harness {
     /// The colour and attributes `pane`'s border has in session `$0`'s view
     /// once any pulse is over.
     pub(super) fn steady_mark(&self, pane: PaneId) -> (Color, Attrs) {
-        let drawn = self.border(pane).unwrap().style(BorderStyle::PLAIN);
+        let drawn = self.border(pane).unwrap().style(Style::DEFAULT);
         (drawn.fg, drawn.attrs)
     }
 

@@ -3,6 +3,7 @@
 //! again.
 
 use flummux_config::MessageType;
+use flummux_protocol::Style;
 
 use crate::command::{
     Actor, Command, CommandError, DisplayText, InSession, MessageOverrides, Outcome, PaneFields,
@@ -13,7 +14,7 @@ use crate::format::{Context, Span};
 #[cfg(test)]
 use crate::layout::Rect;
 use crate::model::{ClientEntry, ClientId, Message};
-use crate::render::{BorderStyle, MESSAGE_STYLE};
+use crate::render::MESSAGE_STYLE;
 use crate::settings::MessageSettings;
 use crate::state::State;
 use crate::state::floating::screen_of;
@@ -63,7 +64,7 @@ impl State {
                     row: &row,
                     user: self.user_values(row.session_id()),
                 };
-                let boxed = format.expand_styled(&ctx, BorderStyle::PLAIN)?;
+                let boxed = format.expand_styled(&ctx, Style::DEFAULT)?;
                 let line = format.expand_styled(&ctx, MESSAGE_STYLE)?;
                 notice(boxed, line, settings)
             }
@@ -224,7 +225,7 @@ impl State {
 /// `text` as a message without styles of its own, shown as `settings` say.
 fn plain_notice(text: String, settings: MessageSettings) -> Notice {
     notice(
-        plain(text.clone(), BorderStyle::PLAIN),
+        plain(text.clone(), Style::DEFAULT),
         plain(text, MESSAGE_STYLE),
         settings,
     )
@@ -272,7 +273,7 @@ fn fill_the_line(entry: &mut ClientEntry) {
 }
 
 /// `text` as one run in `style`.
-fn plain(text: String, style: BorderStyle) -> Vec<Span> {
+fn plain(text: String, style: Style) -> Vec<Span> {
     vec![Span { style, text }]
 }
 

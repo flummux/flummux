@@ -4,6 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use flummux_protocol::Style;
+
 use super::{Effect, State};
 use crate::command::PaneRow;
 use crate::format::{
@@ -11,7 +13,7 @@ use crate::format::{
 };
 use crate::job::JobStart;
 use crate::model::{SessionId, WindowId};
-use crate::render::{Bar, BorderStyle, StatusLine};
+use crate::render::{Bar, StatusLine};
 use crate::settings::{MAX_STATUS_COMMANDS, StatusOptions};
 
 /// The steps the expansions of one status line share: both sides, every
@@ -412,7 +414,7 @@ fn expand_part(
     row: &dyn Fields,
     user: UserValues<'_>,
     budget: &mut Budget,
-    style: BorderStyle,
+    style: Style,
 ) -> Vec<Span> {
     let ctx = Context { row, user };
     format

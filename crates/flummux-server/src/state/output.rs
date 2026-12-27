@@ -201,21 +201,15 @@ impl State {
         let shown = active && window.shows(pane);
         window.name_stale |= pane == window.active;
         let target = window.panes.get_mut(&pane)?;
-        let epoch = target.screen.sync_epoch();
-        let bells = target.screen.bells();
         let fed = target.screen.feed_within(bytes, budget);
         let at = target.output.push(&bytes[..fed.consumed]);
-        let clipboard = target.screen.take_clipboard();
-        let named = target.screen.take_window_name();
-        let rang = target.screen.bells() != bells;
         let held = target.screen.sync_open();
-        let began = target.screen.sync_epoch() != epoch;
         target.sync_since = match target.sync_since {
             _ if !held => None,
-            Some(since) if !began => Some(since),
+            Some(since) if !fed.sync_began => Some(since),
             _ => Some(self.clock.now()),
         };
-        if began || !held {
+        if fed.sync_began || !held {
             target.screen_changed();
             session.printed |= shown;
         }
@@ -237,13 +231,13 @@ impl State {
                 }
             }
         }
-        if let Some(text) = clipboard {
+        if let Some(text) = fed.clipboard {
             self.pane_clipboard(pane, text);
         }
-        if let Some(name) = named {
+        if let Some(name) = fed.window_name {
             self.program_named(loc.window, &name);
         }
-        if rang {
+        if fed.rang {
             self.rang(loc);
         }
         Some(Fed {

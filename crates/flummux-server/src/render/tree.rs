@@ -2,10 +2,9 @@
 //! parent, and the cells of a line.
 
 use flummux_config::BorderLines;
-use flummux_protocol::Cell;
+use flummux_protocol::{Cell, Style};
 
 use super::message::MESSAGE_STYLE;
-use super::style::BorderStyle;
 use super::text::styled_cells;
 use crate::format::Span;
 
@@ -51,7 +50,7 @@ pub(crate) fn line_cells(prefix: &str, spans: Vec<Span>, cols: u16, selected: bo
     let base = if selected {
         MESSAGE_STYLE
     } else {
-        BorderStyle::default()
+        Style::DEFAULT
     };
     let head = Span {
         style: base,
@@ -64,11 +63,11 @@ pub(crate) fn line_cells(prefix: &str, spans: Vec<Span>, cols: u16, selected: bo
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Attrs, Cell, Color};
+    use flummux_protocol::{Attrs, Cell, Color, Style};
 
     use super::line_cells;
     use crate::format::Span;
-    use crate::render::{BorderStyle, MESSAGE_STYLE};
+    use crate::render::MESSAGE_STYLE;
 
     fn text(cells: &[Cell]) -> String {
         cells.iter().map(|cell| cell.ch).collect()
@@ -76,9 +75,9 @@ mod tests {
 
     #[test]
     fn a_line_is_its_prefix_then_its_spans_padded_to_the_width() {
-        let red = BorderStyle {
+        let red = Style {
             fg: Color::Indexed(1),
-            ..BorderStyle::default()
+            ..Style::DEFAULT
         };
         let spans = vec![Span {
             style: red,
@@ -105,7 +104,7 @@ mod tests {
     #[test]
     fn a_line_too_long_is_cut_at_the_width() {
         let spans = vec![Span {
-            style: BorderStyle::default(),
+            style: Style::DEFAULT,
             text: "cdef".to_owned(),
         }];
         assert_eq!(text(&line_cells("ab", spans, 3, false)), "abc");

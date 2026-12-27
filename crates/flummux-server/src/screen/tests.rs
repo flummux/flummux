@@ -230,7 +230,8 @@ fn the_screen_reads_the_title() {
 }
 
 #[test]
-fn a_screen_counts_the_bells_its_program_rang() {
-    let s = screen(10, 2, b"\x07");
-    assert_eq!(s.bells(), 1);
+fn a_feed_tells_whether_bells_rang_in_it() {
+    let mut s = screen(10, 2, b"");
+    assert!(s.feed_within(b"\x07", usize::MAX).rang);
+    assert!(!s.feed_within(b"a", usize::MAX).rang);
 }

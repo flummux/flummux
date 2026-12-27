@@ -35,7 +35,6 @@ pub(crate) use preview::{Column, preview_rows};
 pub(crate) use question::{lay_out_question, lay_out_summary};
 pub(crate) use ripple::MAX_RIPPLE_DEPTH;
 pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};
-pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
 pub(crate) use style::{StyleWord, apply_style, parse_style, parse_style_words, restyle};

@@ -10,10 +10,9 @@
 use std::ops::Range;
 
 use flummux_config::BoxPosition;
-use flummux_protocol::{Attrs, Cell};
+use flummux_protocol::{Attrs, Cell, Style};
 
 use super::floating::{LABEL_PADDING, Panel, frame, rows_in_sight, text_cols, widest_box};
-use super::style::BorderStyle;
 use super::text::{Wrap, text_width, wrap};
 use super::tree::line_cells;
 use crate::floating::{Answer, Asker, Content, LineEntry, Question, Screen};
@@ -80,9 +79,9 @@ impl<'a> Block<'a> {
             Attrs::EMPTY
         };
         let span = |attrs: Attrs, text: String| Span {
-            style: BorderStyle {
+            style: Style {
                 attrs: attrs | reverse,
-                ..BorderStyle::PLAIN
+                ..Style::DEFAULT
             },
             text,
         };

@@ -4,12 +4,12 @@
 use std::ops::Range;
 
 use flummux_config::BoxPosition;
-use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size};
+use flummux_protocol::{Attrs, Cell, CellWidth, Cursor, CursorStyle, Size, Style};
 
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
 use super::message::{joined_text, spans_of, styled_chars, wrap_spans};
-use super::style::{BorderStyle, Look, restyle};
+use super::style::{Look, restyle};
 use super::text::{Wrap, padded_row, text_width, wrap};
 use crate::floating::{Content, Screen, Scroll};
 use crate::format::Span;
@@ -365,7 +365,7 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
 /// A box of one line, `text` in `style`, in the middle of `within`, whose
 /// frame leaves the text four columns less than `within` has. `None` where
 /// `within` has no room for it.
-pub(super) fn label_box(text: &str, style: BorderStyle, within: Rect) -> Option<Panel> {
+pub(super) fn label_box(text: &str, style: Style, within: Rect) -> Option<Panel> {
     if within.cols <= SIDES || within.rows < MIN_LABEL_ROWS {
         return None;
     }
@@ -499,19 +499,12 @@ fn draw_frame(grid: &mut Grid, rect: Rect, divider: Option<usize>, look: &Look) 
 
 /// Draws `cells` on the frame's `row`, at the label column with a space
 /// either side, in `style` with `extra` attributes. Nothing for no text.
-fn draw_label(
-    grid: &mut Grid,
-    rect: Rect,
-    row: usize,
-    cells: &[Cell],
-    style: BorderStyle,
-    extra: Attrs,
-) {
+fn draw_label(grid: &mut Grid, rect: Rect, row: usize, cells: &[Cell], style: Style, extra: Attrs) {
     if cells.is_empty() {
         return;
     }
     let first = usize::from(rect.col) + LABEL_COL - 1;
-    let style = BorderStyle {
+    let style = Style {
         attrs: style.attrs | extra,
         ..style
     };
@@ -640,10 +633,10 @@ mod tests {
             cols,
             rows,
         };
-        let fits = |cols, rows| label_box("abc", BorderStyle::PLAIN, within(cols, rows)).is_some();
+        let fits = |cols, rows| label_box("abc", Style::DEFAULT, within(cols, rows)).is_some();
         assert!(fits(5, 4));
         assert!(!fits(4, 4) && !fits(5, 3));
-        let panel = label_box("abc", BorderStyle::PLAIN, within(5, 4)).unwrap();
+        let panel = label_box("abc", Style::DEFAULT, within(5, 4)).unwrap();
         assert_eq!(
             panel.rect,
             Rect {

@@ -123,7 +123,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use crate::render::BorderStyle;
+use flummux_protocol::Style;
 
 mod environment;
 mod expand;
@@ -620,7 +620,7 @@ impl Format {
     pub(crate) fn expand_styled(
         &self,
         ctx: &Context<'_>,
-        base: BorderStyle,
+        base: Style,
     ) -> Result<Vec<Span>, ExpandError> {
         self.expand_styled_within(ctx, base, &mut Budget::new(MAX_STEPS))
     }
@@ -637,7 +637,7 @@ impl Format {
     pub(crate) fn expand_styled_within(
         &self,
         ctx: &Context<'_>,
-        base: BorderStyle,
+        base: Style,
         budget: &mut Budget,
     ) -> Result<Vec<Span>, ExpandError> {
         let mut sink = StyledSink::new(base);

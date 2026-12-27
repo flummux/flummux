@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use flummux_config::MessageType;
-use flummux_protocol::Size;
+use flummux_protocol::{Size, Style};
 
 mod question;
 
@@ -19,7 +19,7 @@ use crate::format::Span;
 use crate::keys::BoxKind;
 use crate::layout::Rect;
 use crate::model::{ClientId, PaneId};
-use crate::render::{BorderStyle, MESSAGE_STYLE};
+use crate::render::MESSAGE_STYLE;
 
 const SMALL: Size = Size { cols: 20, rows: 5 };
 const FIVE_SECONDS: Duration = Duration::from_secs(5);
@@ -316,7 +316,7 @@ fn ordinary(text: &str, lasts: Option<Duration>) -> Said {
         }]
     };
     let notice = Notice {
-        boxed: spans(BorderStyle::PLAIN),
+        boxed: spans(Style::DEFAULT),
         line: spans(MESSAGE_STYLE),
         kind: MessageType::Box,
         position: BoxPosition::TopRight,
