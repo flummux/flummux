@@ -1249,7 +1249,7 @@ fn choose_tree_parses_its_flags() {
 
 #[test]
 fn choose_tree_counts_its_n_flags() {
-    let preview = |line: &str| match parse::parse_command(line) {
+    let preview = |line: &str| match parse_command(line) {
         Ok(Binding::ChooseTree(options)) => options.preview(),
         other => panic!("{line}: {other:?}"),
     };
@@ -1271,7 +1271,7 @@ fn only_n_of_choose_tree_may_be_repeated() {
         ("choose-tree -Z -Z", "flag -Z given twice for choose-tree"),
         ("split-window -h -h", "flag -h given twice for split-window"),
     ] {
-        assert_eq!(parse::parse_command(line).unwrap_err().to_string(), message);
+        assert_eq!(parse_command(line).unwrap_err().to_string(), message);
     }
 }
 
