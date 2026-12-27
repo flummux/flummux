@@ -230,7 +230,9 @@ pub(crate) async fn run_state(
         if flow != Flow::Stop && !deadline {
             flow = flow.max(drain_queued(&mut state, &mut rx, &outlet, started));
         }
-        if render(&mut state, flow, &mut candidate) == Flow::Stop {
+        // Before the server stops, the last frames go out.
+        render(&mut state, flow, &mut candidate);
+        if flow == Flow::Stop {
             return;
         }
         if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate, &outlet) {
@@ -312,13 +314,6 @@ pub(crate) async fn tick_while_animating(
     }
 }
 
-/// Handles one message, starts the work it queued, and renders. Sets
-/// `candidate` if it emptied the state.
-fn apply(state: &mut State, msg: StateMsg, candidate: &mut bool, outlet: &Outlet) -> Flow {
-    let flow = handle_one(state, msg, outlet);
-    render(state, flow, candidate)
-}
-
 /// Handles one message and starts the work it queued, without rendering.
 fn handle_one(state: &mut State, msg: StateMsg, outlet: &Outlet) -> Flow {
     let flow = state.handle(msg);
@@ -371,19 +366,13 @@ fn drain_queued(
     flow
 }
 
-/// Sends the frames owed for a batch whose flow was `flow`, and returns
-/// whether to stop. Sets `candidate` if the batch or the render emptied the
-/// state.
-fn render(state: &mut State, flow: Flow, candidate: &mut bool) -> Flow {
+/// Sends the frames owed for a batch whose flow was `flow`. Sets `candidate`
+/// if the batch or the render emptied the state.
+fn render(state: &mut State, flow: Flow, candidate: &mut bool) {
     // Rendering can find closed outboxes and remove those clients too.
     let dropped = state.render_dirty();
     if flow == Flow::Removed || dropped {
         *candidate = state.is_empty();
-    }
-    if flow == Flow::Stop {
-        Flow::Stop
-    } else {
-        Flow::Continue
     }
 }
 
@@ -410,7 +399,9 @@ fn may_exit(
         let Ok(msg) = rx.try_recv() else {
             return true;
         };
-        if apply(state, msg, candidate, outlet) == Flow::Stop {
+        let flow = handle_one(state, msg, outlet);
+        render(state, flow, candidate);
+        if flow == Flow::Stop {
             return true;
         }
     }
