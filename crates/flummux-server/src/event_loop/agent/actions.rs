@@ -94,7 +94,7 @@ pub(super) fn answer(
         Ok(cmd) => cmd,
         Err(answered) => return answered,
     };
-    state.run(actor, cmd, |_, outcome| reply(outcome))
+    state.run(actor, cmd, |_, outcome| reply(&outcome))
 }
 
 /// The command `request` stands for, or, as the error, the reply to a
@@ -263,10 +263,11 @@ same_variants! {
 /// respawn, is answered only once its process has started, and a
 /// source-file, which runs only once the user confirms it, only once the file
 /// has been applied or has failed. The other actions are answered at once. An
-/// outcome that no action has is handed back. The per-client actions
-/// (display-message, detach-client) do not come through here.
-fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
-    let (pane, started) = match outcome {
+/// outcome that no action has is a server bug: [`Reply::Internal`]. The
+/// per-client actions (display-message, detach-client) do not come through
+/// here.
+fn reply(outcome: &Outcome) -> Reply {
+    let (pane, started) = match *outcome {
         Outcome::PaneCreated { pane } => (pane, AgentReply::PaneCreated { pane: pane.0 }),
         Outcome::SessionCreated {
             session,
@@ -284,9 +285,9 @@ fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
         Outcome::WindowCreated { window, pane } => (pane, window_created(window, pane)),
         Outcome::PaneRespawned { pane } => (pane, AgentReply::Done),
         Outcome::PaneBroken { window, pane } => {
-            return Ok(Reply::Now(Ok(window_created(window, pane))));
+            return Reply::Now(Ok(window_created(window, pane)));
         }
-        Outcome::ReloadQueued => return Ok(Reply::Later(Box::new(Reload))),
+        Outcome::ReloadQueued => return Reply::Later(Box::new(Reload)),
         Outcome::PaneSelected { .. }
         | Outcome::WindowSelected { .. }
         | Outcome::PaneResized
@@ -301,10 +302,10 @@ fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
         | Outcome::PaneJoined
         | Outcome::PanesArranged
         | Outcome::PaneHighlighted
-        | Outcome::OptionSet => return Ok(Reply::Now(Ok(AgentReply::Done))),
-        other => return Err(other),
+        | Outcome::OptionSet => return Reply::Now(Ok(AgentReply::Done)),
+        _ => return Reply::Internal,
     };
-    Ok(Reply::Later(Start::agent(pane, started)))
+    Reply::Later(Start::agent(pane, started))
 }
 
 /// The reply that names `window`, just made, and its pane, `pane`.
@@ -343,8 +344,8 @@ mod tests {
 
     #[test]
     fn an_outcome_that_no_action_has_is_not_answered() {
-        assert!(matches!(reply(Outcome::Detached), Err(Outcome::Detached)));
-        let created = reply(Outcome::PaneCreated { pane: PaneId(0) });
-        assert!(matches!(created, Ok(Reply::Later(_))));
+        assert!(matches!(reply(&Outcome::Detached), Reply::Internal));
+        let created = reply(&Outcome::PaneCreated { pane: PaneId(0) });
+        assert!(matches!(created, Reply::Later(_)));
     }
 }

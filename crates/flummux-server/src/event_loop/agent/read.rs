@@ -143,7 +143,7 @@ impl Aim<'_> {
 /// The reply to a read: the lines of a capture, each followed by `\n`, or
 /// the rows of a listing, each pane's creator named by its label while that
 /// agent is connected.
-fn read(state: &mut State, outcome: Outcome) -> Result<Reply, Outcome> {
+fn read(state: &mut State, outcome: Outcome) -> Reply {
     let reply = match outcome {
         Outcome::PaneCaptured { lines } => AgentReply::Captured {
             text: lines.iter().flat_map(|line| [line, "\n"]).collect(),
@@ -157,22 +157,22 @@ fn read(state: &mut State, outcome: Outcome) -> Result<Reply, Outcome> {
         Outcome::PanesListed { rows, .. } => AgentReply::Panes {
             panes: rows.into_iter().map(|row| pane_info(state, row)).collect(),
         },
-        other => return Err(other),
+        _ => return Reply::Internal,
     };
-    Ok(Reply::Now(Ok(reply)))
+    Reply::Now(Ok(reply))
 }
 
 /// The reply to a wait: the entry that answers one that began once it ends,
 /// or the answer to one that was over as it began.
-fn wait(state: &State, actor: &Actor, outcome: Outcome) -> Result<Reply, Outcome> {
+fn wait(state: &State, actor: &Actor, outcome: Outcome) -> Reply {
     match outcome {
         Outcome::WaitStarted { pane, until, exit } => {
-            Ok(Reply::Later(state.wait_entry(actor, pane, until, exit)))
+            Reply::Later(state.wait_entry(actor, pane, until, exit))
         }
         Outcome::WaitEnded { ended, text, cut } => {
-            Ok(Reply::Now(Ok(AgentReply::Waited { ended, text, cut })))
+            Reply::Now(Ok(AgentReply::Waited { ended, text, cut }))
         }
-        other => Err(other),
+        _ => Reply::Internal,
     }
 }
 

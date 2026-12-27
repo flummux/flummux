@@ -60,7 +60,7 @@ pub(super) fn answer(
         return unmapped(state, actor, origin, request);
     };
     match send_keys(state, origin, pane, keys) {
-        Ok(cmd) => state.run(actor, Ok(cmd), typed),
+        Ok(cmd) => state.run(actor, Ok(cmd), |_, outcome| typed(&outcome)),
         Err(refusal) => Reply::Now(Err(refusal.to_string())),
     }
 }
@@ -117,9 +117,9 @@ fn send_key(item: KeyInput) -> Result<SendKey, Refusal> {
 
 /// The reply to the dispatched command: the cursor once the input is queued,
 /// where the agent may read the pane.
-fn typed(_: &mut State, outcome: Outcome) -> Result<Reply, Outcome> {
-    match outcome {
-        Outcome::InputSent { output_at } => Ok(Reply::Now(Ok(AgentReply::Typed { output_at }))),
-        other => Err(other),
+fn typed(outcome: &Outcome) -> Reply {
+    match *outcome {
+        Outcome::InputSent { output_at } => Reply::Now(Ok(AgentReply::Typed { output_at })),
+        _ => Reply::Internal,
     }
 }

@@ -88,7 +88,7 @@ fn clipboard_client(state: &State, clipboard: bool) -> Result<Option<ClientId>, 
 /// The reply to a buffer command's `outcome`. A rename answers as a write
 /// of the buffer by its new name, so `set-buffer` has one reply whether it
 /// writes or renames.
-fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
+fn reply(outcome: Outcome) -> Reply {
     let reply = match outcome {
         Outcome::BufferSet { name, clipboard } => AgentReply::BufferSet { name, clipboard },
         Outcome::BufferRenamed { name } => AgentReply::BufferSet {
@@ -100,9 +100,9 @@ fn reply(outcome: Outcome) -> Result<Reply, Outcome> {
         Outcome::BuffersListed { rows } => AgentReply::Buffers {
             buffers: rows.into_iter().map(buffer_info).collect(),
         },
-        other => return Err(other),
+        _ => return Reply::Internal,
     };
-    Ok(Reply::Now(Ok(reply)))
+    Reply::Now(Ok(reply))
 }
 
 /// `row` as the wire describes a buffer. Its text can come from anyone, a

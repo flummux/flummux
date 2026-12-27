@@ -314,17 +314,15 @@ impl State {
 
     /// Dispatches `cmd` as `actor` and turns its outcome into a reply with
     /// `reply`. A command that could not be made or failed is answered with
-    /// its error, in the tools' terms ([`in_tool_terms`]). An outcome `reply`
-    /// hands back is a server bug: it is answered [`Reply::Internal`]. A
-    /// command the policy asks the user about waits for the answer, as
+    /// its error, in the tools' terms ([`in_tool_terms`]). A command the
+    /// policy asks the user about waits for the answer, as
     /// [`Reply::Confirm`].
     fn run(
         &mut self,
         actor: &Actor,
         cmd: Result<Command, CommandError>,
-        reply: impl FnOnce(&mut State, Outcome) -> Result<Reply, Outcome> + Send + 'static,
+        reply: impl FnOnce(&mut State, Outcome) -> Reply + Send + 'static,
     ) -> Reply {
-        let one = |state: &mut State, outcome| reply(state, outcome).unwrap_or(Reply::Internal);
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
             Err(CommandError::NeedsConfirmation(ask)) => {
                 let Ask { command, kinds } = *ask;
@@ -334,13 +332,13 @@ impl State {
                     kinds,
                     map: Box::new(move |state, outcomes| {
                         match <[Outcome; 1]>::try_from(outcomes) {
-                            Ok([outcome]) => one(state, outcome),
+                            Ok([outcome]) => reply(state, outcome),
                             Err(_) => Reply::Internal,
                         }
                     }),
                 })
             }
-            outcome => replied(self, outcome, one),
+            outcome => replied(self, outcome, reply),
         }
     }
 }
