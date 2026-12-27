@@ -530,10 +530,13 @@ fn a_press_tmux_does_not_bind_is_swallowed_right_after_the_prefix() {
     ] {
         let mut decoder = PrefixDecoder::default();
         let keys = mouse_on();
-        decoder.feed(b"\x02", t0(), &keys);
-        assert!(decoder.take_use());
-        assert_eq!(decoder.feed(report, t0(), &keys), [], "{report:?}");
-        assert!(decoder.take_use(), "a key that does nothing is still a use");
+        assert!(decoder.decode_next(b"\x02", t0(), &keys).activity.used);
+        let swallowed = decoder.decode_next(report, t0(), &keys);
+        assert_eq!(swallowed.actions, [], "{report:?}");
+        assert!(
+            swallowed.activity.used,
+            "a key that does nothing is still a use"
+        );
         assert_eq!(decoder.feed(report, t0(), &keys).len(), 1);
     }
 }

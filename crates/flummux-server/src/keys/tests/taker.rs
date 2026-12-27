@@ -83,8 +83,9 @@ fn a_key_after_a_repeat_under_a_tree_is_a_key() {
 #[test]
 fn the_numbers_are_given_the_prefix_as_a_key() {
     let mut d = under(Taker::Numbers { nth: 1 });
-    assert_eq!(d.feed(b"\x02", t0(), &table()), [root_key("C-b")]);
-    assert!(!d.take_prefix_press());
+    let given = d.decode_next(b"\x02", t0(), &table());
+    assert_eq!(given.actions, [root_key("C-b")]);
+    assert!(!given.activity.prefix_pressed);
 }
 
 /// A decoder whose keys a box that asks takes.

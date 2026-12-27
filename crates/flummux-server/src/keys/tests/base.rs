@@ -62,12 +62,15 @@ fn an_unbound_key_in_a_copy_base_is_dropped() {
 fn an_unbound_key_in_a_copy_base_is_still_a_use() {
     let keys = keys();
     let mut d = in_vi();
-    assert_eq!(d.feed(b"z", t0(), &keys), []);
-    assert!(d.take_use());
+    let dropped = d.decode_next(b"z", t0(), &keys);
+    assert_eq!(dropped.actions, []);
+    assert!(dropped.activity.used);
     let mut d = in_vi();
-    assert_eq!(d.feed(b"\x1b[1", t0(), &keys), []);
-    assert_eq!(d.expire(ms(20), &keys), []);
-    assert!(!d.take_use(), "a key cut off is not a use");
+    for (bytes, at) in [(&b"\x1b[1"[..], t0()), (b"", ms(20))] {
+        let cut_off = d.decode_next(bytes, at, &keys);
+        assert_eq!(cut_off.actions, []);
+        assert!(!cut_off.activity.used, "a key cut off is not a use");
+    }
 }
 
 #[test]

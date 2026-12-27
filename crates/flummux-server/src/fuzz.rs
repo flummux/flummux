@@ -308,7 +308,6 @@ impl<'a> Run<'a> {
         loop {
             self.decoder.set_taker(self.taker);
             let step = self.decoder.decode_next(rest, self.now, self.keys);
-            self.decoder.take_prefix_press();
             self.act(step.actions);
             if step.done {
                 break;
