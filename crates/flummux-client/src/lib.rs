@@ -4,7 +4,6 @@
 
 mod attached;
 mod clipboard;
-mod exit_line;
 mod fold;
 mod frame_painter;
 mod paint;

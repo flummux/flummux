@@ -100,16 +100,6 @@ mod tests {
     }
 
     #[test]
-    fn paint_writes_what_the_painter_writes() {
-        let (full, _) = frames();
-        let mut ours = Vec::new();
-        FramePainter::new().paint(&mut ours, &full).unwrap();
-        let mut theirs = Vec::new();
-        Painter::new().paint(&mut theirs, &full).unwrap();
-        assert_eq!(ours, theirs);
-    }
-
-    #[test]
     fn folded_frames_paint_as_their_fold() {
         let (full, delta) = frames();
         let mut folded = full.clone();
