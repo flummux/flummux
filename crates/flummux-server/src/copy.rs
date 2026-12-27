@@ -167,8 +167,9 @@ impl CopyMode {
     /// show on a view of `rows` rows, with no blank rows below the copy's
     /// end: after a move, or after the pane is resized.
     pub(crate) fn fit(&mut self, rows: u16) {
-        let rows = usize::from(rows.max(1));
-        self.top = self.top.min(self.max_top_rows(rows));
+        let rows = rows.max(1);
+        self.top = self.top.min(self.max_top(rows));
+        let rows = usize::from(rows);
         if self.cursor.line < self.top {
             self.top = self.cursor.line;
         } else if self.cursor.line >= self.top + rows {
@@ -233,11 +234,7 @@ impl CopyMode {
 
     /// The highest top: the view's top when it is at the bottom.
     fn max_top(&self, rows: u16) -> usize {
-        self.max_top_rows(usize::from(rows))
-    }
-
-    fn max_top_rows(&self, rows: usize) -> usize {
-        self.lines.len().saturating_sub(rows)
+        self.lines.len().saturating_sub(usize::from(rows))
     }
 
     /// The copy's last line.

@@ -159,7 +159,7 @@ impl CopyMode {
     /// wraps, else the end of its text.
     pub(super) fn row_end(&self, line: usize) -> u16 {
         if self.lines.wraps(line) {
-            u16::try_from(self.lines.cells(line).len()).unwrap_or(u16::MAX)
+            self.row_len(line)
         } else {
             self.text_len(line)
         }

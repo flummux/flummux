@@ -281,13 +281,13 @@ impl CopyMode {
     /// quarter of the view above its bottom, as tmux does, within the
     /// copy's ends.
     fn show_line(&mut self, line: usize, rows: u16) {
-        let rows = usize::from(rows.max(1));
+        let rows = rows.max(1);
+        let max_top = self.max_top(rows);
+        let rows = usize::from(rows);
         if (self.top..self.top + rows).contains(&line) {
             return;
         }
         let gap = (rows / 4).max(1);
-        self.top = (line + gap)
-            .saturating_sub(rows)
-            .min(self.max_top_rows(rows));
+        self.top = (line + gap).saturating_sub(rows).min(max_top);
     }
 }
