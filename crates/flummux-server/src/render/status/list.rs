@@ -48,7 +48,6 @@ pub(super) fn list_cells(
     }
     let mut all = Vec::new();
     let mut spans = Vec::with_capacity(entries.len());
-    let mut shown = 0..0;
     for (index, entry) in entries.iter().enumerate() {
         if index > 0 {
             let before = current.is_some_and(|current| index <= current);
@@ -59,9 +58,6 @@ pub(super) fn list_cells(
             });
         }
         spans.push(all.len()..all.len() + entry.len());
-        if current == Some(index) {
-            shown = all.len()..all.len() + entry.len();
-        }
         all.extend_from_slice(entry);
     }
     if all.len() <= cols {
@@ -73,6 +69,8 @@ pub(super) fn list_cells(
             cells: all,
         };
     }
+    let shown = current.and_then(|at| spans.get(at).cloned());
+    let shown = shown.unwrap_or(0..0);
     let offset = if shown.len() > cols {
         shown.start
     } else {

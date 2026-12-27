@@ -29,7 +29,7 @@ pub(crate) use floating::{
     NoticeLabels, Panel, draw_panel, full_panel, lay_out, lay_out_notice, overlay_float,
 };
 pub(crate) use highlight::{Cue, PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
-pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at};
+pub(crate) use message::{MESSAGE_STYLE, overlay_message_at};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
 pub(crate) use preview::{Column, preview_rows};
 pub(crate) use question::{lay_out_question, lay_out_summary};

@@ -92,17 +92,9 @@ fn wrap_paragraph(text: &str, styles: &[BorderStyle], cols: u16) -> Vec<Vec<Cell
 }
 
 /// Draws `cells`, laid out by [`styled_cells`](super::styled_cells) for the
-/// width of `size`, over the last row of `frame`, a grid of `size`, and pads
+/// width of `size`, over the row `row` of `frame`, a grid of `size`, and pads
 /// the rest of the row with blanks in [`MESSAGE_STYLE`]: the whole row is the
-/// message's.
-pub(crate) fn overlay_message(frame: &mut [Cell], size: Size, cells: &[Cell]) {
-    if let Some(last) = size.rows.checked_sub(1) {
-        overlay_message_at(frame, size, last, cells);
-    }
-}
-
-/// Like [`overlay_message`], over the row `row` of `frame` instead of the
-/// last. A row outside the frame is left alone.
+/// message's. A row outside the frame is left alone.
 pub(crate) fn overlay_message_at(frame: &mut [Cell], size: Size, row: u16, cells: &[Cell]) {
     let cols = usize::from(size.cols);
     let first = usize::from(row) * cols;

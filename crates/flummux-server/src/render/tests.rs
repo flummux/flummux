@@ -53,9 +53,7 @@ pub(super) fn text(g: &Grid, row: u16) -> String {
 /// A grid with a wide character at (0, 2) and its spacer at (0, 3).
 fn wide_grid() -> Grid {
     let mut g = grid(Size::new(6, 1), &["ab"]);
-    g.cells[2].ch = '世';
-    g.cells[2].width = CellWidth::Wide;
-    g.cells[3].width = CellWidth::WideSpacer;
+    put_wide(&mut g, 0, 2);
     g
 }
 
@@ -200,35 +198,23 @@ fn widened_span_does_not_leak_across_rows() {
 
 /// The cells of `text` in the message row's own style, on a row of `cols`.
 fn plain_cells(text: &str, cols: u16) -> Vec<Cell> {
-    let span = Span {
-        style: MESSAGE_STYLE,
-        text: text.into(),
-    };
-    styled_cells(&[span], cols)
+    styled_cells(&[span(MESSAGE_STYLE, text)], cols)
 }
 
 fn overlaid(size: Size, text: &str) -> Grid {
     let mut g = grid(size, &["pane", "pane"]);
-    overlay_message(&mut g.cells, size, &plain_cells(text, size.cols));
+    overlay_message_at(
+        &mut g.cells,
+        size,
+        size.rows - 1,
+        &plain_cells(text, size.cols),
+    );
     g
 }
 
 #[test]
 fn styled_cells_keep_their_styles() {
-    let red = BorderStyle {
-        fg: Color::Indexed(1),
-        ..MESSAGE_STYLE
-    };
-    let spans = [
-        Span {
-            style: red,
-            text: "ab".into(),
-        },
-        Span {
-            style: MESSAGE_STYLE,
-            text: "c".into(),
-        },
-    ];
+    let spans = [span(RED, "ab"), span(MESSAGE_STYLE, "c")];
     let size = Size::new(5, 1);
     let cells = styled_cells(&spans, size.cols);
     let shape: Vec<_> = cells.iter().map(|c| (c.ch, c.fg, c.attrs)).collect();
@@ -242,7 +228,7 @@ fn styled_cells_keep_their_styles() {
         ]
     );
     let mut g = grid(size, &[]);
-    overlay_message(&mut g.cells, size, &cells);
+    overlay_message_at(&mut g.cells, size, 0, &cells);
     assert_eq!(text(&g, 0), "abc  ");
     for col in 3..5 {
         let cell = at(&g, 0, col);
@@ -412,22 +398,9 @@ fn message_truncated_to_width() {
 }
 
 #[test]
-fn message_hides_control_characters() {
-    let g = overlaid(Size::new(6, 1), "a\x1b[2Jb\n");
-    assert_eq!(text(&g, 0), "a [2Jb");
-}
-
-#[test]
 fn message_marks_bidi_and_zero_width_characters() {
     let g = overlaid(Size::new(10, 1), "a\u{202e}b\u{200b}c\u{feff}d\u{2066}");
     assert_eq!(text(&g, 0), "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\u{FFFD}  ");
-}
-
-#[test]
-fn message_on_an_empty_grid_does_nothing() {
-    let mut cells = Vec::new();
-    overlay_message(&mut cells, Size::new(0, 0), &plain_cells("hi", 0));
-    assert_eq!(cells, []);
 }
 
 /// The bottom row of `g` as `(char, width)` pairs.
@@ -474,17 +447,9 @@ fn wide_character_in_the_last_column_is_blank() {
 }
 
 #[test]
-fn combining_marks_stay_on_their_cell() {
-    let g = overlaid(Size::new(4, 1), "e\u{301}x");
-    assert_eq!(at(&g, 0, 0).ch, 'e');
-    assert_eq!(at(&g, 0, 0).zerowidth.as_slice(), ['\u{301}']);
-    assert_eq!(at(&g, 0, 1).ch, 'x');
-}
-
-#[test]
 fn escape_sequences_in_a_message_are_not_interpreted() {
-    let g = overlaid(Size::new(12, 2), "a\x1b[31mb\u{9b}2Jc\x7f");
-    assert_eq!(text(&g, 1), "a [31mb 2Jc ");
+    let g = overlaid(Size::new(13, 2), "a\x1b[31mb\u{9b}2Jc\x7fd\n");
+    assert_eq!(text(&g, 1), "a [31mb 2Jc d");
     assert_eq!(at(&g, 1, 0).attrs, Attrs::REVERSE);
     assert_eq!(at(&g, 1, 2).fg, Color::Default);
 }

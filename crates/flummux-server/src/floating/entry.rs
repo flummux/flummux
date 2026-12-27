@@ -103,12 +103,7 @@ fn pieces(bytes: &[u8]) -> impl Iterator<Item = Piece> {
 impl LineEntry {
     /// `text`'s characters that are not hidden, while they fit `max_bytes`.
     pub(crate) fn new(text: &str, max_bytes: usize) -> LineEntry {
-        let mut entry = LineEntry {
-            text: String::new(),
-            last_cell: 0,
-            max_bytes,
-            takes: Takes::Visible,
-        };
+        let mut entry = LineEntry::empty(max_bytes, Takes::Visible);
         entry.add(text);
         entry
     }
@@ -117,22 +112,22 @@ impl LineEntry {
     /// that takes every character a copy's text may hold, hidden ones
     /// included: a box shows those marked.
     pub(crate) fn for_search(max_bytes: usize) -> LineEntry {
-        LineEntry {
-            text: String::new(),
-            last_cell: 0,
-            max_bytes,
-            takes: Takes::Text,
-        }
+        LineEntry::empty(max_bytes, Takes::Text)
     }
 
     /// An empty line for the answer to a question, at most `max_bytes` bytes,
     /// that takes only what its box shows: the person sees all they send.
     pub(super) fn for_answer(max_bytes: usize) -> LineEntry {
+        LineEntry::empty(max_bytes, Takes::Shown)
+    }
+
+    /// An empty line of at most `max_bytes` bytes.
+    fn empty(max_bytes: usize, takes: Takes) -> LineEntry {
         LineEntry {
             text: String::new(),
             last_cell: 0,
             max_bytes,
-            takes: Takes::Shown,
+            takes,
         }
     }
 

@@ -44,12 +44,7 @@ impl View {
         let size = snapshot.size;
         Self {
             panes: vec![PaneView {
-                rect: Rect {
-                    col: 0,
-                    row: 0,
-                    cols: size.cols,
-                    rows: size.rows,
-                },
+                rect: Rect::at_origin(size),
                 snapshot,
                 border: None,
                 scroll: None,
@@ -194,7 +189,7 @@ pub(crate) fn fit_to_client(
 
 /// Blanks the half of a wide character that lost its partner to an edge
 /// of `row`; the protocol requires the halves together.
-fn blank_cut_halves(row: &mut [Cell]) {
+pub(super) fn blank_cut_halves(row: &mut [Cell]) {
     if let Some(first) = row.first_mut().filter(|c| c.width == CellWidth::WideSpacer) {
         *first = Cell::blank();
     }
@@ -221,7 +216,7 @@ fn shifted_cursor(cursor: Cursor, client: Size, offset: (u16, u16)) -> Cursor {
 }
 
 /// A cursor that is not drawn.
-fn hidden_cursor() -> Cursor {
+pub(super) fn hidden_cursor() -> Cursor {
     Cursor {
         row: 0,
         col: 0,
