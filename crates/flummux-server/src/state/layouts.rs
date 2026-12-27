@@ -162,7 +162,9 @@ mod tests {
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
     };
     use crate::bindings::{Arrange, PaneRef, SwapSource, WindowRef};
-    use crate::command::{Actor, Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
+    use crate::command::{
+        Actor, Axis, CommandError, CommandKind, LayoutChoice, Named, Outcome, Preset,
+    };
     use crate::layout::{Layout, Rect};
     use crate::model::{ClientId, PaneId};
 
@@ -277,7 +279,7 @@ mod tests {
     #[test]
     fn next_layout_cycles_all_seven_and_survives_a_closed_pane() {
         let (mut h, _rx) = three();
-        for expected in Preset::ALL.into_iter().chain([Preset::EvenHorizontal]) {
+        for expected in Preset::ALL.iter().copied().chain([Preset::EvenHorizontal]) {
             h.run(human(1), layout(LayoutChoice::Next)).unwrap();
             assert_eq!(preset(&h), Some(expected));
         }

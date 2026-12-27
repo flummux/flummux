@@ -5,7 +5,7 @@ use super::{Build, CommandLineError, Spec, aliased, plain, target};
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
 use crate::bindings::{Arrange, Binding, PaneRef, SwapSource, WindowRef};
-use crate::command::{LayoutChoice, Preset};
+use crate::command::{LayoutChoice, Named, Preset};
 
 /// The commands that arrange panes.
 pub(super) const SPECS: [Spec; 5] = [
