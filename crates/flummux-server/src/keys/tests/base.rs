@@ -92,13 +92,7 @@ fn a_held_escape_is_a_key_of_the_base() {
 #[test]
 fn a_paste_in_a_copy_base_reaches_the_pane() {
     let paste = b"\x1b[200~hi\x1b[201~";
-    assert_eq!(
-        in_vi().feed(paste, t0(), &keys()),
-        [InputAction::Paste {
-            bytes: paste.to_vec(),
-            starts: true,
-        }]
-    );
+    assert_eq!(in_vi().feed(paste, t0(), &keys()), [pasted(paste)]);
 }
 
 #[test]

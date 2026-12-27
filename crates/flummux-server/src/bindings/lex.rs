@@ -180,14 +180,10 @@ pub(super) fn quote(word: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::compat_tests::nested_line;
-    use super::super::parse::{parse_args, parse_command};
+    use super::super::parse::{parse_args, parse_command, words as strings};
     use super::*;
-
-    fn strings(words: &[&str]) -> Vec<String> {
-        words.iter().map(|w| (*w).to_owned()).collect()
-    }
 
     /// Asserts what `text` lexes to, alone and inside double quotes.
     fn assert_word(text: &str, expected: &Result<String, CommandLineError>) {
@@ -342,7 +338,10 @@ mod tests {
     }
 
     /// Every string of up to `max_len` characters from `alphabet`.
-    fn every_string(alphabet: &[char], max_len: u32) -> impl Iterator<Item = String> + '_ {
+    pub(in crate::bindings) fn every_string(
+        alphabet: &[char],
+        max_len: u32,
+    ) -> impl Iterator<Item = String> + '_ {
         (0..=max_len).flat_map(move |len| {
             (0..alphabet.len().pow(len)).map(move |mut index| {
                 (0..len)

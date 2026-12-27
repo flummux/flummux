@@ -2,6 +2,7 @@
 
 use flummux_config::Table;
 
+use super::paste::pasted;
 use super::*;
 use crate::bindings::TableId;
 use crate::testing::key_table;
@@ -42,10 +43,7 @@ fn switch_table_leaves_a_paste_alone() {
     let (mut d, keys, t) = in_t();
     assert_eq!(
         d.feed(b"\x1b[200~ab", t0(), &keys),
-        [InputAction::Paste {
-            bytes: b"\x1b[200~ab".to_vec(),
-            starts: true,
-        }]
+        [pasted(b"\x1b[200~ab")]
     );
     d.switch_table(t);
     assert_eq!(

@@ -2,6 +2,7 @@
 //! prefix as a key, the pane numbers, a box that asks and a dead pane that a
 //! key closes.
 
+use super::paste::pasted;
 use super::*;
 
 /// A decoder whose keys `taker` takes.
@@ -63,13 +64,7 @@ fn a_lone_escape_under_a_tree_is_held_then_given_as_a_key() {
 fn a_paste_under_a_tree_is_kept_whole() {
     let bytes = b"\x1b[200~jj\x1b[201~";
     let actions = under_a_tree().feed(bytes, t0(), &table());
-    assert_eq!(
-        actions,
-        [InputAction::Paste {
-            bytes: bytes.to_vec(),
-            starts: true,
-        }]
-    );
+    assert_eq!(actions, [pasted(bytes)]);
 }
 
 #[test]
@@ -136,10 +131,7 @@ fn a_dead_pane_that_a_key_closes_is_given_one_key_a_step() {
 #[test]
 fn a_bracket_begun_by_bytes_a_taker_was_given_is_held_from_there() {
     let end = b"0~hi\x1b[201~";
-    let whole = InputAction::Paste {
-        bytes: b"\x1b[200~hi\x1b[201~".to_vec(),
-        starts: true,
-    };
+    let whole = pasted(b"\x1b[200~hi\x1b[201~");
     for (rest, expected) in [
         (&end[..], vec![whole]),
         (b"0x", vec![root_key("0"), root_key("x")]),
@@ -154,13 +146,7 @@ fn a_bracket_begun_by_bytes_a_taker_was_given_is_held_from_there() {
 #[test]
 fn a_bracket_begun_by_bytes_the_pane_was_given_is_held_once_something_covers_it() {
     for (rest, expected) in [
-        (
-            &b"[200~hi\x1b[201~"[..],
-            InputAction::Paste {
-                bytes: b"\x1b[200~hi\x1b[201~".to_vec(),
-                starts: true,
-            },
-        ),
+        (&b"[200~hi\x1b[201~"[..], pasted(b"\x1b[200~hi\x1b[201~")),
         (b"[", root_key("[")),
     ] {
         let mut d = PrefixDecoder::default();
@@ -294,10 +280,7 @@ fn an_introducer_whose_taker_is_gone_is_swallowed_after_escape_time() {
 /// keys then: if that is gone, the pane gets them only as part of a paste.
 #[test]
 fn held_bytes_of_a_bracket_go_with_the_taker_they_were_typed_into() {
-    let whole = InputAction::Paste {
-        bytes: b"\x1b[200~hi\x1b[201~".to_vec(),
-        starts: true,
-    };
+    let whole = pasted(b"\x1b[200~hi\x1b[201~");
     for (rest, expected) in [
         (&b"00~hi\x1b[201~"[..], vec![whole]),
         (b"x", vec![forward(b"x")]),

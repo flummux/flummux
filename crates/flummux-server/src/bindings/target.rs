@@ -318,6 +318,7 @@ pub(crate) fn decimal(digits: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lex::tests::every_string;
     use super::*;
 
     #[test]
@@ -457,23 +458,7 @@ mod tests {
     /// ones.
     fn short_strings() -> impl Iterator<Item = String> {
         const ALPHABET: [char; 12] = ['$', '@', '%', '=', ':', '.', '0', '9', 'a', '-', '+', 'é'];
-        let mut strings = vec![String::new()];
-        let mut previous = vec![String::new()];
-        for _ in 0..4 {
-            let next: Vec<String> = previous
-                .iter()
-                .flat_map(|prefix| {
-                    ALPHABET.iter().map(move |c| {
-                        let mut text = prefix.clone();
-                        text.push(*c);
-                        text
-                    })
-                })
-                .collect();
-            strings.extend(next.iter().cloned());
-            previous = next;
-        }
-        strings.into_iter().chain([
+        every_string(&ALPHABET, 4).chain([
             "9".repeat(200),
             format!("${}", "9".repeat(20)),
             "é".repeat(70),

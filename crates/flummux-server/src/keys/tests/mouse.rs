@@ -1,6 +1,7 @@
 //! Mouse reports: decoded while `mouse` is on or once they are expected,
 //! forwarded as typed otherwise, and encoded for programs that asked for them.
 
+use super::paste::pasted;
 use super::*;
 use crate::keys::{Button, MouseEvent, MouseKind};
 use crate::screen::{MouseEncoding, MouseReport, PaneModes};
@@ -303,11 +304,6 @@ fn an_escape_before_a_motion_report_is_kept() {
         decoder.feed(b"\x1b[<35;2;2M", ms(1), &keys),
         [forward(b"\x1b"), mouse(MouseKind::Move, 1, 1)]
     );
-}
-
-#[test]
-fn a_motion_report_alone_is_only_motion() {
-    assert_eq!(decode(b"\x1b[<35;2;2M"), [mouse(MouseKind::Move, 1, 1)]);
 }
 
 #[test]
@@ -679,11 +675,7 @@ fn a_decoder_that_expects_the_mouse_types_everything_else() {
     assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
     assert_eq!(decoder.expire(ms(10), &keys), [forward(b"\x1b")]);
     let paste = b"\x1b[200~\x1b[<0;10;5M\x1b[201~";
-    let pasted = InputAction::Paste {
-        bytes: paste.to_vec(),
-        starts: true,
-    };
-    assert_eq!(decoder.feed(paste, ms(20), &keys), [pasted]);
+    assert_eq!(decoder.feed(paste, ms(20), &keys), [pasted(paste)]);
 }
 
 #[test]
