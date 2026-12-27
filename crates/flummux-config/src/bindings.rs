@@ -203,7 +203,7 @@ fn raw_spec(key: &str, value: &toml::Value, table: Table) -> Result<BindingSpec,
         key: key.into(),
         command: command_of(command),
         repeat,
-        origin: origin.clone(),
+        origin,
     })
 }
 

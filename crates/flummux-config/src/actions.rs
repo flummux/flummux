@@ -2,11 +2,102 @@
 
 use crate::load::ConfigError;
 
-const DIRECTIONS: [(&str, &str); 4] = [("up", "U"), ("down", "D"), ("left", "L"), ("right", "R")];
-const FAST_STEP: u32 = 5;
-const DIGITS: u32 = 10;
+/// The default actions in a stable order: action, variant, command and key,
+/// with `""` for no variant or no key. The layouts are in tmux's order, each
+/// with the key tmux gives it.
+const DEFAULTS: &[(&str, &str, &str, &str)] = &[
+    ("new-window", "", "new-window", "c"),
+    ("detach-client", "", "detach-client", "d"),
+    ("source-file", "", "source-file", ""),
+    ("kill-pane", "", "kill-pane", ""),
+    ("break-pane", "", "break-pane", ""),
+    ("split-window", "horizontal", "split-window -h", "%"),
+    ("split-window", "vertical", "split-window -v", "\""),
+    ("select-window", "next", "next-window", "n"),
+    ("select-window", "previous", "previous-window", "p"),
+    ("select-window", "last", "last-window", "l"),
+    ("select-window", "0", "select-window -t :=0", "0"),
+    ("select-window", "1", "select-window -t :=1", "1"),
+    ("select-window", "2", "select-window -t :=2", "2"),
+    ("select-window", "3", "select-window -t :=3", "3"),
+    ("select-window", "4", "select-window -t :=4", "4"),
+    ("select-window", "5", "select-window -t :=5", "5"),
+    ("select-window", "6", "select-window -t :=6", "6"),
+    ("select-window", "7", "select-window -t :=7", "7"),
+    ("select-window", "8", "select-window -t :=8", "8"),
+    ("select-window", "9", "select-window -t :=9", "9"),
+    ("select-pane", "up", "select-pane -U", "Up"),
+    ("resize-pane", "up", "resize-pane -U", "C-Up"),
+    ("resize-pane", "up-fast", "resize-pane -U 5", "M-Up"),
+    ("select-pane", "down", "select-pane -D", "Down"),
+    ("resize-pane", "down", "resize-pane -D", "C-Down"),
+    ("resize-pane", "down-fast", "resize-pane -D 5", "M-Down"),
+    ("select-pane", "left", "select-pane -L", "Left"),
+    ("resize-pane", "left", "resize-pane -L", "C-Left"),
+    ("resize-pane", "left-fast", "resize-pane -L 5", "M-Left"),
+    ("select-pane", "right", "select-pane -R", "Right"),
+    ("resize-pane", "right", "resize-pane -R", "C-Right"),
+    ("resize-pane", "right-fast", "resize-pane -R 5", "M-Right"),
+    (
+        "select-layout",
+        "even-horizontal",
+        "select-layout even-horizontal",
+        "M-1",
+    ),
+    (
+        "select-layout",
+        "even-vertical",
+        "select-layout even-vertical",
+        "M-2",
+    ),
+    (
+        "select-layout",
+        "main-horizontal",
+        "select-layout main-horizontal",
+        "M-3",
+    ),
+    (
+        "select-layout",
+        "main-horizontal-mirrored",
+        "select-layout main-horizontal-mirrored",
+        "M-6",
+    ),
+    (
+        "select-layout",
+        "main-vertical",
+        "select-layout main-vertical",
+        "M-4",
+    ),
+    (
+        "select-layout",
+        "main-vertical-mirrored",
+        "select-layout main-vertical-mirrored",
+        "M-7",
+    ),
+    ("select-layout", "tiled", "select-layout tiled", "M-5"),
+    ("select-layout", "next", "next-layout", "Space"),
+    ("select-layout", "previous", "previous-layout", ""),
+    ("swap-pane", "up", "swap-pane -U", "{"),
+    ("swap-pane", "down", "swap-pane -D", "}"),
+    ("rotate-window", "up", "rotate-window", "C-o"),
+    ("rotate-window", "down", "rotate-window -D", "M-o"),
+    ("select-pane", "next", "select-pane -t :.+", "o"),
+    ("select-pane", "previous", "select-pane -t :.-", ""),
+    ("select-pane", "last", "last-pane", ";"),
+    ("resize-pane", "zoom", "resize-pane -Z", "z"),
+    ("paste-buffer", "", "paste-buffer -p", "]"),
+    ("delete-buffer", "", "delete-buffer", "-"),
+    ("rename-window", "", "rename-window", ","),
+    ("rename-session", "", "rename-session", "$"),
+    ("display-panes", "", "display-panes", "q"),
+    ("choose-tree", "sessions", "choose-tree -s", "s"),
+    ("choose-tree", "windows", "choose-tree -w", "w"),
+    ("copy-mode", "", "copy-mode", "["),
+    ("copy-mode", "page-up", "copy-mode -u", "PPage"),
+];
 
 /// One action variant: its command string, whether it repeats and its keys.
+#[derive(Clone)]
 pub(crate) struct Entry {
     pub(crate) action: &'static str,
     pub(crate) variant: Option<String>,
@@ -16,232 +107,32 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    fn new(
-        action: &'static str,
-        variant: Option<&str>,
-        command: impl Into<String>,
-        repeat: bool,
-        keys: &[&str],
-    ) -> Self {
+    /// An entry, with no variant if `variant` is empty. Only the steps of
+    /// `resize-pane` repeat.
+    fn new(action: &'static str, variant: &str, command: &str, keys: Vec<String>) -> Self {
         Self {
             action,
-            variant: variant.map(Into::into),
+            variant: (!variant.is_empty()).then(|| variant.into()),
             command: command.into(),
-            repeat,
-            keys: keys.iter().map(|k| (*k).into()).collect(),
+            repeat: action == "resize-pane" && variant != "zoom",
+            keys,
         }
     }
 
     pub(crate) fn same_slot(&self, other: &Self) -> bool {
         self.action == other.action && self.variant == other.variant
     }
-
-    fn with_keys(&self, variant: &str, keys: Vec<String>) -> Self {
-        Self {
-            action: self.action,
-            variant: Some(variant.into()),
-            command: self.command.clone(),
-            repeat: self.repeat,
-            keys,
-        }
-    }
-}
-
-fn capitalised(word: &str) -> String {
-    let mut chars = word.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-fn direction_entries() -> Vec<Entry> {
-    let mut out = Vec::new();
-    for (name, flag) in DIRECTIONS {
-        let key = capitalised(name);
-        out.push(Entry::new(
-            "select-pane",
-            Some(name),
-            format!("select-pane -{flag}"),
-            false,
-            &[&key],
-        ));
-        out.push(Entry::new(
-            "resize-pane",
-            Some(name),
-            format!("resize-pane -{flag}"),
-            true,
-            &[&format!("C-{key}")],
-        ));
-        out.push(Entry::new(
-            "resize-pane",
-            Some(&format!("{name}-fast")),
-            format!("resize-pane -{flag} {FAST_STEP}"),
-            true,
-            &[&format!("M-{key}")],
-        ));
-    }
-    out
-}
-
-fn window_entries() -> Vec<Entry> {
-    let mut out = vec![
-        Entry::new("select-window", Some("next"), "next-window", false, &["n"]),
-        Entry::new(
-            "select-window",
-            Some("previous"),
-            "previous-window",
-            false,
-            &["p"],
-        ),
-        Entry::new("select-window", Some("last"), "last-window", false, &["l"]),
-    ];
-    for n in 0..DIGITS {
-        let digit = n.to_string();
-        out.push(Entry::new(
-            "select-window",
-            Some(&digit),
-            format!("select-window -t :={n}"),
-            false,
-            &[&digit],
-        ));
-    }
-    out
-}
-
-/// The layout presets in tmux's order, each with the key tmux gives it.
-const LAYOUTS: [(&str, &str); 7] = [
-    ("even-horizontal", "M-1"),
-    ("even-vertical", "M-2"),
-    ("main-horizontal", "M-3"),
-    ("main-horizontal-mirrored", "M-6"),
-    ("main-vertical", "M-4"),
-    ("main-vertical-mirrored", "M-7"),
-    ("tiled", "M-5"),
-];
-
-fn layout_entries() -> Vec<Entry> {
-    let mut out: Vec<Entry> = LAYOUTS
-        .iter()
-        .map(|(name, key)| {
-            Entry::new(
-                "select-layout",
-                Some(name),
-                format!("select-layout {name}"),
-                false,
-                &[key],
-            )
-        })
-        .collect();
-    out.extend([
-        Entry::new(
-            "select-layout",
-            Some("next"),
-            "next-layout",
-            false,
-            &["Space"],
-        ),
-        Entry::new(
-            "select-layout",
-            Some("previous"),
-            "previous-layout",
-            false,
-            &[],
-        ),
-        Entry::new("swap-pane", Some("up"), "swap-pane -U", false, &["{"]),
-        Entry::new("swap-pane", Some("down"), "swap-pane -D", false, &["}"]),
-        Entry::new(
-            "rotate-window",
-            Some("up"),
-            "rotate-window",
-            false,
-            &["C-o"],
-        ),
-        Entry::new(
-            "rotate-window",
-            Some("down"),
-            "rotate-window -D",
-            false,
-            &["M-o"],
-        ),
-    ]);
-    out
 }
 
 /// Every action variant in a stable order. `send-prefix` defaults to `prefix`
 /// and comes last, so it wins a clash with any other default key.
 pub(crate) fn table(prefix: &str) -> Vec<Entry> {
-    let mut out = vec![
-        Entry::new("new-window", None, "new-window", false, &["c"]),
-        Entry::new("detach-client", None, "detach-client", false, &["d"]),
-        Entry::new("source-file", None, "source-file", false, &[]),
-        Entry::new("kill-pane", None, "kill-pane", false, &[]),
-        Entry::new("break-pane", None, "break-pane", false, &[]),
-        Entry::new(
-            "split-window",
-            Some("horizontal"),
-            "split-window -h",
-            false,
-            &["%"],
-        ),
-        Entry::new(
-            "split-window",
-            Some("vertical"),
-            "split-window -v",
-            false,
-            &["\""],
-        ),
-    ];
-    out.extend(window_entries());
-    out.extend(direction_entries());
-    out.extend(layout_entries());
-    out.extend([
-        Entry::new(
-            "select-pane",
-            Some("next"),
-            "select-pane -t :.+",
-            false,
-            &["o"],
-        ),
-        Entry::new(
-            "select-pane",
-            Some("previous"),
-            "select-pane -t :.-",
-            false,
-            &[],
-        ),
-        Entry::new("select-pane", Some("last"), "last-pane", false, &[";"]),
-        Entry::new("resize-pane", Some("zoom"), "resize-pane -Z", false, &["z"]),
-        Entry::new("paste-buffer", None, "paste-buffer -p", false, &["]"]),
-        Entry::new("delete-buffer", None, "delete-buffer", false, &["-"]),
-        Entry::new("rename-window", None, "rename-window", false, &[","]),
-        Entry::new("rename-session", None, "rename-session", false, &["$"]),
-        Entry::new("display-panes", None, "display-panes", false, &["q"]),
-        Entry::new(
-            "choose-tree",
-            Some("sessions"),
-            "choose-tree -s",
-            false,
-            &["s"],
-        ),
-        Entry::new(
-            "choose-tree",
-            Some("windows"),
-            "choose-tree -w",
-            false,
-            &["w"],
-        ),
-        Entry::new("copy-mode", None, "copy-mode", false, &["["]),
-        Entry::new(
-            "copy-mode",
-            Some("page-up"),
-            "copy-mode -u",
-            false,
-            &["PPage"],
-        ),
-        Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
-    ]);
-    out
+    let defaults = DEFAULTS.iter().map(|&(action, variant, command, key)| {
+        let keys = (!key.is_empty()).then(|| key.into());
+        Entry::new(action, variant, command, keys.into_iter().collect())
+    });
+    let send_prefix = Entry::new("send-prefix", "", "send-prefix", vec![prefix.into()]);
+    defaults.chain([send_prefix]).collect()
 }
 
 fn invalid(at: String, message: String) -> ConfigError {
@@ -274,7 +165,7 @@ fn template_for(action: &str, variant: &str, table: &[Entry]) -> Option<Entry> {
         .iter()
         .find(|e| e.action == action && e.variant.as_deref() == Some(variant));
     if let Some(e) = found {
-        return Some(e.with_keys(variant, Vec::new()));
+        return Some(e.clone());
     }
     let n: u32 = variant
         .parse()
@@ -282,10 +173,9 @@ fn template_for(action: &str, variant: &str, table: &[Entry]) -> Option<Entry> {
         .filter(|n: &u32| action == "select-window" && n.to_string() == variant)?;
     Some(Entry::new(
         "select-window",
-        Some(variant),
-        format!("select-window -t :={n}"),
-        false,
-        &[],
+        variant,
+        &format!("select-window -t :={n}"),
+        Vec::new(),
     ))
 }
 
@@ -327,7 +217,7 @@ fn variant_entries(
         };
         let keys =
             keys_of(keys).ok_or_else(|| invalid(at, "expected a key or a list of keys".into()))?;
-        out.push(template.with_keys(variant, keys));
+        out.push(Entry { keys, ..template });
     }
     Ok(out)
 }
@@ -364,11 +254,8 @@ pub(crate) fn user_entries(
             )
         })?;
         out.push(Entry {
-            action: first.action,
-            variant: None,
-            command: first.command.clone(),
-            repeat: first.repeat,
             keys,
+            ..first.clone()
         });
     }
     Ok(out)
