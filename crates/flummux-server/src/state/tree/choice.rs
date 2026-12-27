@@ -1,11 +1,11 @@
 //! Running a line chosen in a `choose-tree` tree, as whoever opened it.
 
-use super::request::human;
 use crate::bindings::Template;
 use crate::command::{Actor, CommandError, Requester};
 use crate::floating::tree::Item;
 use crate::model::ClientId;
-use crate::state::{Choice, State};
+use crate::state::State;
+use crate::state::tree::Choice;
 
 impl State {
     /// Runs `choice`, made in a tree on `client`'s screen: with no
@@ -17,13 +17,13 @@ impl State {
     ///
     /// The [`CommandError`] of the first command that fails, the policy's
     /// refusal included.
-    pub(crate) fn run_choice(
+    pub(in crate::state) fn run_choice(
         &mut self,
         client: ClientId,
         choice: &Choice,
     ) -> Result<(), CommandError> {
         let actor = match choice.actor {
-            Actor::Human { .. } => human(client),
+            Actor::Human { .. } => Actor::Human { client },
             agent @ Actor::Agent { .. } => agent,
         };
         if let Some(template) = &choice.options.template {

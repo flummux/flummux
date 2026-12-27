@@ -172,7 +172,7 @@ impl Drop for PendingGuard {
 /// What the loop does after handling a message. Ordered by precedence: a
 /// batch of messages flows as the greatest of its messages' flows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Flow {
+pub(crate) enum Flow {
     /// Keep going.
     Continue,
     /// A client or session went away; stop if nothing is left.
@@ -408,7 +408,6 @@ fn may_exit(
 }
 
 mod agent;
-mod choice;
 mod command_line;
 mod effects;
 mod new_session;

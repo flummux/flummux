@@ -178,11 +178,13 @@ A client's key table is state too. Which table its next key is looked up in (the
 prefix table after the prefix, a table declared under `[key-tables]`, or the
 root table between keys) is switched by `switch-client -T`, a `Command` of kind
 `client.switch`, so a binding in a branch of an `if-pane-command` can switch it
-as a key can. A client's read is therefore decoded one action at a time. The
-server asks `State::taker` what takes the client's keys now (`Taker`: the pane,
-a dead pane a key closes, the pane numbers, a box, or nobody in the pause after
-a question went by itself), decodes one action, acts on it, then decodes the
-next. So whatever a key changes (a table, a box or the
+as a key can. A client's read is therefore decoded one action at a time, in
+`state/events/input.rs`, which holds the path from the bytes read to the command
+run; `state/aim.rs` makes the command of a binding, for a key as for a command
+line. The server asks `State::taker` what takes the client's keys now (`Taker`:
+the pane, a dead pane a key closes, the pane numbers, a box, or nobody in the
+pause after a question went by itself), decodes one action, acts on it, then
+decodes the next. So whatever a key changes (a table, a box or the
 numbers, copy mode, the focus) holds for the next key, however the client's
 input is split into reads: the key after `C-b r` in one read is read in the
 table `r` entered, and the keys after `C-b s` reach the tree it opened. A run of

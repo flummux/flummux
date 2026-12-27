@@ -64,6 +64,15 @@ impl State {
         }
     }
 
+    /// Has `client`'s session redrawn, so what is drawn over its panes
+    /// alone, its message or its floating box, appears or goes.
+    pub(in crate::state) fn redraw_client(&mut self, client: ClientId) {
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        if let Some(session) = attached {
+            self.mark_dirty(session);
+        }
+    }
+
     /// Ends every box `client` has, as [`Ending::Gone`]: it is detaching,
     /// leaving, or has lost its session.
     pub(in crate::state) fn close_floats(&mut self, client: ClientId) {

@@ -1,5 +1,5 @@
-//! When the state next has something to do unprompted: synchronized updates
-//! held too long, and the timers the event loop waits for.
+//! What the state does unprompted, and when: the timers the event loop waits
+//! for, and acting on the ones that are due.
 
 use std::time::{Duration, Instant};
 
@@ -8,9 +8,36 @@ use crate::model::{ClientEntry, ClientId, PaneId};
 use crate::state::State;
 
 impl State {
+    /// Acts on every timer that is due, in this order: the message lines,
+    /// boxes, window names, pane numbers, mouse gestures, held updates,
+    /// requested highlights and the status bar's tick, then every Escape the
+    /// clients held, as if it had just been typed, and last what
+    /// [`State::settle_due`] settles. Held keys come after the boxes and the
+    /// pane numbers, since what takes them depends on what is still up.
+    pub(crate) fn on_deadline(&mut self) {
+        self.expire_message_lines();
+        self.expire_floats();
+        self.rename_due();
+        self.expire_pickers();
+        self.mouse_due();
+        self.expire_pane_timers();
+        self.status_tick();
+        self.act_on_due_keys();
+        self.settle_due();
+    }
+
+    /// Acts on every key the clients held that is now due, as
+    /// [`State::client_input`] acts on a read in which nothing more arrived.
+    pub(in crate::state) fn act_on_due_keys(&mut self) {
+        let now = self.now();
+        for client in self.clients_due(now, |entry| entry.keys.deadline()) {
+            self.client_input(client, &[]);
+        }
+    }
+
     /// Acts on the timers the panes hold that are due: held updates and
     /// requested highlights.
-    pub(crate) fn expire_pane_timers(&mut self) {
+    pub(in crate::state) fn expire_pane_timers(&mut self) {
         self.expire_syncs();
         self.expire_highlights();
     }
@@ -54,7 +81,10 @@ impl State {
 
     /// The earliest moment the state has something to do without being
     /// messaged, as it is at `now`: the first of every pending timer, where
-    /// a timer due as soon as possible is due at `now`. Add new timers here.
+    /// a timer due as soon as possible is due at `now`. Add new timers here,
+    /// and what acts on them to [`State::on_deadline`]. Only the next question
+    /// is acted on elsewhere: [`State::ask_next_question`] runs after every
+    /// message.
     fn next_deadline_at(&self, now: Instant) -> Option<Instant> {
         let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
         let overlays = self.clients.values().filter_map(ClientEntry::overlay_due);
@@ -127,13 +157,23 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use flummux_config::MessageType;
     use flummux_protocol::Size;
 
     use super::*;
     use crate::clock::Clock;
-    use crate::command::Axis;
+    use crate::command::{Axis, MessageOverrides};
+    use crate::event_loop::StateMsg;
+    use crate::floating::Ending;
+    use crate::floating::question::tests::colours;
+    use crate::floating::tests::{Y, float};
+    use crate::keys::{Button, Mods, MouseEvent, MouseKind};
     use crate::model::SessionId;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, WindowId, human};
+    use crate::state::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, P1, WindowId, agent, human, side_by_side,
+    };
+    use crate::state::{Asking, Ticket};
+    use crate::testing::config_from;
 
     const BSU: &[u8] = b"\x1b[?2026h";
     const ESU: &[u8] = b"\x1b[?2026l";
@@ -309,5 +349,104 @@ mod tests {
             "the new update has its own 150 ms"
         );
         assert_eq!(first_cell(&h), 'a');
+    }
+
+    const ONE_SECOND: Duration = Duration::from_secs(1);
+
+    /// Has client 1 double-click `%0`, whose copy then waits.
+    fn double_click(h: &mut Harness) {
+        h.state.pane_output(P0, b"word");
+        let left = Button::Left;
+        for kind in [MouseKind::Press(left), MouseKind::Release(left)].repeat(2) {
+            let event = MouseEvent {
+                kind,
+                col: 1,
+                row: 0,
+                mods: Mods::default(),
+            };
+            h.state.mouse(ClientId(1), event);
+        }
+    }
+
+    /// Has an agent ask client 1 the question `id`, in a call that waits a
+    /// second for the answer.
+    fn ask(h: &mut Harness, id: &str) {
+        let asking = Asking {
+            actor: agent(1),
+            id: id.into(),
+            asks: colours(false, false),
+            lasts: None,
+        };
+        let until = h.state.now() + ONE_SECOND;
+        let Ok(call) = h.state.ask_question(asking, Some(until)) else {
+            panic!("question {id} is over already");
+        };
+        h.state.pending.hold(Ticket::agent(ClientId(2), 1), call);
+        h.state.ask_next_question();
+    }
+
+    /// Something that sets a timer.
+    type Arm = fn(&mut Harness);
+
+    #[test]
+    fn once_a_deadline_is_handled_no_timer_is_still_due() {
+        let timers: [(&str, Arm); 12] = [
+            ("a held key", |h| h.input(1, b"\x02\x1b")),
+            ("a message line", |h| {
+                let line = Command::DisplayMessage {
+                    client: ClientId(1),
+                    text: "hi".into(),
+                    overrides: MessageOverrides {
+                        kind: Some(MessageType::Line),
+                        ..MessageOverrides::default()
+                    },
+                };
+                h.run(human(1), line).unwrap();
+            }),
+            ("a box", |h| {
+                let timed = float("ok?", &[Y], Some(ONE_SECOND));
+                h.state.open_float(ClientId(1), timed);
+            }),
+            ("the pane numbers", |h| {
+                let client = ClientId(1);
+                h.run(human(1), Command::DisplayPanes { client }).unwrap();
+            }),
+            ("a held update", |h| h.state.pane_output(P0, BSU)),
+            ("a highlight", |h| {
+                let mark = Command::HighlightPane {
+                    pane: P0,
+                    duration_ms: None,
+                };
+                h.run(human(1), mark).unwrap();
+            }),
+            ("a window's name", |h| {
+                h.state.pane_output(P0, b"x");
+                h.state.render_dirty();
+            }),
+            ("a double click", double_click),
+            ("the status bar", |h| h.state.apply_config(config_from(""))),
+            ("a wait", |h| drop(h.agent_waiting_on(P0, 2))),
+            ("a question no call waits for", |h| ask(h, "a")),
+            ("a question held back", |h| {
+                ask(h, "a");
+                ask(h, "b");
+                h.state.end_shown_float(ClientId(1), Ending::Dismissed);
+            }),
+        ];
+        for (timer, arm) in timers {
+            let (mut h, _rx) = side_by_side();
+            h.state.handle(StateMsg::Deadline);
+            assert_eq!(h.state.next_deadline(), None, "{timer}: none before it");
+            arm(&mut h);
+            for round in 0..3 {
+                let Some(wait) = h.state.until_deadline() else {
+                    assert_ne!(round, 0, "{timer} sets no timer");
+                    break;
+                };
+                h.clock.advance(wait);
+                h.state.handle(StateMsg::Deadline);
+                assert!(!h.state.deadline_due(), "{timer}, round {round}");
+            }
+        }
     }
 }
