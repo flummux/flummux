@@ -194,6 +194,10 @@ impl Binding {
 
     /// The `-t` target the binding names, if it names one, but not that of an
     /// [`Arrange`], which `State::arrange_command` resolves itself.
+    ///
+    /// Every binding is named here, and so is every field of a variant
+    /// without a target, so that a new binding, or a field added to such a
+    /// variant, does not compile until someone decides what its target is.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
@@ -216,7 +220,36 @@ impl Binding {
             }
             Binding::SwitchSession(session) => Some(BindingTarget::Session(session)),
             Binding::Read(read) => read.target(),
-            _ => None,
+            Binding::Detach
+            | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
+            | Binding::SelectWindow(_)
+            | Binding::SelectPane(_)
+            | Binding::ResizePane(_, _)
+            | Binding::ZoomPane
+            | Binding::Arrange(_)
+            | Binding::BreakPane { focus: _ }
+            | Binding::SendPrefix { second: _ }
+            | Binding::DisplayPanes
+            | Binding::SendKeys(_)
+            | Binding::IfPaneCommand {
+                pattern: _,
+                then: _,
+                otherwise: _,
+            }
+            | Binding::SwitchClient(_)
+            | Binding::ChooseTree(_)
+            | Binding::Server(_)
+            | Binding::Buffer(_)
+            | Binding::Copy(
+                CopyBinding::Action {
+                    action: _,
+                    count: _,
+                }
+                | CopyBinding::Search {
+                    search: _,
+                    count: _,
+                },
+            ) => None,
         }
     }
 
