@@ -187,6 +187,17 @@ impl Setup {
     }
 }
 
+/// The socket of the server whose pane this process runs in, which `$FLUMMUX`
+/// names, or `None` when there is none or `-L` names a server instead.
+fn pane_server(socket_name: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
+    if socket_name.is_some() {
+        return Ok(None);
+    }
+    let server_var = std::env::var_os(command::SERVER_VAR);
+    let target = command::target(None, server_var.as_deref(), None)?;
+    Ok(target.own_server.then_some(target.socket))
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let command = cli
         .command
@@ -212,7 +223,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             run_client(&setup()?, action)
         }
         Command::NewSession(new) if new.detached => {
-            run_client(&setup()?, Action::CreateDetached(new))
+            match pane_server(cli.socket_name.as_deref())? {
+                Some(socket) => create_on(&socket, new),
+                None => run_client(&setup()?, Action::CreateDetached(new)),
+            }
         }
         Command::NewSession(new) => {
             refuse_unattachable()?;
@@ -348,6 +362,16 @@ fn exit_code(outcome: &AttachOutcome) -> ExitCode {
         | AttachOutcome::SessionExited
         | AttachOutcome::ServerExiting => ExitCode::SUCCESS,
     }
+}
+
+/// Creates the session of `new -d` on the server at `socket`, which must
+/// already be running.
+fn create_on(socket: &Path, new: NewSession) -> anyhow::Result<ExitCode> {
+    Runtime::new()?.block_on(async {
+        let stream = greeting::connect_and_greet(socket, || command::connect(socket)).await?;
+        create_detached(stream, new).await
+    })?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Creates a session, or with `-A` finds one, without attaching, and waits

@@ -159,14 +159,22 @@ async fn flummux_select_pane_from_inside_a_pane() {
 #[tokio::test]
 async fn cli_without_server_errors() {
     let h = Harness::new("t6");
-    let (status, stderr) = h.run_in_pane_env(&["select-pane", "-L"], Some("%0")).await;
-    assert_eq!(status.code(), Some(1));
-    let socket = h.socket_path();
-    assert!(
-        stderr.contains(&format!("no server running on {}", socket.display())),
-        "{stderr}"
+    let expected = format!(
+        "flummux: no server running on {}\n",
+        h.socket_path().display()
     );
-    assert!(!socket.exists(), "no server was started");
+    let commands: [&[&str]; 3] = [
+        &["select-pane", "-L"],
+        &["new", "-d", "--", "true"],
+        &["new", "-A", "-d", "--", "true"],
+    ];
+    for args in commands {
+        let (status, stderr) = h.run_in_pane_env(args, Some("%0")).await;
+        assert_eq!(status.code(), Some(1), "{args:?}: {stderr}");
+        assert_eq!(stderr, expected, "{args:?}");
+        let runtime_dir = h.dir.path().join("flummux");
+        assert!(!runtime_dir.exists(), "{args:?} set something up");
+    }
 }
 
 #[tokio::test]
