@@ -1185,7 +1185,8 @@ Each tick of the [status bar](#status-bar) starts every `#()` command of the
 status formats that is not still running from an earlier tick. A command runs
 with `/bin/sh -c` in the directory of the session whose bar shows it, the one
 its new panes start in, or in the home directory, then `/`, if that one cannot
-be used. `PWD` names the directory. Sessions in the same directory share a run
+be used. `PWD` names the directory. As in tmux, `#(pwd)` does not follow a `cd`
+in a pane. Sessions in the same directory share a run
 and its output; for each other directory with a client attached the command
 runs on its own. When a client attaches to a session in a directory where a
 command has not run yet, it starts without waiting for the tick. Its
@@ -1217,11 +1218,9 @@ status-right = "#(uptime | sed 's/.*load/load/') "
 
 Differences from tmux: the command is run as written, where tmux first expands
 it as a format, so a program that sets its pane's title cannot put text in a
-command. As in tmux, the session's directory is the one it was created in, so
-`#(pwd)` does not follow a `cd` in a pane. Its output is not read for styles.
-Before its first run it shows nothing, where tmux shows a placeholder. tmux
-passes on a `$TMUX_PANE` that its server was started with, which names a pane
-of another server.
+command. Its output is not read for styles. Before its first run it shows
+nothing, where tmux shows a placeholder. tmux passes on a `$TMUX_PANE` that its
+server was started with, which names a pane of another server.
 
 #### Environment variables
 
