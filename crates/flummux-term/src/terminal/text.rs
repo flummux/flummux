@@ -206,11 +206,12 @@ mod tests {
 
     #[test]
     fn every_attribute_and_colour_has_its_sgr() {
-        let cases: [(&[u8], &str); 11] = [
+        let cases: [(&[u8], &str); 12] = [
             (b"\x1b[1mx", "\x1b[0;1mx\x1b[0m"),
             (b"\x1b[2mx", "\x1b[0;2mx\x1b[0m"),
             (b"\x1b[3mx", "\x1b[0;3mx\x1b[0m"),
             (b"\x1b[4mx", "\x1b[0;4mx\x1b[0m"),
+            (b"\x1b[5mx", "\x1b[0;5mx\x1b[0m"),
             (b"\x1b[7mx", "\x1b[0;7mx\x1b[0m"),
             (b"\x1b[8mx", "\x1b[0;8mx\x1b[0m"),
             (b"\x1b[9mx", "\x1b[0;9mx\x1b[0m"),
