@@ -846,7 +846,7 @@ active pane is, such as `work:1.0`.
 | `pane_active` | `1` for the window's active pane, else `0` |
 | `pane_width`, `pane_height` | The pane's size in cells |
 | `pane_current_command` | The name of the pane's foreground process, as the kernel keeps it (see `if-pane-command`); empty when it cannot be read |
-| `pane_current_path` | The directory the pane's foreground process is in now, with symbolic links resolved; it follows a `cd`. Empty when it cannot be read: the pane is dead, the process belongs to another user, as under `sudo`, or it was the first program of a pipeline and has ended while the rest runs, as in `git log \| less`. A deleted directory shows its old path, on Linux with ` (deleted)` after it |
+| `pane_current_path` | The directory the pane's foreground process is in now, with symbolic links resolved; it follows a `cd`. When that cannot be read, because the process belongs to another user, as under `sudo`, or was the first program of a pipeline and has ended while the rest runs, as in `git log \| less`, it is the directory of the program the pane started, usually its shell. Empty when neither can be read, as in a dead pane. A deleted directory shows its old path, on Linux with ` (deleted)` after it |
 | `pane_pid` | The process id of the pane's program; empty before it starts |
 | `pane_title` | The title the pane's program last set (OSC 0 or 2), at most 1,024 bytes; empty until it sets one |
 | `history_size` | How many lines of history the pane holds: how far back `capture-pane -S` reaches |
@@ -1132,9 +1132,9 @@ not wait.
   the host name.
 - `pane_current_path` is refused in `set-titles-string`, since no title is sent
   when a program changes directory. tmux allows it there.
-- `pane_current_path` is empty while the foreground process belongs to another
-  user, or was the first program of a pipeline and has ended while the rest
-  runs. tmux on Linux gives the shell's directory then.
+- `pane_current_path` is the directory of the program the pane started, usually
+  its shell, when the foreground process's directory cannot be read. tmux does
+  this on Linux only; on macOS it gives an empty path.
 
 #### Status formats
 
