@@ -46,8 +46,9 @@ target_tool!(
             bracketed paste when the pane's program asked for one. Other C0 control characters \
             and DEL are typed as visible text (^[ for escape, ^C for Ctrl-C), but for tab, \
             carriage return, bell and backspace, so the text cannot end its bracket, or send an \
-            escape or Ctrl-C: use send-keys to type one. Typing into a shell runs commands as \
-            the user. By default ([agents] input = \"own-panes\") an agent may paste only into \
+            escape or Ctrl-C: use send-keys to type one. The separator is typed as given, so one \
+            that holds a control character sends it, and can end the bracket. Typing into a \
+            shell runs commands as the user. By default ([agents] input = \"own-panes\") an agent may paste only into \
             panes it created, and a refusal names the setting. ",
         missing_target!(pane),
         "Reading the buffer is kind buffer.read, and deleting it after (delete) kind \
