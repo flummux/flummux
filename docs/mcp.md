@@ -334,18 +334,22 @@ is a rounded box over the panes of one client, in the middle of the terminal
 unless `position` under `[options.prompt]` says otherwise. No agent can move it:
 
 ```text
-╭─ Confirm ──────────────────────╮
-│ An agent asks to run:          │
-│ kill-pane %3 (zsh)             │
-│ Asked by agent 0 claude        │
-╰─ y allow once · n or Esc deny ─╯
+╭─ Confirm ──────────────────────────────────────────────────────────────────╮
+│ An agent asks to run:                                                      │
+│ kill-pane %3 (zsh); if %3 is its window's only pane, that window closes, a │
+│ nd if that was its session's last window, the session ends and its clients │
+│  are detached                                                              │
+│ Asked by agent 0 claude                                                    │
+╰─ y allow once · n or Esc deny ─────────────────────────────────────────────╯
 ```
 
 One line names each action, then who asked. An action is shown whole, never
 cut, with every argument that changes what it does: the text it types, the
 command it runs, a name or a path, the pane or window it selects and from
 where, how far it resizes or scrolls, the lines it captures, and what ends a
-wait. The prompt for a detach that would end a session with
+wait. The prompts for `kill-pane`, `join-pane` and `kill-window` say that the
+session ends, and its clients are detached, if nothing is left in it.
+The prompt for a detach that would end a session with
 `destroy-unattached` on says so, even when only `client.detach` asks. A command's
 arguments are quoted one by one, so `"sh" "-c" "a b"` and `"sh" "-c" "a" "b"`
 differ, and the folder it starts in is shown when the agent gave one. A line

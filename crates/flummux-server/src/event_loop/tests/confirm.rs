@@ -285,9 +285,17 @@ pub(super) fn body(action: &str, agent: u64) -> String {
     format!("An agent asks to run:\n{action}\nAsked by agent {agent} test agent")
 }
 
+/// The line that asks to kill `%id`, which runs `zsh`.
+fn kill_line(id: u32) -> String {
+    format!(
+        "kill-pane %{id} (zsh); if %{id} is its window's only pane, that window closes, and if \
+         that was its session's last window, the session ends and its clients are detached"
+    )
+}
+
 /// The prompt to kill `%id`, which runs `zsh`, from agent 0.
 fn killing(id: u32) -> String {
-    body(&format!("kill-pane %{id} (zsh)"), 0)
+    body(&kill_line(id), 0)
 }
 
 /// A denial of request `id`, reading `text`.
@@ -390,14 +398,9 @@ fn a_prompt_is_answered_over_a_warning_which_stays() {
     }
     assert_eq!(s.prompts(PERSON), [killing(1)]);
     assert_eq!(warnings(&s).last().map(String::as_str), Some("warning: w"));
-    let asked = killing(1);
-    let rows: Vec<&str> = asked.lines().collect();
-    let drawn = layout::drawn_prompt(&mut s, BIG);
-    assert!(
-        drawn
-            .windows(rows.len())
-            .any(|part| part == rows.as_slice())
-    );
+    let asked = killing(1).replace('\n', "");
+    let drawn = layout::drawn_prompt(&mut s, BIG).concat();
+    assert!(drawn.contains(&asked), "{drawn}");
     assert!(warnings(&s).iter().any(|text| text == "hi"));
     s.answer(PERSON, b"y");
     assert_eq!(s.replies(AGENT), [done(1)]);
@@ -459,7 +462,7 @@ fn two_confirmations_are_asked_one_at_a_time_in_order() {
     assert_eq!(s.prompts(PERSON), [killing(0)], "the older first");
     s.answer(PERSON, b"n");
     assert_eq!(s.replies(AGENT), [denied(3, REFUSED)]);
-    assert_eq!(s.prompts(PERSON), [body("kill-pane %1 (zsh)", 1)]);
+    assert_eq!(s.prompts(PERSON), [body(&kill_line(1), 1)]);
     s.answer(PERSON, b"n");
     assert_eq!(s.replies(SECOND_AGENT), [denied(1, REFUSED)]);
     s.assert_no_prompt();
@@ -527,7 +530,7 @@ fn the_agent_leaving_takes_its_prompt_down() {
     let client = ClientId(AGENT);
     s.wire.state.handle(StateMsg::ClientGone { client });
     assert_eq!(s.replies(AGENT), []);
-    assert_eq!(s.prompts(PERSON), [body("kill-pane %0 (zsh)", 1)]);
+    assert_eq!(s.prompts(PERSON), [body(&kill_line(0), 1)]);
     assert_eq!(s.replies(SECOND_AGENT), []);
 }
 
