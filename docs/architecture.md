@@ -1734,8 +1734,12 @@ or audit line an agent gets holds search text it did not supply.
   named the variable must not be held by it. Reading it elsewhere would make
   every listing and message a late reply.
 - The status bar's `#()` commands run off the state task. Each tick queues a
-  run, as an effect, of each command that is not still running, so a command
-  has at most one run at a time and there are at most 16. A run is an async
+  run, as an effect, of each command that is not still running, for the
+  directory of each session on a client's screen: runs and outputs are keyed
+  by directory and command, so sessions in one directory share them, a
+  command has at most one run at a time in a directory, and there are at most
+  16 in all. Outputs of a directory no session has any more are forgotten when
+  its last session goes, with the runs still owed there. A run is an async
   task holding no blocking thread while it waits: `/bin/sh -c` in a process
   group of its own, its output read to at most 64 KiB, its last line kept to
   at most 1,024 bytes. Its process group is killed when its output has ended
@@ -1752,10 +1756,16 @@ or audit line an agent gets holds search text it did not supply.
   a message; the line of a run whose command a reload took out of the
   formats is ignored, even once a later reload names the command again (each
   run has an identity its report carries), but its run counts as running until it ends, so neither limit is
-  lost across reloads. A tick owes each command a run, and one function
+  lost across reloads. The directory is looked for on the blocking pool, where
+  a hung mount can hold it up; that does not count toward the 10 s, so a stuck
+  run keeps its place instead of leaving one more thread behind at each tick.
+  A tick owes each command a run in each directory on show, and attaching owes
+  one to those never owed one there; what is owed longest starts first, so no
+  directory is passed over. One function
   starts the commands owed one, under a single condition: the bar is on, a
-  client is attached, the command is still in the formats, fewer than 16
-  runs go on and none of its own does. It is called on every event that can
+  client is attached to a session in the directory, the command is still in
+  the formats, fewer than 16 runs go on and none of its own does. It is
+  called on every event that can
   make that condition hold: a tick, a run ending, a client attaching and a
   reload. The output is a value, never parsed as a format or a style. Each
   tick also reads the local time on the blocking pool, because a time zone

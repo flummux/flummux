@@ -528,6 +528,7 @@ impl State {
     /// them is the caller's job because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
+        self.forget_unused_status_dirs();
         let mut unattached = Vec::new();
         for (&client, entry) in &mut self.clients {
             if entry.attached == Some(id) {

@@ -2,6 +2,7 @@
 //! process group, with its output and its time bounded, keeping only the
 //! last line it printed.
 
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -10,16 +11,23 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::watch;
+use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
 
 use crate::model::PANE_VAR;
 use crate::peer::to_pid;
+use crate::start_dir;
 
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JobStart {
     /// The command, as `/bin/sh -c` takes it.
     pub(crate) command: String,
+    /// The directory to run it in: when it cannot be used, or is `None`,
+    /// `home`, then `/`.
+    pub(crate) dir: Option<PathBuf>,
+    /// The home directory, if known.
+    pub(crate) home: Option<PathBuf>,
     /// Variables added for the command to the server's environment, less any
     /// pane id in it ([`PANE_VAR`]).
     pub(crate) env: Vec<(String, String)>,
@@ -101,14 +109,28 @@ impl Runs {
 /// killed too.
 ///
 /// The command gets the server's environment without a [`PANE_VAR`] the
-/// server inherited, which would name a pane of another server.
+/// server inherited, which would name a pane of another server, and `PWD`
+/// names the directory it runs in. Finding that directory can block for as
+/// long as a hung mount does, so it is done on a blocking thread and does not
+/// count toward the timeout: a run that gave up on it would leave the thread
+/// behind, one more at each tick.
 pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String> {
+    let JobStart { dir, home, .. } = start;
+    let dir = match spawn_blocking(move || usable_dir(dir, home)).await {
+        Ok(dir) => dir,
+        Err(err) => {
+            tracing::warn!(command = %start.command, %err, "cannot find a status command's directory");
+            return None;
+        }
+    };
     let deadline = Instant::now() + limits.timeout;
     let spawned = Command::new("/bin/sh")
         .arg("-c")
         .arg(&start.command)
         .env_remove(PANE_VAR)
         .envs(start.env)
+        .current_dir(&dir)
+        .env("PWD", &dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -155,6 +177,18 @@ async fn read_bounded(mut stdout: ChildStdout, bound: usize, deadline: Instant) 
         }
     }
     (read, false)
+}
+
+/// The first of `dir`, `home` and `/` that a process can start in. It logs
+/// nothing about those it passes over, since that would repeat at each tick.
+///
+/// May block: only for a blocking thread.
+fn usable_dir(dir: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
+    [dir, home]
+        .into_iter()
+        .flatten()
+        .find(|dir| start_dir::check(dir).is_ok())
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// The process id of `child`, which leads its process group, while it is
@@ -227,6 +261,7 @@ fn last_line(read: &[u8], at_end: bool, kept: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::io::Read;
+    use std::path::Path;
 
     use tokio::time::timeout;
 
@@ -236,13 +271,23 @@ mod tests {
     /// How long a test waits for what must happen well before it.
     const GUARD: Duration = Duration::from_secs(10);
 
+    /// A run of `command` with nothing else set.
+    fn job(command: &str) -> JobStart {
+        JobStart {
+            command: command.to_owned(),
+            dir: None,
+            home: None,
+            env: Vec::new(),
+        }
+    }
+
     async fn run_with(command: &str, env: &[(&str, &str)], limits: JobLimits) -> Option<String> {
         let start = JobStart {
-            command: command.to_owned(),
             env: env
                 .iter()
                 .map(|&(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
+            ..job(command)
         };
         timeout(GUARD, run_job(start, limits))
             .await
@@ -307,18 +352,18 @@ mod tests {
 
     /// A run of a command that forks a process which keeps `fifo` open,
     /// says `up` on it and sleeps.
-    fn holding(fifo: &std::path::Path) -> JobStart {
+    fn holding(fifo: &Path) -> JobStart {
         JobStart {
-            command: "exec 3>\"$HELD\"; (echo up >&3; exec sleep 30) & wait".to_owned(),
             env: vec![("HELD".to_owned(), fifo.to_str().unwrap().to_owned())],
+            ..job("exec 3>\"$HELD\"; (echo up >&3; exec sleep 30) & wait")
         }
     }
 
     /// Opens `fifo` and waits for the run of [`holding`] to say `up` on it.
     /// Past `guard` it releases its blocked reader and panics.
-    async fn when_up(fifo: std::path::PathBuf, guard: Duration) -> std::fs::File {
+    async fn when_up(fifo: PathBuf, guard: Duration) -> std::fs::File {
         let path = fifo.clone();
-        let mut reader = tokio::task::spawn_blocking(move || {
+        let mut reader = spawn_blocking(move || {
             let mut held = std::fs::File::open(&fifo)?;
             let mut up = [0; 3];
             held.read_exact(&mut up).map(|()| held)
@@ -347,7 +392,7 @@ mod tests {
 
     /// Waits for every writer of `held` to be gone.
     async fn assert_closed(mut held: std::fs::File) {
-        let closed = tokio::task::spawn_blocking(move || held.read_to_end(&mut Vec::new()));
+        let closed = spawn_blocking(move || held.read_to_end(&mut Vec::new()));
         timeout(GUARD, closed)
             .await
             .expect("every process of the run's group is gone")
@@ -380,10 +425,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_stopped_before_it_starts_never_starts() {
-        let start = JobStart {
-            command: "true\0".to_owned(),
-            env: Vec::new(),
-        };
+        let start = job("true\0");
         for _ in 0..64 {
             let (stop, runs) = runs();
             drop(stop);
@@ -391,6 +433,28 @@ mod tests {
                 runs.run(start.clone(), JobLimits::DEFAULT).await,
                 Err(Stopped)
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_runs_in_the_first_directory_that_can_be_used() {
+        let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (dir, home) = (dir.path(), home.path());
+        let gone = &dir.join("gone");
+        for (asked, home, used) in [
+            (Some(dir), Some(home), dir),
+            (Some(gone), Some(home), home),
+            (None, Some(home), home),
+            (Some(gone), Some(gone), Path::new("/")),
+        ] {
+            let start = JobStart {
+                dir: asked.map(Path::to_owned),
+                home: home.map(Path::to_owned),
+                env: vec![("PWD".to_owned(), "/stale".to_owned())],
+                ..job("[ . -ef \"$PWD\" ] && printenv PWD")
+            };
+            let printed = timeout(GUARD, run_job(start, JobLimits::DEFAULT)).await;
+            assert_eq!(printed.unwrap().as_deref(), used.to_str(), "{asked:?}");
         }
     }
 

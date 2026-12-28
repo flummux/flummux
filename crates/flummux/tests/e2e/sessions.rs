@@ -155,6 +155,16 @@ async fn a_status_command_runs_off_the_server() {
     bar_shows("sj", "#(echo from-a-job)", &[], "from-a-job").await;
 }
 
+#[tokio::test]
+async fn a_status_command_runs_in_the_directory_the_session_was_created_in() {
+    let h = Harness::new("sd");
+    write_status_right(&h, "#(echo $(basename $(/bin/pwd)):$(basename $PWD).)");
+    let mut term = h.run_held(&["new"]);
+    let name = h.dir.path().file_name().unwrap().to_str().unwrap();
+    term.read_until(&format!("{name}:{name}.")).await;
+    detach_and_stop(&h, term, "0").await;
+}
+
 /// The variables of a pane of another server, and one of the user's own.
 const IN_ANOTHER_PANE: &[(&str, &str)] = &[
     ("FLUMMUX", "/nowhere/flummux/old,1"),
