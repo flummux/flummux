@@ -7,7 +7,7 @@ use crate::model::SessionId;
 /// The `[agents]` lines that ask about both requests.
 const REQUEST_BOTH: &str = "request = [\"client.message\", \"client.detach\"]";
 /// The reply when no client asked about shows `$0` any more.
-const NONE_LEFT: &str = "no client attached to $0";
+const NONE_LEFT: &str = "every client asked about has left $0";
 
 /// The ways client `n` stops showing `$0`: it disconnects, moves to `v`, or
 /// detaches and stays connected.
@@ -84,6 +84,7 @@ fn a_confirmed_request_that_reaches_no_client_fails() {
     for request in [say_hi(), detach()] {
         let mut s = asking(request, PERSON);
         let [disconnect, move_to_v, _] = LEAVE;
+        s.wire.attach(5, "w");
         left(&mut s, OTHER, disconnect);
         left(&mut s, PERSON, move_to_v);
         s.answer(PERSON, b"y");
@@ -91,6 +92,8 @@ fn a_confirmed_request_that_reaches_no_client_fails() {
         let person = ClientId(PERSON);
         assert_eq!(s.wire.state.line_on(person), None);
         assert_eq!(s.wire.state.clients_attached_to(SessionId(1)), [person]);
+        let newcomer = [ClientId(5)];
+        assert_eq!(s.wire.state.clients_attached_to(SessionId(0)), newcomer);
     }
 }
 

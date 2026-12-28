@@ -371,8 +371,8 @@ already typing does not, and a paste never answers.
 - `y` allows the action once. It is checked again when it runs, so a reload
   that now denies it, or a pane that has closed, refuses it. A
   `display-message` or `detach-client` leaves out a client that has left the
-  session meanwhile, and fails with `no client attached to $N` only if none
-  is left.
+  session meanwhile, and fails with `every client asked about has left $N`
+  only if none is left.
 - `n`, Escape, no answer within `confirm-timeout`, or the asked client
   leaving denies it. With no client attached, it is denied at once.
 

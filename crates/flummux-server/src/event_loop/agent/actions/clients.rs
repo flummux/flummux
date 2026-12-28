@@ -207,7 +207,7 @@ fn fan_out(
     };
     let clients = state.clients_attached_to(session);
     if clients.is_empty() {
-        return none_attached(session);
+        return Reply::Now(Err(format!("no client attached to ${}", session.0)));
     }
     let mut commands = clients.into_iter().map(|client| command(client, session));
     while let Some(next) = commands.next() {
@@ -223,7 +223,9 @@ fn fan_out(
                         let outcomes = state.dispatch_confirmed_to(session, confirmed);
                         replied(state, outcomes, |_, reached| {
                             if reached.is_empty() {
-                                none_attached(session)
+                                let left =
+                                    format!("every client asked about has left ${}", session.0);
+                                Reply::Now(Err(left))
                             } else {
                                 Reply::Now(Ok(AgentReply::Done))
                             }
@@ -235,9 +237,4 @@ fn fan_out(
         }
     }
     Reply::Now(Ok(AgentReply::Done))
-}
-
-/// The reply to a request for the clients of `session` when it has none.
-fn none_attached(session: SessionId) -> Reply {
-    Reply::Now(Err(format!("no client attached to ${}", session.0)))
 }
