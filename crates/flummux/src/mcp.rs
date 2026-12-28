@@ -5,9 +5,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use flummux_mcp::Options;
+use flummux_protocol::SERVER_VAR;
 use tokio::runtime::Runtime;
 
-use crate::command::{self, PANE_VAR, SERVER_VAR};
+use crate::command::{self, PANE_VAR};
 use crate::{Setup, autostart, greeting, logging, run_then_abandon};
 
 /// Finds or starts the server, greets it and serves MCP on stdin and stdout

@@ -32,7 +32,8 @@ pub use frame::{
 pub use handshake::{HandshakeError, client_handshake, server_handshake};
 pub use message::{ClientMessage, DetachReason, MouseReport, NewSession, ServerMessage};
 pub use socket::{
-    DEFAULT_SOCKET_NAME, SocketError, SocketPaths, ensure_private_dir, from_env, resolve,
+    DEFAULT_SOCKET_NAME, SERVER_VAR, SocketError, SocketPaths, ensure_private_dir, from_env,
+    resolve, server_var, socket_from_var,
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.

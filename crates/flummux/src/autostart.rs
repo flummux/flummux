@@ -6,13 +6,13 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use flummux_config::ConfigSource;
-use flummux_protocol::{SocketPaths, ensure_private_dir};
+use flummux_protocol::{SERVER_VAR, SocketPaths, ensure_private_dir};
 use flummux_server::ConfigLoader;
 use rustix::io::Errno;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
 
-use crate::command::{PANE_VAR, SERVER_VAR, try_connect};
+use crate::command::{PANE_VAR, try_connect};
 
 /// How often to retry while a freshly started server comes up.
 const RETRY_EVERY: Duration = Duration::from_millis(10);

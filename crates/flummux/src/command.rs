@@ -8,24 +8,14 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use flummux_protocol::{
-    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, from_env, read_message, write_message,
+    ClientMessage, DEFAULT_SOCKET_NAME, SERVER_VAR, ServerMessage, from_env, read_message,
+    socket_from_var, write_message,
 };
 use tokio::net::UnixStream;
 use tokio::runtime::Runtime;
 
-/// Set inside every pane: `<socket>,<server pid>`.
-pub(crate) const SERVER_VAR: &str = "FLUMMUX";
 /// Set inside every pane: the pane's id, such as `%3`.
 pub(crate) const PANE_VAR: &str = "FLUMMUX_PANE";
-
-/// The socket a pane's `$FLUMMUX` names, if `var` is a well-formed value
-/// (`<socket>,<pid>`).
-pub(crate) fn socket_from_env(var: Option<&OsStr>) -> Option<PathBuf> {
-    let text = var?.to_str()?;
-    let (socket, pid) = text.rsplit_once(',')?;
-    pid.parse::<u32>().ok()?;
-    (!socket.is_empty()).then(|| PathBuf::from(socket))
-}
 
 /// The number in a pane id such as `%3`.
 fn pane_from_env(var: Option<&OsStr>) -> anyhow::Result<Option<u32>> {
@@ -64,7 +54,7 @@ pub(crate) fn target(
     server_var: Option<&OsStr>,
     pane_var: Option<&OsStr>,
 ) -> anyhow::Result<Target> {
-    let from_pane = socket_from_env(server_var);
+    let from_pane = server_var.and_then(socket_from_var);
     let socket = match (socket_name, &from_pane) {
         (Some(name), _) => from_env(name)?.socket,
         (None, Some(socket)) => socket.clone(),
@@ -178,23 +168,6 @@ mod tests {
 
     fn var(text: &str) -> OsString {
         text.into()
-    }
-
-    #[test]
-    fn socket_from_env_parses_path_and_pid() {
-        let parse = |text: &str| socket_from_env(Some(&var(text)));
-        assert_eq!(
-            parse("/run/flummux/default,4242"),
-            Some("/run/flummux/default".into())
-        );
-        assert_eq!(
-            parse("/odd,name/default,7"),
-            Some("/odd,name/default".into())
-        );
-        assert_eq!(parse("/run/flummux/default"), None);
-        assert_eq!(parse("/run/flummux/default,pid"), None);
-        assert_eq!(parse(",4242"), None);
-        assert_eq!(socket_from_env(None), None);
     }
 
     #[test]

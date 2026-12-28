@@ -1,4 +1,5 @@
-//! Where a flummux server's socket, lock and log files live.
+//! Where a flummux server's socket, lock and log files live, and the variable
+//! that tells the programs in a pane which server is theirs.
 //!
 //! The socket's directory permissions are the authentication boundary (the
 //! same model tmux uses), so the directory is created private and verified
@@ -12,6 +13,10 @@ use std::path::{Path, PathBuf};
 
 /// Name used when the user does not pick one.
 pub const DEFAULT_SOCKET_NAME: &str = "default";
+
+/// The environment variable set inside every pane, which names the pane's
+/// server: [`server_var`] writes its value, [`socket_from_var`] reads it.
+pub const SERVER_VAR: &str = "FLUMMUX";
 
 /// Longest socket path in bytes. `sun_path` holds 104 bytes on macOS and 108
 /// on Linux, including the terminating NUL; the smaller limit is used on both
@@ -115,6 +120,22 @@ pub fn from_env(name: &str) -> Result<SocketPaths, SocketError> {
         std::env::var_os("TMPDIR").as_deref(),
         rustix::process::getuid().as_raw(),
     )
+}
+
+/// The value of [`SERVER_VAR`] in the panes of the server that listens on
+/// `socket` and runs as process `pid`: `<socket>,<pid>`.
+#[must_use]
+pub fn server_var(socket: &Path, pid: u32) -> String {
+    format!("{},{pid}", socket.display())
+}
+
+/// The socket that `value`, a value of [`SERVER_VAR`], names, or `None` when
+/// it is empty or malformed.
+#[must_use]
+pub fn socket_from_var(value: &OsStr) -> Option<PathBuf> {
+    let (socket, pid) = value.to_str()?.rsplit_once(',')?;
+    pid.parse::<u32>().ok()?;
+    (!socket.is_empty()).then(|| PathBuf::from(socket))
 }
 
 /// Creates `dir` privately, or verifies that an existing one is safe to use.
@@ -261,6 +282,29 @@ mod tests {
         assert_eq!(p.socket.file_name(), Some(os("work")));
         assert_eq!(p.lock.file_name(), Some(os("work.lock")));
         assert_eq!(p.log.file_name(), Some(os("work.log")));
+    }
+
+    #[test]
+    fn the_server_variable_names_a_socket_and_a_process() {
+        let value = server_var(Path::new("/odd,name/default"), 7);
+        assert_eq!(value, "/odd,name/default,7");
+        assert_eq!(
+            socket_from_var(os(&value)),
+            Some("/odd,name/default".into())
+        );
+    }
+
+    #[test]
+    fn a_malformed_server_variable_names_no_socket() {
+        for value in [
+            "",
+            ",",
+            ",4242",
+            "/run/flummux/default",
+            "/run/flummux/default,pid",
+        ] {
+            assert_eq!(socket_from_var(os(value)), None, "{value:?}");
+        }
     }
 
     fn tempdir_with_mode(mode: u32) -> tempfile::TempDir {

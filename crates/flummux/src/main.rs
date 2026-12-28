@@ -20,14 +20,14 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use flummux_client::{AttachOutcome, AttachTarget};
 use flummux_protocol::{
-    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, Size, SocketPaths, ensure_private_dir,
-    from_env, read_message, write_message,
+    ClientMessage, DEFAULT_SOCKET_NAME, SERVER_VAR, ServerMessage, Size, SocketPaths,
+    ensure_private_dir, from_env, read_message, write_message,
 };
 use flummux_server::{ConfigLoader, ServeOptions, ServeOutcome, serve};
 use tokio::runtime::Runtime;
 
 /// Set inside every pane; its presence means we are already in a session.
-const NESTING_VAR: &str = command::SERVER_VAR;
+const NESTING_VAR: &str = SERVER_VAR;
 /// What `flummux mcp` says in a build without the `mcp` feature.
 #[cfg(not(feature = "mcp"))]
 const NO_MCP: &str = "this build has no MCP support; rebuild flummux with its default features (or --features mcp) to get it";
@@ -193,7 +193,7 @@ fn pane_server(socket_name: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
     if socket_name.is_some() {
         return Ok(None);
     }
-    let server_var = std::env::var_os(command::SERVER_VAR);
+    let server_var = std::env::var_os(SERVER_VAR);
     let target = command::target(None, server_var.as_deref(), None)?;
     Ok(target.own_server.then_some(target.socket))
 }

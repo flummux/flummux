@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use flummux_protocol::{
-    ClientMessage, CodecError, HandshakeError, SocketError, SocketPaths, ensure_private_dir,
-    read_message, server_handshake, write_message,
+    ClientMessage, CodecError, HandshakeError, SERVER_VAR, SocketError, SocketPaths,
+    ensure_private_dir, read_message, server_handshake, server_var, write_message,
 };
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -267,8 +267,10 @@ fn listen(socket: &Path, lock: File) -> Result<(UnixListener, Claim), ServeError
 
 /// Variables every pane gets, so programs in it can find this server.
 fn pane_env(socket: &Path) -> Vec<(String, String)> {
-    let flummux = format!("{},{}", socket.display(), std::process::id());
-    vec![("FLUMMUX".to_owned(), flummux)]
+    vec![(
+        SERVER_VAR.to_owned(),
+        server_var(socket, std::process::id()),
+    )]
 }
 
 /// Handlers for the signals the server reacts to.
