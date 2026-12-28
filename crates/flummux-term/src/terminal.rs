@@ -1,6 +1,6 @@
 //! The public face of the emulator.
 
-use flummux_protocol::{Cell, CursorStyle};
+use flummux_protocol::{Cell, Cursor, CursorStyle, MouseReport};
 
 use crate::alt::{self, Stash, Switch};
 use crate::cell::Pen;
@@ -45,34 +45,6 @@ pub struct Config {
     pub history: usize,
 }
 
-/// Where the cursor is, whether it is shown and how it is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cursor {
-    /// Zero-based row.
-    pub row: u16,
-    /// Zero-based column, never past the last one.
-    pub col: u16,
-    /// Whether the program shows the cursor and the view is on the live
-    /// screen.
-    pub visible: bool,
-    /// The shape and blink the program asked for.
-    pub style: CursorStyle,
-}
-
-/// How much of the mouse a program asked to be told about.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum MouseMode {
-    /// Nothing.
-    #[default]
-    Off,
-    /// Presses, releases and the wheel.
-    Click,
-    /// Those, and movement while a button is held.
-    Drag,
-    /// Those, and all movement.
-    Motion,
-}
-
 /// What the program asked of its terminal that changes the input it must
 /// be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +60,7 @@ pub struct Modes {
     /// Pastes are bracketed.
     pub bracketed_paste: bool,
     /// How much of the mouse is reported.
-    pub mouse: MouseMode,
+    pub mouse: MouseReport,
     /// Mouse reports use the SGR form.
     pub sgr_mouse: bool,
     /// Mouse reports carry coordinates as UTF-8 (1005). Setting it clears
@@ -108,7 +80,7 @@ impl Default for Modes {
             app_cursor: false,
             app_keypad: false,
             bracketed_paste: false,
-            mouse: MouseMode::Off,
+            mouse: MouseReport::Off,
             sgr_mouse: false,
             utf8_mouse: false,
             focus_events: false,

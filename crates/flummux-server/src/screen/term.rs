@@ -5,9 +5,7 @@ use std::ops::Range;
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
-use super::{
-    Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot, push_row,
-};
+use super::{Fed, FrozenLines, MouseEncoding, OverLimit, PaneModes, Screen, Snapshot, push_row};
 
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
@@ -32,15 +30,6 @@ fn size(s: term::Size) -> Size {
     Size::new(s.cols, s.rows)
 }
 
-fn cursor(c: term::Cursor) -> Cursor {
-    Cursor {
-        row: c.row,
-        col: c.col,
-        visible: c.visible,
-        style: c.style,
-    }
-}
-
 fn modes(m: term::Modes) -> PaneModes {
     PaneModes {
         term: TermModes {
@@ -48,12 +37,7 @@ fn modes(m: term::Modes) -> PaneModes {
             app_keypad: m.app_keypad,
             bracketed_paste: m.bracketed_paste,
         },
-        mouse: match m.mouse {
-            term::MouseMode::Off => MouseReport::Off,
-            term::MouseMode::Click => MouseReport::Click,
-            term::MouseMode::Drag => MouseReport::Drag,
-            term::MouseMode::Motion => MouseReport::Motion,
-        },
+        mouse: m.mouse,
         mouse_encoding: if m.sgr_mouse {
             MouseEncoding::Sgr
         } else if m.utf8_mouse {
@@ -112,7 +96,7 @@ impl Screen for TermScreen {
     }
 
     fn cursor(&self) -> Cursor {
-        cursor(self.term.cursor())
+        self.term.cursor()
     }
 
     fn live_row(&self, row: u16) -> &[Cell] {
@@ -120,7 +104,7 @@ impl Screen for TermScreen {
     }
 
     fn live_cursor(&self) -> Cursor {
-        cursor(self.term.live_cursor())
+        self.term.live_cursor()
     }
 
     fn scroll(&mut self, lines: i32) {
