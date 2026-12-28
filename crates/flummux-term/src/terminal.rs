@@ -704,7 +704,7 @@ mod tests {
     #[test]
     fn backspace_steps_back_and_cancels_a_pending_wrap() {
         let t = term(3, 2, b"abc\x08z");
-        assert_eq!(text(&t, 0), "azc");
+        assert_eq!(text(&t, 0), "abz");
         assert_eq!(at(&t), (0, 2));
     }
 

@@ -8,9 +8,10 @@
 //! although feeds of the cases `cbt`, `tbc`, `tab stops` and `tabs past the
 //! last stop` reach it by themselves in a composed stream's 20 columns:
 //! keeping them out would change every stream, so the seeds whose answer it
-//! changes are listed there too. X25 and X34 change only a reply, and X28
-//! (DECCOLM at one row) and X33 (SGR 21) no stream's final answer, so none of
-//! them is read here. X36 (a cleared row ending the
+//! changes are listed there too. A BS or CUB with a wrap pending is X42 as
+//! well, but no seed reaches it that way. X25 and X34 change only a reply, and
+//! X28 (DECCOLM at one row) and X33 (SGR 21) no stream's final answer, so none
+//! of them is read here. X36 (a cleared row ending the
 //! line that wrapped onto it) is read only as ED 2 on the primary screen:
 //! otherwise it shows only when the columns change, which composed resizes
 //! never do. ED 0 is read where it may come at the top left of the primary

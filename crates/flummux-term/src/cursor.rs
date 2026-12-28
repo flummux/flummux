@@ -52,13 +52,15 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
     emu.dec.origin = emu.saved.origin;
 }
 
-/// The column that erasing, inserting and deleting to the right, HT and CBT
-/// start from: the cursor's, or the one after it while a wrap is pending and
-/// wrap mode is on. In the last column that is past the end of the row, so,
-/// as in tmux and not in alacritty, they leave the row alone (X42). A cursor
-/// restored after the pane was widened can have a wrap pending left of the
-/// last column: they then start right of the character printed there, which
-/// for a wide character printed in one column is after its spacer (X2).
+/// The column that erasing, inserting and deleting to the right, HT, CBT, BS
+/// and CUB start from: the cursor's, or the one after it while a wrap is
+/// pending and wrap mode is on. In the last column that is past the end of the
+/// row, so, as in tmux and not in alacritty, they leave the row alone (X42).
+/// BS and CUB step back from there, so one step from a full row lands on the
+/// last column. A cursor restored after the pane was widened can have a wrap
+/// pending left of the last column: they then start right of the character
+/// printed there, which for a wide character printed in one column is after
+/// its spacer (X2).
 ///
 /// With wrap mode off the cursor is on the cell it last printed, which the
 /// next character overwrites. Unlike in tmux, the wrap mode in force now
@@ -78,12 +80,11 @@ pub(crate) fn effective_col(emu: &Emulator) -> u16 {
     col + 1 + u16::from(on_wide)
 }
 
-/// BS: one column left, unless at the first.
+/// BS: one column left of the [effective column](effective_col), stopping at
+/// the first, cancelling a pending wrap (X42).
 pub(crate) fn backspace(emu: &mut Emulator) {
-    if emu.cursor.col > 0 {
-        emu.cursor.col -= 1;
-        emu.cursor.pending_wrap = false;
-    }
+    emu.cursor.col = effective_col(emu).saturating_sub(1);
+    emu.cursor.pending_wrap = false;
 }
 
 /// CR: to the first column.
@@ -180,10 +181,10 @@ pub(crate) fn forward(emu: &mut Emulator, count: u16) {
     goto(emu, row, col.saturating_add(count));
 }
 
-/// CUB: `count` columns left.
+/// CUB: `count` columns left of the [effective column](effective_col) (X42).
 pub(crate) fn backward(emu: &mut Emulator, count: u16) {
-    let CursorState { row, col, .. } = emu.cursor;
-    goto(emu, row, col.saturating_sub(count));
+    let col = effective_col(emu).saturating_sub(count);
+    goto(emu, emu.cursor.row, col);
 }
 
 /// CNL: to the first column, `count` rows down as [`down`] goes.
@@ -385,6 +386,92 @@ mod tests {
             assert_eq!(rows(&t), [row, "", ""], "{cols} {after:?}");
             assert_eq!(cell(&t, 0, 1).ch, ' ', "{cols} {after:?}");
         }
+    }
+
+    /// X42: alacritty steps back from the last column.
+    #[test]
+    fn x42_bs_and_cub_step_back_from_past_a_full_row() {
+        for (cols, row, back, end) in [
+            (5, "abcde", "\x08", "abcdx"),
+            (5, "abcde", "\x1b[D", "abcdx"),
+            (5, "abcde", "\x1b[0D", "abcdx"),
+            (5, "abcde", "\x08\x08", "abcxe"),
+            (5, "abcde", "\x1b[2D", "abcxe"),
+            (5, "abcde", "\x1b[5D", "xbcde"),
+            (5, "abcde", "\x1b[65535D", "xbcde"),
+            (5, "abc中", "\x08", "abc x"),
+            (5, "abc中", "\x1b[D", "abc x"),
+            (5, "abc中", "\x08\x08", "abcx"),
+            (5, "abc中", "\x1b[2D", "abcx"),
+            (1, "a", "\x08", "x"),
+            (1, "a", "\x1b[D", "x"),
+        ] {
+            let t = term(cols, 3, format!("{row}{back}x").as_bytes());
+            assert_eq!(rows(&t), [end, "", ""], "{row} {back:?}");
+        }
+    }
+
+    #[test]
+    fn x42_one_step_back_from_a_full_row_is_the_last_column() {
+        for back in ["\x08", "\x1b[D"] {
+            let t = term(5, 3, format!("abcde{back}").as_bytes());
+            assert_eq!(at(&t), (0, 4), "{back:?}");
+        }
+    }
+
+    /// tmux goes by the mode in force when the row was printed. In one column
+    /// the step back does not move, but still cancels the wrap.
+    #[test]
+    fn x42_the_wrap_mode_at_the_step_back_decides() {
+        for back in ["\x08", "\x1b[D"] {
+            for (feed, end) in [
+                ("\x1b[?7labcde", "abcxe"),
+                ("\x1b[?7labc中", "abcx"),
+                ("abcde\x1b[?7l", "abcxe"),
+                ("\x1b[?7labcde\x1b[?7h", "abcdx"),
+            ] {
+                let t = term(5, 3, format!("{feed}{back}x").as_bytes());
+                assert_eq!(rows(&t), [end, "", ""], "{feed:?} {back:?}");
+            }
+            let t = term(1, 2, format!("\x1b[?7la{back}\x1b[?7hx").as_bytes());
+            assert_eq!(rows(&t), ["x", ""], "{back:?}");
+        }
+    }
+
+    /// tmux puts a cursor restored at the same width on the last column. After
+    /// widening it steps back from the column after the character, as here.
+    #[test]
+    fn x42_bs_and_cub_step_back_from_a_restored_wrap() {
+        for back in ["\x08", "\x1b[D"] {
+            let after = format!("{back}x");
+            for restored in ["\x1b7\x1b[H\x1b8", "\x1b[?1049h\x1b[?1049l"] {
+                let t = term(5, 3, format!("abcde{restored}{after}").as_bytes());
+                assert_eq!(rows(&t), ["abcdx", "", ""], "{restored:?} {back:?}");
+            }
+            for (cols, before, row) in [
+                ((5, 20), "abcde\x1b7fgh", "abcdxfgh"),
+                ((1, 20), "中\x1b7", " x"),
+            ] {
+                let t = restored_after_widening(cols, before, &after);
+                assert_eq!(rows(&t), [row, "", ""], "{before:?} {back:?}");
+            }
+        }
+    }
+
+    /// The golden cases `backspace at the last column`, `cub` and `motion
+    /// cancels a pending wrap`, whose files held alacritty's answers.
+    #[test]
+    fn x42_moves_from_a_full_row_as_in_the_golden_cases() {
+        let t = term(5, 3, b"abcde\x08z\x08\x08y");
+        assert_eq!(rows(&t), ["abcyz", "", ""]);
+        let t = term(10, 3, b"\x1b[1;10Ha\x1b[Db\x1b[3Dc\x1b[0Dd\x1b[99De");
+        assert_eq!(rows(&t), ["e      d b", "", ""]);
+        let t = term(
+            5,
+            3,
+            b"abcde\x1b[Cx\x1b[2;1Hfghij\x1b[Dy\x1b[3;1Hklmno\x1b[3Gz",
+        );
+        assert_eq!(rows(&t), ["abcdx", "fghiy", "klzno"]);
     }
 
     /// X45: alacritty stops these at the screen's edges.
