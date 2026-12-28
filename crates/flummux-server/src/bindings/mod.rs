@@ -170,11 +170,7 @@ impl Binding {
     /// The format a read's output is written with: a listing's `-F`, if one
     /// was given, or the message of `display-message -p`.
     pub(crate) fn format(&self) -> Option<&Format> {
-        match self {
-            Binding::Server(server) => server.format(),
-            Binding::Read(read) => read.format(),
-            _ => None,
-        }
+        self.printed()?.1
     }
 
     /// The format the binding shows, prints or finds its directory with, if
@@ -256,11 +252,48 @@ impl Binding {
     /// The command name of a binding that prints to the command line: a
     /// read, whose result only a command line can show.
     pub(crate) fn prints(&self) -> Option<&'static str> {
+        self.printed().map(|(name, _)| name)
+    }
+
+    /// The command name of a binding that prints to the command line, and the
+    /// format its output is written with, if it has one. Every binding is
+    /// named here, so that a new one does not compile until it says whether
+    /// it prints: left out, it could be bound to a key and show nothing, or
+    /// ignore its `-F`.
+    fn printed(&self) -> Option<(&'static str, Option<&Format>)> {
         match self {
-            Binding::Server(server) => server.prints(),
-            Binding::Read(read) => Some(read.name()),
-            Binding::Buffer(BufferBinding::List) => Some("list-buffers"),
-            _ => None,
+            Binding::Server(server) => server.prints().map(|name| (name, server.format())),
+            Binding::Read(read) => Some((read.name(), read.format())),
+            Binding::Buffer(BufferBinding::List) => Some(("list-buffers", None)),
+            Binding::Detach
+            | Binding::Launch(_)
+            | Binding::SelectWindow(_)
+            | Binding::SelectWindowAt(_)
+            | Binding::SelectPane(_)
+            | Binding::ResizePane(..)
+            | Binding::ZoomPane
+            | Binding::Arrange(_)
+            | Binding::KillPane(_)
+            | Binding::HighlightPane(_)
+            | Binding::SetOption(_)
+            | Binding::KillSession(_)
+            | Binding::KillWindow(_)
+            | Binding::RenameSession { .. }
+            | Binding::RenameWindow { .. }
+            | Binding::BreakPane { .. }
+            | Binding::SendPrefix { .. }
+            | Binding::DisplayMessage { .. }
+            | Binding::DisplayPanes
+            | Binding::SendKeys(_)
+            | Binding::IfPaneCommand { .. }
+            | Binding::SwitchClient(_)
+            | Binding::SwitchSession(_)
+            | Binding::ChooseTree(_)
+            | Binding::Buffer(
+                BufferBinding::Set { .. } | BufferBinding::Rename { .. } | BufferBinding::Delete(_),
+            )
+            | Binding::Paste(_)
+            | Binding::Copy(_) => None,
         }
     }
 
