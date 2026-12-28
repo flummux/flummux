@@ -873,6 +873,27 @@ fn a_new_session_in_a_closed_ones_directory_runs_its_commands_at_once() {
     assert_eq!(dirs(&mut h), [Path::new("/b")]);
 }
 
+#[test]
+fn a_command_waiting_for_its_turn_is_owed_one_run() {
+    let mut h = deferred_behind_sixteen(|_| {});
+    next_tick(&mut h);
+    next_tick(&mut h);
+    assert_eq!(h.state.status.owed.len(), 16);
+}
+
+#[test]
+fn a_run_owed_in_a_directory_no_client_views_waits_for_one() {
+    let mut h = deferred_behind_sixteen(|o| o.status_interval = 0);
+    let _rx = attach_to_b(&mut h);
+    h.detach(2);
+    end_every_run(&mut h);
+    assert_eq!(dirs(&mut h), vec![PathBuf::from(CWD); 16]);
+    end_every_run(&mut h);
+    assert_eq!(dirs(&mut h), [] as [PathBuf; 0], "no client views /b");
+    h.attach(2, Some("b")).unwrap();
+    assert_eq!(dirs(&mut h), vec![PathBuf::from("/b"); 16]);
+}
+
 /// A format that runs the 16 commands `{prefix}0` to `{prefix}15`.
 fn all(prefix: char) -> String {
     let commands: Vec<String> = named(prefix).iter().map(|c| format!("#({c})")).collect();
