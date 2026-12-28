@@ -335,7 +335,7 @@ has at most 4096 rows and makes at most 4 MiB of text. A listing of panes asks
 each pane for its foreground process, a system call per pane: the command
 line's `list-panes` only when its format may show `pane_current_command` (a
 format with an `E:` may), an agent's `list-panes` always. Only the command
-line's `list-panes` also reads the directory that process is in, and only when
+line's `list-panes` also reads the directory each pane is in, and only when
 its format may show `pane_current_path` (a format with an `E:` may); an agent's
 never does. Listing sessions or windows asks no pane. Past a bound the command
 fails with an error that names the limit and, where there is one, how to narrow

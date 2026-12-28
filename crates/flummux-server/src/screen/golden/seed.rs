@@ -94,7 +94,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   X20 the cursor moving with cells narrowing carries or pads, X26 a
 ///   scrolled-back view keeping its top line, X27 the cursor's line
 ///   rejoining history coming back on screen, X30 a pending wrap taken
-///   back by widening the alternate screen: they show only when the
+///   back by widening the alternate screen, X46 narrowing taking blank
+///   rows before any go into history: they show only when the
 ///   columns change, and resizes here change only the rows.
 ///   The hand-written `Resize` cases and flummux-term's own tests cover
 ///   column changes.

@@ -442,6 +442,35 @@ async fn the_directory_follows_the_foreground_process() {
     wait(&mut child).await;
 }
 
+/// The directory a probe gives while a shell started in `/usr` runs `job` in
+/// the foreground, in a process group of its own. `job` prints `ready` and
+/// then waits.
+async fn directory_during(job: &str) -> Option<String> {
+    let mut cmd = command(&["/bin/sh", "-c", &format!("set -m; {job}; :")]);
+    cmd.cwd = Some("/usr".into());
+    let (pty, mut child) = spawn(&cmd, SIZE).unwrap();
+    let probe = pty.foreground();
+    let (mut reader, writer) = pty.split();
+    read_until(&mut reader, "ready", 1).await;
+    assert_ne!(probe.group(), child.id(), "the job has its own group");
+    let directory = probe.directory();
+    drop((reader, writer));
+    wait(&mut child).await;
+    directory
+}
+
+#[tokio::test]
+async fn a_jobs_directory_comes_before_the_shells() {
+    let job = "(cd bin; printf ready; read _ </dev/tty)";
+    assert_eq!(directory_during(job).await.as_deref(), Some("/usr/bin"));
+}
+
+#[tokio::test]
+async fn the_shells_directory_stands_in_for_a_pipelines_ended_first_program() {
+    let job = "true | { read _; cd bin; printf ready; read _ </dev/tty; }";
+    assert_eq!(directory_during(job).await.as_deref(), Some("/usr"));
+}
+
 #[tokio::test]
 async fn foreground_none_after_exit() {
     let (pty, mut child) = spawn(&command(&["/bin/sh", "-c", "printf done"]), SIZE).unwrap();

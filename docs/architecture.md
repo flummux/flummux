@@ -428,6 +428,12 @@ cleared as described below. Lines that a program deletes there (DL) are gone, as
 in tmux: a program that scrolls its own display by deleting its top lines pushes
 no output out of the history.
 
+When a pane gets narrower, the rows that wrapping adds take the blank rows
+under the cursor first, and only then do the top rows go into history. tmux
+moves them into history at once. A shell that draws its prompt again after a
+resize can clear only what is on the screen, so half of a wrapped prompt left
+in history would come back as a stale line when the pane grows.
+
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
 screen it returns to the primary one, as in xterm, where tmux stays: `reset`
@@ -625,11 +631,12 @@ confined to eight small blocks: six in `src/spawn.rs` and two in
    the only call that names an arbitrary pid there, and it is a C function. The
    block hands it a live, writable stack buffer and its length. Linux reads
    `/proc/<pid>/comm` with `std::fs`.
-6. Reading the working directory of a PTY's foreground process, or the parent
-   of any process, on macOS alone: `proc_pidinfo` is the only call that gives
-   either there, with `PROC_PIDVNODEPATHINFO` or `PROC_PIDT_SHORTBSDINFO`. Both
-   go through one block, which hands it a live, writable byte buffer the size
-   of the structure it fills. The path or the pid is taken from those bytes, so
+6. Reading the working directory of a PTY's foreground process or of its
+   session's leader, or the parent of any process, on macOS alone:
+   `proc_pidinfo` is the only call that gives either there, with
+   `PROC_PIDVNODEPATHINFO` or `PROC_PIDT_SHORTBSDINFO`. Both go through one
+   block, which hands it a live, writable byte buffer the size of the
+   structure it fills. The path or the pid is taken from those bytes, so
    nothing uninitialised is read. Linux reads the link `/proc/<pid>/cwd` and
    the file `/proc/<pid>/stat` with `std::fs`.
 
@@ -1724,10 +1731,11 @@ or audit line an agent gets holds search text it did not supply.
   keeps the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
   state task, because it makes only system calls that do not wait on I/O.
-- `pane_current_path`, the directory of a pane's foreground process, is read on
-  the state task too, only for a format that may show it, and for the status
-  bar only when its formats reach the variable (`Format::reaches`). Linux reads
-  a procfs link, which waits on nothing. macOS asks the directory's file system
+- `pane_current_path`, the directory of a pane's foreground process, or of the
+  program the pane started when that one cannot be read, is read on the state
+  task too, only for a format that may show it, and for the status bar only
+  when its formats reach the variable (`Format::reaches`). Linux reads a
+  procfs link, which waits on nothing. macOS asks the directory's file system
   for its attributes first, so a network mount that does not answer holds the
   state task, as it holds tmux. A listing, a message, a tree and the line
   `new-session -P` prints count an `E:` as showing the variable. So does the
@@ -2063,7 +2071,7 @@ the most when the 256 options have 64-byte names that differ only at the end:
 
 The listing rows time the expansion alone. Before it, a listing builds its
 rows, looks up each pane's foreground process when its format may show
-`pane_current_command`, and that process's directory when it may show
+`pane_current_command`, and the pane's directory when it may show
 `pane_current_path` (any format with an `E:` may show both). Each of the two
 takes about 4 µs a pane, about 16 ms for 4096 panes. So the longest listing
 holds the state task for about 75 ms.

@@ -150,3 +150,11 @@ fn x39_lines_scrolled_off_after_ed_3_come_back() {
         assert_shows(&t, &["c", "d", "e", "f", ""], (3, 1), 0);
     }
 }
+
+#[test]
+fn x46_narrowing_takes_blank_rows_and_leaves_cleared_lines_in_history() {
+    let sizes = [(10, 4), (5, 4), (5, 6)];
+    for t in cleared(&sizes, 100, "old", "0123456789\r\n$") {
+        assert_shows(&t, &["01234", "56789", "$", "", "", ""], (2, 1), 1);
+    }
+}

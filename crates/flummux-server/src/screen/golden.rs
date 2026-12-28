@@ -354,6 +354,14 @@ const NO_FILE: &[&str] = &[
     // X44: lines deleted from the top row are gone; the oracle moved them into
     // history.
     "deleting lines from the top row while scrolled back",
+    // X46: the rows narrowing adds take the blank rows under the cursor; the
+    // oracle moved the top rows into history, or lost them with none kept.
+    "a long wrapped line, narrow to wide and back",
+    "a long wrapped line with no history",
+    "a pending wrap at the end of a line",
+    "trailing blanks the cursor sits past",
+    "the saved cursor",
+    "the primary screen reflows behind the alternate one",
     // X47: SGR 5 and 6 set blink; the oracle ignored them.
     "sgr 5",
     "sgr 6",

@@ -82,9 +82,9 @@ impl SpawnSpec {
     }
 }
 
-/// Names the process in a pane's foreground, its directory and its process
-/// group, and the process the pane started. A trait so state tests can say what
-/// a pane is running.
+/// Names the process in a pane's foreground and its process group, the
+/// directory the pane is in, and the process the pane started. A trait so state
+/// tests can say what a pane is running.
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// The name of the foreground process group's leader, or `None` when it
     /// cannot be read.
@@ -94,14 +94,16 @@ pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// `proc_name(3)` (macOS), none of which waits on I/O.
     fn command(&self) -> Option<String>;
 
-    /// The working directory of the foreground process group's leader, or
-    /// `None` when it cannot be read.
+    /// The working directory of the foreground process group's leader or, when
+    /// it cannot be read, of the session's leader, the process the pane
+    /// started. `None` when neither can be read.
     ///
     /// Runs on the state task. [`ForegroundProbe`] makes a `TIOCGPGRP` ioctl
-    /// and, on Linux, reads a procfs link, neither of which waits on I/O. On
-    /// macOS the kernel asks the directory's file system for its attributes,
-    /// which can wait while a network mount does not answer, as in tmux. So
-    /// it is asked for only when a format may show it
+    /// and, for the session's leader, a `TIOCGSID` one, and on Linux reads a
+    /// procfs link for each, none of which waits on I/O. On macOS the kernel
+    /// asks the directory's file system for its attributes, which can wait
+    /// while a network mount does not answer, as in tmux. So it is asked for
+    /// only when a format may show it
     /// ([`PaneFields::current_path`](crate::command::PaneFields::current_path)).
     fn directory(&self) -> Option<String>;
 
