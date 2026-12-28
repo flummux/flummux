@@ -170,8 +170,8 @@ client you confirm it on when you are asked, an error when none is attached.
 acknowledge a clipboard write, and a newer one sent before the client writes
 it replaces it. `paste-buffer` types each linefeed as `separator`, a carriage
 return by default, and with `bracket` (the default) wraps the text as a
-bracketed paste when the pane's program asked for one. Other control
-characters are typed as visible text (`^[` for an escape), but for tab,
+bracketed paste when the pane's program asked for one. Other C0 control
+characters and DEL are typed as visible text (`^[` for an escape), but for tab,
 carriage return, bell and backspace; `send-keys` types one as it is. It returns
 whether anything was typed (`typed`): `false` when there was no buffer to
 paste, or nothing was left of the text once its linefeeds were replaced. Then

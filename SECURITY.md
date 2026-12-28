@@ -136,9 +136,9 @@ By default:
   next automatic buffer is added, so until then a higher earlier limit
   (up to 1000) bounds them.
   A paste too long for the pane's input queue is
-  refused whole. A paste types the control characters in a buffer as visible
-  text (`^[` for an escape), but for tab, carriage return, bell and backspace,
-  so a buffer cannot end a bracketed paste (`paste-buffer -p`, which
+  refused whole. A paste types the C0 control characters and DEL in a buffer
+  as visible text (`^[` for an escape), but for tab, carriage return, bell and
+  backspace, so a buffer cannot end a bracketed paste (`paste-buffer -p`, which
   `prefix ]` runs) early and have the rest typed as commands.
   `paste-buffer -S`, which the agents' tool does not have, types them as they
   are, and then it can. A
