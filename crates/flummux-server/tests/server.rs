@@ -19,7 +19,7 @@ use support::{
     FrameState, GUARD, TestClient, TestServer, connect_raw, next_message, options, sh, temp_paths,
 };
 use tokio::io::AsyncWriteExt;
-use tokio::net::UnixStream;
+use tokio::net::{UnixSocket, UnixStream};
 use tokio::time::timeout;
 
 /// Prints `hello` and waits for a line, so the pane stays up.
@@ -180,8 +180,14 @@ async fn stale_socket_is_replaced() {
 
 #[tokio::test]
 async fn dead_socket_is_replaced() {
-    // A socket nobody listens on, as a crashed server leaves behind.
-    let bind = |socket: &Path| drop(std::os::unix::net::UnixListener::bind(socket).expect("bind"));
+    // A socket nobody listens on, as a crashed server leaves behind. It must
+    // never have listened: a child that another test is starting holds a copy
+    // of every descriptor until its `exec`, and so keeps a listener closed
+    // here accepting connections.
+    let bind = |path: &Path| {
+        let socket = UnixSocket::new_stream().expect("a stream socket");
+        socket.bind(path).expect("bind");
+    };
     replaces_stale_socket(bind).await;
 }
 
