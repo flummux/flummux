@@ -265,6 +265,82 @@ fn a_program_naming_a_hidden_window_redraws_the_bar() {
     assert!(!h.state.status.stale, "the same name changes nothing");
 }
 
+/// Whether the client whose outbox is `rx` was sent a frame since the last
+/// look.
+fn sent_a_frame(rx: &mut OutboxReceiver) -> bool {
+    drain(rx)
+        .iter()
+        .any(|msg| matches!(msg, ServerMessage::Frame(_)))
+}
+
+/// Client 1 viewing window 0 of session `a`, under a bar whose entry for
+/// every other window is `format`, with window 1 not on show. The bar reads a
+/// directory each time it is expanded, so that a test can count the times.
+/// Returns window 1's pane.
+fn a_bar_over_a_window_not_shown(format: &str) -> (Harness, OutboxReceiver, PaneId) {
+    let (mut h, mut rx) = Harness::viewing_options(|o| {
+        o.status_interval = 0;
+        o.status_right = "#{pane_current_path}".into();
+        o.window_status_format = format.into();
+    });
+    let (_, pane) = h.new_window(0, false);
+    h.state.render_dirty();
+    drain(&mut rx);
+    (h, rx, pane)
+}
+
+/// Has `pane` print `output`, draws, and returns whether the bar was expanded
+/// again.
+fn expands_after(h: &mut Harness, pane: PaneId, output: &[u8]) -> bool {
+    let before = h.foreground.directory_lookups();
+    h.state.pane_output(pane, output);
+    h.state.render_dirty();
+    h.foreground.directory_lookups() != before
+}
+
+#[test]
+fn a_title_set_in_a_window_not_shown_redraws_the_bar() {
+    let (mut h, mut rx, pane) = a_bar_over_a_window_not_shown("#I:#{pane_title}");
+    assert!(expands_after(&mut h, pane, b"\x1b]2;build\x07"));
+    let line = entries(&h.state.status.lines[&SessionId(0)].line);
+    assert_eq!(line[1], "1:build");
+    assert!(sent_a_frame(&mut rx));
+    for same in [
+        &b"\x1b]2;build\x07"[..],
+        b"\x1b]2;x\x07\x1b]2;build\x07",
+        b"text",
+    ] {
+        assert!(!expands_after(&mut h, pane, same), "{same:?}");
+        assert!(!sent_a_frame(&mut rx), "{same:?}");
+    }
+    assert!(expands_after(&mut h, pane, b"\x1b[?2026h\x1b]2;held\x07"));
+}
+
+#[test]
+fn a_title_the_bar_does_not_show_does_not_expand_it() {
+    const TITLE: &[u8] = b"\x1b]2;build\x07";
+    let (mut h, _rx, pane) = a_bar_over_a_window_not_shown("#I:#W");
+    assert!(
+        !expands_after(&mut h, pane, TITLE),
+        "no title in the format"
+    );
+
+    let (mut h, _rx, pane) = a_bar_over_a_window_not_shown("#T");
+    let inactive = h.split(pane.0, Axis::LeftRight, false);
+    h.create(Some("b"));
+    let (_, detached) = h.new_window(1, false);
+    h.state.render_dirty();
+    assert!(
+        !expands_after(&mut h, inactive, TITLE),
+        "not the window's active pane"
+    );
+    assert!(
+        !expands_after(&mut h, detached, TITLE),
+        "no client on its session"
+    );
+    assert!(expands_after(&mut h, pane, TITLE));
+}
+
 #[test]
 fn a_flagged_window_is_drawn_in_reverse_and_only_it() {
     let (mut h, _rx) = Harness::viewing_options(|_| {});

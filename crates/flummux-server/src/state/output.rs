@@ -192,6 +192,9 @@ impl State {
     /// and has [`SYNC_TIMEOUT`](super::events::SYNC_TIMEOUT) from then; one
     /// beginning in the turn that ended another starts afresh. An update
     /// that spans turns is held across them as across reads.
+    ///
+    /// A changed title in a window not on show, held update or not, marks
+    /// the bar of its session when the bar shows that title.
     fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<Fed> {
         let loc = self.locate(pane)?;
         let budget = self.limits.feed_budget;
@@ -200,8 +203,13 @@ impl State {
         let window = session.windows.get_mut(&loc.window)?;
         let shown = active && window.shows(pane);
         window.name_stale |= pane == window.active;
+        let listed = !active && pane == window.active && self.config.status.window_titles;
         let target = window.panes.get_mut(&pane)?;
+        let title = listed.then(|| target.screen.title().to_owned());
         let fed = target.screen.feed_within(bytes, budget);
+        if title.is_some_and(|title| title != target.screen.title()) {
+            self.status.retitled.insert(loc.session);
+        }
         let at = target.output.push(&bytes[..fed.consumed]);
         let held = target.screen.sync_open();
         target.sync_since = match target.sync_since {

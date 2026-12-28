@@ -1228,7 +1228,10 @@ state; each client lays the line out at its own width (`render::status_row`)
 and draws it on its own first or last row. The line is expanded only for a
 session with an attached client, and only when it may have changed: a command
 ran, a status reading arrived, the config was reloaded, a window's name
-changed outside a command (an automatic rename, a program's `ESC k`), a pane on
+changed outside a command (an automatic rename, a program's `ESC k`), a program
+in a window not on show changed a title that the window list shows (looked for
+only when `window-status-format` reaches `pane_title`, since programs set
+titles often), a pane on
 show printed, or the session was going to be redrawn anyway. A changed line
 marks its session for redrawing. The window is fitted to the client's
 *window area*, its terminal less

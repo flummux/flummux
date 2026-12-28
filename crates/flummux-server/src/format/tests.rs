@@ -632,7 +632,7 @@ fn a_style_expanded_from_a_user_option_prints_its_separators_as_spaces() {
 
 /// The user options of a configuration that holds each name and value of
 /// `table`.
-pub(super) fn user_options(table: &[(&str, &str)]) -> UserOptions {
+pub(crate) fn user_options(table: &[(&str, &str)]) -> UserOptions {
     let table = table
         .iter()
         .map(|&(name, value)| (name.to_owned(), value.to_owned()))
