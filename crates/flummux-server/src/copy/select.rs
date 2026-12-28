@@ -71,14 +71,17 @@ impl CopyMode {
         self.select(self.cursor, false);
     }
 
-    /// Starts a selection of whole lines at the cursor.
+    /// Starts a selection of whole lines at the cursor, and turns the
+    /// rectangle setting off.
     pub(crate) fn select_line(&mut self) {
+        self.rect = false;
         self.select(self.cursor, true);
     }
 
     /// Selects the run of cells under the cursor: the anchor at its start,
-    /// the cursor at its end.
+    /// the cursor at its end. Turns the rectangle setting off.
     pub(crate) fn select_word(&mut self, ctx: &Ctx<'_>) {
+        self.rect = false;
         let (start, end) = self.run_at(self.cursor, Classes::Words(ctx.separators));
         self.select(start, false);
         let end = match ctx.keys {
@@ -101,8 +104,8 @@ impl CopyMode {
         self.selections
     }
 
-    /// Turns the rectangle setting on or off. It lasts for the whole of
-    /// copy mode, with a selection or without.
+    /// Turns the rectangle setting on or off. It lasts, with a selection or
+    /// without, until copy mode ends or a word or a line is selected.
     pub(crate) fn set_rect(&mut self, on: bool) {
         self.rect = on;
     }
@@ -215,6 +218,22 @@ mod tests {
         assert!(c.rect());
         c.set_rect(false);
         assert!(!c.rect());
+    }
+
+    #[test]
+    fn selecting_a_word_or_a_line_turns_the_rectangle_setting_off() {
+        for keys in [ModeKeys::Vi, ModeKeys::Emacs] {
+            let k = ctx(3, keys);
+            let mut c = copy_of(4, 3, 0, b"a bcdefg");
+            c.move_to(Pos { line: 0, col: 2 }, &k);
+            c.set_rect(true);
+            c.select_word(&k);
+            assert!(!c.rect());
+            assert_eq!(c.selection_text(keys, usize::MAX), "bcdefg", "{keys:?}");
+            c.set_rect(true);
+            c.select_line();
+            assert!(!c.rect());
+        }
     }
 
     #[test]
