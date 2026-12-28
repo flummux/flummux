@@ -28,6 +28,8 @@
 //! - `the cursor style changes whether the cursor blinks` reaches X40, since
 //!   it resets a terminal whose cursor has a shape, and keeps its file because
 //!   the dump leaves the cursor's style out.
+//! - Composed streams that reach X47 and have a file end with the oracle's
+//!   answer, since no cell on their screen blinks at the end.
 //!
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
@@ -360,6 +362,9 @@ const NO_FILE: &[&str] = &[
     "trailing blanks the cursor sits past",
     "the saved cursor",
     "the primary screen reflows behind the alternate one",
+    // X47: SGR 5 and 6 set blink; the oracle ignored them.
+    "sgr 5",
+    "sgr 6",
 ];
 
 /// Runs `case`, which has no golden file, once per seed in `splits`, fed in
