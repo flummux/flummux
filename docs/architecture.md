@@ -54,8 +54,12 @@ boundary, the same model tmux uses. A named-socket option (like `tmux -L`)
 allows several independent servers.
 The first client that finds no server starts one; a lock file next to the
 socket makes sure only one of several racing starts serves.
-A client run in a pane without `-L` uses the server that `$FLUMMUX` names and
-starts none: if that one is gone, the client fails. The server exits
+One function of the binary, `Server::choose`, decides which server a command
+uses: the one `-L` names, else the one `$FLUMMUX` names, else `default`. Only a
+server named by `-L` or by default can be started. So a client run in a pane
+without `-L` uses the pane's server and starts none: if that one is gone, the
+client fails. Attaching is refused when the chosen server is the one `$FLUMMUX`
+names, as it could draw a session inside itself. The server exits
 once its last session has ended and no client is connected, or when
 `kill-server` or a SIGTERM stops it, and a client that connected just as it
 decided to exit, whose `Hello` is dropped unanswered, connects again once,
@@ -263,7 +267,7 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 
 | Crate | Responsibility |
 |---|---|
-| `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
+| `flummux-protocol` | IPC message types, version handshake, framing, where a server's socket is and the format of `$FLUMMUX`. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. Each command's help text is part of its entry in the command-line parser's table. |
 | `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
