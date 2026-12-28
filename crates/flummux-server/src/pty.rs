@@ -86,12 +86,14 @@ impl SpawnSpec {
 /// directory the pane is in, and the process the pane started. A trait so state
 /// tests can say what a pane is running.
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
-    /// The name of the foreground process group's leader, or `None` when it
-    /// cannot be read.
+    /// The name of the foreground process group's leader or, when it cannot be
+    /// read, of the session's leader, the process the pane started. `None` when
+    /// neither can be read.
     ///
     /// Runs on the state task, so it must not wait. [`ForegroundProbe`] makes
-    /// a `TIOCGPGRP` ioctl and reads the name from procfs (Linux) or
-    /// `proc_name(3)` (macOS), none of which waits on I/O.
+    /// a `TIOCGPGRP` ioctl and, for the session's leader, a `TIOCGSID` one, and
+    /// reads each name from procfs (Linux) or `proc_name(3)` (macOS), none of
+    /// which waits on I/O.
     fn command(&self) -> Option<String>;
 
     /// The working directory of the foreground process group's leader or, when

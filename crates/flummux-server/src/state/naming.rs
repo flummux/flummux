@@ -1,13 +1,13 @@
 //! Naming windows after what runs in them.
 //!
-//! A window nobody has named takes the name of its active pane's foreground
-//! process, so the name follows `vim` as it starts and stops. The process is
-//! asked about only [`RENAME_DELAY`] after the active pane prints or the
-//! active pane changes, and again at most that often while it keeps
-//! printing: a shell echoes a command before it runs it, so a check at once
-//! would still find the shell, and a check on every frame would cost a
-//! system call per window per frame. While nothing prints there is no
-//! deadline, so an idle server never wakes for this.
+//! A window nobody has named takes the name of its active pane's command, so
+//! the name follows `vim` as it starts and stops. The command is looked up
+//! only [`RENAME_DELAY`] after the active pane prints or the active pane
+//! changes, and again at most that often while it keeps printing: a shell
+//! echoes a command before it runs it, so a check at once would still find the
+//! shell, and a check on every frame would cost system calls per window per
+//! frame. While nothing prints there is no deadline, so an idle server never
+//! wakes for this.
 //!
 //! The name is the process's own, which any program can choose, so it is
 //! made safe with [`visible_label`] as the first program's name is.

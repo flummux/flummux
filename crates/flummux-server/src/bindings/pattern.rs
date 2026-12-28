@@ -2,8 +2,8 @@
 
 use regex_lite::Regex;
 
-/// A pattern matched, unanchored, against a pane's foreground process name.
-/// Equal when written alike.
+/// A pattern matched, unanchored, against the name of a pane's command. Equal
+/// when written alike.
 #[derive(Debug, Clone)]
 pub(crate) struct PanePattern {
     source: String,

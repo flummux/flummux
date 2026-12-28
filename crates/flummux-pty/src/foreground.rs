@@ -14,8 +14,9 @@ use crate::io::Master;
 
 /// Reads which process group is in the foreground of a PTY, and its leader's
 /// name and working directory, as tmux's `#{pane_current_command}` and
-/// `#{pane_current_path}` do. When that directory cannot be read, it reads the
-/// session leader's, which tmux does on Linux only.
+/// `#{pane_current_path}` do. When either cannot be read, it reads the session
+/// leader's. tmux does that for the directory on Linux only, and for the name
+/// it gives the command the pane was started with, then its shell.
 ///
 /// It does not keep the PTY's master open: once the master is closed it finds
 /// no foreground group.
@@ -31,16 +32,18 @@ impl ForegroundProbe {
         }
     }
 
-    /// The name of the foreground process group's leader, or `None` when the
-    /// terminal has no foreground group or is closed, the process is gone or
-    /// its name cannot be read.
+    /// The name of the foreground process group's leader. When it cannot be
+    /// read, because the leader has exited while the rest of its pipeline runs
+    /// (`git log | less`) or, on macOS, belongs to another user, it is that of
+    /// the session's leader, the PTY's child. `None` when neither can be read
+    /// or the terminal is closed.
     ///
     /// The name is the kernel's copy, cut to 15 bytes on Linux
     /// (`/proc/<pid>/comm`) and 31 on macOS (`proc_name(3)`), then converted
     /// to UTF-8 (a character the cut split becomes `\u{FFFD}`, which can make
     /// the string longer than the cut) and stripped of surrounding whitespace.
     pub fn command(&self) -> Option<String> {
-        process_name(self.leader()?.as_raw_nonzero().get())
+        self.of_a_leader(process_name)
     }
 
     /// The working directory of the foreground process group's leader. When it
@@ -57,10 +60,7 @@ impl ForegroundProbe {
     /// On macOS the call can wait for the directory's file system, such as a
     /// network mount that does not answer.
     pub fn directory(&self) -> Option<String> {
-        let directory = |leader: Pid| process_directory(leader.as_raw_nonzero().get());
-        self.leader()
-            .and_then(directory)
-            .or_else(|| self.session_leader().and_then(directory))
+        self.of_a_leader(process_directory)
     }
 
     /// The id of the foreground process group, or `None` when the terminal
@@ -69,6 +69,15 @@ impl ForegroundProbe {
     /// foreground this is its pid.
     pub fn group(&self) -> Option<u32> {
         u32::try_from(self.leader()?.as_raw_nonzero().get()).ok()
+    }
+
+    /// What `read` gives for the pid of the foreground process group's leader
+    /// or, when that is nothing, of the session's leader.
+    fn of_a_leader(&self, read: fn(i32) -> Option<String>) -> Option<String> {
+        let read = |leader: Pid| read(leader.as_raw_nonzero().get());
+        self.leader()
+            .and_then(read)
+            .or_else(|| self.session_leader().and_then(read))
     }
 
     /// The foreground process group's id, which is its leader's pid.
