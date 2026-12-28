@@ -857,33 +857,47 @@ fn build_list_sessions(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
     Ok(Binding::Server(ServerBinding::ListSessions(format)))
 }
 
-/// `list-windows [-a] [-F FORMAT] [-t SESSION]`.
-fn build_list_windows(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+/// The binding of `spec`'s listing of rows of `scope`, which takes `-a` or
+/// `-t` but not both: with `-a`, what `all` makes of the `-F` format, else
+/// what `aimed` makes of the `-t` target and that format.
+fn build_listing<T: FromStr<Err = TargetError>>(
+    spec: &Spec,
+    scanned: &Scanned,
+    scope: Scope,
+    all: impl FnOnce(Option<Format>) -> ServerBinding,
+    aimed: impl FnOnce(Option<T>, Option<Format>) -> ReadBinding,
+) -> Result<Binding, CommandLineError> {
     scanned.one_of(spec.name, &["-a", "-t"])?;
     let target = target(scanned)?;
-    let format = format_of(spec, scanned, Scope::Window)?;
+    let format = format_of(spec, scanned, scope)?;
     Ok(if scanned.has("-a") {
-        Binding::Server(ServerBinding::ListWindows(format))
+        Binding::Server(all(format))
     } else {
-        Binding::Read(ReadBinding::ListWindows { target, format })
+        Binding::Read(aimed(target, format))
     })
+}
+
+/// `list-windows [-a] [-F FORMAT] [-t SESSION]`.
+fn build_list_windows(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let aimed = |target, format| ReadBinding::ListWindows { target, format };
+    build_listing(
+        spec,
+        scanned,
+        Scope::Window,
+        ServerBinding::ListWindows,
+        aimed,
+    )
 }
 
 /// `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]`.
 fn build_list_panes(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     scanned.one_of(spec.name, &["-a", "-s"])?;
-    scanned.one_of(spec.name, &["-a", "-t"])?;
-    let target = target(scanned)?;
-    let format = format_of(spec, scanned, Scope::Pane)?;
-    Ok(if scanned.has("-a") {
-        Binding::Server(ServerBinding::ListPanes(format))
-    } else {
-        Binding::Read(ReadBinding::ListPanes {
-            session: scanned.has("-s"),
-            target,
-            format,
-        })
-    })
+    let aimed = |target, format| ReadBinding::ListPanes {
+        session: scanned.has("-s"),
+        target,
+        format,
+    };
+    build_listing(spec, scanned, Scope::Pane, ServerBinding::ListPanes, aimed)
 }
 
 /// `has-session [-t SESSION]`.

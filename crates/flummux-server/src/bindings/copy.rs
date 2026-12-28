@@ -120,6 +120,15 @@ mod tests {
     use crate::copy::{CopySearch, SearchDirection, SearchText};
     use crate::model::ClientId;
 
+    /// Runs `search` on `%4`, `count` times.
+    fn searches(search: CopySearch, count: u32) -> BindingAction {
+        BindingAction::Run(Command::CopyModeSearch {
+            pane: PaneId(4),
+            search,
+            count,
+        })
+    }
+
     #[test]
     fn a_search_without_text_asks_and_one_with_text_runs() {
         let asking = CopyBinding::Search {
@@ -147,14 +156,13 @@ mod tests {
         };
         assert_eq!(
             typed.action(Requester::Cli(ClientId(1)), PaneId(4)),
-            BindingAction::Run(Command::CopyModeSearch {
-                pane: PaneId(4),
-                search: CopySearch::New {
+            searches(
+                CopySearch::New {
                     text,
                     direction: SearchDirection::Up,
                 },
-                count: 2,
-            })
+                2,
+            )
         );
         let again = CopyBinding::Search {
             search: SearchBinding::Again,
@@ -162,11 +170,7 @@ mod tests {
         };
         assert_eq!(
             again.action(Requester::Attached(ClientId(1)), PaneId(4)),
-            BindingAction::Run(Command::CopyModeSearch {
-                pane: PaneId(4),
-                search: CopySearch::Again,
-                count: 1,
-            })
+            searches(CopySearch::Again, 1)
         );
     }
 
