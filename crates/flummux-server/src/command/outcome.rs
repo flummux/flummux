@@ -348,6 +348,9 @@ pub enum CommandError {
     /// `source-file` named a path that is not absolute.
     #[error("source-file needs an absolute path: {}", .0.display())]
     RelativeConfigPath(PathBuf),
+    /// A binding asks the person for an argument, where nobody can be asked.
+    #[error("needs an argument that only a key can ask for")]
+    NeedsArgument,
     /// An agent named no pane and was not started inside one.
     #[error("no target pane: this agent was not started inside a pane")]
     NoOriginPane,

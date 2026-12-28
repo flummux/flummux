@@ -1,8 +1,11 @@
 //! The key table (which command each key typed after the prefix runs), and
 //! the command lines it is built from: the parser of a command line, the
-//! `-t` and `-s` targets in it, and the commands a binding stands for once
-//! it is aimed at where a client is looking.
+//! `-t` and `-s` targets in it, and the bindings it stands for. A group of
+//! bindings with a type of its own is turned into commands here, where it
+//! needs nothing of the state; `State::aimed_action` turns every binding
+//! into what it does.
 
+mod action;
 mod arrange;
 mod buffers;
 #[cfg(test)]
@@ -12,17 +15,19 @@ mod copy;
 mod environment_tests;
 mod help;
 mod highlight;
+mod launch;
 mod lex;
 mod option;
 mod parse;
 mod pattern;
+mod read;
 mod scan;
+mod server;
 mod tables;
 mod target;
 mod template;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 #[cfg(test)]
@@ -30,25 +35,25 @@ use flummux_config::Config;
 use flummux_config::{BindingSpec, Options};
 use flummux_protocol::TermModes;
 
-use crate::command::{
-    Axis, CaptureRange, Command, Direction, DisplayText, MessageOverrides, PaneFields, PaneScope,
-    PaneTarget, Requester, TreeOptions, WindowScope, WindowTarget,
-};
-use crate::floating::{Renaming, Searching};
+use crate::command::{Command, Direction, MessageOverrides, PaneTarget, TreeOptions, WindowTarget};
 use crate::format::{Format, Reading};
 use crate::keys::{Key, KeyNameError, encode_key};
-use crate::model::{ClientId, Focus, PaneId};
+use crate::model::PaneId;
 use crate::settings::SettingsError;
+pub(crate) use action::BindingAction;
 pub(crate) use arrange::{Arrange, SwapSource};
-pub(crate) use buffers::BufferBinding;
+pub(crate) use buffers::{BufferBinding, PasteBinding};
 pub(crate) use copy::{CopyBinding, SearchBinding};
 pub use help::{CommandGroup, CommandHelp, HelpText, asks_for_help, command_help, command_helps};
 pub(crate) use highlight::HighlightBinding;
+pub(crate) use launch::LaunchBinding;
 pub(crate) use option::SetOptionBinding;
 #[cfg(test)]
 pub(crate) use parse::parse_command;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
+pub(crate) use read::ReadBinding;
+pub(crate) use server::ServerBinding;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
 pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef, decimal};
@@ -59,27 +64,9 @@ pub(crate) use template::Template;
 pub(crate) enum Binding {
     /// Detach the client.
     Detach,
-    /// Split the pane a `-t` target names, or the active pane.
-    SplitPane {
-        /// The pane; the active one when `None`.
-        target: Option<PaneRef>,
-        /// Whether the new pane goes right of or below it.
-        axis: Axis,
-        /// Whether the new pane becomes its window's active pane.
-        focus: bool,
-        /// Where the new pane starts (`-c`), a format of the pane split; the
-        /// session's directory when `None` or when it expands to nothing.
-        cwd: Option<Format>,
-        /// The command's words: none for the default command, one for a shell
-        /// command line, more for a program and its arguments.
-        words: Vec<String>,
-    },
-    /// Open a window in the client's session.
-    NewWindow {
-        /// Where its pane starts (`-c`), a format of the active pane; the
-        /// session's directory when `None` or when it expands to nothing.
-        cwd: Option<Format>,
-    },
+    /// Start a program in a pane: a new window's, a split's or one that
+    /// exists.
+    Launch(LaunchBinding),
     /// Select a window of the client's session: the next, previous or last.
     SelectWindow(WindowTarget),
     /// Select the window a `-t` target names.
@@ -90,7 +77,7 @@ pub(crate) enum Binding {
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
     ZoomPane,
-    /// Arrange the panes of a window: a layout, a swap or a rotation.
+    /// Arrange panes: a layout, a swap, a rotation or a join.
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
@@ -100,20 +87,6 @@ pub(crate) enum Binding {
     /// Set or unset a user option of the session a `-t` target names, or of
     /// the current session.
     SetOption(SetOptionBinding),
-    /// Start a new process in the pane a `-t` target names, or the active
-    /// pane.
-    RespawnPane {
-        /// The pane; the active one when `None`.
-        target: Option<PaneRef>,
-        /// Whether a process still running there is hung up first (`-k`).
-        kill: bool,
-        /// Where the process starts (`-c`), a format of the pane; the pane's
-        /// last directory when `None` or when it expands to nothing.
-        cwd: Option<Format>,
-        /// The command's words: none for the pane's last command, one for a
-        /// shell command line, more for a program and its arguments.
-        words: Vec<String>,
-    },
     /// Close the session a `-t` target names, or the client's.
     KillSession(Option<SessionRef>),
     /// Close the window a `-t` target names, or the client's active one.
@@ -134,25 +107,10 @@ pub(crate) enum Binding {
         /// do.
         name: Option<String>,
     },
-    /// Stop the server.
-    KillServer,
     /// Move the active pane into a window of its own, selecting it unless
     /// `focus` is false.
     BreakPane {
         /// Whether the new window becomes the active one.
-        focus: bool,
-    },
-    /// Move the pane `-s` names, or the active pane, beside the pane `-t`
-    /// names, or the active pane.
-    JoinPane {
-        /// The pane that moves; the active pane when `None`.
-        source: Option<PaneRef>,
-        /// The pane it is put beside; the active pane when `None`.
-        target: Option<PaneRef>,
-        /// How the two are arranged: the moved pane goes right of or below.
-        axis: Axis,
-        /// Whether the moved pane becomes its window's active pane and that
-        /// window the current one.
         focus: bool,
     },
     /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
@@ -160,24 +118,17 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
-    /// Show the client a message, in a box over its panes or on a line; or,
-    /// with `print`, print it to the command line.
+    /// Show the client a message, in a box over its panes or on a line.
     DisplayMessage {
         /// The pane the message describes; the focused pane when `None`.
         target: Option<PaneRef>,
         /// The message, a format of the pane it describes.
         message: Format,
-        /// Whether it is printed to the command line (`-p`), as a one-pane
-        /// `list-panes` with the message as its format.
-        print: bool,
-        /// How it is shown, where that is not as configured; printing
-        /// ignores it.
+        /// How it is shown, where that is not as configured.
         overrides: MessageOverrides,
     },
     /// Show each pane's number over it on the client's screen.
     DisplayPanes,
-    /// Reload the configuration, from this file or the default one.
-    SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
     SendKeys(Vec<SendKey>),
     /// Run `then` when the active pane's foreground process matches
@@ -197,46 +148,19 @@ pub(crate) enum Binding {
     /// Open `choose-tree`'s tree on the client.
     ChooseTree(TreeOptions),
 
-    /// List every session, each with this `-F` format or the default line.
-    ListSessions(Option<Format>),
-    /// List the windows of the session a `-t` target names, or of every
-    /// session.
-    ListWindows {
-        /// Whether every session's windows are listed (`-a`).
-        all: bool,
-        /// The session; the current one when `None`.
-        target: Option<SessionRef>,
-        /// The `-F` format.
-        format: Option<Format>,
-    },
-    /// List the panes of the window a `-t` target names, of its session, or
-    /// of every session.
-    ListPanes {
-        /// Whether every pane is listed (`-a`).
-        all: bool,
-        /// Whether every pane of the window's session is listed (`-s`).
-        session: bool,
-        /// The window; the current one when `None`.
-        target: Option<WindowRef>,
-        /// The `-F` format.
-        format: Option<Format>,
-    },
-    /// Check that the session a `-t` target names exists.
-    HasSession(Option<SessionRef>),
-    /// Print the text of a range of the lines of the pane a `-t` target
-    /// names.
-    CapturePane {
-        /// The pane; the current one when `None`.
-        target: Option<PaneRef>,
-        /// Which lines.
-        range: CaptureRange,
-        /// Whether colours and attributes are written as escape sequences
-        /// (`-e`).
-        escapes: bool,
-    },
+    /// A command that concerns the whole server.
+    Server(ServerBinding),
 
-    /// A paste buffer command.
+    /// A command that reads a session, a window or a pane for the command
+    /// line.
+    Read(ReadBinding),
+
+    /// A paste buffer command, apart from a paste.
     Buffer(BufferBinding),
+
+    /// Type a paste buffer into the pane a `-t` target names, or the active
+    /// pane.
+    Paste(PasteBinding),
 
     /// A copy-mode command: entering copy mode, or `send-keys -X`.
     Copy(CopyBinding),
@@ -247,14 +171,8 @@ impl Binding {
     /// was given, or the message of `display-message -p`.
     pub(crate) fn format(&self) -> Option<&Format> {
         match self {
-            Binding::ListSessions(format)
-            | Binding::ListWindows { format, .. }
-            | Binding::ListPanes { format, .. } => format.as_ref(),
-            Binding::DisplayMessage {
-                message,
-                print: true,
-                ..
-            } => Some(message),
+            Binding::Server(server) => server.format(),
+            Binding::Read(read) => read.format(),
             _ => None,
         }
     }
@@ -265,41 +183,39 @@ impl Binding {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(&options.format),
-            Binding::NewWindow { cwd }
-            | Binding::RespawnPane { cwd, .. }
-            | Binding::SplitPane { cwd, .. } => cwd.as_ref(),
+            Binding::Launch(
+                LaunchBinding::NewWindow { cwd }
+                | LaunchBinding::RespawnPane { cwd, .. }
+                | LaunchBinding::SplitPane { cwd, .. },
+            ) => cwd.as_ref(),
             _ => self.format(),
         }
     }
 
-    /// The `-t` target the binding names, if it names one.
+    /// The `-t` target the binding names, if it names one, but not that of an
+    /// [`Arrange`], which `State::arrange_command` resolves itself.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
-            Binding::CapturePane { target, .. }
-            | Binding::JoinPane { target, .. }
-            | Binding::RespawnPane { target, .. }
-            | Binding::SplitPane { target, .. }
+            Binding::Launch(
+                LaunchBinding::RespawnPane { target, .. } | LaunchBinding::SplitPane { target, .. },
+            )
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
-            | Binding::Buffer(BufferBinding::Paste { target, .. })
+            | Binding::Paste(PasteBinding { target, .. })
             | Binding::Copy(CopyBinding::Enter { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
             }
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
             Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
-            Binding::RenameWindow { target, .. } | Binding::ListPanes { target, .. } => {
-                target.as_ref().map(BindingTarget::Window)
-            }
-            Binding::KillSession(session) | Binding::HasSession(session) => {
-                session.as_ref().map(BindingTarget::Session)
-            }
+            Binding::RenameWindow { target, .. } => target.as_ref().map(BindingTarget::Window),
+            Binding::KillSession(session) => session.as_ref().map(BindingTarget::Session),
             Binding::RenameSession { target, .. }
-            | Binding::ListWindows { target, .. }
             | Binding::SetOption(SetOptionBinding { target, .. }) => {
                 target.as_ref().map(BindingTarget::Session)
             }
             Binding::SwitchSession(session) => Some(BindingTarget::Session(session)),
+            Binding::Read(read) => read.target(),
             _ => None,
         }
     }
@@ -308,12 +224,8 @@ impl Binding {
     /// read, whose result only a command line can show.
     pub(crate) fn prints(&self) -> Option<&'static str> {
         match self {
-            Binding::ListSessions(_) => Some("list-sessions"),
-            Binding::ListWindows { .. } => Some("list-windows"),
-            Binding::ListPanes { .. } => Some("list-panes"),
-            Binding::HasSession(_) => Some("has-session"),
-            Binding::CapturePane { .. } => Some("capture-pane"),
-            Binding::DisplayMessage { print: true, .. } => Some("display-message -p"),
+            Binding::Server(server) => server.prints(),
+            Binding::Read(read) => Some(read.name()),
             Binding::Buffer(BufferBinding::List) => Some("list-buffers"),
             _ => None,
         }
@@ -614,205 +526,6 @@ pub(crate) fn typed_bytes(keys: &[SendKey], modes: TermModes) -> Vec<u8> {
         .collect()
 }
 
-/// What a rename `binding` that has no name asks the client for, when it is
-/// aimed at `focus` (`State::aim`); `None` for any other binding.
-pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming> {
-    match binding {
-        Binding::RenameSession { name: None, .. } => Some(Renaming::Session(focus.session)),
-        Binding::RenameWindow { name: None, .. } => Some(Renaming::Window(focus.window)),
-        _ => None,
-    }
-}
-
-/// What a search `binding` that has no pattern asks the client for, when it
-/// is aimed at `focus` (`State::aim`); `None` for any other binding.
-pub(crate) fn search_prompt(binding: &Binding, focus: Focus) -> Option<Searching> {
-    match binding {
-        Binding::Copy(copy) => copy.prompt(focus.pane),
-        _ => None,
-    }
-}
-
-/// The command of `binding` that changes what `client` shows or how it
-/// takes its keys, when it is looking at `focus`; `None` for any other
-/// binding.
-fn client_command(binding: &Binding, client: ClientId, focus: Focus) -> Option<Command> {
-    Some(match binding {
-        Binding::DisplayMessage {
-            message,
-            print: false,
-            overrides,
-            ..
-        } => Command::DisplayMessage {
-            client,
-            text: DisplayText::format(message.clone(), focus.pane),
-            overrides: *overrides,
-        },
-        Binding::DisplayPanes => Command::DisplayPanes { client },
-        Binding::SwitchClient(table) => Command::SwitchClient {
-            client,
-            table: table.clone(),
-        },
-        Binding::ChooseTree(options) => Command::ChooseTree {
-            client,
-            options: options.clone(),
-        },
-        _ => return None,
-    })
-}
-
-/// The command `binding` stands for when `requester` is looking at `focus`,
-/// or `None` for bindings that need the state's settings or what the client
-/// shows to become a command, and those the key handler deals with itself. A
-/// binding with a `-t` target acts on `focus`, so it must already be aimed at
-/// the focus its target names (`State::aim`).
-pub(crate) fn command_for(
-    binding: &Binding,
-    requester: Requester,
-    focus: Focus,
-) -> Option<Command> {
-    let client = requester.client();
-    let command = match *binding {
-        Binding::Detach => Command::DetachClient { client, from: None },
-        Binding::SelectWindow(target) => Command::SelectWindow {
-            session: focus.session,
-            target,
-        },
-        Binding::SelectWindowAt(_) => Command::SelectWindow {
-            session: focus.session,
-            target: WindowTarget::Id(focus.window),
-        },
-        Binding::SelectPane(target) => Command::SelectPane {
-            window: focus.window,
-            origin: Some(focus.pane),
-            target,
-        },
-        Binding::ResizePane(direction, cells) => Command::ResizePane {
-            pane: focus.pane,
-            direction,
-            cells,
-        },
-        Binding::ZoomPane => Command::ZoomPane {
-            window: focus.window,
-        },
-        Binding::KillPane(_)
-        | Binding::KillSession(_)
-        | Binding::KillWindow(_)
-        | Binding::RenameSession { .. }
-        | Binding::RenameWindow { .. } => return kill_or_rename_command(binding, focus),
-        Binding::HighlightPane(ref highlight) => return Some(highlight.command(focus.pane)),
-        Binding::SetOption(ref option) => return Some(option.command(focus.session)),
-        Binding::KillServer => Command::KillServer,
-        Binding::BreakPane { focus: select } => Command::BreakPane {
-            pane: focus.pane,
-            focus: select,
-        },
-        Binding::DisplayMessage { print: false, .. }
-        | Binding::DisplayPanes
-        | Binding::SwitchClient(_)
-        | Binding::ChooseTree(_) => return client_command(binding, client, focus),
-        Binding::SourceFile(ref path) => Command::SourceFile {
-            path: path.clone(),
-            requester: Some(requester),
-        },
-        Binding::SendPrefix { .. }
-        | Binding::SendKeys(_)
-        | Binding::IfPaneCommand { .. }
-        | Binding::JoinPane { .. }
-        | Binding::Arrange(_)
-        | Binding::SwitchSession(_)
-        | Binding::NewWindow { .. }
-        | Binding::RespawnPane { .. }
-        | Binding::SplitPane { .. } => return None,
-        Binding::ListSessions(_)
-        | Binding::ListWindows { .. }
-        | Binding::ListPanes { .. }
-        | Binding::HasSession(_)
-        | Binding::CapturePane { .. }
-        | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
-        Binding::Buffer(ref buffer) => return buffer.command(requester, Some(focus.pane)),
-        Binding::Copy(ref copy) => return copy.command(requester, focus.pane),
-    };
-    Some(command)
-}
-
-/// The command a binding that kills or renames the pane, window or session
-/// of `focus` stands for, or `None` for a rename with no name, which asks for
-/// one ([`rename_prompt`]), and for any other binding.
-fn kill_or_rename_command(binding: &Binding, focus: Focus) -> Option<Command> {
-    let command = match *binding {
-        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
-        Binding::KillSession(_) => Command::KillSession {
-            session: focus.session,
-        },
-        Binding::KillWindow(_) => Command::KillWindow {
-            window: focus.window,
-        },
-        Binding::RenameSession {
-            name: Some(ref name),
-            ..
-        } => Command::RenameSession {
-            session: focus.session,
-            name: name.clone(),
-        },
-        Binding::RenameWindow {
-            name: Some(ref name),
-            ..
-        } => Command::RenameWindow {
-            window: focus.window,
-            name: name.clone(),
-        },
-        _ => return None,
-    };
-    Some(command)
-}
-
-/// The command a read binding (a list, `has-session` or `capture-pane`)
-/// stands for when it is aimed at `focus`, or `None` for any other binding.
-fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
-    let command = match *binding {
-        Binding::ListSessions(_) => Command::ListSessions,
-        Binding::ListWindows { all, .. } => Command::ListWindows {
-            scope: if all {
-                WindowScope::All
-            } else {
-                WindowScope::Session(focus.session)
-            },
-        },
-        Binding::ListPanes {
-            all,
-            session,
-            ref format,
-            ..
-        } => Command::ListPanes {
-            scope: match (all, session) {
-                (true, _) => PaneScope::All,
-                (false, true) => PaneScope::Session(focus.session),
-                (false, false) => PaneScope::Window(focus.window),
-            },
-            fields: PaneFields::written_by(format.as_ref()),
-        },
-        Binding::HasSession(_) => Command::HasSession {
-            session: focus.session,
-        },
-        Binding::CapturePane { range, escapes, .. } => Command::CapturePane {
-            pane: focus.pane,
-            range,
-            escapes,
-        },
-        Binding::DisplayMessage {
-            ref message,
-            print: true,
-            ..
-        } => Command::ListPanes {
-            scope: PaneScope::Pane(focus.pane),
-            fields: PaneFields::written_by(Some(message)),
-        },
-        _ => return None,
-    };
-    Some(command)
-}
-
 /// The binding `display-message TEXT` parses to, for the tests.
 #[cfg(test)]
 pub(crate) fn display(text: &str) -> Binding {
@@ -828,7 +541,6 @@ fn displaying(message: Format) -> Binding {
     Binding::DisplayMessage {
         target: None,
         message,
-        print: false,
         overrides: MessageOverrides::default(),
     }
 }

@@ -10,7 +10,10 @@ mod copy;
 use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::TargetError;
-use super::{Binding, BufferBinding, PanePattern, SendKey, Template, lex};
+use super::{
+    Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
+    lex,
+};
 use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
 };
@@ -419,7 +422,7 @@ const SPECS: [Spec; 35] = [
         },
     ),
     fixed("kill-server", &help::server::KILL_SERVER, |_| {
-        Binding::KillServer
+        Binding::Server(ServerBinding::KillServer)
     }),
     aliased(
         "breakp",
@@ -650,12 +653,12 @@ fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
 
 /// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
 fn build_join(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    Ok(Binding::JoinPane {
+    Ok(Binding::Arrange(Arrange::Join {
         source: scanned.value("-s").map(str::parse).transpose()?,
         target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
-    })
+    }))
 }
 
 /// `break-pane [-d]`.
@@ -820,7 +823,8 @@ fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
 
 /// `source-file [PATH]`.
 fn build_source(scanned: &Scanned) -> Binding {
-    Binding::SourceFile(scanned.positional.first().map(PathBuf::from))
+    let path = scanned.positional.first().map(PathBuf::from);
+    Binding::Server(ServerBinding::SourceFile(path))
 }
 
 /// The `-F` format given to `spec`'s command, parsed for rows of `scope`.
@@ -850,34 +854,55 @@ fn target<T: FromStr<Err = TargetError>>(scanned: &Scanned) -> Result<Option<T>,
 /// `list-sessions [-F FORMAT]`.
 fn build_list_sessions(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let format = format_of(spec, scanned, Scope::Session)?;
-    Ok(Binding::ListSessions(format))
+    Ok(Binding::Server(ServerBinding::ListSessions(format)))
+}
+
+/// The binding of `spec`'s listing of rows of `scope`, which takes `-a` or
+/// `-t` but not both: with `-a`, what `all` makes of the `-F` format, else
+/// what `aimed` makes of the `-t` target and that format.
+fn build_listing<T: FromStr<Err = TargetError>>(
+    spec: &Spec,
+    scanned: &Scanned,
+    scope: Scope,
+    all: impl FnOnce(Option<Format>) -> ServerBinding,
+    aimed: impl FnOnce(Option<T>, Option<Format>) -> ReadBinding,
+) -> Result<Binding, CommandLineError> {
+    scanned.one_of(spec.name, &["-a", "-t"])?;
+    let target = target(scanned)?;
+    let format = format_of(spec, scanned, scope)?;
+    Ok(if scanned.has("-a") {
+        Binding::Server(all(format))
+    } else {
+        Binding::Read(aimed(target, format))
+    })
 }
 
 /// `list-windows [-a] [-F FORMAT] [-t SESSION]`.
 fn build_list_windows(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    scanned.one_of(spec.name, &["-a", "-t"])?;
-    Ok(Binding::ListWindows {
-        all: scanned.has("-a"),
-        target: target(scanned)?,
-        format: format_of(spec, scanned, Scope::Window)?,
-    })
+    let aimed = |target, format| ReadBinding::ListWindows { target, format };
+    build_listing(
+        spec,
+        scanned,
+        Scope::Window,
+        ServerBinding::ListWindows,
+        aimed,
+    )
 }
 
 /// `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]`.
 fn build_list_panes(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     scanned.one_of(spec.name, &["-a", "-s"])?;
-    scanned.one_of(spec.name, &["-a", "-t"])?;
-    Ok(Binding::ListPanes {
-        all: scanned.has("-a"),
+    let aimed = |target, format| ReadBinding::ListPanes {
         session: scanned.has("-s"),
-        target: target(scanned)?,
-        format: format_of(spec, scanned, Scope::Pane)?,
-    })
+        target,
+        format,
+    };
+    build_listing(spec, scanned, Scope::Pane, ServerBinding::ListPanes, aimed)
 }
 
 /// `has-session [-t SESSION]`.
 fn build_has_session(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    Ok(Binding::HasSession(target(scanned)?))
+    Ok(Binding::Read(ReadBinding::HasSession(target(scanned)?)))
 }
 
 /// `capture-pane -p [-e] [-S START] [-E END] [-t PANE]`.
@@ -891,14 +916,14 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
             .map_or(Ok(default), |text| line_bound(spec, text))
     };
     let defaults = CaptureRange::default();
-    Ok(Binding::CapturePane {
+    Ok(Binding::Read(ReadBinding::CapturePane {
         target: target(scanned)?,
         range: CaptureRange {
             start: bound("-S", defaults.start)?,
             end: bound("-E", defaults.end)?,
         },
         escapes: scanned.has("-e"),
-    })
+    }))
 }
 
 /// The line a `-S` or `-E` value names: `-` for the edge, or a decimal
@@ -962,13 +987,14 @@ pub(super) fn words(line: &[&str]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::display;
     use super::super::target::{PaneRef, SessionRef, WindowRef};
+    use super::super::{LaunchBinding, display};
     use super::*;
     use crate::model::{PaneId, SessionId, WindowId};
 
-    fn path(p: &str) -> PathBuf {
-        PathBuf::from(p)
+    /// `source-file`, with `path` when there is one.
+    fn source(path: Option<&str>) -> Binding {
+        Binding::Server(ServerBinding::SourceFile(path.map(PathBuf::from)))
     }
 
     /// The window target `:N`: index `n` of the current session.
@@ -1021,7 +1047,10 @@ mod tests {
                 Binding::ResizePane(Direction::Down, 1000),
             ),
             ("resize-pane -Z", ZoomPane),
-            ("new-window", Binding::NewWindow { cwd: None }),
+            (
+                "new-window",
+                Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
+            ),
             ("kill-pane", Binding::KillPane(None)),
             (
                 "kill-pane -t %3",
@@ -1031,21 +1060,15 @@ mod tests {
             ("break-pane -d", Binding::BreakPane { focus: false }),
             ("send-prefix", Binding::SendPrefix { second: false }),
             ("send-prefix -2", Binding::SendPrefix { second: true }),
-            ("source-file", Binding::SourceFile(None)),
+            ("source-file", source(None)),
             (
                 "display-message hello 'big world'",
                 display("hello big world"),
             ),
-            (
-                "source-file '/a b.toml'",
-                Binding::SourceFile(Some(path("/a b.toml"))),
-            ),
-            (
-                "source-file \"/c d.toml\"",
-                Binding::SourceFile(Some(path("/c d.toml"))),
-            ),
+            ("source-file '/a b.toml'", source(Some("/a b.toml"))),
+            ("source-file \"/c d.toml\"", source(Some("/c d.toml"))),
             ("  detach-client  ", Detach),
-            ("kill-server", Binding::KillServer),
+            ("kill-server", Binding::Server(ServerBinding::KillServer)),
             ("display-panes", Binding::DisplayPanes),
         ];
         for (line, binding) in table {
@@ -1095,11 +1118,13 @@ mod tests {
 
     #[test]
     fn parses_join_and_move_pane() {
-        let join = |source, target, axis, focus| Binding::JoinPane {
-            source,
-            target,
-            axis,
-            focus,
+        let join = |source, target, axis, focus| {
+            Binding::Arrange(Arrange::Join {
+                source,
+                target,
+                axis,
+                focus,
+            })
         };
         let by_id = |id| Some(PaneRef::Id(PaneId(id)));
         let table = [
@@ -1325,10 +1350,7 @@ mod tests {
     #[test]
     fn display_message_takes_a_pane_and_a_format() {
         let Ok(Binding::DisplayMessage {
-            target,
-            message,
-            print: false,
-            ..
+            target, message, ..
         }) = parse_command("display-message -t %1 'a #S'")
         else {
             panic!("display-message parses");
@@ -1449,60 +1471,64 @@ mod tests {
     fn the_read_commands_parse() {
         let parsed = |line: &str| parse_command(line).unwrap();
         let named = |name: &str| Some(SessionRef::Name(name.to_owned()));
-        assert_eq!(parsed("ls"), Binding::ListSessions(None));
+        assert_eq!(
+            parsed("ls"),
+            Binding::Server(ServerBinding::ListSessions(None))
+        );
         assert!(matches!(
             parsed("list-sessions -F '#{session_name}'"),
-            Binding::ListSessions(Some(_))
+            Binding::Server(ServerBinding::ListSessions(Some(_)))
         ));
-        let all_windows = Binding::ListWindows {
-            all: true,
-            target: None,
-            format: None,
-        };
+        let all_windows = Binding::Server(ServerBinding::ListWindows(None));
         assert_eq!(parsed("lsw -a"), all_windows);
-        assert!(matches!(
+        let all_panes = Binding::Server(ServerBinding::ListPanes(None));
+        assert_eq!(parsed("lsp -a"), all_panes);
+        assert_eq!(
             parsed("list-windows -t work"),
-            Binding::ListWindows { all: false, target, format: None } if target == named("work")
-        ));
+            Binding::Read(ReadBinding::ListWindows {
+                target: named("work"),
+                format: None,
+            })
+        );
         assert_eq!(
             parsed("lsp -s -t work"),
-            Binding::ListPanes {
-                all: false,
+            Binding::Read(ReadBinding::ListPanes {
                 session: true,
                 target: Some(bare(None, "work")),
                 format: None,
-            }
+            })
         );
-        assert_eq!(parsed("has -t =x"), Binding::HasSession(named("x")));
-        assert_eq!(parsed("has-session"), Binding::HasSession(None));
+        let has = |target| Binding::Read(ReadBinding::HasSession(target));
+        assert_eq!(parsed("has -t =x"), has(named("x")));
+        assert_eq!(parsed("has-session"), has(None));
         assert_eq!(
             parsed("capturep -p"),
-            Binding::CapturePane {
+            Binding::Read(ReadBinding::CapturePane {
                 target: None,
                 range: CaptureRange::default(),
                 escapes: false,
-            }
+            })
         );
         assert_eq!(
             parsed("capture-pane -pe -S - -E -1 -t %3"),
-            Binding::CapturePane {
+            Binding::Read(ReadBinding::CapturePane {
                 target: Some(PaneRef::Id(PaneId(3))),
                 range: CaptureRange {
                     start: LineBound::Edge,
                     end: LineBound::At(-1),
                 },
                 escapes: true,
-            }
+            })
         );
         assert!(matches!(
             parsed("capture-pane -p -S-10"),
-            Binding::CapturePane {
+            Binding::Read(ReadBinding::CapturePane {
                 range: CaptureRange {
                     start: LineBound::At(-10),
                     end: LineBound::Edge,
                 },
                 ..
-            }
+            })
         ));
     }
 

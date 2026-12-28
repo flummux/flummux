@@ -1,13 +1,17 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{Config, Origin, Table};
 
 use super::*;
-use crate::command::{DisplayText, LayoutChoice, LineBound, MessageOverrides, Preset};
+use crate::command::{
+    Axis, CaptureRange, LayoutChoice, LineBound, PaneFields, PaneScope, Preset, Requester,
+    WindowScope,
+};
 use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
 use crate::format::{Format, Scope};
-use crate::model::{ClientId, PaneId, SessionId, WindowId};
+use crate::model::{ClientId, Focus, PaneId, SessionId, WindowId};
 
 /// The requester the command tests use.
 const ATTACHED: Requester = Requester::Attached(ClientId(9));
@@ -38,13 +42,13 @@ fn user(key: &str, command: Option<&str>) -> BindingSpec {
 impl Binding {
     /// A `split-window` along `axis` with nothing else given.
     pub(super) fn split(axis: Axis) -> Binding {
-        Binding::SplitPane {
+        Binding::Launch(LaunchBinding::SplitPane {
             target: None,
             axis,
             focus: true,
             cwd: None,
             words: Vec::new(),
-        }
+        })
     }
 }
 
@@ -70,7 +74,7 @@ fn defaults_match_m2() {
     };
     check("\"", Binding::split(Axis::TopBottom));
     check("%", Binding::split(Axis::LeftRight));
-    check("c", Binding::NewWindow { cwd: None });
+    check("c", Binding::Launch(LaunchBinding::NewWindow { cwd: None }));
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
     check("l", Binding::SelectWindow(WindowTarget::Last));
@@ -96,7 +100,7 @@ fn defaults_match_m2() {
     check("C-b", Binding::SendPrefix { second: false });
     check(
         "]",
-        Binding::Buffer(BufferBinding::Paste {
+        Binding::Paste(PasteBinding {
             name: None,
             delete: false,
             bracket: true,
@@ -324,150 +328,6 @@ fn prefix_key_can_be_rebound() {
     assert!(keys.is_prefix(0x01));
 }
 
-/// The commands the session and window bindings stand for, with and
-/// without a target, looking at `session` and `window`.
-fn kills_and_renames(session: SessionId, window: WindowId) -> Vec<(Binding, Command)> {
-    let mut table = Vec::new();
-    for aimed in [false, true] {
-        let name = String::from("n");
-        let (target_session, target_window) = (
-            aimed.then_some(SessionRef::Id(SessionId(99))),
-            aimed.then_some(WindowRef::Id(WindowId(99))),
-        );
-        table.extend([
-            (
-                Binding::KillSession(target_session.clone()),
-                Command::KillSession { session },
-            ),
-            (
-                Binding::KillWindow(target_window.clone()),
-                Command::KillWindow { window },
-            ),
-            (
-                Binding::RenameSession {
-                    target: target_session,
-                    name: Some(name.clone()),
-                },
-                Command::RenameSession {
-                    session,
-                    name: name.clone(),
-                },
-            ),
-            (
-                Binding::RenameWindow {
-                    target: target_window,
-                    name: Some(name.clone()),
-                },
-                Command::RenameWindow { window, name },
-            ),
-        ]);
-    }
-    table
-}
-
-/// A message with its own way of being shown, and the command it stands for
-/// when the client is `ClientId(9)` and looking at `pane`.
-fn message(pane: PaneId) -> (Binding, Command) {
-    let format = Format::parse("#S", Scope::Pane, "display-message").unwrap();
-    let overrides = MessageOverrides {
-        lasts: Some(None),
-        ..MessageOverrides::default()
-    };
-    let binding = Binding::DisplayMessage {
-        target: None,
-        message: format.clone(),
-        print: false,
-        overrides,
-    };
-    let command = Command::DisplayMessage {
-        client: ClientId(9),
-        text: DisplayText::format(format, pane),
-        overrides,
-    };
-    (binding, command)
-}
-
-/// The commands every binding stands for when the client is `ClientId(9)`
-/// and looking at session `s`, window `w` and pane `p`.
-fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
-    let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
-    let mut table = vec![
-        (
-            Binding::Detach,
-            Command::DetachClient {
-                client: ClientId(9),
-                from: None,
-            },
-        ),
-        (
-            Binding::SelectWindow(WindowTarget::Last),
-            Command::SelectWindow {
-                session,
-                target: WindowTarget::Last,
-            },
-        ),
-        (
-            Binding::SelectWindowAt(WindowRef::Id(WindowId(99))),
-            Command::SelectWindow {
-                session,
-                target: WindowTarget::Id(window),
-            },
-        ),
-        (
-            Binding::SelectPane(PaneTarget::Next),
-            Command::SelectPane {
-                window,
-                origin: Some(pane),
-                target: PaneTarget::Next,
-            },
-        ),
-        (
-            Binding::ResizePane(Direction::Left, 5),
-            Command::ResizePane {
-                pane,
-                direction: Direction::Left,
-                cells: 5,
-            },
-        ),
-        (Binding::ZoomPane, Command::ZoomPane { window }),
-        (Binding::KillPane(None), Command::KillPane { pane }),
-        (
-            Binding::KillPane(Some(PaneRef::Id(PaneId(99)))),
-            Command::KillPane { pane },
-        ),
-        (
-            Binding::BreakPane { focus: false },
-            Command::BreakPane { pane, focus: false },
-        ),
-        (Binding::KillServer, Command::KillServer),
-    ];
-    table.push(message(pane));
-    table.extend(kills_and_renames(session, window));
-    table
-}
-
-#[test]
-fn command_for_targets_the_focus() {
-    for (s, w, p) in [(1, 2, 3), (4, 5, 6)] {
-        let focus = Focus {
-            session: SessionId(s),
-            window: WindowId(w),
-            pane: PaneId(p),
-        };
-        for (binding, command) in expected(s, w, p) {
-            assert_eq!(command_for(&binding, ATTACHED, focus), Some(command));
-        }
-    }
-}
-
-#[test]
-fn bindings_the_key_handler_owns_have_no_command() {
-    assert_eq!(
-        command_for(&Binding::SendPrefix { second: false }, ATTACHED, FOCUS),
-        None
-    );
-}
-
 #[test]
 fn list_buffers_cannot_be_bound() {
     let err = build("C-b", vec![user("b", Some("list-buffers"))]).expect_err("a read");
@@ -479,13 +339,11 @@ fn list_buffers_cannot_be_bound() {
 
 #[test]
 fn buffer_bindings_stand_for_buffer_commands() {
-    let set = |clipboard| {
-        Binding::Buffer(BufferBinding::Set {
-            name: Some("n".into()),
-            text: "x".into(),
-            append: true,
-            clipboard,
-        })
+    let set = |clipboard| BufferBinding::Set {
+        name: Some("n".into()),
+        text: "x".into(),
+        append: true,
+        clipboard,
     };
     let sets = |clipboard| Command::SetBuffer {
         name: Some("n".into()),
@@ -495,14 +353,12 @@ fn buffer_bindings_stand_for_buffer_commands() {
         shown: None,
         pin: None,
     };
-    let paste = |separator: Option<&str>| {
-        Binding::Buffer(BufferBinding::Paste {
-            name: Some("n".into()),
-            delete: true,
-            bracket: true,
-            separator: separator.map(str::to_owned),
-            target: Some(PaneRef::Id(PaneId(99))),
-        })
+    let paste = |separator: Option<&str>| PasteBinding {
+        name: Some("n".into()),
+        delete: true,
+        bracket: true,
+        separator: separator.map(str::to_owned),
+        target: Some(PaneRef::Id(PaneId(99))),
     };
     let pastes = |separator: &str| Command::PasteBuffer {
         pane: PaneId(3),
@@ -519,10 +375,10 @@ fn buffer_bindings_stand_for_buffer_commands() {
         (set(true), cli, sets(None)),
         (set(false), ATTACHED, sets(None)),
         (
-            Binding::Buffer(BufferBinding::Rename {
+            BufferBinding::Rename {
                 name: None,
                 new_name: "m".into(),
-            }),
+            },
             cli,
             Command::RenameBuffer {
                 name: None,
@@ -531,64 +387,31 @@ fn buffer_bindings_stand_for_buffer_commands() {
             },
         ),
         (
-            Binding::Buffer(BufferBinding::Delete(Some("n".into()))),
+            BufferBinding::Delete(Some("n".into())),
             ATTACHED,
             Command::DeleteBuffer {
                 name: Some("n".into()),
                 pin: None,
             },
         ),
-        (
-            Binding::Buffer(BufferBinding::List),
-            cli,
-            Command::ListBuffers,
-        ),
-        (paste(None), ATTACHED, pastes("\r")),
-        (paste(Some(", ")), cli, pastes(", ")),
+        (BufferBinding::List, cli, Command::ListBuffers),
     ];
     for (binding, requester, command) in cases {
-        let built = command_for(&binding, requester, FOCUS);
-        assert_eq!(built, Some(command), "{binding:?}");
+        assert_eq!(binding.command(requester), command, "{binding:?}");
     }
-}
-
-#[test]
-fn a_rename_without_a_name_asks_where_it_is_aimed_and_has_no_command() {
-    let session = Binding::RenameSession {
-        target: None,
-        name: None,
-    };
-    let window = Binding::RenameWindow {
-        target: None,
-        name: None,
-    };
-    let named = Binding::RenameWindow {
-        target: None,
-        name: Some("n".into()),
-    };
-    assert_eq!(
-        rename_prompt(&session, FOCUS),
-        Some(Renaming::Session(SessionId(1)))
-    );
-    assert_eq!(
-        rename_prompt(&window, FOCUS),
-        Some(Renaming::Window(WindowId(2)))
-    );
-    assert_eq!(rename_prompt(&named, FOCUS), None);
-    assert_eq!(rename_prompt(&Binding::ZoomPane, FOCUS), None);
-    assert_eq!(command_for(&session, ATTACHED, FOCUS), None);
-    assert_eq!(command_for(&window, ATTACHED, FOCUS), None);
+    assert_eq!(paste(None).command(PaneId(3)), pastes("\r"));
+    assert_eq!(paste(Some(", ")).command(PaneId(3)), pastes(", "));
 }
 
 #[test]
 fn source_file_binding_runs_source_file() {
     for path in [None, Some(PathBuf::from("/x.toml"))] {
-        let binding = Binding::SourceFile(path.clone());
+        let binding = ServerBinding::SourceFile(path.clone());
         let expected = Command::SourceFile {
             path,
             requester: Some(ATTACHED),
         };
-        assert_eq!(command_for(&binding, ATTACHED, FOCUS), Some(expected));
+        assert_eq!(binding.command(ATTACHED), expected);
     }
 }
 
@@ -597,12 +420,12 @@ fn respawn_pane_can_be_bound() {
     let keys = with(vec![user("R", Some("respawn-pane -k"))]);
     assert_eq!(
         bound(&keys, "R"),
-        Some(Binding::RespawnPane {
+        Some(Binding::Launch(LaunchBinding::RespawnPane {
             target: None,
             kill: true,
             cwd: None,
             words: Vec::new(),
-        })
+        }))
     );
 }
 
@@ -846,50 +669,46 @@ fn a_read_cannot_be_bound_to_a_key() {
 
 #[test]
 fn reads_stand_for_their_commands() {
-    let lists = |all: bool, session: bool| Binding::ListPanes {
-        all,
-        session,
-        target: None,
-        format: None,
-    };
-    let windows = |all: bool| Binding::ListWindows {
-        all,
-        target: None,
-        format: None,
-    };
     let panes = |scope| Command::ListPanes {
         scope,
         fields: PaneFields::NONE,
+    };
+    let windows = |scope| Command::ListWindows { scope };
+    let server_wide = [
+        (ServerBinding::ListSessions(None), Command::ListSessions),
+        (ServerBinding::ListWindows(None), windows(WindowScope::All)),
+        (ServerBinding::ListPanes(None), panes(PaneScope::All)),
+    ];
+    for (binding, command) in server_wide {
+        assert_eq!(binding.command(ATTACHED), command, "{binding:?}");
+    }
+    let lists = |session| ReadBinding::ListPanes {
+        session,
+        target: None,
+        format: None,
     };
     let range = CaptureRange {
         start: LineBound::Edge,
         end: LineBound::At(-1),
     };
-    let table = [
-        (Binding::ListSessions(None), Command::ListSessions),
+    let aimed = [
         (
-            windows(true),
-            Command::ListWindows {
-                scope: WindowScope::All,
+            ReadBinding::ListWindows {
+                target: None,
+                format: None,
             },
+            windows(WindowScope::Session(FOCUS.session)),
         ),
+        (lists(true), panes(PaneScope::Session(FOCUS.session))),
+        (lists(false), panes(PaneScope::Window(FOCUS.window))),
         (
-            windows(false),
-            Command::ListWindows {
-                scope: WindowScope::Session(FOCUS.session),
-            },
-        ),
-        (lists(true, false), panes(PaneScope::All)),
-        (lists(false, true), panes(PaneScope::Session(FOCUS.session))),
-        (lists(false, false), panes(PaneScope::Window(FOCUS.window))),
-        (
-            Binding::HasSession(Some(SessionRef::Name("x".into()))),
+            ReadBinding::HasSession(Some(SessionRef::Name("x".into()))),
             Command::HasSession {
                 session: FOCUS.session,
             },
         ),
         (
-            Binding::CapturePane {
+            ReadBinding::CapturePane {
                 target: Some(PaneRef::Id(PaneId(99))),
                 range,
                 escapes: true,
@@ -901,12 +720,8 @@ fn reads_stand_for_their_commands() {
             },
         ),
     ];
-    for (binding, command) in table {
-        assert_eq!(
-            command_for(&binding, ATTACHED, FOCUS),
-            Some(command),
-            "{binding:?}"
-        );
+    for (binding, command) in aimed {
+        assert_eq!(binding.command(FOCUS), command, "{binding:?}");
     }
 }
 
@@ -914,14 +729,13 @@ fn reads_stand_for_their_commands() {
 fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
     let fields = |text: &str| {
         let format = Format::parse(text, Scope::Pane, "list-panes").unwrap();
-        let binding = Binding::ListPanes {
-            all: false,
+        let binding = ReadBinding::ListPanes {
             session: false,
             target: None,
             format: Some(format),
         };
-        match command_for(&binding, ATTACHED, FOCUS) {
-            Some(Command::ListPanes { fields, .. }) => fields,
+        match binding.command(FOCUS) {
+            Command::ListPanes { fields, .. } => fields,
             other => panic!("{text}: {other:?}"),
         }
     };
@@ -946,11 +760,13 @@ fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
 #[test]
 fn only_a_listing_has_a_format() {
     let format = Format::parse("#{session_name}", Scope::Session, "list-sessions").unwrap();
-    let listing = Binding::ListSessions(Some(format.clone()));
+    let sessions = |format| Binding::Server(ServerBinding::ListSessions(format));
+    let listing = sessions(Some(format.clone()));
     assert_eq!(listing.format(), Some(&format));
     assert_eq!(listing.prints(), Some("list-sessions"));
-    assert_eq!(Binding::ListSessions(None).format(), None);
-    assert_eq!(Binding::HasSession(None).format(), None);
+    assert_eq!(sessions(None).format(), None);
+    let has = Binding::Read(ReadBinding::HasSession(None));
+    assert_eq!(has.format(), None);
     assert_eq!(Binding::ZoomPane.format(), None);
     assert_eq!(Binding::ZoomPane.prints(), None);
     assert_eq!(display("#S").format(), None);
@@ -960,21 +776,18 @@ fn only_a_listing_has_a_format() {
 #[test]
 fn a_printing_message_lists_its_pane() {
     let message = Format::parse("#{pane_current_command}", Scope::Pane, "x").unwrap();
-    let printing = Binding::DisplayMessage {
+    let read = ReadBinding::Message {
         target: None,
         message: message.clone(),
-        print: true,
-        overrides: MessageOverrides::default(),
     };
+    let listing = Command::ListPanes {
+        scope: PaneScope::Pane(PaneId(3)),
+        fields: PaneFields::CURRENT_COMMAND,
+    };
+    assert_eq!(read.command(FOCUS), listing);
+    let printing = Binding::Read(read);
     assert_eq!(printing.prints(), Some("display-message -p"));
     assert_eq!(printing.format(), Some(&message));
-    assert_eq!(
-        command_for(&printing, Requester::Cli(ClientId(9)), FOCUS),
-        Some(Command::ListPanes {
-            scope: PaneScope::Pane(PaneId(3)),
-            fields: PaneFields::CURRENT_COMMAND,
-        })
-    );
 }
 
 /// The table `toml` declares, built as the server builds it.
@@ -988,7 +801,7 @@ fn named_table_keys_are_bound_in_their_table() {
     let t = keys.table_named("t").expect("declared");
     assert_eq!(
         keys.get(t, &k("h")).map(|b| b.binding.clone()),
-        Some(Binding::NewWindow { cwd: None })
+        Some(Binding::Launch(LaunchBinding::NewWindow { cwd: None }))
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
     assert!(keys.get(TableId::ROOT, &k("h")).is_none());
@@ -1208,14 +1021,5 @@ fn choose_tree_is_bindable() {
     assert!(matches!(
         keys.get(TableId::PREFIX, &k("b")).map(|b| &b.binding),
         Some(Binding::ChooseTree(_))
-    ));
-    let binding = parse_command("choose-tree").unwrap();
-    let command = command_for(&binding, ATTACHED, FOCUS);
-    assert!(matches!(
-        command,
-        Some(Command::ChooseTree {
-            client: ClientId(9),
-            ..
-        })
     ));
 }

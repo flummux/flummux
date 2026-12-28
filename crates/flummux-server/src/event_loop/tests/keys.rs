@@ -502,6 +502,11 @@ async fn a_key_bound_to_join_pane_with_a_missing_pane_shows_the_error() {
     assert_failed_key_shows("join-pane -s %9", "can't find pane: %9").await;
 }
 
+#[tokio::test]
+async fn a_rename_key_whose_target_is_missing_shows_the_error() {
+    assert_failed_key_shows("rename-window -t @9", "can't find window: @9").await;
+}
+
 /// Asserts that the key `K`, bound to `command`, shows `message` on the
 /// client's bottom row and leaves typing to the pane.
 async fn assert_failed_key_shows(command: &str, message: &str) {

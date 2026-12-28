@@ -2,7 +2,7 @@
 //! `paste-buffer`.
 
 use super::super::scan::Scanned;
-use super::super::{Binding, BufferBinding};
+use super::super::{Binding, BufferBinding, PasteBinding};
 use super::{CommandLineError, Spec, target};
 
 /// The buffer `-b` names, if it is given.
@@ -56,7 +56,7 @@ pub(super) fn build_paste_buffer(
         Some("-r") => Some("\n".to_owned()),
         _ => scanned.value("-s").map(str::to_owned),
     };
-    Ok(Binding::Buffer(BufferBinding::Paste {
+    Ok(Binding::Paste(PasteBinding {
         name: buffer_name(scanned),
         delete: scanned.has("-d"),
         bracket: scanned.has("-p"),
@@ -68,7 +68,7 @@ pub(super) fn build_paste_buffer(
 #[cfg(test)]
 mod tests {
     use super::super::parse_command;
-    use crate::bindings::{Binding, BufferBinding, PaneRef};
+    use crate::bindings::{Binding, BufferBinding, PaneRef, PasteBinding};
     use crate::model::PaneId;
 
     fn set(name: Option<&str>, text: &str, append: bool, clipboard: bool) -> Binding {
@@ -96,7 +96,7 @@ mod tests {
         separator: Option<&str>,
         target: Option<u32>,
     ) -> Binding {
-        Binding::Buffer(BufferBinding::Paste {
+        Binding::Paste(PasteBinding {
             name: name.map(str::to_owned),
             delete,
             bracket,

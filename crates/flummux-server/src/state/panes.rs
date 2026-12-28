@@ -202,7 +202,7 @@ mod tests {
         type_into,
     };
     use super::*;
-    use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
+    use crate::bindings::{Binding, PanePattern, SendKey, send_keys_command};
     use crate::command::{CommandKind, Direction, PaneTarget, Requester};
     use crate::model::ClientId;
     use crate::start_dir::StartDir;
@@ -681,9 +681,9 @@ mod tests {
         let focus = h.state.focus(ClientId(1)).unwrap();
         let run_as_agent = |h: &mut Harness, process: &str| {
             *h.foreground.lock().unwrap() = Some(process.to_owned());
-            let branch = h.state.resolve_binding(&binding, focus).unwrap();
-            let command = command_for(branch, Requester::Attached(ClientId(1)), focus).unwrap();
-            h.run(agent(7), command)
+            let requester = Requester::Attached(ClientId(1));
+            let action = h.state.action_for(&binding, requester, focus).unwrap();
+            h.run(agent(7), action.without_asking().unwrap().unwrap())
         };
         let denied = run_as_agent(&mut h, "zsh");
         assert_eq!(

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::lex::quote;
 use super::parse::{CommandLineError, parse_args, parse_command, words as strings};
-use super::{Binding, PanePattern, SendKey, display};
+use super::{Binding, PanePattern, SendKey, ServerBinding, display};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -19,6 +19,10 @@ fn keys(names: &[&str]) -> Binding {
 
 fn text(words: &[&str]) -> Binding {
     Binding::SendKeys(words.iter().map(|w| SendKey::Text((*w).into())).collect())
+}
+
+fn source(path: &str) -> Binding {
+    Binding::Server(ServerBinding::SourceFile(Some(PathBuf::from(path))))
 }
 
 fn towards(direction: Direction) -> Binding {
@@ -57,10 +61,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         ("send-keys C-w s", keys(&["C-w", "s"])),
         ("send-keys C-w v", keys(&["C-w", "v"])),
         ("send-keys -l -- -n", text(&["-n"])),
-        (
-            "source-file ~/other.toml",
-            Binding::SourceFile(Some(PathBuf::from("~/other.toml"))),
-        ),
+        ("source-file ~/other.toml", source("~/other.toml")),
         (
             r"if-pane-command '^(nvim|fzf)$' 'send-keys C-\' 'select-pane -l'",
             if_pane(
@@ -124,10 +125,7 @@ fn argument_lists_keep_their_meaning() {
             Binding::SendKeys(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
         }),
         (&["display-message", "hello"], display("hello")),
-        (
-            &["source-file", "/a b.toml"],
-            Binding::SourceFile(Some(PathBuf::from("/a b.toml"))),
-        ),
+        (&["source-file", "/a b.toml"], source("/a b.toml")),
         (&["display-message", "it's \"x\""], display("it's \"x\"")),
         (&["send-keys", "a b"], text(&["a b"])),
         (&["send-keys", "C-\\"], keys(&[r"C-\"])),

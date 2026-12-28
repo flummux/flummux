@@ -9,8 +9,8 @@
 //! 3. `boxes` offers it to the boxes on the client's screen. A prompt swallows
 //!    every key but its answer. Any key, or the key after the prefix, closes a
 //!    warning's box; a message's box takes none of them.
-//! 4. `action` does what is left: the pane numbers take it, a bound key runs
-//!    its command ([`State::command_for_binding`]), or it is typed into the
+//! 4. `action` does what is left: the pane numbers take it, a bound key does
+//!    what it stands for ([`State::action_for`]), or it is typed into the
 //!    pane.
 //! 5. `failures` picks which failure of the whole read is shown.
 //!
