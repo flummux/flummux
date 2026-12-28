@@ -41,6 +41,10 @@ rmcp = { version = "3.12", default-features = false }
 serde_json = "1"
 jiff = "1"
 
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 [workspace.lints.rust]
 # Denied rather than forbidden so that `flummux-pty/src/spawn.rs` and
 # `foreground.rs`, and only they, can `expect` it. Every other crate root
