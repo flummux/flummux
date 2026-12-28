@@ -2621,7 +2621,7 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 `display-message -p`, fail with `no sessions`.
 
 `flummux new [-AdP] [-F FORMAT] [-s NAME] [-- COMMAND...]` creates a session,
-and starts a server if none runs.
+and starts a server if none runs, except in a pane without `-L` (see below).
 `-A` uses the session named `NAME` if there is one, compared whole and not as
 a target, else creates it. The server decides in one step, so launchers that
 race get one session. Without `-s` it is the session you created or attached to
@@ -2642,8 +2642,10 @@ expands (see [Formats](#formats)) fails after the session is there: with `-d`,
 `new` exits 1 and the session stays; without it, the client attaches and the
 error is shown as the line would be.
 `new` without `-d` and `attach` are
-refused inside a pane, and `new -d` there uses the default server unless `-L`
-names another. `new` without `-d` and `attach` also need stdin and stdout to
+refused inside a pane. Without `-L`, `new -d` there uses the pane's own server,
+the one `$FLUMMUX` names; if that one is gone, it fails with
+`no server running on PATH` and starts none (tmux starts one).
+`new` without `-d` and `attach` also need stdin and stdout to
 be a terminal, and otherwise fail with
 `open terminal failed: not a terminal`.
 
