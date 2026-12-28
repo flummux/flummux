@@ -2165,9 +2165,10 @@ DEL. Tab, carriage return, bell and backspace are typed as they are. So text
 that an agent or a program put in a buffer cannot send an escape or Ctrl-C, and
 cannot end a bracketed paste early and have the rest run as typed commands.
 Where the paste is not bracketed, the characters typed as they are still act
-as keys, and a line end still runs a command. `-S` types every control
-character as it is, an `ESC [201~` in the text included, which then ends a
-bracketed paste early. The separator is typed as given, with or without `-S`.
+as keys, and a line end still runs a command. `-S` types the other control
+characters as they are too, an `ESC [201~` in the text included, which then
+ends a bracketed paste early; a linefeed is still replaced unless `-r` is
+given. The separator is typed as given, with or without `-S`.
 
 **The host clipboard.** flummux sets the clipboard of the terminal you run it
 in with OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`). Most terminals support it, some
