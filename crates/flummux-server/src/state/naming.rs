@@ -5,7 +5,7 @@
 //! only [`RENAME_DELAY`] after the active pane prints or the active pane
 //! changes, and again at most that often while it keeps printing: a shell
 //! echoes a command before it runs it, so a check at once would still find the
-//! shell, and a check on every frame would cost a system call per window per
+//! shell, and a check on every frame would cost system calls per window per
 //! frame. While nothing prints there is no deadline, so an idle server never
 //! wakes for this.
 //!

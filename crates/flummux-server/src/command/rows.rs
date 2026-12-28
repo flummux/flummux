@@ -6,7 +6,7 @@ use flummux_protocol::Size;
 use crate::format::{Format, Variable};
 use crate::model::{AgentId, PaneExit, PaneId, SessionId, WindowId};
 
-/// The fields of a [`PaneRow`] that cost a system call per pane, which a
+/// The fields of a [`PaneRow`] that cost system calls for each pane, which a
 /// pane listing fills in only when asked. Every other field is read from
 /// the state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

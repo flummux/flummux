@@ -332,9 +332,10 @@ Reading a pane or listing what the server has cannot stall it either, with one
 exception on macOS, described below. A capture reads at most 2,097,152 cells
 (its lines times the pane's columns) and makes at most 4 MiB of text. A listing
 has at most 4096 rows and makes at most 4 MiB of text. A listing of panes asks
-each pane for its foreground process, a system call per pane: the command
-line's `list-panes` only when its format may show `pane_current_command` (a
-format with an `E:` may), an agent's `list-panes` always. Only the command
+each pane for its foreground process, which takes system calls for every pane:
+the command line's `list-panes` only when its format may show
+`pane_current_command` (a format with an `E:` may), an agent's `list-panes`
+always. Only the command
 line's `list-panes` also reads the directory each pane is in, and only when
 its format may show `pane_current_path` (a format with an `E:` may); an agent's
 never does. Listing sessions or windows asks no pane. Past a bound the command
