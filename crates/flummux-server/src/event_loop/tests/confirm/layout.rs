@@ -92,7 +92,7 @@ fn a_prompt_wraps_by_width_and_a_space_at_a_break_starts_the_next_row() {
 #[test]
 fn a_prompt_is_at_its_configured_position_or_centred_when_too_tall_for_it() {
     let toml = format!("[options.prompt]\nposition = \"bottom-right\"\n[agents]\n{REQUEST_KILL}\n");
-    for (rows, edges) in [(24, (18, 46, 79)), (5, (0, 23, 56))] {
+    for (rows, edges) in [(24, (16, 2, 79)), (7, (0, 1, 78))] {
         let mut s = Scene::configured(&toml);
         let size = Size { rows, ..BIG };
         s.wire.request(PERSON, ClientMessage::Resize(size));

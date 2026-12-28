@@ -237,7 +237,6 @@ fn rows_moving() -> Vec<Row> {
             vec![],
             "zoom-pane @0 \"w\": zooms its active pane, or unzooms it if it is zoomed",
         ),
-        (Command::KillPane { pane: P1 }, vec![], "kill-pane %1 (vim)"),
         (
             Command::BreakPane {
                 pane: P1,
@@ -286,6 +285,28 @@ fn rows_moving() -> Vec<Row> {
             },
             vec![],
             "respawn-pane %0 (zsh): runs its last command again",
+        ),
+    ]
+}
+
+fn rows_killing() -> Vec<Row> {
+    vec![
+        (
+            Command::KillPane { pane: P1 },
+            vec![],
+            "kill-pane %1 (vim); if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
+        ),
+        (
+            Command::KillPane { pane: P1 },
+            vec![CommandKind::KillPane, CommandKind::ZoomPane],
+            "kill-pane %1 (vim), and unzooms its window; if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
+        ),
+        (
+            Command::KillWindow {
+                window: WindowId(0),
+            },
+            vec![],
+            "kill-window @0 \"w\"; if @0 is its session's only window, the session ends and its clients are detached",
         ),
     ]
 }
@@ -424,11 +445,6 @@ fn rows_acting() -> Vec<Row> {
             Command::KillSession { session },
             vec![],
             "kill-session $0 \"a\"",
-        ),
-        (
-            Command::KillWindow { window },
-            vec![],
-            "kill-window @0 \"w\"",
         ),
         (
             Command::RenameSession {
@@ -868,6 +884,11 @@ fn each_kind_is_described_in_one_shape() {
 }
 
 #[test]
+fn a_kill_names_what_else_it_may_end() {
+    assert_rows_described(&setup(), rows_killing());
+}
+
+#[test]
 fn a_session_that_may_end_later_is_named_in_the_prompt() {
     assert_rows_described(&setup(), rows_ending_a_session_later());
 }
@@ -991,7 +1012,10 @@ fn a_zoom_is_described_the_same_whichever_way_it_would_go() {
 fn a_missing_target_and_a_second_ask_are_still_one_line() {
     let h = setup();
     let kill = Command::KillPane { pane: PaneId(9) };
-    assert_eq!(described(&h, &kill, &[]), "kill-pane %9");
+    assert_eq!(
+        described(&h, &kill, &[]),
+        "kill-pane %9; if %9 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached"
+    );
     let rename = Command::RenameWindow {
         window: WindowId(9),
         name: "x".into(),
@@ -1212,7 +1236,7 @@ fn a_panes_command_stays_on_one_line() {
     *h.foreground.lock().unwrap() = Some("vim\nkill-pane %3".to_owned());
     assert_eq!(
         h.state.describe(&Command::KillPane { pane: P0 }, &[]),
-        "kill-pane %0 (vim^Jkill-pane %3)"
+        "kill-pane %0 (vim^Jkill-pane %3); if %0 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached"
     );
 }
 

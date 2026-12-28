@@ -61,9 +61,7 @@ impl State {
             }
         }
         line.extend(extras);
-        if let Command::JoinPane { pane, .. } = cmd {
-            line.push_str(&empties(*pane));
-        }
+        line.extend(empties(cmd));
         line
     }
 
@@ -485,15 +483,25 @@ fn effects(cmd: &Command) -> Vec<String> {
     kinds.into_iter().map(|kind| also(cmd, kind)).collect()
 }
 
-/// What moving `pane` out of its window ends when it is the last pane
-/// there. It is said as a condition, not as what the layout shows now: a
-/// pane may close, or be moved, before the person answers.
-fn empties(pane: PaneId) -> String {
-    format!(
-        "; if {} is its window's only pane, that window closes, and if that was \
-         its session's last window, the session ends and its clients are detached",
-        CommandTarget::Pane(pane)
-    )
+/// What `cmd` ends besides when the pane it takes out of its window is the
+/// last there, or the window it closes is its session's last; `None` for a
+/// command that empties neither. It is said as a condition, not as what the
+/// layout shows now: a pane may close, or be moved, before the person
+/// answers.
+fn empties(cmd: &Command) -> Option<String> {
+    match cmd {
+        Command::JoinPane { pane, .. } | Command::KillPane { pane } => Some(format!(
+            "; if {} is its window's only pane, that window closes, and if that was \
+             its session's last window, the session ends and its clients are detached",
+            CommandTarget::Pane(*pane)
+        )),
+        Command::KillWindow { window } => Some(format!(
+            "; if {} is its session's only window, the session ends and its clients \
+             are detached",
+            CommandTarget::Window(*window)
+        )),
+        _ => None,
+    }
 }
 
 /// The layout a `select-layout` of `choice` applies, in words.
