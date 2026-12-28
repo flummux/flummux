@@ -830,8 +830,6 @@ id=$(printf '%s\n' "$out" | sed -n 2p | cut -d ' ' -f 1)
 [ -n "$id" ] && flummux switch-client -t "$id"
 ```
 
-`new` uses the default server, so on a `-L` server it needs `-L` too.
-
 To offer the sessions you used most recently first, sort on `session_activity`,
 the time each was last used, and cut it off again:
 

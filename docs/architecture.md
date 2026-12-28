@@ -53,7 +53,9 @@ The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 boundary, the same model tmux uses. A named-socket option (like `tmux -L`)
 allows several independent servers.
 The first client that finds no server starts one; a lock file next to the
-socket makes sure only one of several racing starts serves. The server exits
+socket makes sure only one of several racing starts serves.
+A client run in a pane without `-L` uses the server that `$FLUMMUX` names and
+starts none: if that one is gone, the client fails. The server exits
 once its last session has ended and no client is connected, or when
 `kill-server` or a SIGTERM stops it, and a client that connected just as it
 decided to exit, whose `Hello` is dropped unanswered, connects again once,

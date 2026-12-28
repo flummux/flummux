@@ -95,3 +95,13 @@ async fn a_running_server_is_used_without_reading_the_config() {
     assert_eq!(stderr, "");
     h.stop_server().await;
 }
+
+#[tokio::test]
+async fn dash_l_starts_the_server_it_names_even_from_that_servers_own_pane() {
+    let h = Harness::new("st7");
+    let gone = format!("{},1", h.socket_path().display());
+    let pane = [("FLUMMUX", gone.as_str()), ("FLUMMUX_PANE", "%0")];
+    let (status, stderr) = h.run_to_end_with(NEW_DETACHED, &pane).await;
+    assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
+    h.end_with_only_session("0").await;
+}

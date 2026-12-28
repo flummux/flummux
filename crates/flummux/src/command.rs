@@ -51,9 +51,8 @@ pub(crate) struct Target {
     pub(crate) socket: PathBuf,
     /// The pane `$FLUMMUX_PANE` names, when that pane belongs to the server.
     pub(crate) pane: Option<u32>,
-    /// Whether the socket is the one the pane's own `$FLUMMUX` names, which
-    /// is a server that is already running.
-    #[cfg(feature = "mcp")]
+    /// Whether the socket is the one the pane's own `$FLUMMUX` names. That
+    /// server ran when the pane started and may be gone since.
     pub(crate) own_server: bool,
 }
 
@@ -80,7 +79,6 @@ pub(crate) fn target(
     Ok(Target {
         socket,
         pane,
-        #[cfg(feature = "mcp")]
         own_server,
     })
 }
@@ -212,7 +210,6 @@ mod tests {
         assert!(target(None, Some(&server), Some(&var("three"))).is_err());
     }
 
-    #[cfg(feature = "mcp")]
     #[test]
     fn own_server_is_the_server_the_panes_variable_names() {
         let server = var("/run/f/work,9");
@@ -221,6 +218,10 @@ mod tests {
         assert!(!target(None, None, Some(&pane)).unwrap().own_server);
         let other = target(Some("other"), Some(&server), Some(&pane)).unwrap();
         assert!(!other.own_server);
+        for malformed in ["", "/run/f/work", "/run/f/work,pid"] {
+            let fallback = target(None, Some(&var(malformed)), None).unwrap();
+            assert!(!fallback.own_server, "{malformed:?}");
+        }
     }
 
     /// A writer whose every call fails with one kind of error.

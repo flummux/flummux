@@ -284,3 +284,26 @@ async fn new_attach_creates_a_session_then_attaches_to_it() {
     second.release_after("[detached (from session work)]").await;
     detach_and_stop(&h, first, "work").await;
 }
+
+/// Regression for #220: the sessions were made on the default server.
+#[tokio::test]
+async fn new_detached_in_a_pane_uses_the_panes_server() {
+    let h = Harness::new("np");
+    h.new_detached_session("first", READY_THEN_CAT).await;
+
+    let taken = ["new", "-d", "-s", "first", "--", "true"];
+    let (status, stderr) = h.run_in_pane_env(&taken, Some("%0")).await;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert_eq!(stderr, "flummux: duplicate session: first\n");
+
+    let run = ["-s", "second", "--", "/bin/sh", "-c", READY_THEN_CAT];
+    let create = [&["new", "-d"][..], &run[..]].concat();
+    let find = [&["new", "-A", "-d"][..], &run[..]].concat();
+    for (new, pane) in [(create, "%0"), (find, "not-a-pane")] {
+        let (status, stderr) = h.run_in_pane_env(&new, Some(pane)).await;
+        assert!(status.success() && stderr.is_empty(), "{new:?}: {stderr}");
+    }
+    let names = h.script_ok(&["list-sessions", "-F", "#S"]).await;
+    assert_eq!(names, "first\nsecond\n");
+    h.stop_server().await;
+}
