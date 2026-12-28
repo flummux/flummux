@@ -151,7 +151,8 @@ pub(crate) enum Binding {
     /// A command that concerns the whole server.
     Server(ServerBinding),
 
-    /// A command that prints something of a session, a window or a pane.
+    /// A command that reads a session, a window or a pane for the command
+    /// line.
     Read(ReadBinding),
 
     /// A paste buffer command, apart from a paste.

@@ -94,8 +94,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a target of an `Arrange` binding that names
-    /// nothing, of a `-c` directory that cannot be told or is relative
+    /// The [`CommandError`] of a target of an `Arrange` binding, or of the
+    /// branch an `if-pane-command` takes, that names nothing, of a `-c`
+    /// directory that cannot be told or is relative
     /// ([`State::launch_command`]), or of a pane typed into that is gone.
     pub(crate) fn aimed_action(
         &self,

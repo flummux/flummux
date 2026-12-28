@@ -1,12 +1,12 @@
-//! The bindings that print something of a session, a window or a pane, and
-//! the commands they stand for.
+//! The bindings that read a session, a window or a pane for the command
+//! line, and the commands they stand for.
 
 use super::{BindingTarget, PaneRef, SessionRef, WindowRef};
 use crate::command::{CaptureRange, Command, PaneFields, PaneScope, WindowScope};
 use crate::format::Format;
 use crate::model::Focus;
 
-/// What a command line that reads a session, a window or a pane prints,
+/// A command that reads a session, a window or a pane for the command line,
 /// before it is aimed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReadBinding {
