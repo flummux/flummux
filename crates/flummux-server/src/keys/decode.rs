@@ -679,10 +679,11 @@ impl PrefixDecoder {
     /// key after the prefix stays held until it completes, when the pane is
     /// given all of it, or turns out to be a key, which is forgotten. One
     /// whose rest is owed stays held, to be decoded as typed if the bracket
-    /// does not complete. Bytes to replay are kept too: they come after the
-    /// key that asked for the reset. Mouse reports are still expected if
-    /// they were, and a key that may yet be one is then not forgotten but held
-    /// for its rest, which would be typed without its start.
+    /// does not complete by the deadline it had, which the reset keeps. Bytes
+    /// to replay are kept too: they come after the key that asked for the
+    /// reset. Mouse reports are still expected if they were, and a key that
+    /// may yet be one is then not forgotten but held for its rest, which would
+    /// be typed without its start.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let kept_report = self.take_possible_report();
@@ -694,7 +695,6 @@ impl PrefixDecoder {
         let kept = match std::mem::take(&mut self.state) {
             paste @ State::Paste { .. } => PrefixDecoder {
                 state: paste,
-                partial_due: self.partial_due,
                 ..PrefixDecoder::default()
             },
             _ => kept_report.unwrap_or_default(),
@@ -703,6 +703,7 @@ impl PrefixDecoder {
             base,
             taker: self.taker,
             next_base: self.next_base,
+            partial_due: self.partial_due,
             replay: std::mem::take(&mut self.replay),
             expects_mouse: self.expects_mouse,
             undecided: std::mem::take(&mut self.undecided),
@@ -742,7 +743,6 @@ impl PrefixDecoder {
                 table: self.base,
                 pending: typed.is_none().then_some(Pending::Swallowed),
                 typed,
-                partial_due: self.partial_due,
                 fed_at: self.fed_at,
                 begun: self.begun,
                 ..PrefixDecoder::default()

@@ -64,6 +64,8 @@ mod tests {
     const R_SWITCHES: &str = "[bindings]\nr = \"switch-client -T t\"\n";
     /// `F5`, then `b`, then `c` opens a window, through `t1` and `t2`.
     const CHAIN: &str = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
+    /// Table `t` has `[` and `h`, which open a window.
+    const BRACKET_T: &str = "[key-tables.t]\n\"[\" = \"new-window\"\nh = \"new-window\"\n";
 
     /// A read of client 1, then how many windows the session has and what
     /// the pane with the number was typed.
@@ -110,6 +112,24 @@ mod tests {
             h.input(1, read);
             assert_state(h, windows, pane, typed);
         }
+    }
+
+    /// Lets `escape-time` pass with no input, and acts on what was held until
+    /// then.
+    fn pass_escape_time(h: &mut Harness) {
+        h.clock.advance(Duration::from_millis(10));
+        h.state.act_on_due_keys();
+    }
+
+    /// Client 1 under `head` and [`BRACKET_T`], which has typed a `[` that is
+    /// held: the Escape before it ended as a key after the prefix.
+    fn holding_a_bracket(head: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = in_table(&format!("{head}{BRACKET_T}"));
+        h.input(1, b"\x02\x1b");
+        pass_escape_time(&mut h);
+        h.input(1, b"[");
+        assert_state(&h, 1, 0, &[]);
+        (h, rx)
     }
 
     /// Opens a box on client 1 that `y` answers, feeds it `read` once the
@@ -182,8 +202,7 @@ mod tests {
         let (mut h, _rx) = in_table(T);
         switch(&mut h, "t").unwrap();
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b"), []);
-        h.clock.advance(Duration::from_millis(10));
-        h.state.act_on_due_keys();
+        pass_escape_time(&mut h);
         assert_state(&h, 2, 0, &[]);
     }
 
@@ -206,6 +225,23 @@ mod tests {
         let (mut h, _rx) = in_table(T);
         switch(&mut h, "t").unwrap();
         h.state.apply_config(config_from(T));
+        walk(&mut h, &[(b"h", 1, 0, &[b"h"])]);
+    }
+
+    #[test]
+    fn a_bracket_held_through_a_reload_is_typed_after_escape_time() {
+        let (mut h, _rx) = holding_a_bracket("");
+        h.state.apply_config(config_from(BRACKET_T));
+        pass_escape_time(&mut h);
+        assert_state(&h, 1, 0, &[b"["]);
+    }
+
+    #[test]
+    fn a_bracket_held_through_a_switch_to_the_root_is_typed_after_escape_time() {
+        let (mut h, _rx) = holding_a_bracket("");
+        switch(&mut h, "root").unwrap();
+        pass_escape_time(&mut h);
+        assert_state(&h, 1, 0, &[b"["]);
         walk(&mut h, &[(b"h", 1, 0, &[b"h"])]);
     }
 
