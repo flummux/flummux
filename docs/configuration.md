@@ -2062,9 +2062,9 @@ is on and a client is attached, the server ticks: at once when the first client
 attaches or the config is reloaded, then every `status-interval` seconds (`0`:
 the first tick only). Each tick reads the local time and starts the
 [`#()` commands](#commands-in-the-status-bar). A change that redraws nothing,
-such as `history_size` growing in a window that is not on show, shows at the
-next tick, or with `status-interval = 0` when the bar is next expanded for
-another reason.
+such as `history_size` growing in a window that is not on show, shows when the
+bar is next expanded for another reason: at the next tick at the latest, unless
+`status-interval` is `0`.
 
 **Messages.** While the bar is on, a [message](#messages) shown as a line takes
 the bar's row, over the bar, as in tmux. Boxes, a message's or a prompt's, keep
