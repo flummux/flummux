@@ -2055,14 +2055,16 @@ bytes together than their budget`.
 
 **When it is drawn.** The bar is expanded again, and drawn if it changed,
 whenever a command has run, a `#()` command has finished, the local time has
-been read, the config has been reloaded, or the session is redrawn anyway (a
-shown pane prints, a client resizes). Besides, while the bar is on and a client
-is attached, the server ticks: at once when the first client attaches or the
-config is reloaded, then every `status-interval` seconds (`0`: the first tick
-only). Each tick reads the local time and starts the
+been read, the config has been reloaded, the program in another window's active
+pane has changed a title that `window-status-format` shows, or the session is
+redrawn anyway (a shown pane prints, a client resizes). Besides, while the bar
+is on and a client is attached, the server ticks: at once when the first client
+attaches or the config is reloaded, then every `status-interval` seconds (`0`:
+the first tick only). Each tick reads the local time and starts the
 [`#()` commands](#commands-in-the-status-bar). A change that redraws nothing,
-such as a pane of a hidden window setting its title, shows at the next tick at
-the latest.
+such as `history_size` growing in a window that is not on show, shows at the
+next tick, or with `status-interval = 0` when the bar is next expanded for
+another reason.
 
 **Messages.** While the bar is on, a [message](#messages) shown as a line takes
 the bar's row, over the bar, as in tmux. Boxes, a message's or a prompt's, keep
