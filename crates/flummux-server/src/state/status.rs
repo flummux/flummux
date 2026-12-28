@@ -264,8 +264,8 @@ impl State {
 
     /// Ticks the status bar if its tick is due: reads the local time, owes
     /// runs to the `#(command)`s ([`State::owe_status_commands`]) and starts
-    /// those that may start, and sets the next tick `status-interval` from now, or
-    /// none when the interval is 0.
+    /// those that may start, and sets the next tick `status-interval` from
+    /// now, or none when the interval is 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
         if self.status_due(now).is_none_or(|due| due > now) {
@@ -292,18 +292,14 @@ impl State {
 
     /// Owes a run to each configured `#(command)`, in the directory of each
     /// session with an attached client, that has no shown run going on and,
-    /// unless `again`, was never owed one there. Forgets the outputs in
-    /// directories no session has any more. Does nothing while the timer is
-    /// unarmed, since the tick that is due then owes every run.
+    /// unless `again`, was never owed one there. Does nothing while the timer
+    /// is unarmed, since the tick that is due then owes every run.
     pub(super) fn owe_status_commands(&mut self, again: bool) {
         if self.status.timer == Timer::Unarmed {
             return;
         }
         let viewed = self.viewed_dirs();
         let status = &mut self.status;
-        status
-            .outputs
-            .retain(|dir, _| self.sessions.values().any(|s| s.cwd == *dir));
         for dir in viewed {
             for command in &self.config.status.commands {
                 let outputs = status.outputs.entry(dir.clone()).or_default();
@@ -332,24 +328,24 @@ impl State {
 
     /// Starts, in order, each [`Job`] owed a run that may start now. One may
     /// start only while the bar is on, a client is attached to a session in
-    /// its directory, the command is still configured, fewer than [`MAX_STATUS_COMMANDS`] runs
-    /// go on and no run of it goes on (one a reload dropped included); one
-    /// that may not stays owed, unless its command is no longer configured or
-    /// no session has its directory. This is the only place a status command
-    /// starts, and it is called on every event that can make that condition
-    /// hold: a tick, a run ending, a client attaching and a reload.
+    /// its directory, the command is still configured, fewer than
+    /// [`MAX_STATUS_COMMANDS`] runs go on and no run of it goes on (one a
+    /// reload dropped included); one that may not stays owed, unless its
+    /// command is no longer configured or no session has its directory. The
+    /// outputs in such a directory are forgotten with it, so that a new session
+    /// there is owed a first run again. This is the only place a status
+    /// command starts, and it is called on every event that can make that
+    /// condition hold: a tick, a run ending, a client attaching and a reload.
     pub(super) fn start_status_commands(&mut self) {
         if !self.status_shown() {
             return;
         }
         let viewed = self.viewed_dirs();
-        let owed = std::mem::take(&mut self.status.owed);
+        let used = |dir: &Option<PathBuf>| self.sessions.values().any(|s| s.cwd == *dir);
+        self.status.outputs.retain(|dir, _| used(dir));
+        let mut owed = std::mem::take(&mut self.status.owed);
+        owed.retain(|job| used(&job.dir) && self.config.status.commands.contains(&job.command));
         for job in owed {
-            if !self.config.status.commands.contains(&job.command)
-                || !self.sessions.values().any(|s| s.cwd == job.dir)
-            {
-                continue;
-            }
             let full = self.status.running.len() >= MAX_STATUS_COMMANDS;
             if full || !viewed.contains(&job.dir) || self.status.runs(&job, false) {
                 self.status.owed.push(job);

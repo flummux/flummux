@@ -1733,8 +1733,8 @@ or audit line an agent gets holds search text it did not supply.
   directory of each session on a client's screen: runs and outputs are keyed
   by directory and command, so sessions in one directory share them, a
   command has at most one run at a time in a directory, and there are at most
-  16 in all. Outputs of a directory no session has any more are forgotten at
-  the next tick or attach. A run is an async
+  16 in all. Outputs of a directory no session has any more are forgotten when
+  runs are next started, with the runs still owed there. A run is an async
   task holding no blocking thread while it waits: `/bin/sh -c` in a process
   group of its own, its output read to at most 64 KiB, its last line kept to
   at most 1,024 bytes. Its process group is killed when its output has ended

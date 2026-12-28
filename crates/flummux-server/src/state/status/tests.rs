@@ -834,6 +834,24 @@ fn the_output_in_the_directory_of_a_closed_session_is_forgotten() {
     assert_eq!(kept, [Some(PathBuf::from(CWD))]);
 }
 
+#[test]
+fn a_run_given_up_with_its_session_is_owed_again_to_a_new_one_there() {
+    let mut h = deferred_behind_sixteen(|o| o.status_interval = 0);
+    let _rx = attach_to_b(&mut h);
+    h.state.sessions.remove(&SessionId(1));
+    report(&mut h, "c0", None);
+    assert_eq!(dirs(&mut h), [Path::new(CWD)]);
+    h.create(Some("c"));
+    h.state.sessions.get_mut(&SessionId(2)).unwrap().cwd = Some("/b".into());
+    h.attach(2, Some("c")).unwrap();
+    end_every_run(&mut h);
+    end_every_run(&mut h);
+    let in_b = dirs(&mut h)
+        .into_iter()
+        .filter(|dir| dir == Path::new("/b"));
+    assert_eq!(in_b.count(), 16);
+}
+
 /// A format that runs the 16 commands `{prefix}0` to `{prefix}15`.
 fn all(prefix: char) -> String {
     let commands: Vec<String> = named(prefix).iter().map(|c| format!("#({c})")).collect();
