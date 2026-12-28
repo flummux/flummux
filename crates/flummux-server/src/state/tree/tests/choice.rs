@@ -107,6 +107,15 @@ fn a_template_runs_with_the_chosen_id() {
 }
 
 #[test]
+fn a_template_with_nothing_to_run_does_nothing() {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("send-prefix -2"));
+    h.input(1, b"3");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(h.shown(1), None);
+}
+
+#[test]
 fn a_failing_choice_shows_in_a_message() {
     let (mut h, _rx) = two_sessions(test_config());
     open(&mut h, human(1), Some("rename-session -t '%%' a"));

@@ -3,25 +3,12 @@
 
 use std::time::Instant;
 
-use crate::bindings::{TableId, rename_prompt, search_prompt};
+use crate::bindings::{BindingAction, TableId};
 use crate::command::{Actor, Command, CommandError, Requester};
-use crate::floating::{Renaming, Searching};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, Focus};
 use crate::state::State;
 use crate::state::picker::Pick;
-
-/// What a key press does.
-enum KeyAction {
-    /// Runs a command as the person who pressed it.
-    Run(Command),
-    /// Asks the person for a new name, which only a key can do.
-    Prompt(Renaming),
-    /// Asks the person for the text of a search, which only a key can do.
-    Search(Searching),
-    /// Does nothing: the key is unbound or has nothing to run.
-    Nothing,
-}
 
 impl State {
     /// Runs `action`, which `client`, who is looking at `focus`, typed `at`:
@@ -83,12 +70,16 @@ impl State {
     ///
     /// The [`CommandError`] of the command, or of a prompt for a window or
     /// session that is gone.
-    fn run_key_action(&mut self, client: ClientId, action: KeyAction) -> Result<(), CommandError> {
+    fn run_key_action(
+        &mut self,
+        client: ClientId,
+        action: BindingAction,
+    ) -> Result<(), CommandError> {
         match action {
-            KeyAction::Nothing => Ok(()),
-            KeyAction::Run(cmd) => self.dispatch(&Actor::Human { client }, cmd).map(|_| ()),
-            KeyAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
-            KeyAction::Search(searching) => self.open_search_prompt(client, searching),
+            BindingAction::Nothing => Ok(()),
+            BindingAction::Run(cmd) => self.dispatch(&Actor::Human { client }, cmd).map(|_| ()),
+            BindingAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
+            BindingAction::Search(searching) => self.open_search_prompt(client, searching),
         }
     }
 
@@ -103,11 +94,11 @@ impl State {
         client: ClientId,
         focus: Focus,
         action: InputAction,
-    ) -> Result<KeyAction, CommandError> {
+    ) -> Result<BindingAction, CommandError> {
         match action {
-            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(KeyAction::Nothing),
+            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(BindingAction::Nothing),
             InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
-                Ok(KeyAction::Run(Command::SendInput {
+                Ok(BindingAction::Run(Command::SendInput {
                     pane: focus.pane,
                     bytes,
                     typed: true,
@@ -116,21 +107,9 @@ impl State {
             InputAction::Key { key, table } => {
                 let Some(bound) = self.config.keys.get(table, &key) else {
                     tracing::trace!(?key, ?table, "key is not bound");
-                    return Ok(KeyAction::Nothing);
+                    return Ok(BindingAction::Nothing);
                 };
-                let Some(binding) = self.resolve_binding(&bound.binding, focus) else {
-                    return Ok(KeyAction::Nothing);
-                };
-                let aimed = self.aim(binding, focus)?;
-                if let Some(renaming) = rename_prompt(binding, aimed) {
-                    return Ok(KeyAction::Prompt(renaming));
-                }
-                if let Some(searching) = search_prompt(binding, aimed) {
-                    return Ok(KeyAction::Search(searching));
-                }
-                let requester = Requester::Attached(client);
-                let command = self.command_for_binding(binding, requester, focus)?;
-                Ok(command.map_or(KeyAction::Nothing, KeyAction::Run))
+                self.action_for(&bound.binding, Requester::Attached(client), focus)
             }
         }
     }

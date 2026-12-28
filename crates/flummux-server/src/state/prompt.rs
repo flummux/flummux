@@ -55,12 +55,7 @@ impl State {
         if text.is_empty() {
             return;
         }
-        let name = text.to_owned();
-        let command = match renaming {
-            Renaming::Window(window) => Command::RenameWindow { window, name },
-            Renaming::Session(session) => Command::RenameSession { session, name },
-        };
-        self.run_typed(client, command);
+        self.run_typed(client, rename_command(renaming, text.to_owned()));
     }
 
     /// Runs `command`, which a prompt's answer stands for, as the person at
@@ -70,6 +65,14 @@ impl State {
         if let Err(err) = self.dispatch(&Actor::Human { client }, command) {
             self.show_failed_key(client, &err);
         }
+    }
+}
+
+/// The command that renames what `renaming` names to `name`.
+pub(super) fn rename_command(renaming: Renaming, name: String) -> Command {
+    match renaming {
+        Renaming::Window(window) => Command::RenameWindow { window, name },
+        Renaming::Session(session) => Command::RenameSession { session, name },
     }
 }
 

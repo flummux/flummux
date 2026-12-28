@@ -1,8 +1,11 @@
 //! The key table (which command each key typed after the prefix runs), and
 //! the command lines it is built from: the parser of a command line, the
-//! `-t` and `-s` targets in it, and the commands a binding stands for once
-//! it is aimed at where a client is looking.
+//! `-t` and `-s` targets in it, and the bindings it stands for. A group of
+//! bindings with a type of its own is turned into commands here, where it
+//! needs nothing of the state; `State::aimed_action` turns every binding
+//! into what it does.
 
+mod action;
 mod arrange;
 mod buffers;
 #[cfg(test)]
@@ -32,15 +35,12 @@ use flummux_config::Config;
 use flummux_config::{BindingSpec, Options};
 use flummux_protocol::TermModes;
 
-use crate::command::{
-    Command, Direction, DisplayText, MessageOverrides, PaneTarget, Requester, TreeOptions,
-    WindowTarget,
-};
-use crate::floating::{Renaming, Searching};
+use crate::command::{Command, Direction, MessageOverrides, PaneTarget, TreeOptions, WindowTarget};
 use crate::format::{Format, Reading};
 use crate::keys::{Key, KeyNameError, encode_key};
-use crate::model::{ClientId, Focus, PaneId};
+use crate::model::PaneId;
 use crate::settings::SettingsError;
+pub(crate) use action::BindingAction;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::{BufferBinding, PasteBinding};
 pub(crate) use copy::{CopyBinding, SearchBinding};
@@ -191,7 +191,8 @@ impl Binding {
         }
     }
 
-    /// The `-t` target the binding names, if it names one.
+    /// The `-t` target the binding names, if it names one, but not that of an
+    /// [`Arrange`], which `State::arrange_command` resolves itself.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
@@ -522,145 +523,6 @@ pub(crate) fn typed_bytes(keys: &[SendKey], modes: TermModes) -> Vec<u8> {
             SendKey::Text(text) => text.as_bytes().to_vec(),
         })
         .collect()
-}
-
-/// What a rename `binding` that has no name asks the client for, when it is
-/// aimed at `focus` (`State::aim`); `None` for any other binding.
-pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming> {
-    match binding {
-        Binding::RenameSession { name: None, .. } => Some(Renaming::Session(focus.session)),
-        Binding::RenameWindow { name: None, .. } => Some(Renaming::Window(focus.window)),
-        _ => None,
-    }
-}
-
-/// What a search `binding` that has no pattern asks the client for, when it
-/// is aimed at `focus` (`State::aim`); `None` for any other binding.
-pub(crate) fn search_prompt(binding: &Binding, focus: Focus) -> Option<Searching> {
-    match binding {
-        Binding::Copy(copy) => copy.prompt(focus.pane),
-        _ => None,
-    }
-}
-
-/// The command of `binding` that changes what `client` shows or how it
-/// takes its keys, when it is looking at `focus`; `None` for any other
-/// binding.
-fn client_command(binding: &Binding, client: ClientId, focus: Focus) -> Option<Command> {
-    Some(match binding {
-        Binding::DisplayMessage {
-            message, overrides, ..
-        } => Command::DisplayMessage {
-            client,
-            text: DisplayText::format(message.clone(), focus.pane),
-            overrides: *overrides,
-        },
-        Binding::DisplayPanes => Command::DisplayPanes { client },
-        Binding::SwitchClient(table) => Command::SwitchClient {
-            client,
-            table: table.clone(),
-        },
-        Binding::ChooseTree(options) => Command::ChooseTree {
-            client,
-            options: options.clone(),
-        },
-        _ => return None,
-    })
-}
-
-/// The command `binding` stands for when `requester` is looking at `focus`,
-/// or `None` for bindings that need the state's settings or what the client
-/// shows to become a command, and those the key handler deals with itself. A
-/// binding with a `-t` target acts on `focus`, so it must already be aimed at
-/// the focus its target names (`State::aim`).
-pub(crate) fn command_for(
-    binding: &Binding,
-    requester: Requester,
-    focus: Focus,
-) -> Option<Command> {
-    let client = requester.client();
-    let command = match *binding {
-        Binding::Detach => Command::DetachClient { client, from: None },
-        Binding::SelectWindow(target) => Command::SelectWindow {
-            session: focus.session,
-            target,
-        },
-        Binding::SelectWindowAt(_) => Command::SelectWindow {
-            session: focus.session,
-            target: WindowTarget::Id(focus.window),
-        },
-        Binding::SelectPane(target) => Command::SelectPane {
-            window: focus.window,
-            origin: Some(focus.pane),
-            target,
-        },
-        Binding::ResizePane(direction, cells) => Command::ResizePane {
-            pane: focus.pane,
-            direction,
-            cells,
-        },
-        Binding::ZoomPane => Command::ZoomPane {
-            window: focus.window,
-        },
-        Binding::KillPane(_)
-        | Binding::KillSession(_)
-        | Binding::KillWindow(_)
-        | Binding::RenameSession { .. }
-        | Binding::RenameWindow { .. } => return kill_or_rename_command(binding, focus),
-        Binding::HighlightPane(ref highlight) => return Some(highlight.command(focus.pane)),
-        Binding::SetOption(ref option) => return Some(option.command(focus.session)),
-        Binding::BreakPane { focus: select } => Command::BreakPane {
-            pane: focus.pane,
-            focus: select,
-        },
-        Binding::DisplayMessage { .. }
-        | Binding::DisplayPanes
-        | Binding::SwitchClient(_)
-        | Binding::ChooseTree(_) => return client_command(binding, client, focus),
-        Binding::SendPrefix { .. }
-        | Binding::SendKeys(_)
-        | Binding::IfPaneCommand { .. }
-        | Binding::Arrange(_)
-        | Binding::SwitchSession(_)
-        | Binding::Launch(_) => return None,
-        Binding::Server(ref server) => return Some(server.command(requester)),
-        Binding::Read(ref read) => return Some(read.command(focus)),
-        Binding::Buffer(ref buffer) => return Some(buffer.command(requester)),
-        Binding::Paste(ref paste) => return Some(paste.command(focus.pane)),
-        Binding::Copy(ref copy) => return copy.command(requester, focus.pane),
-    };
-    Some(command)
-}
-
-/// The command a binding that kills or renames the pane, window or session
-/// of `focus` stands for, or `None` for a rename with no name, which asks for
-/// one ([`rename_prompt`]), and for any other binding.
-fn kill_or_rename_command(binding: &Binding, focus: Focus) -> Option<Command> {
-    let command = match *binding {
-        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
-        Binding::KillSession(_) => Command::KillSession {
-            session: focus.session,
-        },
-        Binding::KillWindow(_) => Command::KillWindow {
-            window: focus.window,
-        },
-        Binding::RenameSession {
-            name: Some(ref name),
-            ..
-        } => Command::RenameSession {
-            session: focus.session,
-            name: name.clone(),
-        },
-        Binding::RenameWindow {
-            name: Some(ref name),
-            ..
-        } => Command::RenameWindow {
-            window: focus.window,
-            name: name.clone(),
-        },
-        _ => return None,
-    };
-    Some(command)
 }
 
 /// The binding `display-message TEXT` parses to, for the tests.

@@ -78,7 +78,8 @@ impl State {
     }
 
     /// Runs the command line `args`: its outcome and the `-F` format its
-    /// output is written with, or `None` when it had nothing to run.
+    /// output is written with, or `None` when it had nothing to run. A
+    /// target that does not exist is reported before a missing client.
     fn run_command_line(
         &mut self,
         client: ClientId,
@@ -99,8 +100,10 @@ impl State {
         if let Some(name) = refused(binding) {
             return Err(CommandLineFailure::Refused(name));
         }
-        let requester = self.command_line_requester(binding, client, focus)?;
-        let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {
+        let aimed = self.aim(binding, focus)?;
+        let requester = self.command_line_requester(binding, client, focus, aimed)?;
+        let action = self.aimed_action(binding, requester, aimed)?;
+        let Some(cmd) = action.without_asking()? else {
             return Ok(None);
         };
         let outcome = self.dispatch(&human(client), cmd)?;
@@ -108,25 +111,24 @@ impl State {
     }
 
     /// Who asks for `binding` when the command-line client `client` runs it
-    /// at `focus`: an attached client, for a command that acts on one, or
-    /// `client` itself.
+    /// at `focus`, `aimed` at what its `-t` target names: an attached client,
+    /// for a command that acts on one, or `client` itself.
     ///
     /// A message, the pane numbers and a tree go to a client of the session
     /// they are aimed at. `switch-client -t` moves a client of the session
-    /// the command runs in, as the one it names is where that client goes. A
-    /// target that does not exist is reported before a missing client.
+    /// the command runs in, as the one it names is where that client goes.
     fn command_line_requester(
         &self,
         binding: &Binding,
         client: ClientId,
         focus: Focus,
+        aimed: Focus,
     ) -> Result<Requester, CommandLineFailure> {
         Ok(match binding {
             Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
             | Binding::ChooseTree(_)
             | Binding::SwitchSession(_) => {
-                let aimed = self.aim(binding, focus)?;
                 let session = match binding {
                     Binding::SwitchSession(_) => focus.session,
                     _ => aimed.session,

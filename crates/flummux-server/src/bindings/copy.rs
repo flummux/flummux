@@ -1,6 +1,6 @@
-//! The copy-mode bindings, and the commands they stand for.
+//! The copy-mode bindings, and what they do.
 
-use super::PaneRef;
+use super::{BindingAction, PaneRef};
 use crate::command::{Command, Requester};
 use crate::copy::{CopyAction, CopySearch, SearchDirection, SearchText};
 use crate::floating::Searching;
@@ -56,13 +56,12 @@ pub(crate) enum SearchBinding {
 }
 
 impl CopyBinding {
-    /// The command this stands for when `requester` runs it on `pane`. A
-    /// copy goes to the host clipboard of an attached requester, and of no
-    /// client for a command line, which picks the client to send it to as
-    /// its requester. `None` for a search that has no pattern, which only a
-    /// key can ask for ([`CopyBinding::prompt`]).
-    pub(crate) fn command(&self, requester: Requester, pane: PaneId) -> Option<Command> {
-        Some(match *self {
+    /// What this does when `requester` runs it on `pane`: a command, or a
+    /// question for a search that has no pattern. A copy goes to the host
+    /// clipboard of an attached requester, and of no client for a command
+    /// line, which picks the client to send it to as its requester.
+    pub(crate) fn action(&self, requester: Requester, pane: PaneId) -> BindingAction {
+        BindingAction::Run(match *self {
             CopyBinding::Enter {
                 page_up,
                 exit_at_bottom,
@@ -83,41 +82,30 @@ impl CopyBinding {
             },
             CopyBinding::Search { ref search, count } => Command::CopyModeSearch {
                 pane,
-                search: match search {
+                search: match *search {
                     SearchBinding::New {
-                        text: Some(text),
+                        text: Some(ref text),
                         direction,
                     } => CopySearch::New {
                         text: text.clone(),
-                        direction: *direction,
+                        direction,
                     },
-                    SearchBinding::New { text: None, .. } => return None,
+                    SearchBinding::New {
+                        text: None,
+                        direction,
+                    } => {
+                        return BindingAction::Search(Searching {
+                            pane,
+                            direction,
+                            count,
+                        });
+                    }
                     SearchBinding::Again => CopySearch::Again,
                     SearchBinding::Reverse => CopySearch::Reverse,
                 },
                 count,
             },
         })
-    }
-
-    /// What a search with no pattern asks the person for, when it is run on
-    /// `pane`; `None` for any other copy-mode command.
-    pub(crate) fn prompt(&self, pane: PaneId) -> Option<Searching> {
-        match *self {
-            CopyBinding::Search {
-                search:
-                    SearchBinding::New {
-                        text: None,
-                        direction,
-                    },
-                count,
-            } => Some(Searching {
-                pane,
-                direction,
-                count,
-            }),
-            _ => None,
-        }
     }
 
     /// Whether this is a copy, whose clipboard is a client of a session.
@@ -142,12 +130,8 @@ mod tests {
             count: 2,
         };
         assert_eq!(
-            asking.command(Requester::Attached(ClientId(1)), PaneId(4)),
-            None
-        );
-        assert_eq!(
-            asking.prompt(PaneId(4)),
-            Some(Searching {
+            asking.action(Requester::Attached(ClientId(1)), PaneId(4)),
+            BindingAction::Search(Searching {
                 pane: PaneId(4),
                 direction: SearchDirection::Down,
                 count: 2,
@@ -162,8 +146,8 @@ mod tests {
             count: 2,
         };
         assert_eq!(
-            typed.command(Requester::Cli(ClientId(1)), PaneId(4)),
-            Some(Command::CopyModeSearch {
+            typed.action(Requester::Cli(ClientId(1)), PaneId(4)),
+            BindingAction::Run(Command::CopyModeSearch {
                 pane: PaneId(4),
                 search: CopySearch::New {
                     text,
@@ -172,20 +156,18 @@ mod tests {
                 count: 2,
             })
         );
-        assert_eq!(typed.prompt(PaneId(4)), None);
         let again = CopyBinding::Search {
             search: SearchBinding::Again,
             count: 1,
         };
         assert_eq!(
-            again.command(Requester::Attached(ClientId(1)), PaneId(4)),
-            Some(Command::CopyModeSearch {
+            again.action(Requester::Attached(ClientId(1)), PaneId(4)),
+            BindingAction::Run(Command::CopyModeSearch {
                 pane: PaneId(4),
                 search: CopySearch::Again,
                 count: 1,
             })
         );
-        assert_eq!(again.prompt(PaneId(4)), None);
     }
 
     #[test]
@@ -194,8 +176,8 @@ mod tests {
             action: CopyAction::from_name("copy-selection").unwrap(),
             count: 1,
         };
-        let clipboard = |requester| match binding.command(requester, PaneId(4)) {
-            Some(Command::CopyModeAction {
+        let clipboard = |requester| match binding.action(requester, PaneId(4)) {
+            BindingAction::Run(Command::CopyModeAction {
                 pane: PaneId(4),
                 clipboard,
                 ..

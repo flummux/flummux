@@ -5,13 +5,13 @@ use flummux_config::{Config, Origin, Table};
 
 use super::*;
 use crate::command::{
-    Axis, CaptureRange, DisplayText, LayoutChoice, LineBound, MessageOverrides, PaneFields,
-    PaneScope, Preset, WindowScope,
+    Axis, CaptureRange, LayoutChoice, LineBound, PaneFields, PaneScope, Preset, Requester,
+    WindowScope,
 };
 use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
 use crate::format::{Format, Scope};
-use crate::model::{ClientId, PaneId, SessionId, WindowId};
+use crate::model::{ClientId, Focus, PaneId, SessionId, WindowId};
 
 /// The requester the command tests use.
 const ATTACHED: Requester = Requester::Attached(ClientId(9));
@@ -328,152 +328,6 @@ fn prefix_key_can_be_rebound() {
     assert!(keys.is_prefix(0x01));
 }
 
-/// The commands the session and window bindings stand for, with and
-/// without a target, looking at `session` and `window`.
-fn kills_and_renames(session: SessionId, window: WindowId) -> Vec<(Binding, Command)> {
-    let mut table = Vec::new();
-    for aimed in [false, true] {
-        let name = String::from("n");
-        let (target_session, target_window) = (
-            aimed.then_some(SessionRef::Id(SessionId(99))),
-            aimed.then_some(WindowRef::Id(WindowId(99))),
-        );
-        table.extend([
-            (
-                Binding::KillSession(target_session.clone()),
-                Command::KillSession { session },
-            ),
-            (
-                Binding::KillWindow(target_window.clone()),
-                Command::KillWindow { window },
-            ),
-            (
-                Binding::RenameSession {
-                    target: target_session,
-                    name: Some(name.clone()),
-                },
-                Command::RenameSession {
-                    session,
-                    name: name.clone(),
-                },
-            ),
-            (
-                Binding::RenameWindow {
-                    target: target_window,
-                    name: Some(name.clone()),
-                },
-                Command::RenameWindow { window, name },
-            ),
-        ]);
-    }
-    table
-}
-
-/// A message with its own way of being shown, and the command it stands for
-/// when the client is `ClientId(9)` and looking at `pane`.
-fn message(pane: PaneId) -> (Binding, Command) {
-    let format = Format::parse("#S", Scope::Pane, "display-message").unwrap();
-    let overrides = MessageOverrides {
-        lasts: Some(None),
-        ..MessageOverrides::default()
-    };
-    let binding = Binding::DisplayMessage {
-        target: None,
-        message: format.clone(),
-        overrides,
-    };
-    let command = Command::DisplayMessage {
-        client: ClientId(9),
-        text: DisplayText::format(format, pane),
-        overrides,
-    };
-    (binding, command)
-}
-
-/// The commands every binding stands for when the client is `ClientId(9)`
-/// and looking at session `s`, window `w` and pane `p`.
-fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
-    let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
-    let mut table = vec![
-        (
-            Binding::Detach,
-            Command::DetachClient {
-                client: ClientId(9),
-                from: None,
-            },
-        ),
-        (
-            Binding::SelectWindow(WindowTarget::Last),
-            Command::SelectWindow {
-                session,
-                target: WindowTarget::Last,
-            },
-        ),
-        (
-            Binding::SelectWindowAt(WindowRef::Id(WindowId(99))),
-            Command::SelectWindow {
-                session,
-                target: WindowTarget::Id(window),
-            },
-        ),
-        (
-            Binding::SelectPane(PaneTarget::Next),
-            Command::SelectPane {
-                window,
-                origin: Some(pane),
-                target: PaneTarget::Next,
-            },
-        ),
-        (
-            Binding::ResizePane(Direction::Left, 5),
-            Command::ResizePane {
-                pane,
-                direction: Direction::Left,
-                cells: 5,
-            },
-        ),
-        (Binding::ZoomPane, Command::ZoomPane { window }),
-        (Binding::KillPane(None), Command::KillPane { pane }),
-        (
-            Binding::KillPane(Some(PaneRef::Id(PaneId(99)))),
-            Command::KillPane { pane },
-        ),
-        (
-            Binding::BreakPane { focus: false },
-            Command::BreakPane { pane, focus: false },
-        ),
-        (
-            Binding::Server(ServerBinding::KillServer),
-            Command::KillServer,
-        ),
-    ];
-    table.push(message(pane));
-    table.extend(kills_and_renames(session, window));
-    table
-}
-
-#[test]
-fn command_for_targets_the_focus() {
-    for (s, w, p) in [(1, 2, 3), (4, 5, 6)] {
-        let focus = Focus {
-            session: SessionId(s),
-            window: WindowId(w),
-            pane: PaneId(p),
-        };
-        for (binding, command) in expected(s, w, p) {
-            assert_eq!(command_for(&binding, ATTACHED, focus), Some(command));
-        }
-    }
-}
-
-#[test]
-fn bindings_the_key_handler_owns_have_no_command() {
-    assert_eq!(
-        command_for(&Binding::SendPrefix { second: false }, ATTACHED, FOCUS),
-        None
-    );
-}
-
 #[test]
 fn list_buffers_cannot_be_bound() {
     let err = build("C-b", vec![user("b", Some("list-buffers"))]).expect_err("a read");
@@ -547,34 +401,6 @@ fn buffer_bindings_stand_for_buffer_commands() {
     }
     assert_eq!(paste(None).command(PaneId(3)), pastes("\r"));
     assert_eq!(paste(Some(", ")).command(PaneId(3)), pastes(", "));
-}
-
-#[test]
-fn a_rename_without_a_name_asks_where_it_is_aimed_and_has_no_command() {
-    let session = Binding::RenameSession {
-        target: None,
-        name: None,
-    };
-    let window = Binding::RenameWindow {
-        target: None,
-        name: None,
-    };
-    let named = Binding::RenameWindow {
-        target: None,
-        name: Some("n".into()),
-    };
-    assert_eq!(
-        rename_prompt(&session, FOCUS),
-        Some(Renaming::Session(SessionId(1)))
-    );
-    assert_eq!(
-        rename_prompt(&window, FOCUS),
-        Some(Renaming::Window(WindowId(2)))
-    );
-    assert_eq!(rename_prompt(&named, FOCUS), None);
-    assert_eq!(rename_prompt(&Binding::ZoomPane, FOCUS), None);
-    assert_eq!(command_for(&session, ATTACHED, FOCUS), None);
-    assert_eq!(command_for(&window, ATTACHED, FOCUS), None);
 }
 
 #[test]
@@ -1195,14 +1021,5 @@ fn choose_tree_is_bindable() {
     assert!(matches!(
         keys.get(TableId::PREFIX, &k("b")).map(|b| &b.binding),
         Some(Binding::ChooseTree(_))
-    ));
-    let binding = parse_command("choose-tree").unwrap();
-    let command = command_for(&binding, ATTACHED, FOCUS);
-    assert!(matches!(
-        command,
-        Some(Command::ChooseTree {
-            client: ClientId(9),
-            ..
-        })
     ));
 }
