@@ -140,3 +140,19 @@ fn prefix_bracket_pastes_into_the_pressing_clients_pane() {
     press(&mut wire, 2, b'-');
     assert_eq!(wire.command_line(1, &["list-buffers"]), "");
 }
+
+#[test]
+fn paste_buffer_s_types_control_characters_as_they_are() {
+    let mut wire = detached(test_config(), &["w"]);
+    wire.command_line(1, &["set-buffer", "a\x1b[201~b\x03\nc"]);
+    let mut pasted = |flags: &[&str]| {
+        wire.command_line(1, &[&["paste-buffer"][..], flags].concat());
+        wire.typed(0)
+    };
+    assert_eq!(pasted(&[]), b"a^[[201~b^C\rc");
+    assert_eq!(pasted(&["-S"]), b"a\x1b[201~b\x03\rc");
+    assert_eq!(pasted(&["-S", "-r"]), b"a\x1b[201~b\x03\nc");
+    wire.state.pane_output(PaneId(0), b"\x1b[?2004h");
+    wire.command_line(1, &["pasteb", "-pS"]);
+    assert_eq!(wire.typed(0), b"\x1b[200~a\x1b[201~b\x03\rc\x1b[201~");
+}

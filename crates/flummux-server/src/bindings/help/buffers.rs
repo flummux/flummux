@@ -24,7 +24,7 @@ pub(in crate::bindings) const LIST_BUFFERS: HelpText = HelpText {
 pub(in crate::bindings) const PASTE_BUFFER: HelpText = HelpText {
     group: CommandGroup::Buffers,
     summary: "Type a paste buffer into a pane",
-    usage: &["[-d] [-p] [-r] [-b NAME] [-s SEP] [-t PANE]"],
+    usage: &["[-d] [-p] [-r] [-S] [-b NAME] [-s SEP] [-t PANE]"],
     arguments: &[
         ("-d", "Delete the buffer afterwards"),
         (
@@ -34,6 +34,10 @@ pub(in crate::bindings) const PASTE_BUFFER: HelpText = HelpText {
         (
             "-r",
             "Keep each linefeed, rather than type a carriage return",
+        ),
+        (
+            "-S",
+            "Type control characters as they are, not as visible text",
         ),
         (
             "-b NAME",

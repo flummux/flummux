@@ -57,6 +57,7 @@ pub(super) fn answer(
                 delete,
                 bracket,
                 separator: separator.unwrap_or_else(|| PASTE_SEPARATOR.to_owned()),
+                raw: false,
                 shown: None,
                 pin: None,
             }),

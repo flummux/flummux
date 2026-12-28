@@ -591,6 +591,9 @@ pub enum Command {
         bracket: bool,
         /// What each linefeed of the text is typed as.
         separator: String,
+        /// Whether the text's control characters are typed as they are
+        /// (`-S`), rather than made visible.
+        raw: bool,
         /// For a paste a person is asked to confirm, the text it types as
         /// the person is shown it, empty when there is nothing to paste: the
         /// paste is refused if its buffer holds anything else when it runs.

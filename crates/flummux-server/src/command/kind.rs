@@ -547,6 +547,7 @@ mod tests {
                     delete: false,
                     bracket: true,
                     separator: "\r".into(),
+                    raw: false,
                     shown: None,
                     pin: None,
                 },

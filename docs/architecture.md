@@ -160,6 +160,9 @@ Consequences:
   - use formats in `display-message` and in a start directory (`-c`);
   - read the directory a pane is in (`pane_current_path`), which an agent's
     `list-panes` does not give;
+  - paste as they are the control characters that a paste makes visible
+    (`paste-buffer -S`): an agent's paste always makes them visible, and
+    `send-keys` types them;
   - read a session's user options, which an agent can set but not read,
     whether a window is highlighted (`window_highlight_flag`) and when a
     session was last used (`session_activity`): an agent's listing does not

@@ -687,6 +687,7 @@ fn paste(
         delete,
         bracket,
         separator: separator.to_owned(),
+        raw: false,
         shown: shown.map(str::to_owned),
         pin: None,
     }
@@ -725,6 +726,20 @@ fn rows_using_buffers() -> Vec<Row> {
             paste(P0, Some("gone"), (false, false), "\r", None),
             vec![],
             "paste-buffer %0 (zsh): \"gone\", holding nothing, each newline as \"^M\"",
+        ),
+        (
+            Command::PasteBuffer {
+                pane: P0,
+                name: Some("n".into()),
+                delete: false,
+                bracket: false,
+                separator: "\r".into(),
+                raw: true,
+                shown: Some("\x03".into()),
+                pin: None,
+            },
+            vec![],
+            "paste-buffer %0 (zsh): \"n\", holding \"^C\", its control characters typed as they are, each newline as \"^M\"",
         ),
     ]
 }

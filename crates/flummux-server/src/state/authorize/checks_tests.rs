@@ -66,6 +66,7 @@ fn paste(name: Option<&str>, delete: bool) -> Command {
         delete,
         bracket: true,
         separator: "\r".into(),
+        raw: false,
         shown: None,
         pin: None,
     }

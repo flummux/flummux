@@ -93,6 +93,9 @@ pub(crate) struct PasteBinding {
     /// What each linefeed is typed as (`-s`, or a linefeed for `-r`); a
     /// carriage return when `None`.
     pub(crate) separator: Option<String>,
+    /// Whether the text's control characters are typed as they are (`-S`),
+    /// rather than made visible.
+    pub(crate) raw: bool,
     /// The pane; the current one when `None`.
     pub(crate) target: Option<PaneRef>,
 }
@@ -110,6 +113,7 @@ impl PasteBinding {
                 .as_deref()
                 .unwrap_or(PASTE_SEPARATOR)
                 .to_owned(),
+            raw: self.raw,
             shown: None,
             pin: None,
         }

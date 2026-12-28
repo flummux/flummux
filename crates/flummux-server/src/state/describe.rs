@@ -11,7 +11,7 @@ use crate::command::{
     WindowScope, WindowTarget,
 };
 use crate::copy::CopySearch;
-use crate::model::{Pane, PaneId, WindowId};
+use crate::model::{Pane, PaneId, WindowId, caret_letter};
 use crate::pty::ProcessProbe;
 use crate::session_options::turns_on_destroy_unattached;
 use flummux_protocol::Size;
@@ -161,12 +161,13 @@ impl State {
                 delete,
                 bracket,
                 separator,
+                raw,
                 shown,
                 ..
             } => {
                 let name = name.as_deref();
                 let text = shown.as_deref().unwrap_or_else(|| self.held_text(name));
-                pasting(name, text, *delete, *bracket, separator)
+                pasting(name, text, *delete, *bracket, separator, *raw)
             }
             Command::SetBuffer {
                 name,
@@ -438,13 +439,26 @@ fn buffer_detail(cmd: &Command) -> Option<String> {
 }
 
 /// `: {buffer}, holding {text}` for a paste of the buffer `name` that types
-/// `text`, then how it types each newline, whether it brackets the paste
-/// and whether it deletes the buffer.
-fn pasting(name: Option<&str>, text: &str, delete: bool, bracket: bool, separator: &str) -> String {
+/// `text`, then whether it types control characters as they are, how it
+/// types each newline, whether it brackets the paste and whether it deletes
+/// the buffer.
+fn pasting(
+    name: Option<&str>,
+    text: &str,
+    delete: bool,
+    bracket: bool,
+    separator: &str,
+    raw: bool,
+) -> String {
     let held = if text.is_empty() {
         "nothing".to_owned()
     } else {
         quoted(text)
+    };
+    let controls = if raw {
+        ", its control characters typed as they are"
+    } else {
+        ""
     };
     let bracketed = if bracket {
         ", bracketed if the program asks"
@@ -453,7 +467,7 @@ fn pasting(name: Option<&str>, text: &str, delete: bool, bracket: bool, separato
     };
     let deletes = if delete { ", then deletes it" } else { "" };
     format!(
-        ": {}, holding {held}, each newline as {}{bracketed}{deletes}",
+        ": {}, holding {held}{controls}, each newline as {}{bracketed}{deletes}",
         which_buffer(name),
         quoted(separator)
     )
@@ -735,18 +749,13 @@ fn quoted(text: &str) -> String {
 /// `"` and `\` behind a `\`.
 fn escaped(text: &str) -> String {
     text.chars().fold(String::new(), |mut line, ch| {
-        match ch {
-            '"' | '\\' => {
+        if let Some(letter) = caret_letter(ch) {
+            line.extend(['^', letter]);
+        } else {
+            if matches!(ch, '"' | '\\') {
                 line.push('\\');
-                line.push(ch);
             }
-            '\u{7f}' => line.push_str("^?"),
-            // A C0 control is below 0x20, so adding 0x40 stays ASCII.
-            '\0'..='\u{1f}' => {
-                line.push('^');
-                line.push(char::from(ch as u8 + 0x40));
-            }
-            _ => line.push(ch),
+            line.push(ch);
         }
         line
     })

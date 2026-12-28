@@ -43,21 +43,23 @@ target_tool!(
     concat!(
         "Types a flummux paste buffer into a pane, as tmux paste-buffer does: each linefeed is \
             typed as the separator, a carriage return by default, and the text is wrapped as a \
-            bracketed paste when the pane's program asked for one, with any paste markers inside \
-            it removed. Typing into a shell runs commands as the user. By default ([agents] \
-            input = \"own-panes\") an agent may paste only into panes it created, and a refusal \
-            names the setting. ",
+            bracketed paste when the pane's program asked for one. Other C0 control characters \
+            and DEL are typed as visible text (^[ for escape, ^C for Ctrl-C), but for tab, \
+            carriage return, bell and backspace, so the text cannot end its bracket, or send an \
+            escape or Ctrl-C: use send-keys to type one. The separator is typed as given, so one \
+            that holds a control character sends it, and can end the bracket. Typing into a \
+            shell runs commands as the user. By default ([agents] input = \"own-panes\") an agent may paste only into \
+            panes it created, and a refusal names the setting. ",
         missing_target!(pane),
         "Reading the buffer is kind buffer.read, and deleting it after (delete) kind \
             buffer.write: both allowed on buffers this agent wrote, denied on others by default. \
             The paste is typed whole or not at all: a pane whose input is backed up is busy and \
             nothing is typed. Returns {\"typed\": true, \"output_at\": N} once the paste is \
             queued for the pane, and {\"typed\": false, \"output_at\": N} when there was no \
-            buffer to paste, or nothing was left of its text once its linefeeds were replaced \
-            and, in a bracketed paste, its paste markers removed: nothing was typed, no bracket \
-            markers either, and the buffer is kept even with delete. output_at is the pane's \
-            output cursor when the paste was queued, or at the call when nothing was typed, \
-            and null when you may not read the pane (kind pane.read): \
+            buffer to paste, or nothing was left of its text once its linefeeds were \
+            replaced: nothing was typed, no bracket markers either, and the buffer is kept even \
+            with delete. output_at is the pane's output cursor when the paste was queued, or at \
+            the call when nothing was typed, and null when you may not read the pane (kind pane.read): \
             pass it to wait-for-output as after to read what the paste made the pane print, \
             even before the wait started, from the latest 64 KiB the server keeps.",
     ),
@@ -138,6 +140,8 @@ mod tests {
             "own-panes",
             "buffer.read",
             "bracketed paste",
+            "as visible text",
+            "send-keys",
             "\"output_at\": N",
             "wait-for-output as after",
             "null when you may not read the pane",

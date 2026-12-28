@@ -747,9 +747,8 @@ pub enum AgentReply {
     Pasted {
         /// Whether anything was typed into the pane: `false` when there was
         /// no buffer to paste, or nothing was left of its text once its
-        /// linefeeds were replaced by the separator and, in a bracketed
-        /// paste, its paste markers removed. Then nothing was sent, no
-        /// bracket markers either, and the buffer was kept, even with
+        /// linefeeds were replaced by the separator. Then nothing was sent,
+        /// no bracket markers either, and the buffer was kept, even with
         /// `delete`.
         typed: bool,
         /// The pane's output cursor when the paste was queued, or at the call

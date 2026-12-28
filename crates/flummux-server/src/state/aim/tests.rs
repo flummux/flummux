@@ -248,6 +248,7 @@ fn reads_aim_at_what_their_targets_name() {
             delete: false,
             bracket: true,
             separator: None,
+            raw: false,
             target: Some(target.parse().unwrap()),
         })
     };
@@ -447,6 +448,7 @@ fn family_rows(session: SessionId, window: WindowId, pane: PaneId) -> Vec<(Bindi
         delete: false,
         bracket: true,
         separator: Some(",".into()),
+        raw: true,
         target: None,
     };
     let rotate = Arrange::Rotate {
@@ -471,6 +473,7 @@ fn family_rows(session: SessionId, window: WindowId, pane: PaneId) -> Vec<(Bindi
                 delete: false,
                 bracket: true,
                 separator: ",".into(),
+                raw: true,
                 shown: None,
                 pin: None,
             },
