@@ -425,6 +425,12 @@ cleared as described below. Lines that a program deletes there (DL) are gone, as
 in tmux: a program that scrolls its own display by deleting its top lines pushes
 no output out of the history.
 
+When a pane gets narrower, the rows that wrapping adds take the blank rows
+under the cursor first, and only then do the top rows go into history. tmux
+moves them into history at once. A shell that draws its prompt again after a
+resize can clear only what is on the screen, so half of a wrapped prompt left
+in history would come back as a stale line when the pane grows.
+
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
 screen it returns to the primary one, as in xterm, where tmux stays: `reset`
