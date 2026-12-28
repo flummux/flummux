@@ -123,7 +123,8 @@ impl State {
     ///
     /// [`CommandLineFailure::Refused`] for a binding that only makes sense
     /// for the client that typed it, and [`CommandLineFailure::NoClient`] for
-    /// one that acts on an attached client when there is none.
+    /// a message, the pane numbers, a tree or a `switch-client -t` when that
+    /// session has no attached client. A copy to the clipboard needs none.
     fn command_line_requester(
         &self,
         binding: &Binding,
