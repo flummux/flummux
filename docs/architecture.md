@@ -369,7 +369,8 @@ printed. And with wrap mode off, a wide character in the last column is erased
 whole, where tmux keeps it. In the last two, EL 0 can remove a character that
 tmux keeps, which is a known defect:
 [#347](https://github.com/flummux/flummux/issues/347). The first two hold for BS
-and CUB as well: after a restore at the same width, or when wrap mode was
+and CUB as well: after a restore that puts the cursor past the last column
+again, at the same width or in a pane narrowed in between, or when wrap mode was
 switched on after the row was printed, one step lands on the last character,
 where tmux lands on the one before it. When wrap mode was switched off after the
 row was printed, it is the other way round.
