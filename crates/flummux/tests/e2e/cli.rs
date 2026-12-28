@@ -4,7 +4,7 @@
 
 use rustix::process::{Signal, kill_process};
 
-use crate::harness::{DETACH, Harness, NEW_DETACHED, READY_THEN_CAT};
+use crate::harness::{DETACH, HELD, Harness, NEW_DETACHED, READY_THEN_CAT};
 
 #[tokio::test]
 async fn new_detach_attach_round_trip() {
@@ -122,14 +122,33 @@ async fn new_whose_command_cannot_start_exits_with_why() {
     fails_on_a_terminal(&h, &args, why).await;
 }
 
+const NESTED: &str = "flummux: sessions should be nested with care, unset $FLUMMUX to force";
+
 #[tokio::test]
-async fn nested_attach_is_refused() {
+async fn attaching_to_the_panes_own_server_is_refused_and_starts_none() {
     let h = Harness::new("t4");
-    let mut term = h.run(&[], &[("FLUMMUX", "x")]);
-    term.read_until("sessions should be nested with care, unset $FLUMMUX to force")
+    let own = format!("{},1", h.socket_path().display());
+    let attaching: [&[&str]; 3] = [&[], &["new", "-A", "-s", "work"], &["attach"]];
+    for args in attaching {
+        let mut term = h.run_held_with(args, &[("FLUMMUX", own.as_str())]);
+        let (out, status) = term.release().await;
+        assert_eq!(out, format!("{NESTED}\r\n{HELD}"), "{args:?}");
+        assert_eq!(status.code(), Some(1), "{args:?}");
+        let runtime_dir = h.dir.path().join("flummux");
+        assert!(!runtime_dir.exists(), "{args:?} set something up");
+    }
+}
+
+#[tokio::test]
+async fn attaching_in_a_real_pane_is_refused_with_and_without_dash_l() {
+    const FLUMMUX: &str = env!("CARGO_BIN_EXE_flummux");
+    let h = Harness::new("t4p");
+    let script = format!("{FLUMMUX} attach; {FLUMMUX} new; {FLUMMUX} -L t4p attach; exec cat");
+    h.new_detached_session("work", &script).await;
+    let mut term = h.run_held(&["attach", "-t", "work"]);
+    term.read_until_screen(|rows| rows.iter().filter(|row| *row == NESTED).count() == 3)
         .await;
-    assert_eq!(term.finish().await.code(), Some(1));
-    assert!(!h.socket_path().exists(), "no server was started");
+    h.stop_server_under(term).await;
 }
 
 /// Runs `flummux <args>` as a program in pane `pane` would, and checks it

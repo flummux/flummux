@@ -193,32 +193,35 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             run_server(paths, config()?)
         }
         Command::AttachSession { target } => {
-            refuse_unattachable()?;
+            let server = server()?;
+            refuse_unattachable(&server)?;
             let action = Action::Attach(AttachTarget::Existing { target });
-            run_client(&server()?, &config()?, action)
+            run_client(&server, &config()?, action)
         }
         Command::NewSession(new) if new.detached => {
             run_client(&server()?, &config()?, Action::CreateDetached(new))
         }
         Command::NewSession(new) => {
-            refuse_unattachable()?;
+            let server = server()?;
+            refuse_unattachable(&server)?;
             let target = AttachTarget::New(new.into_request());
-            run_client(&server()?, &config()?, Action::Attach(target))
+            run_client(&server, &config()?, Action::Attach(target))
         }
     }
 }
 
-/// Refuses to attach where that cannot work. The terminal comes first: as in
-/// tmux, input that is not a terminal is reported as that even inside a pane,
-/// where advice on nesting would not help.
-fn refuse_unattachable() -> anyhow::Result<()> {
+/// Refuses to attach to `server` where that cannot work. The terminal comes
+/// first: as in tmux, input that is not a terminal is reported as that even
+/// inside a pane, where advice on nesting would not help.
+fn refuse_unattachable(server: &Server) -> anyhow::Result<()> {
     flummux_client::require_terminal()?;
-    refuse_nesting()
+    refuse_nesting(server)
 }
 
-/// Attaching from inside a pane would draw a session inside itself.
-fn refuse_nesting() -> anyhow::Result<()> {
-    if std::env::var_os(SERVER_VAR).is_some() {
+/// Refuses to attach to `server` from one of its own panes, which could draw
+/// a session inside itself. As in tmux, another server's panes may.
+fn refuse_nesting(server: &Server) -> anyhow::Result<()> {
+    if server.own {
         bail!("sessions should be nested with care, unset ${SERVER_VAR} to force");
     }
     Ok(())

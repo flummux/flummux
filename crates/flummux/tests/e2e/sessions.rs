@@ -201,6 +201,28 @@ async fn only_panes_have_a_pane_id_on_a_server_run_by_hand_in_a_pane() {
     detach_and_stop(&h, term, "0").await;
 }
 
+/// Regression for #232: any `$FLUMMUX`, even an empty one, refused these.
+#[tokio::test]
+async fn attaching_is_refused_only_in_a_pane_of_the_same_server() {
+    let h = Harness::new("nest");
+    let create = ["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT];
+    let attach = ["attach", "-t", "work"];
+    let elsewhere = "/nowhere/flummux/old,1";
+    let cases: [(&[&str], &str); 4] = [
+        (&create, elsewhere),
+        (&attach, elsewhere),
+        (&attach, "x"),
+        (&attach, ""),
+    ];
+    for (args, server) in cases {
+        let mut term = h.run_held_with(args, &[("FLUMMUX", server)]);
+        term.read_until("READY").await;
+        term.write(DETACH).await;
+        term.release_after("[detached (from session work)]").await;
+    }
+    h.stop_server().await;
+}
+
 #[tokio::test]
 async fn the_bar_shows_the_local_time_it_reads() {
     bar_shows("sc", "[%Z%z]", &[("TZ", "FLX-3")], "FLX+0300").await;
