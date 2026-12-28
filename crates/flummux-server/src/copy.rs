@@ -295,6 +295,12 @@ impl CopyMode {
         }
     }
 
+    /// Moves a cursor past its line's text back to where the text lets it
+    /// rest.
+    fn return_to_text(&mut self, ctx: &Ctx<'_>) {
+        self.move_to(self.within_text(self.cursor, ctx.keys), ctx);
+    }
+
     /// `col` moved off the right half of a wide character onto its left.
     fn off_spacer(&self, line: usize, col: u16) -> u16 {
         let cells = self.lines.cells(line);

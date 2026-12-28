@@ -91,10 +91,12 @@ impl CopyMode {
         self.move_to(end, ctx);
     }
 
-    /// Drops the selection. The rectangle setting stays.
-    pub(crate) fn clear_selection(&mut self) {
+    /// Drops the selection, and moves a cursor past the text back to it.
+    /// The rectangle setting stays.
+    pub(crate) fn clear_selection(&mut self, ctx: &Ctx<'_>) {
         self.selection = None;
         self.selections += 1;
+        self.return_to_text(ctx);
     }
 
     /// How many times a selection was started or dropped in this copy
@@ -117,17 +119,13 @@ impl CopyMode {
 
     /// Swaps the anchor and the cursor, and shows the cursor. A swap that
     /// moves the cursor leaves the last search's place, as any cursor move
-    /// does.
+    /// does. With no rectangle selected the cursor is kept to the text.
     pub(crate) fn other_end(&mut self, ctx: &Ctx<'_>) {
         let Some(selection) = &mut self.selection else {
             return;
         };
-        let moved = selection.anchor != self.cursor;
-        std::mem::swap(&mut selection.anchor, &mut self.cursor);
-        if moved {
-            self.leave_search_place();
-        }
-        self.fit(ctx.rows);
+        let anchor = std::mem::replace(&mut selection.anchor, self.cursor);
+        self.move_to(anchor, ctx);
     }
 
     /// The selection, if there is one.
@@ -205,7 +203,7 @@ mod tests {
         c.begin_selection();
         let selection = c.selection().map(|s| (s.anchor, s.lines));
         assert_eq!(selection, Some((Pos { line: 0, col: 1 }, false)));
-        c.clear_selection();
+        c.clear_selection(&vi);
         assert_eq!(c.selection(), None);
     }
 
@@ -214,7 +212,7 @@ mod tests {
         let mut c = copy_of(20, 3, 0, b"abcd");
         c.set_rect(true);
         c.begin_selection();
-        c.clear_selection();
+        c.clear_selection(&ctx(3, ModeKeys::Emacs));
         assert!(c.rect());
         c.set_rect(false);
         assert!(!c.rect());

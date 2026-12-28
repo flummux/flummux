@@ -158,7 +158,7 @@ fn a_selection_wins_over_the_match_even_when_empty() {
     let (mut c, emacs) = landed(20, "one two", "two", Down, ModeKeys::Emacs);
     c.begin_selection();
     assert_eq!(copied(&mut c, &emacs), "");
-    c.clear_selection();
+    c.clear_selection(&emacs);
     assert_eq!(copied(&mut c, &emacs), "two");
 }
 

@@ -145,3 +145,56 @@ fn the_setting_without_a_selection_frees_no_cursor() {
         assert_eq!(c.cursor(), at(1, col), "{keys:?}");
     }
 }
+
+#[test]
+fn the_cursor_goes_back_to_the_text_when_a_rectangle_ends() {
+    for (keys, end) in [(ModeKeys::Vi, 1), (ModeKeys::Emacs, 2)] {
+        for name in [
+            "rectangle-off",
+            "rectangle-toggle",
+            "clear-selection",
+            "select-line",
+            "select-word",
+        ] {
+            let mut c = rect_of(12, TABLE, keys, (0, 2), (1, 6));
+            let action = CopyAction::from_name(name).unwrap();
+            c.act(action, 1, &ctx(3, keys), PERSON);
+            assert_eq!(c.cursor(), at(1, end), "{name}, {keys:?}");
+        }
+    }
+}
+
+#[test]
+fn select_word_past_the_text_takes_the_lines_last_word_under_vi_keys() {
+    let mut c = rect_of(12, TABLE, ModeKeys::Vi, (0, 2), (1, 6));
+    c.act(CopyAction::SelectWord, 1, &ctx(3, ModeKeys::Vi), PERSON);
+    assert_eq!(c.selection_text(ModeKeys::Vi, usize::MAX), "ab");
+}
+
+#[test]
+fn other_end_brings_the_cursor_back_once_the_rectangle_is_off() {
+    for (keys, end) in [(ModeKeys::Vi, 1), (ModeKeys::Emacs, 2)] {
+        for off in ["rectangle-off", "rectangle-toggle"] {
+            let mut c = rect_of(12, TABLE, keys, (0, 2), (1, 6));
+            for name in ["other-end", off, "other-end"] {
+                let action = CopyAction::from_name(name).unwrap();
+                c.act(action, 1, &ctx(3, keys), PERSON);
+            }
+            assert_eq!(c.cursor(), at(1, end), "{off}, {keys:?}");
+        }
+    }
+}
+
+#[test]
+fn other_end_moves_an_entry_cursor_past_the_text_only_with_a_selection() {
+    for (keys, end) in [(ModeKeys::Vi, 1), (ModeKeys::Emacs, 2)] {
+        let k = ctx(3, keys);
+        let mut c = copy_of(12, 3, 0, b"abcdefgh\r\nab");
+        c.other_end(&k);
+        assert_eq!(c.cursor(), at(1, 2), "no selection, {keys:?}");
+        c.begin_selection();
+        c.motion(Motion::CursorUp, &k);
+        c.other_end(&k);
+        assert_eq!(c.cursor(), at(1, end), "{keys:?}");
+    }
+}

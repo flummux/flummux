@@ -284,7 +284,8 @@ impl CopyMode {
     /// Runs `action`. A motion runs `count` times, stopping once nothing
     /// moves; any other action runs once. Copies copy nothing themselves:
     /// they give the text, built only until it is longer than `limits`
-    /// allow. With `-e`, scrolling down to the bottom ends copy mode.
+    /// allow. With `-e`, scrolling down to the bottom ends copy mode. An
+    /// action that ends a rectangle brings a cursor past the text back to it.
     pub(crate) fn act(
         &mut self,
         action: CopyAction,
@@ -295,14 +296,25 @@ impl CopyMode {
         match action {
             CopyAction::Move(motion) => return self.repeat(motion, count, ctx),
             CopyAction::BeginSelection => self.begin_selection(),
-            CopyAction::ClearSelection => self.clear_selection(),
-            CopyAction::SelectLine => self.select_line(),
-            CopyAction::SelectWord => self.select_word(ctx),
-            CopyAction::Rect(change) => self.set_rect(match change {
-                RectChange::Toggle => !self.rect(),
-                RectChange::On => true,
-                RectChange::Off => false,
-            }),
+            CopyAction::ClearSelection => self.clear_selection(ctx),
+            CopyAction::SelectLine => {
+                self.return_to_text(ctx);
+                self.select_line();
+            }
+            CopyAction::SelectWord => {
+                self.return_to_text(ctx);
+                self.select_word(ctx);
+            }
+            CopyAction::Rect(change) => {
+                self.set_rect(match change {
+                    RectChange::Toggle => !self.rect(),
+                    RectChange::On => true,
+                    RectChange::Off => false,
+                });
+                if !self.rect() {
+                    self.return_to_text(ctx);
+                }
+            }
             CopyAction::OtherEnd => self.other_end(ctx),
             CopyAction::Cancel => return Acted::Left,
             CopyAction::Copy(what) => return self.copied(what, ctx, limits),
