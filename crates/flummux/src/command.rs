@@ -51,8 +51,8 @@ pub(crate) struct Target {
     pub(crate) socket: PathBuf,
     /// The pane `$FLUMMUX_PANE` names, when that pane belongs to the server.
     pub(crate) pane: Option<u32>,
-    /// Whether the socket is the one the pane's own `$FLUMMUX` names, which
-    /// is a server that is already running.
+    /// Whether the socket is the one the pane's own `$FLUMMUX` names. That
+    /// server ran when the pane started and may be gone since.
     pub(crate) own_server: bool,
 }
 
