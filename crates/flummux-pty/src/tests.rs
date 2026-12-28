@@ -442,10 +442,10 @@ async fn the_directory_follows_the_foreground_process() {
     wait(&mut child).await;
 }
 
-/// The directory a probe gives while a shell started in `/usr` runs `job` in
+/// What `read` gives of a probe while a shell started in `/usr` runs `job` in
 /// the foreground, in a process group of its own. `job` prints `ready` and
 /// then waits.
-async fn directory_during(job: &str) -> Option<String> {
+async fn probed_during(job: &str, read: fn(&ForegroundProbe) -> Option<String>) -> Option<String> {
     let mut cmd = command(&["/bin/sh", "-c", &format!("set -m; {job}; :")]);
     cmd.cwd = Some("/usr".into());
     let (pty, mut child) = spawn(&cmd, SIZE).unwrap();
@@ -453,22 +453,43 @@ async fn directory_during(job: &str) -> Option<String> {
     let (mut reader, writer) = pty.split();
     read_until(&mut reader, "ready", 1).await;
     assert_ne!(probe.group(), child.id(), "the job has its own group");
-    let directory = probe.directory();
+    let answer = read(&probe);
     drop((reader, writer));
     wait(&mut child).await;
-    directory
+    answer
 }
 
 #[tokio::test]
 async fn a_jobs_directory_comes_before_the_shells() {
     let job = "(cd bin; printf ready; read _ </dev/tty)";
-    assert_eq!(directory_during(job).await.as_deref(), Some("/usr/bin"));
+    let directory = probed_during(job, ForegroundProbe::directory).await;
+    assert_eq!(directory.as_deref(), Some("/usr/bin"));
 }
 
 #[tokio::test]
 async fn the_shells_directory_stands_in_for_a_pipelines_ended_first_program() {
     let job = "true | { read _; cd bin; printf ready; read _ </dev/tty; }";
-    assert_eq!(directory_during(job).await.as_deref(), Some("/usr"));
+    let directory = probed_during(job, ForegroundProbe::directory).await;
+    assert_eq!(directory.as_deref(), Some("/usr"));
+}
+
+#[tokio::test]
+async fn a_jobs_name_comes_before_the_shells() {
+    let job = r#"awk 'BEGIN { printf "ready"; fflush(); getline < "/dev/tty" }'"#;
+    let name = probed_during(job, ForegroundProbe::command).await;
+    assert_eq!(name.as_deref(), Some("awk"));
+}
+
+/// Linux still names a program that has ended until its parent reaps it, so
+/// the job waits for that before it prints `ready`.
+#[tokio::test]
+async fn the_shells_name_stands_in_for_a_pipelines_ended_first_program() {
+    let subshell = "(printf ready; read _ </dev/tty)";
+    let shell = probed_during(subshell, ForegroundProbe::command).await;
+    assert!(shell.is_some());
+    let job = "sh -c 'echo $$' | { read first; while kill -0 $first 2>/dev/null; do :; done; \
+               printf ready; read _ </dev/tty; }";
+    assert_eq!(probed_during(job, ForegroundProbe::command).await, shell);
 }
 
 #[tokio::test]
@@ -489,6 +510,7 @@ async fn a_probe_does_not_keep_the_master_open() {
     let probe = pty.foreground();
     drop(pty.split());
     wait(&mut child).await;
+    assert_eq!(probe.command(), None);
     assert_eq!(probe.group(), None);
     assert_eq!(probe.directory(), None);
 }

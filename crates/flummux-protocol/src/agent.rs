@@ -844,8 +844,9 @@ pub struct PaneInfo {
     /// bytes as set; empty until it sets one. The server sends each control,
     /// bidi formatting or zero-width character in it as U+FFFD.
     pub title: String,
-    /// The foreground process's name, when known. The server sends each
-    /// control, bidi formatting or zero-width character in it as U+FFFD.
+    /// The name of the foreground process or, when that cannot be read, of the
+    /// process the pane started, when known. The server sends each control,
+    /// bidi formatting or zero-width character in it as U+FFFD.
     pub command: Option<String>,
     /// The id of the process the pane started, once it has started (tmux
     /// `pane_pid`).

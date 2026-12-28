@@ -12,15 +12,16 @@ use crate::floating::Renaming;
 use crate::model::{Focus, PaneId};
 
 impl State {
-    /// The name of the process in `pane`'s foreground, if it can be read.
+    /// The name of the process in `pane`'s foreground or, when that cannot be
+    /// read, of the one the pane started, if either can be read.
     pub(crate) fn pane_command(&self, pane: PaneId) -> Option<String> {
         self.probe(pane)?.command()
     }
 
     /// The binding that runs for `binding` when a client is looking at
     /// `focus`: `binding` itself, or the branch of each `if-pane-command` that
-    /// the active pane's foreground process selects. `None` when the branch
-    /// taken is missing. A process whose name cannot be read matches nothing.
+    /// the active pane's command ([`State::pane_command`]) selects. `None` when
+    /// the branch taken is missing. A pane with no name to read matches nothing.
     pub(crate) fn resolve_binding<'a>(
         &self,
         binding: &'a Binding,

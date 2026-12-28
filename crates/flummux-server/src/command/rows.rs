@@ -11,7 +11,7 @@ use crate::model::{AgentId, PaneExit, PaneId, SessionId, WindowId};
 /// the state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaneFields {
-    /// Whether to read each pane's foreground process name into
+    /// Whether to read the name of each pane's command into
     /// [`PaneRow::command`].
     pub current_command: bool,
     /// Whether to read the directory each pane is in into [`PaneRow::path`].
@@ -25,7 +25,7 @@ impl PaneFields {
         current_path: true,
     };
 
-    /// The foreground process name alone.
+    /// The command's name alone.
     pub const CURRENT_COMMAND: PaneFields = PaneFields {
         current_command: true,
         current_path: false,
@@ -109,8 +109,9 @@ pub struct PaneRow {
     pub active: bool,
     /// The size the pane's program and screen last accepted.
     pub size: Size,
-    /// The name of the pane's foreground process, when it is known and the
-    /// listing asked for it ([`PaneFields::current_command`]).
+    /// The name of the pane's foreground process or, when that cannot be read,
+    /// of the process the pane started, when it is known and the listing asked
+    /// for it ([`PaneFields::current_command`]).
     pub command: Option<String>,
     /// The directory the pane is in, when it can be read and the listing asked
     /// for it ([`PaneFields::current_path`]).

@@ -131,10 +131,10 @@ pub(crate) enum Binding {
     DisplayPanes,
     /// Type these keys and text into the active pane.
     SendKeys(Vec<SendKey>),
-    /// Run `then` when the active pane's foreground process matches
-    /// `pattern`, else `otherwise`, if there is one.
+    /// Run `then` when the active pane's command matches `pattern`, else
+    /// `otherwise`, if there is one.
     IfPaneCommand {
-        /// What the process's name must match.
+        /// What the command's name must match.
         pattern: PanePattern,
         /// What to do on a match.
         then: Box<Binding>,

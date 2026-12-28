@@ -9,11 +9,10 @@
 //! reply comes later, from the registry of pending replies, once the wait
 //! ends, or at once when the pane is already dead.
 //!
-//! An agent's pane listing always asks for the name of each pane's foreground
-//! process, a system call per pane, and never for the directory it is in,
-//! which its reply does not hold. The longest listing
-//! (4096 panes) holds the server for about 20 ms (measured on an Apple M2,
-//! release build).
+//! An agent's pane listing always asks for the name of each pane's command,
+//! which takes system calls for every pane, and never for the directory it is
+//! in, which its reply does not hold. The longest listing (4096 panes) holds
+//! the server for about 20 ms (measured on an Apple M2, release build).
 
 use flummux_protocol::{
     AgentReply, AgentRequest, PaneInfo, PanesOf, SessionInfo, WindowInfo, WindowsOf,
