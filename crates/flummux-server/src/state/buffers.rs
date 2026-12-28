@@ -134,9 +134,9 @@ impl State {
     /// bracketed paste markers when `bracket` and the pane's program asked
     /// for them. With `delete`, deletes the buffer once it is queued. With no
     /// buffer named and none to paste, or when nothing is left of the text
-    /// once its linefeeds are replaced and, in a bracketed paste, its paste
-    /// markers removed, nothing is queued, no markers either, and the buffer
-    /// is kept even with `delete`. A paste longer than a pane's input backlog, separators
+    /// once its linefeeds are replaced, nothing is queued, no markers either,
+    /// and the buffer is kept even with `delete`. A paste longer than a
+    /// pane's input backlog, separators and visible control characters
     /// counted, is refused as busy before it is built, as typing it would be
     /// refused. A dead pane, or one whose respawn waits, refuses the paste as
     /// it refuses typing, before any buffer is looked up, and the buffer is
@@ -382,14 +382,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn paste_into_a_bracketed_pane_wraps_and_strips() {
+    fn paste_into_a_bracketed_pane_wraps_visible_text() {
         let mut h = Harness::with_session();
         h.state.pane_output(P0, b"\x1b[?2004h");
         h.run(human(1), set(None, "a\x1b[201~b")).unwrap();
         h.run(human(1), bracketed(0, None)).unwrap();
-        assert_eq!(h.typed(0).concat(), b"\x1b[200~ab\x1b[201~");
+        assert_eq!(h.typed(0).concat(), b"\x1b[200~a^[[201~b\x1b[201~");
         h.run(human(1), paste(0, None, false)).unwrap();
-        assert_eq!(h.typed(0).concat(), b"a\x1b[201~b");
+        assert_eq!(h.typed(0).concat(), b"a^[[201~b");
     }
 
     #[test]
@@ -397,7 +397,7 @@ pub(super) mod tests {
         let mut h = Harness::with_session();
         h.run(human(1), set(None, "a\x1b[201~b")).unwrap();
         h.run(human(1), bracketed(0, None)).unwrap();
-        assert_eq!(h.typed(0).concat(), b"a\x1b[201~b");
+        assert_eq!(h.typed(0).concat(), b"a^[[201~b");
     }
 
     #[test]

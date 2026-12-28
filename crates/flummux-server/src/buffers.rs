@@ -7,7 +7,7 @@
 
 use flummux_protocol::excerpt;
 
-use crate::model::AgentId;
+use crate::model::{AgentId, caret_letter};
 use crate::state::is_safe_name;
 
 /// The most text one buffer holds, in bytes.
@@ -463,44 +463,49 @@ fn pasted_len(text: &str, separator: &str) -> usize {
     (text.len() - linefeeds).saturating_add(linefeeds.saturating_mul(separator.len()))
 }
 
-/// The bytes that pasting `text` types: each linefeed replaced by
-/// `separator`, and with `bracket` the whole wrapped in the bracketed paste
-/// markers, after every marker inside it is removed, so that the paste
-/// cannot end its bracket early and have the rest run as typed commands.
-/// Empty, with no markers, when nothing is left between them, so that a
-/// paste of nothing types nothing whether or not it is bracketed. `None`,
-/// with nothing built, when the text with its separators is longer
-/// than `max` bytes: a short buffer of linefeeds and a long separator would
-/// otherwise ask for more memory than there is.
+/// `text` with its control characters, C0 and DEL, in caret notation (`^[`
+/// for escape), as tmux makes them for a paste: a linefeed, which the
+/// separator replaces, tab, carriage return, bell and backspace stay as they
+/// are.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match caret_letter(c) {
+            Some(letter) if !matches!(c, '\n' | '\t' | '\r' | '\x07' | '\x08') => {
+                out.extend(['^', letter]);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The bytes that pasting `text` types: its control characters made
+/// [`visible`], then each linefeed replaced by `separator`, which is typed
+/// exactly as given, and with `bracket` the whole wrapped in the bracketed
+/// paste markers. No escape of the text is left to end that bracket early
+/// and have the rest run as typed commands. Empty, with no markers, when
+/// nothing is left between them, so that a paste of nothing types nothing
+/// whether or not it is bracketed. `None` when the visible text with its
+/// separators is longer than `max` bytes, found before any separator is put
+/// in: a short buffer of linefeeds and a long separator would otherwise ask
+/// for more memory than there is, where the visible text is at most twice
+/// the buffer.
 pub(crate) fn paste_bytes(
     text: &str,
     separator: &str,
     bracket: bool,
     max: usize,
 ) -> Option<Vec<u8>> {
-    if pasted_len(text, separator) > max {
+    let text = visible(text);
+    if pasted_len(&text, separator) > max {
         return None;
     }
-    let separated = text.replace('\n', separator);
-    if !bracket {
-        return Some(separated.into_bytes());
+    let separated = text.replace('\n', separator).into_bytes();
+    if !bracket || separated.is_empty() {
+        return Some(separated);
     }
-    let mut out = Vec::with_capacity(separated.len() + PASTE_START.len() + PASTE_END.len());
-    out.extend_from_slice(PASTE_START);
-    for &byte in separated.as_bytes() {
-        out.push(byte);
-        if let Some(marker) = [PASTE_START, PASTE_END]
-            .into_iter()
-            .find(|marker| out.ends_with(marker))
-        {
-            out.truncate(out.len() - marker.len());
-        }
-    }
-    if out.len() == PASTE_START.len() {
-        return Some(Vec::new());
-    }
-    out.extend_from_slice(PASTE_END);
-    Some(out)
+    Some([PASTE_START, &separated, PASTE_END].concat())
 }
 
 #[cfg(test)]
@@ -1141,27 +1146,46 @@ mod tests {
     }
 
     #[test]
-    fn bracketed_paste_strips_inner_markers() {
+    fn paste_bytes_makes_control_characters_visible() {
+        assert_eq!(pasted("aX\x1b[AY\x03Z", "\r", false), b"aX^[[AY^CZ");
+        let controls: String = ('\0'..='\x1f').chain(['\x7f']).collect();
+        let typed = b"^@^A^B^C^D^E^F\x07\x08\t\r^K^L\r^N^O^P^Q^R^S^T^U^V^W^X^Y^Z^[^\\^]^^^_^?";
+        assert_eq!(pasted(&controls, "\r", false), typed);
+        assert_eq!(pasted("a\r\nb\r\n", "\r", false), b"a\r\rb\r\r");
+    }
+
+    #[test]
+    fn paste_bytes_leaves_other_text_alone() {
+        let text = "\tif a \\ \"b\" $x ~ é漢👩\u{200d}👧\u{202e}\u{80}\u{9b} ";
+        assert_eq!(pasted(text, "\r", false), text.as_bytes());
+    }
+
+    #[test]
+    fn a_separator_is_typed_as_it_is() {
+        assert_eq!(pasted("\x1b\nb", "\x1b\x03", false), b"^[\x1b\x03b");
+        assert_eq!(
+            pasted("a\nb", "\x1b[201~", true),
+            b"\x1b[200~a\x1b[201~b\x1b[201~"
+        );
+    }
+
+    #[test]
+    fn text_cannot_end_its_bracket() {
         assert_eq!(
             pasted("ls\x1b[201~rm -rf ~\x1b[200~", "\r", true),
-            b"\x1b[200~lsrm -rf ~\x1b[201~"
+            b"\x1b[200~ls^[[201~rm -rf ~^[[200~\x1b[201~"
         );
-        assert_eq!(pasted("\x1b[201~", "\r", false), b"\x1b[201~");
+        assert_eq!(
+            pasted("\x1b[201\nx", "~", true),
+            b"\x1b[200~^[[201~x\x1b[201~"
+        );
     }
 
     #[test]
     fn a_bracketed_paste_of_nothing_is_nothing() {
         let nothing: &[u8] = b"";
-        assert_eq!(pasted("\x1b[20\x1b[201~1~", "\r", true), nothing);
-        assert_eq!(pasted("\x1b[201\n", "~", true), nothing);
         assert_eq!(pasted("\n\n", "", true), nothing);
-        assert_eq!(pasted("\x1b[201~", "\r", true), nothing);
-    }
-
-    #[test]
-    fn bracketed_paste_strips_markers_the_separator_makes() {
-        assert_eq!(pasted("a\nb", "\x1b[201~", true), b"\x1b[200~ab\x1b[201~");
-        assert_eq!(pasted("\x1b[201\nx", "~", true), b"\x1b[200~x\x1b[201~");
+        assert_eq!(pasted("", "\r", true), nothing);
     }
 
     #[test]
@@ -1172,6 +1196,8 @@ mod tests {
             Some(16)
         );
         assert_eq!(paste_bytes("a\nb", ", ", false, 3), None);
+        assert_eq!(paste_bytes("\x1b", "\r", false, 2), Some(b"^[".to_vec()));
+        assert_eq!(paste_bytes("\x1b", "\r", false, 1), None);
         let lines = "\n".repeat(MAX_BUFFER_BYTES);
         let separator = "x".repeat(MAX_BUFFER_BYTES);
         assert_eq!(

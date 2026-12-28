@@ -107,6 +107,16 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
 }
 
 #[test]
+fn an_agents_paste_makes_control_characters_visible() {
+    let mut c = Clerk::new("", false);
+    c.wire.state.pane_output(PaneId(1), b"\x1b[?2004h");
+    c.wire.typed(1);
+    c.set(Some("mine"), "a\x1b[201~b\x03", false).unwrap();
+    c.ask(paste(Some(1), "mine")).unwrap();
+    assert_eq!(c.wire.typed(1), b"\x1b[200~a^[[201~b^C\x1b[201~");
+}
+
+#[test]
 fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
     for (agents, pane, output_at) in CURSOR_ROWS {
         let mut c = Clerk::new(agents, false);

@@ -74,6 +74,12 @@ pub(crate) fn is_hidden(c: char) -> bool {
     c.is_control() || BIDI_FORMATTING.contains(&c) || ZERO_WIDTH.contains(&c)
 }
 
+/// What caret notation writes after `^` for `c`, a C0 control character or
+/// DEL (`[` for escape, `?` for DEL); `None` for any other character.
+pub(crate) fn caret_letter(c: char) -> Option<char> {
+    c.is_ascii_control().then(|| char::from(c as u8 ^ 0x40))
+}
+
 /// `text`, set by a program in a pane, with each [`is_hidden`] character
 /// made U+FFFD, for an agent, whose host may show it to a person.
 pub(crate) fn hidden_marked(text: String) -> String {

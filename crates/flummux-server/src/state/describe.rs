@@ -11,7 +11,7 @@ use crate::command::{
     WindowScope, WindowTarget,
 };
 use crate::copy::CopySearch;
-use crate::model::{Pane, PaneId, WindowId};
+use crate::model::{Pane, PaneId, WindowId, caret_letter};
 use crate::pty::ProcessProbe;
 use crate::session_options::turns_on_destroy_unattached;
 use flummux_protocol::Size;
@@ -735,18 +735,13 @@ fn quoted(text: &str) -> String {
 /// `"` and `\` behind a `\`.
 fn escaped(text: &str) -> String {
     text.chars().fold(String::new(), |mut line, ch| {
-        match ch {
-            '"' | '\\' => {
+        if let Some(letter) = caret_letter(ch) {
+            line.extend(['^', letter]);
+        } else {
+            if matches!(ch, '"' | '\\') {
                 line.push('\\');
-                line.push(ch);
             }
-            '\u{7f}' => line.push_str("^?"),
-            // A C0 control is below 0x20, so adding 0x40 stays ASCII.
-            '\0'..='\u{1f}' => {
-                line.push('^');
-                line.push(char::from(ch as u8 + 0x40));
-            }
-            _ => line.push(ch),
+            line.push(ch);
         }
         line
     })
