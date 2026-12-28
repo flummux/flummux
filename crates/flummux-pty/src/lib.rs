@@ -102,8 +102,8 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// A probe for the name and directory of the process in the PTY's
-    /// foreground. Take it before [`Pty::split`]; it does not keep the master
+    /// A probe for the process in the PTY's foreground and the directory the
+    /// PTY is in. Take it before [`Pty::split`]; it does not keep the master
     /// open.
     pub fn foreground(&self) -> ForegroundProbe {
         ForegroundProbe::new(&self.master)

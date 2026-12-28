@@ -14,7 +14,8 @@ use crate::io::Master;
 
 /// Reads which process group is in the foreground of a PTY, and its leader's
 /// name and working directory, as tmux's `#{pane_current_command}` and
-/// `#{pane_current_path}` do.
+/// `#{pane_current_path}` do. When that directory cannot be read, it reads the
+/// session leader's, which tmux does on Linux only.
 ///
 /// It does not keep the PTY's master open: once the master is closed it finds
 /// no foreground group.
@@ -42,10 +43,11 @@ impl ForegroundProbe {
         process_name(self.leader()?.as_raw_nonzero().get())
     }
 
-    /// The working directory of the foreground process group's leader, or
-    /// `None` when the terminal has no foreground group or is closed, or the
-    /// leader belongs to another user or has exited, which it can do while
-    /// the rest of its pipeline runs (`git log | less`).
+    /// The working directory of the foreground process group's leader. When it
+    /// cannot be read, because the leader belongs to another user or has exited
+    /// while the rest of its pipeline runs (`git log | less`), it is that of
+    /// the session's leader, the PTY's child. `None` when neither can be read
+    /// or the terminal is closed.
     ///
     /// The path is the kernel's, so symbolic links are resolved, and invalid
     /// UTF-8 in it becomes `\u{FFFD}`. A deleted directory gives its old path,
@@ -55,7 +57,10 @@ impl ForegroundProbe {
     /// On macOS the call can wait for the directory's file system, such as a
     /// network mount that does not answer.
     pub fn directory(&self) -> Option<String> {
-        process_directory(self.leader()?.as_raw_nonzero().get())
+        let directory = |leader: Pid| process_directory(leader.as_raw_nonzero().get());
+        self.leader()
+            .and_then(directory)
+            .or_else(|| self.session_leader().and_then(directory))
     }
 
     /// The id of the foreground process group, or `None` when the terminal
@@ -69,6 +74,12 @@ impl ForegroundProbe {
     /// The foreground process group's id, which is its leader's pid.
     fn leader(&self) -> Option<Pid> {
         rustix::termios::tcgetpgrp(self.master.upgrade()?.get_ref()).ok()
+    }
+
+    /// The pid of the leader of the session the terminal controls: the PTY's
+    /// child, a pane's shell.
+    fn session_leader(&self) -> Option<Pid> {
+        rustix::termios::tcgetsid(self.master.upgrade()?.get_ref()).ok()
     }
 }
 

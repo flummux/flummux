@@ -14,8 +14,7 @@ pub struct PaneFields {
     /// Whether to read each pane's foreground process name into
     /// [`PaneRow::command`].
     pub current_command: bool,
-    /// Whether to read the directory each pane's foreground process is in
-    /// into [`PaneRow::path`].
+    /// Whether to read the directory each pane is in into [`PaneRow::path`].
     pub current_path: bool,
 }
 
@@ -113,8 +112,8 @@ pub struct PaneRow {
     /// The name of the pane's foreground process, when it is known and the
     /// listing asked for it ([`PaneFields::current_command`]).
     pub command: Option<String>,
-    /// The working directory of the pane's foreground process, when it can be
-    /// read and the listing asked for it ([`PaneFields::current_path`]).
+    /// The directory the pane is in, when it can be read and the listing asked
+    /// for it ([`PaneFields::current_path`]).
     pub path: Option<String>,
     /// The pane's process id, once it has started.
     pub pid: Option<u32>,
