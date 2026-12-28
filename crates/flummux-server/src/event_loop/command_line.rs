@@ -14,9 +14,7 @@ mod output;
 use self::output::output;
 use super::request::human;
 use crate::bindings::{Binding, BufferBinding, CommandLineError, parse_args};
-use crate::command::{
-    Command, CommandError, Outcome, PaneFields, PaneScope, Requester, WindowScope,
-};
+use crate::command::{Command, CommandError, Outcome, Requester};
 use crate::format::Format;
 use crate::model::{ClientId, Focus, PaneId};
 use crate::state::{StartReply, State};
@@ -124,7 +122,7 @@ impl State {
         focus: Focus,
     ) -> Result<Requester, CommandLineFailure> {
         Ok(match binding {
-            Binding::DisplayMessage { print: false, .. }
+            Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
             | Binding::ChooseTree(_)
             | Binding::SwitchSession(_) => {
@@ -167,21 +165,7 @@ impl State {
 /// and a `set-buffer -w`, which need a pane and a session.
 fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
     match binding {
-        Binding::SourceFile(path) => Some(Command::SourceFile {
-            path: path.clone(),
-            requester: Some(Requester::Cli(client)),
-        }),
-        Binding::KillServer => Some(Command::KillServer),
-        Binding::ListSessions(_) => Some(Command::ListSessions),
-        Binding::ListWindows { all: true, .. } => Some(Command::ListWindows {
-            scope: WindowScope::All,
-        }),
-        Binding::ListPanes {
-            all: true, format, ..
-        } => Some(Command::ListPanes {
-            scope: PaneScope::All,
-            fields: PaneFields::written_by(format.as_ref()),
-        }),
+        Binding::Server(server) => Some(server.command(Requester::Cli(client))),
         Binding::Buffer(buffer) if buffer.is_unaimed() => {
             buffer.command(Requester::Cli(client), None)
         }
@@ -203,19 +187,21 @@ fn refused(binding: &Binding) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings::{ReadBinding, ServerBinding};
+    use crate::command::{PaneFields, PaneScope, WindowScope};
 
     #[test]
     fn only_reloads_kill_server_and_the_lists_of_everything_need_no_focus() {
-        let windows = |all| Binding::ListWindows {
-            all,
+        let windows = Binding::Read(ReadBinding::ListWindows {
             target: None,
             format: None,
-        };
-        let panes = |all, session| Binding::ListPanes {
-            all,
-            session,
-            target: None,
-            format: None,
+        });
+        let panes = |session| {
+            Binding::Read(ReadBinding::ListPanes {
+                session,
+                target: None,
+                format: None,
+            })
         };
         let all_windows = Command::ListWindows {
             scope: WindowScope::All,
@@ -224,21 +210,25 @@ mod tests {
             scope: PaneScope::All,
             fields: PaneFields::NONE,
         };
+        let server = Binding::Server;
         let client = ClientId(1);
         let reload = Command::SourceFile {
             path: None,
             requester: Some(Requester::Cli(client)),
         };
         let table = [
-            (Binding::SourceFile(None), Some(reload)),
-            (Binding::KillServer, Some(Command::KillServer)),
-            (Binding::ListSessions(None), Some(Command::ListSessions)),
-            (windows(true), Some(all_windows)),
-            (windows(false), None),
-            (panes(true, false), Some(all_panes)),
-            (panes(false, true), None),
-            (panes(false, false), None),
-            (Binding::HasSession(None), None),
+            (server(ServerBinding::SourceFile(None)), Some(reload)),
+            (server(ServerBinding::KillServer), Some(Command::KillServer)),
+            (
+                server(ServerBinding::ListSessions(None)),
+                Some(Command::ListSessions),
+            ),
+            (server(ServerBinding::ListWindows(None)), Some(all_windows)),
+            (windows, None),
+            (server(ServerBinding::ListPanes(None)), Some(all_panes)),
+            (panes(true), None),
+            (panes(false), None),
+            (Binding::Read(ReadBinding::HasSession(None)), None),
             (Binding::KillSession(None), None),
             (Binding::ZoomPane, None),
         ];

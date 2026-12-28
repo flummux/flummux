@@ -101,6 +101,19 @@ fn a_script_reads_what_it_names() {
 }
 
 #[test]
+fn a_branch_prints_what_it_reads() {
+    let mut state = one_session(Limits::default(), "w", b"");
+    for (branch, expected) in [
+        ("display-message -p -t %0 '#{pane_id}'", "%0\n"),
+        ("list-panes -a -F '#{pane_id}'", "%0\n"),
+        ("list-windows -a -F '#{session_name}'", "w\n"),
+    ] {
+        let line = ["if-pane-command", "^nomatch$", "kill-server", branch];
+        assert_eq!(printed(&mut state, &line, None), expected, "{branch}");
+    }
+}
+
+#[test]
 fn an_empty_server_lists_nothing_and_refuses_the_rest() {
     let mut state = empty_state(Limits::default());
     for line in [

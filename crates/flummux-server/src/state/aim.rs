@@ -138,7 +138,7 @@ impl State {
 mod tests {
     use super::super::harness::{Harness, P0, P2, P3};
     use super::*;
-    use crate::bindings::{BufferBinding, SessionRef, WindowRef};
+    use crate::bindings::{BufferBinding, ReadBinding, ServerBinding, SessionRef, WindowRef};
     use crate::command::{Axis, CaptureRange};
     use crate::model::{SessionId, WindowId};
 
@@ -329,24 +329,27 @@ mod tests {
     fn reads_aim_at_what_their_targets_name() {
         let (h, current, second) = targets();
         let session = |name: &str| Some(SessionRef::Name(name.to_owned()));
-        let windows = |target| Binding::ListWindows {
-            all: false,
-            target,
-            format: None,
+        let windows = |target| {
+            Binding::Read(ReadBinding::ListWindows {
+                target,
+                format: None,
+            })
         };
         let a_active = Ok(current);
         assert_eq!(aim_read(&h, current, &windows(session("a"))), a_active);
         let missing = Err("can't find session: zzz".to_owned());
         assert_eq!(aim_read(&h, current, &windows(session("zzz"))), missing);
-        let has = Binding::HasSession;
+        let has = |target| Binding::Read(ReadBinding::HasSession(target));
         assert_eq!(aim_read(&h, current, &has(session("a"))), a_active);
         assert_eq!(aim_read(&h, current, &has(session("zzz"))), missing);
         let one = aim_read(&h, current, &has(session("1"))).map(|focus| focus.pane);
         assert_eq!(one, Ok(P3));
-        let capture = |target: &str| Binding::CapturePane {
-            target: Some(target.parse().unwrap()),
-            range: CaptureRange::default(),
-            escapes: false,
+        let capture = |target: &str| {
+            Binding::Read(ReadBinding::CapturePane {
+                target: Some(target.parse().unwrap()),
+                range: CaptureRange::default(),
+                escapes: false,
+            })
         };
         assert_aims_at_the_pane(&h, current, capture);
         let paste = |target: &str| {
@@ -359,12 +362,11 @@ mod tests {
             })
         };
         assert_aims_at_the_pane(&h, current, paste);
-        let panes = Binding::ListPanes {
-            all: false,
+        let panes = Binding::Read(ReadBinding::ListPanes {
             session: false,
             target: Some(":1".parse().unwrap()),
             format: None,
-        };
+        });
         let aimed = aim_read(&h, current, &panes).map(|focus| focus.window);
         assert_eq!(aimed, Ok(second));
     }
@@ -396,24 +398,19 @@ mod tests {
     fn reads_without_a_target_keep_their_focus() {
         let (h, current, _) = targets();
         let reads = [
-            Binding::ListSessions(None),
-            Binding::ListWindows {
-                all: true,
-                target: None,
-                format: None,
-            },
-            Binding::ListPanes {
-                all: false,
+            Binding::Server(ServerBinding::ListSessions(None)),
+            Binding::Server(ServerBinding::ListWindows(None)),
+            Binding::Read(ReadBinding::ListPanes {
                 session: true,
                 target: None,
                 format: None,
-            },
-            Binding::HasSession(None),
-            Binding::CapturePane {
+            }),
+            Binding::Read(ReadBinding::HasSession(None)),
+            Binding::Read(ReadBinding::CapturePane {
                 target: None,
                 range: CaptureRange::default(),
                 escapes: true,
-            },
+            }),
         ];
         for binding in reads {
             assert_eq!(aim_read(&h, current, &binding), Ok(current), "{binding:?}");

@@ -1,7 +1,7 @@
 //! `display-message`, and the flags that say how one message is shown.
 
-use super::super::Binding;
 use super::super::scan::Scanned;
+use super::super::{Binding, ReadBinding};
 use super::{CommandLineError, Spec, target};
 use crate::command::{MessageOverrides, Named};
 use crate::format::{Format, Scope};
@@ -14,15 +14,21 @@ pub(super) fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, C
         return Err(spec.needs("TEXT"));
     }
     let text = scanned.positional.join(" ");
-    Ok(Binding::DisplayMessage {
-        target: target(scanned)?,
-        message: Format::parse_in(&text, Scope::Pane, spec.name, scanned.environment.as_ref())?,
-        print: scanned.has("-p"),
-        overrides: MessageOverrides {
-            kind: setting(spec, scanned, "-T")?,
-            position: setting(spec, scanned, "-P")?,
-            lasts: display_time(spec, scanned)?.map(lasting),
-        },
+    let target = target(scanned)?;
+    let message = Format::parse_in(&text, Scope::Pane, spec.name, scanned.environment.as_ref())?;
+    let overrides = MessageOverrides {
+        kind: setting(spec, scanned, "-T")?,
+        position: setting(spec, scanned, "-P")?,
+        lasts: display_time(spec, scanned)?.map(lasting),
+    };
+    Ok(if scanned.has("-p") {
+        Binding::Read(ReadBinding::Message { target, message })
+    } else {
+        Binding::DisplayMessage {
+            target,
+            message,
+            overrides,
+        }
     })
 }
 
@@ -167,6 +173,21 @@ mod tests {
             );
         }
         assert_eq!(refusal(&["-p", "-T", "bar"]), refusal(&["-T", "bar"]));
+    }
+
+    #[test]
+    fn the_first_of_two_errors_is_reported() {
+        let error = |line: &str| parse_command(line).expect_err(line).to_string();
+        for (both, first) in [
+            ("-t %x -T bar hi", "-t %x hi"),
+            ("-T bar '#{nope}'", "'#{nope}'"),
+        ] {
+            for command in ["display-message", "display-message -p"] {
+                let expected = error(&format!("{command} {first}"));
+                let reported = error(&format!("{command} {both}"));
+                assert_eq!(reported, expected, "{command} {both}");
+            }
+        }
     }
 
     #[test]

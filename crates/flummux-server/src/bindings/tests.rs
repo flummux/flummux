@@ -1,9 +1,13 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{Config, Origin, Table};
 
 use super::*;
-use crate::command::{DisplayText, LayoutChoice, LineBound, MessageOverrides, Preset};
+use crate::command::{
+    CaptureRange, DisplayText, LayoutChoice, LineBound, MessageOverrides, PaneFields, PaneScope,
+    Preset, WindowScope,
+};
 use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
 use crate::format::{Format, Scope};
@@ -376,7 +380,6 @@ fn message(pane: PaneId) -> (Binding, Command) {
     let binding = Binding::DisplayMessage {
         target: None,
         message: format.clone(),
-        print: false,
         overrides,
     };
     let command = Command::DisplayMessage {
@@ -439,7 +442,10 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             Binding::BreakPane { focus: false },
             Command::BreakPane { pane, focus: false },
         ),
-        (Binding::KillServer, Command::KillServer),
+        (
+            Binding::Server(ServerBinding::KillServer),
+            Command::KillServer,
+        ),
     ];
     table.push(message(pane));
     table.extend(kills_and_renames(session, window));
@@ -583,12 +589,12 @@ fn a_rename_without_a_name_asks_where_it_is_aimed_and_has_no_command() {
 #[test]
 fn source_file_binding_runs_source_file() {
     for path in [None, Some(PathBuf::from("/x.toml"))] {
-        let binding = Binding::SourceFile(path.clone());
+        let binding = ServerBinding::SourceFile(path.clone());
         let expected = Command::SourceFile {
             path,
             requester: Some(ATTACHED),
         };
-        assert_eq!(command_for(&binding, ATTACHED, FOCUS), Some(expected));
+        assert_eq!(binding.command(ATTACHED), expected);
     }
 }
 
@@ -846,50 +852,46 @@ fn a_read_cannot_be_bound_to_a_key() {
 
 #[test]
 fn reads_stand_for_their_commands() {
-    let lists = |all: bool, session: bool| Binding::ListPanes {
-        all,
-        session,
-        target: None,
-        format: None,
-    };
-    let windows = |all: bool| Binding::ListWindows {
-        all,
-        target: None,
-        format: None,
-    };
     let panes = |scope| Command::ListPanes {
         scope,
         fields: PaneFields::NONE,
+    };
+    let windows = |scope| Command::ListWindows { scope };
+    let server_wide = [
+        (ServerBinding::ListSessions(None), Command::ListSessions),
+        (ServerBinding::ListWindows(None), windows(WindowScope::All)),
+        (ServerBinding::ListPanes(None), panes(PaneScope::All)),
+    ];
+    for (binding, command) in server_wide {
+        assert_eq!(binding.command(ATTACHED), command, "{binding:?}");
+    }
+    let lists = |session| ReadBinding::ListPanes {
+        session,
+        target: None,
+        format: None,
     };
     let range = CaptureRange {
         start: LineBound::Edge,
         end: LineBound::At(-1),
     };
-    let table = [
-        (Binding::ListSessions(None), Command::ListSessions),
+    let aimed = [
         (
-            windows(true),
-            Command::ListWindows {
-                scope: WindowScope::All,
+            ReadBinding::ListWindows {
+                target: None,
+                format: None,
             },
+            windows(WindowScope::Session(FOCUS.session)),
         ),
+        (lists(true), panes(PaneScope::Session(FOCUS.session))),
+        (lists(false), panes(PaneScope::Window(FOCUS.window))),
         (
-            windows(false),
-            Command::ListWindows {
-                scope: WindowScope::Session(FOCUS.session),
-            },
-        ),
-        (lists(true, false), panes(PaneScope::All)),
-        (lists(false, true), panes(PaneScope::Session(FOCUS.session))),
-        (lists(false, false), panes(PaneScope::Window(FOCUS.window))),
-        (
-            Binding::HasSession(Some(SessionRef::Name("x".into()))),
+            ReadBinding::HasSession(Some(SessionRef::Name("x".into()))),
             Command::HasSession {
                 session: FOCUS.session,
             },
         ),
         (
-            Binding::CapturePane {
+            ReadBinding::CapturePane {
                 target: Some(PaneRef::Id(PaneId(99))),
                 range,
                 escapes: true,
@@ -901,12 +903,8 @@ fn reads_stand_for_their_commands() {
             },
         ),
     ];
-    for (binding, command) in table {
-        assert_eq!(
-            command_for(&binding, ATTACHED, FOCUS),
-            Some(command),
-            "{binding:?}"
-        );
+    for (binding, command) in aimed {
+        assert_eq!(binding.command(FOCUS), command, "{binding:?}");
     }
 }
 
@@ -914,14 +912,13 @@ fn reads_stand_for_their_commands() {
 fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
     let fields = |text: &str| {
         let format = Format::parse(text, Scope::Pane, "list-panes").unwrap();
-        let binding = Binding::ListPanes {
-            all: false,
+        let binding = ReadBinding::ListPanes {
             session: false,
             target: None,
             format: Some(format),
         };
-        match command_for(&binding, ATTACHED, FOCUS) {
-            Some(Command::ListPanes { fields, .. }) => fields,
+        match binding.command(FOCUS) {
+            Command::ListPanes { fields, .. } => fields,
             other => panic!("{text}: {other:?}"),
         }
     };
@@ -946,11 +943,13 @@ fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
 #[test]
 fn only_a_listing_has_a_format() {
     let format = Format::parse("#{session_name}", Scope::Session, "list-sessions").unwrap();
-    let listing = Binding::ListSessions(Some(format.clone()));
+    let sessions = |format| Binding::Server(ServerBinding::ListSessions(format));
+    let listing = sessions(Some(format.clone()));
     assert_eq!(listing.format(), Some(&format));
     assert_eq!(listing.prints(), Some("list-sessions"));
-    assert_eq!(Binding::ListSessions(None).format(), None);
-    assert_eq!(Binding::HasSession(None).format(), None);
+    assert_eq!(sessions(None).format(), None);
+    let has = Binding::Read(ReadBinding::HasSession(None));
+    assert_eq!(has.format(), None);
     assert_eq!(Binding::ZoomPane.format(), None);
     assert_eq!(Binding::ZoomPane.prints(), None);
     assert_eq!(display("#S").format(), None);
@@ -960,21 +959,18 @@ fn only_a_listing_has_a_format() {
 #[test]
 fn a_printing_message_lists_its_pane() {
     let message = Format::parse("#{pane_current_command}", Scope::Pane, "x").unwrap();
-    let printing = Binding::DisplayMessage {
+    let read = ReadBinding::Message {
         target: None,
         message: message.clone(),
-        print: true,
-        overrides: MessageOverrides::default(),
     };
+    let listing = Command::ListPanes {
+        scope: PaneScope::Pane(PaneId(3)),
+        fields: PaneFields::CURRENT_COMMAND,
+    };
+    assert_eq!(read.command(FOCUS), listing);
+    let printing = Binding::Read(read);
     assert_eq!(printing.prints(), Some("display-message -p"));
     assert_eq!(printing.format(), Some(&message));
-    assert_eq!(
-        command_for(&printing, Requester::Cli(ClientId(9)), FOCUS),
-        Some(Command::ListPanes {
-            scope: PaneScope::Pane(PaneId(3)),
-            fields: PaneFields::CURRENT_COMMAND,
-        })
-    );
 }
 
 /// The table `toml` declares, built as the server builds it.

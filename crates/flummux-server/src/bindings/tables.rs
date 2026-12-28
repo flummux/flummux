@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use flummux_config::{BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, Origin, Table};
 
-use super::{Binding, Bound, parse};
+use super::{Binding, Bound, ServerBinding, parse};
 use crate::command::CommandError;
 use crate::format::{Environment, Reading};
 use crate::keys::Key;
@@ -86,7 +86,7 @@ fn leaf_check(leaf: &Binding, names: &HashMap<String, TableId>) -> Result<(), St
             "{name} prints to the command line, so it cannot be bound to a key"
         ));
     }
-    if let Binding::SourceFile(Some(path)) = leaf
+    if let Binding::Server(ServerBinding::SourceFile(Some(path))) = leaf
         && !path.is_absolute()
         && !path.starts_with("~")
     {
