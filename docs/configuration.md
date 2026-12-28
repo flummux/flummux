@@ -620,6 +620,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `select-word`, a double or a triple click turns it off. Under emacs keys a
   rectangle leaves out the cursor's column only when the cursor is to the right
   of the anchor, as in tmux, so one made leftward keeps the column it began in.
+  While a rectangle is selected the cursor can go past the end of a line's
+  text, as far as the right edge, so a short line does not narrow it, and
+  `end-of-line` goes to that edge; when the rectangle ends the cursor goes back
+  to the text.
   `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the
