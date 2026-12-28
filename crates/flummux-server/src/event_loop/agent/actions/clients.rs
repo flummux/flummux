@@ -8,7 +8,7 @@ use flummux_protocol::{
     AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition, PromptOption,
 };
 
-use super::super::{Confirming, Reply};
+use super::super::{Confirming, Reply, replied};
 use super::same_variants;
 use crate::command::{
     Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, QuestionError,
@@ -191,8 +191,9 @@ fn detach_clients(
 /// Dispatches the command `command` makes for each client attached to
 /// `session`, given that client and `session`, in id order, as `actor`. Each is judged by policy on its own.
 /// The first error stops the rest and is the answer. When the policy asks
-/// about one, the person is asked once for it and the ones after it, and the
-/// request is answered `Done` once they have run.
+/// about one, the person is asked once for it and the ones after it. Once
+/// allowed, they run for the clients that still show `session`, and the
+/// request fails if none does.
 fn fan_out(
     state: &mut State,
     actor: &Actor,
@@ -206,7 +207,7 @@ fn fan_out(
     };
     let clients = state.clients_attached_to(session);
     if clients.is_empty() {
-        return Reply::Now(Err(format!("no client attached to ${}", session.0)));
+        return none_attached(session);
     }
     let mut commands = clients.into_iter().map(|client| command(client, session));
     while let Some(next) = commands.next() {
@@ -218,11 +219,25 @@ fn fan_out(
                     actor: *actor,
                     commands: std::iter::once(command).chain(commands).collect(),
                     kinds,
-                    map: Box::new(|_, _| Reply::Now(Ok(AgentReply::Done))),
+                    run: Box::new(move |state, confirmed| {
+                        let outcomes = state.dispatch_confirmed_to(session, confirmed);
+                        replied(state, outcomes, |_, reached| {
+                            if reached.is_empty() {
+                                none_attached(session)
+                            } else {
+                                Reply::Now(Ok(AgentReply::Done))
+                            }
+                        })
+                    }),
                 });
             }
             Err(err) => return Reply::Now(Err(err.to_string())),
         }
     }
     Reply::Now(Ok(AgentReply::Done))
+}
+
+/// The reply to a request for the clients of `session` when it has none.
+fn none_attached(session: SessionId) -> Reply {
+    Reply::Now(Err(format!("no client attached to ${}", session.0)))
 }

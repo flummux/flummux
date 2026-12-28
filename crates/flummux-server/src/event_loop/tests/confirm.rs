@@ -3,6 +3,7 @@
 //! the wait can end answers the agent once and takes the box down.
 
 mod buffers;
+mod clients;
 mod copy_mode;
 mod layout;
 mod wait;
@@ -240,6 +241,14 @@ impl Scene {
         self.wire.request(OTHER, session("v", true));
         self.wire.state.start_queued_panes();
         self.wire.queued(OTHER);
+    }
+
+    /// Has client [`SECOND_AGENT`], a person's here, make session `v`
+    /// (`%1`), which no client shows.
+    fn make_v(&mut self) {
+        self.wire.request(SECOND_AGENT, session("v", false));
+        self.wire.state.start_queued_panes();
+        self.wire.queued(SECOND_AGENT);
     }
 
     /// Has client [`SECOND_AGENT`] say hello as agent 1, started where
@@ -671,9 +680,7 @@ fn an_agents_detach_ends_the_session_with_its_last_client() {
 #[test]
 fn a_confirmed_detach_spares_a_client_that_moved_to_another_session() {
     let mut s = with_two_clients("request = [\"client.detach\", \"session.kill\"]");
-    s.wire.request(SECOND_AGENT, session("v", false));
-    s.wire.state.start_queued_panes();
-    s.wire.queued(SECOND_AGENT);
+    s.make_v();
     s.wire.attach(5, "v");
     s.input(PERSON, b"x");
     ephemeral(&mut s, 0);
@@ -685,9 +692,7 @@ fn a_confirmed_detach_spares_a_client_that_moved_to_another_session() {
     s.wire.state.handle(StateMsg::ClientGone { client });
     s.wire.queued(OTHER);
     s.answer(PERSON, b"y");
-    let changed = "client.detach denied: the action changed while it waited for the \
-                   user's confirmation";
-    assert_eq!(s.replies(AGENT), [denied(1, changed)]);
+    assert_eq!(s.replies(AGENT), [done(1)]);
     assert!(!s.alive(0), "$0 ended with client 1");
     assert!(s.alive(1), "$1, which client 3 moved to, stays");
     assert_eq!(s.wire.shown(OTHER).1, None, "client 3 stays on $1");

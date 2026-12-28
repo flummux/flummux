@@ -24,7 +24,7 @@ use crate::command::{
 };
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
-use crate::state::{Awaiting, MAX_PENDING, State, Then, Ticket, Waited};
+use crate::state::{Awaiting, Confirmed, MAX_PENDING, State, Then, Ticket, Waited};
 
 /// The reply to a request from a connection that has not said hello.
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
@@ -66,7 +66,7 @@ impl Reply {
 }
 
 /// Commands an agent asked for that wait for the user's answer, and how
-/// their outcomes become the reply.
+/// they run and are answered.
 struct Confirming {
     /// The agent they run as.
     actor: Actor,
@@ -74,13 +74,12 @@ struct Confirming {
     commands: Vec<Command>,
     /// The kinds the policy asked about.
     kinds: Vec<CommandKind>,
-    /// The reply to the commands' outcomes, once they have run.
-    map: Map,
+    /// Runs them once the user has allowed them.
+    run: RunConfirmed,
 }
 
-/// How the outcomes of confirmed commands, one per command in order, become
-/// the reply.
-type Map = Box<dyn FnOnce(&mut State, Vec<Outcome>) -> Reply + Send>;
+/// Runs the commands a person confirmed and gives the reply to them.
+type RunConfirmed = Box<dyn FnOnce(&mut State, Confirmed) -> Reply + Send>;
 
 impl State {
     /// Makes `client` an agent started in `origin_pane` by an MCP client
@@ -246,14 +245,11 @@ impl State {
             actor,
             commands,
             kinds,
-            map,
+            run,
         } = confirming;
         let then: Then = Box::new(move |state, answer| {
             let reply = match answer {
-                Ok(confirmed) => {
-                    let outcomes = state.dispatch_confirmed(confirmed);
-                    replied(state, outcomes, map)
-                }
+                Ok(confirmed) => run(state, confirmed),
                 Err(text) => Reply::Now(Err(text)),
             };
             state.deliver_agent_reply(client, id, reply, answered);
@@ -318,11 +314,16 @@ impl State {
                     actor: *actor,
                     commands: vec![command],
                     kinds,
-                    map: Box::new(move |state, outcomes| {
-                        match <[Outcome; 1]>::try_from(outcomes) {
-                            Ok([outcome]) => reply(state, outcome),
-                            Err(_) => Reply::Internal,
-                        }
+                    run: Box::new(move |state, confirmed| {
+                        let outcomes = state.dispatch_confirmed(confirmed);
+                        replied(
+                            state,
+                            outcomes,
+                            |state, outcomes| match <[Outcome; 1]>::try_from(outcomes) {
+                                Ok([outcome]) => reply(state, outcome),
+                                Err(_) => Reply::Internal,
+                            },
+                        )
                     }),
                 })
             }
