@@ -439,7 +439,9 @@ mod tests {
     }
 
     /// tmux puts a cursor restored at the same width on the last column. After
-    /// widening it steps back from the column after the character, as here.
+    /// widening it steps back from the column after the character, as here,
+    /// but it prints no wide character in one column (X2), so that row is not
+    /// tmux's.
     #[test]
     fn x42_bs_and_cub_step_back_from_a_restored_wrap() {
         for back in ["\x08", "\x1b[D"] {
