@@ -182,7 +182,8 @@ pub(crate) fn orphan_at(cells: &[Cell], col: usize) -> bool {
 
 /// Whether nothing of `cell` can be seen: a space or tab with no marks, on
 /// the default background, with no attribute that draws on a blank. Its text
-/// colour does not matter, and neither do bold, dim, italic and hidden.
+/// colour does not matter, and neither do bold, dim, italic, blink and
+/// hidden.
 fn draws_nothing(cell: &Cell) -> bool {
     let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
     matches!(cell.ch, ' ' | '\t')
@@ -892,7 +893,7 @@ mod tests {
         for (bytes, lines) in [
             ("", 0),
             ("             ", 0),
-            ("\x1b[3;1H\x1b[1;2;3;8m ", 0),
+            ("\x1b[3;1H\x1b[1;2;3;5;8m ", 0),
             ("\x1b[2;1H\x1b[32m ", 0),
             ("\x1b[3;1H\t", 0),
             ("             \r\nx", 3),

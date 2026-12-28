@@ -1,11 +1,11 @@
 //! SGR: the colours and attributes printed characters take.
 //!
-//! Colours are palette indices, never brightened by bold. Blink (5, 6) and
-//! the underline colour (58, 59) are accepted and ignored, and every
-//! underline style, and 21's double underline, is a plain underline. 21
-//! leaves bold alone (X33). Colours come in the semicolon form
-//! (`38;5;n`, `38;2;r;g;b`) and the colon form (`38:5:n`, `38:2:r:g:b`,
-//! `38:2::r:g:b`).
+//! Colours are palette indices, never brightened by bold. The underline
+//! colour (58, 59) is accepted and ignored, and every underline style, and
+//! 21's double underline, is a plain underline. 21 leaves bold alone (X33).
+//! Rapid blink (6) is the same as blink (5); alacritty ignores both (X47).
+//! Colours come in the semicolon form (`38;5;n`, `38;2;r;g;b`) and the colon
+//! form (`38:5:n`, `38:2:r:g:b`, `38:2::r:g:b`).
 
 use flummux_protocol::{Attrs, Color};
 use vte::Params;
@@ -63,11 +63,13 @@ fn simple(pen: &mut Pen, param: &[u16]) {
         [3] => pen.attrs.insert(Attrs::ITALIC),
         [4, 0] | [24] => pen.attrs = pen.attrs.without(Attrs::UNDERLINE),
         [4, ..] | [21] => pen.attrs.insert(Attrs::UNDERLINE),
+        [5 | 6] => pen.attrs.insert(Attrs::BLINK),
         [7] => pen.attrs.insert(Attrs::REVERSE),
         [8] => pen.attrs.insert(Attrs::HIDDEN),
         [9] => pen.attrs.insert(Attrs::STRIKE),
         [22] => pen.attrs = pen.attrs.without(Attrs::BOLD | Attrs::DIM),
         [23] => pen.attrs = pen.attrs.without(Attrs::ITALIC),
+        [25] => pen.attrs = pen.attrs.without(Attrs::BLINK),
         [27] => pen.attrs = pen.attrs.without(Attrs::REVERSE),
         [28] => pen.attrs = pen.attrs.without(Attrs::HIDDEN),
         [29] => pen.attrs = pen.attrs.without(Attrs::STRIKE),
@@ -170,6 +172,8 @@ mod tests {
             ("2", "22", Attrs::DIM),
             ("3", "23", Attrs::ITALIC),
             ("4", "24", Attrs::UNDERLINE),
+            ("5", "25", Attrs::BLINK),
+            ("6", "25", Attrs::BLINK),
             ("7", "27", Attrs::REVERSE),
             ("8", "28", Attrs::HIDDEN),
             ("9", "29", Attrs::STRIKE),
@@ -226,18 +230,21 @@ mod tests {
 
     #[test]
     fn zero_and_no_parameters_reset_everything() {
-        let busy = "1;3;4;7;31;42";
+        let busy = "1;3;4;5;7;31;42";
         assert_eq!(sgr(&format!("{busy};0")), Pen::default());
         assert_eq!(sgr(&format!("{busy};")), Pen::default());
         assert_eq!(pen(&format!("\x1b[{busy}m\x1b[m")), Pen::default());
         assert_eq!(pen(&format!("\x1b[{busy}m\x1b[;m")), Pen::default());
     }
 
+    /// X47: alacritty ignores blink; tmux passes it on, and has one blink
+    /// for the slow (5) and the rapid (6).
     #[test]
-    fn blink_is_never_set() {
-        assert_eq!(attrs("5"), Attrs::EMPTY);
-        assert_eq!(attrs("6"), Attrs::EMPTY);
+    fn x47_blink_is_its_own_attribute() {
+        assert_eq!(attrs("6"), attrs("5"));
         assert_eq!(attrs("1;5;6;25"), Attrs::BOLD);
+        assert_eq!(attrs("1;5;22"), Attrs::BLINK);
+        assert_eq!(attrs("5;25:1"), Attrs::BLINK);
     }
 
     #[test]
@@ -318,7 +325,7 @@ mod tests {
     #[test]
     fn unknown_parameters_do_nothing() {
         for params in [
-            "10", "11", "53", "66", "98", "108", "300", "1:2", "0:1", "21:1",
+            "10", "11", "53", "66", "98", "108", "300", "1:2", "0:1", "21:1", "5:0", "5:1", "6:1",
         ] {
             assert_eq!(sgr(params), Pen::default(), "{params}");
         }
@@ -351,7 +358,7 @@ mod tests {
 
     #[test]
     fn erasing_takes_the_background_only() {
-        let t = term(10, 1, b"\x1b[1;31;44mabc\x1b[1G\x1b[2X");
+        let t = term(10, 1, b"\x1b[1;5;31;44mabc\x1b[1G\x1b[2X");
         let blank = cell(&t, 0, 0);
         assert_eq!(blank.ch, ' ');
         assert_eq!(blank.bg, Color::Indexed(4));

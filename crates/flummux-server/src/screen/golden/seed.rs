@@ -185,6 +185,11 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// move down. No stream does so today, so none loses its golden file. One
 /// that comes to do so after the corpus changes runs without a file, as X21's
 /// do.
+///
+/// X47, SGR 5 and 6 setting blink, is reached: composed feeds send both. Only
+/// stream 34 ends with a blinking cell on screen, and X42 already leaves it
+/// without a golden file (`NO_FILE_COMPOSED`), so X47 costs no stream its file
+/// and no feed is kept out for it.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

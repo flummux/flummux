@@ -22,6 +22,8 @@
 //! X45 (a relative move stopping at a scroll margin) takes margins from one
 //! feed and a move from another, so no single feed is to blame and it is not
 //! read; no seed reaches it.
+//! X47 (SGR 5 and 6 setting blink) is not read either: the one stream whose
+//! final answer it changes, 34, already has no golden file (X42).
 
 use flummux_term::char_width;
 
