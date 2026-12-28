@@ -48,7 +48,8 @@ pub(crate) struct Pos {
 pub(crate) struct Ctx<'a> {
     /// The pane's rows: the height of the view.
     pub(crate) rows: u16,
-    /// Which keys are in use, which decides where the cursor may rest.
+    /// Which keys are in use, which decides where a line's text lets the
+    /// cursor rest.
     pub(crate) keys: ModeKeys,
     /// The characters that end a word.
     pub(crate) separators: &'a str,

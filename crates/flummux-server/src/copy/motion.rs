@@ -8,7 +8,8 @@ use super::{CopyMode, Ctx, Pos, is_blank};
 pub enum Motion {
     /// One column left; from column 0, the end of the line above.
     CursorLeft,
-    /// One column right; from the end of a line, the start of the next.
+    /// One column right; from the end of a line, or in a rectangle the edge of
+    /// the screen, the start of the next.
     CursorRight,
     /// One line up, keeping the column.
     CursorUp,
