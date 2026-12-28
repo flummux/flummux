@@ -58,7 +58,8 @@ impl CopyMode {
     /// Moves to the start of the next run (`to_end` false) or to the end of
     /// a run that is not blank: under vi keys, on the last cell of the next
     /// one; under emacs keys, one past the last cell of the one under the
-    /// cursor, or of the next one from a blank.
+    /// cursor, or of the next one from a blank. With no further run it stops
+    /// where the text ends; a rectangle's cursor already past that stays put.
     pub(super) fn word_forward(&mut self, classes: Classes<'_>, to_end: bool, ctx: &Ctx<'_>) {
         let from = self.cursor;
         let to = if to_end {
@@ -75,6 +76,7 @@ impl CopyMode {
                 ModeKeys::Emacs => self.after(end),
             }
         } else {
+            let from = self.within_text(from, ctx.keys);
             let past = if self.class_at(from, classes) == Class::Blank {
                 from
             } else {
@@ -83,6 +85,7 @@ impl CopyMode {
             };
             self.skip_blanks(past, classes, true)
         };
+        let to = self.within_text(to, ctx.keys).max(self.cursor);
         self.move_to(to, ctx);
     }
 

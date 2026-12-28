@@ -459,3 +459,15 @@ fn copy_mode_at_selects_a_word_at_a_cell_and_needs_copy_mode() {
         Some("world")
     );
 }
+
+#[test]
+fn a_copy_that_ends_a_rectangle_brings_the_cursor_back() {
+    let moves = ["rectangle-on", "end-of-line", "cursor-down"];
+    for (copy, col) in [("copy-selection-no-clear", 80), ("copy-selection", 2)] {
+        let (mut h, _rx) = selecting(b"abcdefgh\r\nab\r\n", &moves);
+        acts(&mut h, P0, &[copy]);
+        assert_eq!(newest(&h).as_deref(), Some("abcdefgh\nab"), "{copy}");
+        let cursor = h.pane(0).copy.as_ref().unwrap().cursor();
+        assert_eq!((cursor.line, cursor.col), (1, col), "{copy}");
+    }
+}

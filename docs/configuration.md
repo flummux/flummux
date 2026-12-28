@@ -620,6 +620,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `select-word`, a double or a triple click turns it off. Under emacs keys a
   rectangle leaves out the cursor's column only when the cursor is to the right
   of the anchor, as in tmux, so one made leftward keeps the column it began in.
+  While a rectangle is selected the cursor can go past the end of a line's
+  text, as far as the right edge, so a short line does not narrow it, and
+  `end-of-line` goes to that edge; when the rectangle ends the cursor goes back
+  to the text.
   `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the
@@ -1667,7 +1671,7 @@ for at least 1 ms, as with `mouse`.
 | `default-size` | Size of a session created detached (`flummux new -d`, the agent `new-session` tool), and of every new session under `window-size = "manual"`, as `COLSxROWS`: 1 to 512 columns and 1 to 256 rows (default `80x24`). A session created attached starts at its client's size. It applies to sessions created after it is set |
 | `window-size` | How a session's size follows the clients attached to it, per dimension: `smallest` (default) the smallest of them, `largest` the largest, `latest` the client used or attached last (a key, the prefix, a paste or a mouse button is a use; a focus report or pointer motion is not), `manual` never. A client smaller than the session sees the part around the active pane's cursor, and its mouse follows that part; a client larger than it sees `·` in `pane-border-style` beyond the window's edge. A reload that changes it refits every session |
 | `aggressive-resize` | Accepted only as `true` (the default), which is what flummux always does: a window is fitted only while it is on show, and only to the clients that show it. `false` is an error |
-| `mode-keys` | `"emacs"` (the default) or `"vi"`: which table, `copy-mode` or `copy-mode-vi`, a pane in copy mode reads keys from, and whether the cursor may rest one cell past a line's end (emacs) or on its last character (vi). Any other value is an error naming both. See [Copy mode](#copy-mode) |
+| `mode-keys` | `"emacs"` (the default) or `"vi"`: which table, `copy-mode` or `copy-mode-vi`, a pane in copy mode reads keys from, and whether, with no rectangle selected, the cursor may rest one cell past a line's end (emacs) or on its last character (vi). Any other value is an error naming both. See [Copy mode](#copy-mode) |
 | `mode-style` | The style of the selection in copy mode (default `"bg=yellow,fg=black"`): its colours and attributes replace the cells' own. An invalid style is an error naming `mode-style` |
 | `word-separators` | The characters that end a word for copy mode's word movements, besides blanks (default tmux's, ``!"#$%&'()*+,-./:;<=>?@[\]^`{\|}~``); at most 256 bytes |
 | `status` | `"on"` shows the [status bar](#status-bar), `"off"` hides it. tmux's `2` to `5` are not supported |

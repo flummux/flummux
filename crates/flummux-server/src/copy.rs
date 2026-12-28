@@ -6,6 +6,8 @@
 
 mod action;
 mod motion;
+#[cfg(test)]
+mod rect_tests;
 mod search;
 mod select;
 #[cfg(test)]
@@ -46,7 +48,8 @@ pub(crate) struct Pos {
 pub(crate) struct Ctx<'a> {
     /// The pane's rows: the height of the view.
     pub(crate) rows: u16,
-    /// Which keys are in use, which decides where the cursor may rest.
+    /// Which keys are in use, which decides where a line's text lets the
+    /// cursor rest.
     pub(crate) keys: ModeKeys,
     /// The characters that end a word.
     pub(crate) separators: &'a str,
@@ -253,8 +256,8 @@ impl CopyMode {
         u16::try_from(len).unwrap_or(u16::MAX)
     }
 
-    /// The last column the cursor may rest on in `line`: on the last
-    /// character under vi keys, one past it under emacs keys. Past the
+    /// The last column where the text of `line` lets the cursor rest: on the
+    /// last character under vi keys, one past it under emacs keys. Past the
     /// copy's last column only under emacs keys on a line its text fills
     /// that does not wrap, so the line's last character can be selected:
     /// on a row that wraps, the next row's start is that place.
@@ -266,6 +269,37 @@ impl CopyMode {
             ModeKeys::Emacs if self.lines.wraps(line) => len.min(cols.saturating_sub(1)),
             ModeKeys::Emacs => len.min(cols),
         }
+    }
+
+    /// Whether there is a selection and the rectangle setting is on.
+    fn selects_rect(&self) -> bool {
+        self.selection.is_some() && self.rect
+    }
+
+    /// The last column the cursor may rest on in `line` now. While a
+    /// rectangle is selected that is one past the copy's last column on
+    /// every line, so that a short line does not narrow the rectangle;
+    /// otherwise the text decides ([`Self::last_col`]).
+    fn col_limit(&self, line: usize, keys: ModeKeys) -> u16 {
+        if self.selects_rect() {
+            self.lines.cols()
+        } else {
+            self.last_col(line, keys)
+        }
+    }
+
+    /// `pos`, no further right than its line's text lets the cursor rest.
+    fn within_text(&self, pos: Pos, keys: ModeKeys) -> Pos {
+        Pos {
+            col: pos.col.min(self.last_col(pos.line, keys)),
+            ..pos
+        }
+    }
+
+    /// Moves a cursor past its line's text back to where the text lets it
+    /// rest.
+    fn return_to_text(&mut self, ctx: &Ctx<'_>) {
+        self.move_to(self.within_text(self.cursor, ctx.keys), ctx);
     }
 
     /// `col` moved off the right half of a wide character onto its left.
@@ -286,7 +320,7 @@ impl CopyMode {
     fn clamped(&self, pos: Pos, keys: Option<ModeKeys>) -> Pos {
         let line = pos.line.min(self.last_line());
         let last = keys.map_or(self.lines.cols().saturating_sub(1), |keys| {
-            self.last_col(line, keys)
+            self.col_limit(line, keys)
         });
         Pos {
             line,

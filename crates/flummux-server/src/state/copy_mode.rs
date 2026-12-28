@@ -108,7 +108,7 @@ impl State {
             bytes: MAX_BUFFER_BYTES,
         };
         let acted = copy.act(action, count, &self.copy_ctx(rows), limits);
-        let result = self.finish_act(actor, &mut copy, acted, clipboard);
+        let result = self.finish_act(actor, &mut copy, acted, clipboard, rows);
         let left = matches!(result, Ok(Outcome::CopyModeActed { left: true, .. }));
         if !left {
             self.restore_copy(pane, copy);
@@ -177,6 +177,7 @@ impl State {
         copy: &mut CopyMode,
         acted: Acted,
         clipboard: Option<ClientId>,
+        rows: u16,
     ) -> Result<Outcome, CommandError> {
         let (text, append, then) = match acted {
             Acted::Stayed => return Ok(acted_outcome(None, false, false)),
@@ -188,7 +189,7 @@ impl State {
             _ => (None, false),
         };
         match then {
-            AfterCopy::Clear => copy.clear_selection(),
+            AfterCopy::Clear => copy.clear_selection(&self.copy_ctx(rows)),
             AfterCopy::Keep | AfterCopy::Cancel => {}
         }
         Ok(acted_outcome(buffer, sent, then == AfterCopy::Cancel))
