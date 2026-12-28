@@ -2657,10 +2657,15 @@ A format that does not parse creates nothing. One that passes a bound as it
 expands (see [Formats](#formats)) fails after the session is there: with `-d`,
 `new` exits 1 and the session stays; without it, the client attaches and the
 error is shown as the line would be.
-`new` without `-d` and `attach` are
-refused inside a pane. Without `-L`, `new -d` there uses the pane's own server,
-the one `$FLUMMUX` names; if that one is gone, it fails with
-`no server running on PATH` and starts none (tmux starts one).
+`new` without `-d` and `attach` are refused inside a pane when the server they
+would use is the pane's own, the one `$FLUMMUX` names: without `-L`, or with
+`-L` naming it. `flummux -L other attach` works there. The outer server still
+takes the prefix key first, so with the same prefix in both, press it twice to
+send it to the inner one. An empty or malformed `$FLUMMUX` counts as unset, so
+`FLUMMUX= flummux -L NAME attach` forces nesting.
+Without `-L`, `new -d` in a pane uses the pane's own server; if that one is
+gone, it fails with `no server running on PATH` and starts none (tmux starts
+one).
 `new` without `-d` and `attach` also need stdin and stdout to
 be a terminal, and otherwise fail with
 `open terminal failed: not a terminal`.

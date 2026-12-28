@@ -286,3 +286,18 @@ async fn mcp_in_a_pane_of_a_server_that_is_not_running_reports_it_and_starts_non
         "a server was started"
     );
 }
+
+/// Regression: in a pane of the server `-L` names, the bridge started none.
+#[tokio::test]
+async fn mcp_starts_the_server_dash_l_names_even_from_that_servers_own_pane() {
+    let h = Harness::new("mcp-own-named");
+    let gone = format!("{},1", h.socket_path().display());
+    let pane = [("FLUMMUX", gone.as_str()), ("FLUMMUX_PANE", "%0")];
+    let (status, stderr) = h.run_to_end_with(&["mcp"], &pane).await;
+    assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
+    assert!(
+        h.server_log().contains("listening"),
+        "no server was started"
+    );
+    h.server_exits().await;
+}
