@@ -712,11 +712,13 @@ fn next_tick(h: &mut Harness) {
 #[test]
 fn a_tick_starts_each_command_once() {
     let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = "#(a)#(b)#(a)".into());
+    h.state.reload.home = Some("/home/someone".into());
     h.state.status_tick();
     let started = starts(&mut h);
     let commands: Vec<&str> = started.iter().map(|s| s.command.as_str()).collect();
     assert_eq!(commands, ["a", "b"]);
     assert!(started.iter().all(|s| s.env == h.state.pane_env));
+    assert!(started.iter().all(|s| s.home == h.state.reload.home));
     next_tick(&mut h);
     assert_eq!(runs(&mut h), [] as [String; 0], "both still run");
 }
