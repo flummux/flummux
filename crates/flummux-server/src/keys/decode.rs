@@ -123,6 +123,11 @@ pub(crate) struct PrefixDecoder {
     /// [`PrefixDecoder::reads_start`]). Until then every byte is read in the
     /// table the sequence began in, so the pane never gets part of one.
     next_base: Option<TableId>,
+    /// The table the client was switched into while it was owed bytes of a
+    /// start bracket, and how many of the bytes held were typed since. It is
+    /// entered once the bytes typed before the switch are decoded or
+    /// forgotten; a reset forgets it.
+    next_table: Option<(TableId, usize)>,
     /// When a key that stopped part way is given up on, the held rest of a
     /// start bracket that is owed is given back, or a paste that went quiet
     /// is over.
@@ -233,6 +238,7 @@ impl Default for PrefixDecoder {
             base: TableId::ROOT,
             key_base: TableId::ROOT,
             next_base: None,
+            next_table: None,
             partial_due: None,
             fed_at: None,
             paste_start: Bracket::default(),
@@ -388,8 +394,11 @@ impl PrefixDecoder {
     /// `used` of `bytes`, which it then counts. The held rest of a start
     /// bracket that is owed, which that byte does not carry on between keys,
     /// is given back first, so that the byte is read in the state the
-    /// bytes given back leave.
+    /// bytes given back leave. A table that waited for the bytes typed before
+    /// the switch to it is entered first, once only bytes typed since are
+    /// left to replay.
     fn next_byte(&mut self, bytes: &[u8], used: &mut usize) -> Option<u8> {
+        self.take_next_table();
         if let Some(byte) = self.replay.pop_front() {
             return Some(byte);
         }
@@ -398,11 +407,15 @@ impl PrefixDecoder {
             matches!(self.state, State::Normal) && self.paste_start.extends(PASTE_START, byte);
         if self.owed_from.is_some() && !holds_on {
             self.release_owed();
+            self.take_next_table();
             if let Some(held) = self.replay.pop_front() {
                 return Some(held);
             }
         }
         *used += 1;
+        if let Some((_, held_since)) = &mut self.next_table {
+            *held_since += 1;
+        }
         Some(byte)
     }
 
@@ -679,10 +692,12 @@ impl PrefixDecoder {
     /// key after the prefix stays held until it completes, when the pane is
     /// given all of it, or turns out to be a key, which is forgotten. One
     /// whose rest is owed stays held, to be decoded as typed if the bracket
-    /// does not complete. Bytes to replay are kept too: they come after the
-    /// key that asked for the reset. Mouse reports are still expected if
-    /// they were, and a key that may yet be one is then not forgotten but held
-    /// for its rest, which would be typed without its start.
+    /// does not complete by the deadline it had, which the reset keeps. Bytes
+    /// to replay are kept too: they come after the key that asked for the
+    /// reset. A table that waited for the owed bytes is forgotten. Mouse
+    /// reports are still expected if they were, and a key that may yet be one
+    /// is then not forgotten but held for its rest, which would be typed
+    /// without its start.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let kept_report = self.take_possible_report();
@@ -694,7 +709,6 @@ impl PrefixDecoder {
         let kept = match std::mem::take(&mut self.state) {
             paste @ State::Paste { .. } => PrefixDecoder {
                 state: paste,
-                partial_due: self.partial_due,
                 ..PrefixDecoder::default()
             },
             _ => kept_report.unwrap_or_default(),
@@ -703,6 +717,7 @@ impl PrefixDecoder {
             base,
             taker: self.taker,
             next_base: self.next_base,
+            partial_due: self.partial_due,
             replay: std::mem::take(&mut self.replay),
             expects_mouse: self.expects_mouse,
             undecided: std::mem::take(&mut self.undecided),
@@ -742,7 +757,6 @@ impl PrefixDecoder {
                 table: self.base,
                 pending: typed.is_none().then_some(Pending::Swallowed),
                 typed,
-                partial_due: self.partial_due,
                 fed_at: self.fed_at,
                 begun: self.begun,
                 ..PrefixDecoder::default()
@@ -755,7 +769,9 @@ impl PrefixDecoder {
     /// repeats, `repeat-time` after the last of them. The base table (see
     /// [`PrefixDecoder::set_base`]) is where keys are looked up between
     /// keys, and switching to the root table returns to it. A paste in
-    /// progress is left alone.
+    /// progress is left alone. Held bytes of a start bracket that are owed
+    /// were typed before the switch, so a table other than the root waits
+    /// until they are decoded or forgotten.
     /// A key that asked for the switch has ended by now. A command from
     /// elsewhere may come while one is half typed: it is dropped, unless
     /// [`PrefixDecoder::reset`] holds it as a possible mouse report, which
@@ -766,6 +782,10 @@ impl PrefixDecoder {
         }
         drop(self.reset());
         if table != TableId::ROOT {
+            if self.owes_bytes() {
+                self.next_table = Some((table, 0));
+                return;
+            }
             self.table = table;
             if self.is_inside_key() {
                 self.typed = None;
@@ -773,6 +793,19 @@ impl PrefixDecoder {
             } else {
                 self.state = State::AwaitKey;
             }
+        }
+    }
+
+    /// Enters the table that [`PrefixDecoder::switch_table`] put off, once
+    /// the bytes held when it was called are decoded or forgotten: those still
+    /// to replay were typed since. A paste begun by then ends the table.
+    fn take_next_table(&mut self) {
+        if self.owed_from.is_none()
+            && let Some((table, _)) = self
+                .next_table
+                .take_if(|(_, held_since)| self.replay.len() <= *held_since)
+        {
+            self.switch_table(table);
         }
     }
 
@@ -849,6 +882,13 @@ impl PrefixDecoder {
         if matches!(state, State::Normal) && self.reads_start() && self.base != TableId::ROOT {
             self.paste_start = Bracket::default();
         }
+    }
+
+    /// Whether bytes of a start bracket are held that are given back if it
+    /// does not complete. Just after a key that began one ended, none are yet.
+    fn owes_bytes(&self) -> bool {
+        self.owed_from
+            .is_some_and(|from| from < self.paste_start.seen())
     }
 
     /// Forgets the bytes held of a start bracket that would be given back if

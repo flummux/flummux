@@ -218,8 +218,14 @@ swallowed, has reached nothing, so it goes whole to the pane as a paste or, once
 given back, is decoded as if typed then, in the base in force and in the state
 each byte leaves, and can no longer complete. If a box or the pane numbers go
 away while such bytes are held, the bytes held by then are not given back, since
-they were not typed for what comes after. A bracket whose bytes were read as
-keys of a copy table is over when that key ends. The cost: copy mode entered
+they were not typed for what comes after. A reload or a switch of key table
+leaves such bytes held until the deadline they had. A switch to a table other
+than the root waits for them, since they were typed before it: once a byte does
+not carry the bracket on, or `escape-time` has passed, they are decoded as if it
+had not come, and then the client enters the table, where the bytes typed since
+the switch are read, held or not. If the bracket completes instead, all of it
+goes to the pane and the paste ends the table. A bracket whose bytes were read
+as keys of a copy table is over when that key ends. The cost: copy mode entered
 from the command line while the client's latest input is the forwarded start of
 a bracket, most often a lone Escape, leaves the bytes that carry that bracket on
 to the program.

@@ -2,9 +2,10 @@
 
 use flummux_config::Table;
 
-use super::paste::pasted;
+use super::paste::{after_an_escape_that_was_a_prefix_key, holding_a_bracket, pasted};
 use super::*;
 use crate::bindings::TableId;
+use crate::keys::paste::{PASTE_IDLE, PASTE_START};
 use crate::testing::key_table;
 
 /// The default bindings plus these entries, with an `escape-time` of 10 ms.
@@ -12,11 +13,24 @@ fn tabled(extra: &[(Table, &str, &str, bool)]) -> KeyTable {
     key_table("C-b", "none", 10, extra)
 }
 
-/// A decoder, and a table `t` that opens a window on `h`, with its id.
+/// A decoder, and a table `t` that opens a window on `h` and on `2`, with its
+/// id.
 fn in_t() -> (PrefixDecoder, KeyTable, TableId) {
-    let keys = tabled(&[(Table::Named("t".into()), "h", "new-window", false)]);
+    let keys = tabled(&[
+        (Table::Named("t".into()), "h", "new-window", false),
+        (Table::Named("t".into()), "2", "new-window", false),
+    ]);
     let t = keys.table_named("t").expect("declared");
     (PrefixDecoder::default(), keys, t)
+}
+
+/// A decoder that was switched to `t` of [`in_t`] while it held a `[`, with
+/// the keys and the id of `t`.
+fn switched_while_holding() -> (PrefixDecoder, KeyTable, TableId) {
+    let (_, keys, t) = in_t();
+    let (mut d, _) = holding_a_bracket(&keys);
+    d.switch_table(t);
+    (d, keys, t)
 }
 
 #[test]
@@ -125,4 +139,53 @@ fn a_sequence_cut_off_in_the_table_switched_to_is_swallowed() {
     assert_eq!(d.feed(b"\x1b[1", ms(0), &keys), []);
     assert_eq!(d.expire(ms(10), &keys), []);
     assert_eq!(d.feed(b"h", ms(20), &keys), [forward(b"h")]);
+}
+
+#[test]
+fn a_key_that_breaks_off_a_held_bracket_is_read_in_the_table_switched_to() {
+    let (mut d, keys, t) = switched_while_holding();
+    assert_eq!(
+        d.feed(b"hh", ms(1001), &keys),
+        [forward(b"["), key_in("h", t), forward(b"h")]
+    );
+}
+
+#[test]
+fn a_byte_held_since_a_switch_is_read_in_the_table_switched_to() {
+    let (mut d, keys, t) = switched_while_holding();
+    assert_eq!(d.feed(b"2", ms(1001), &keys), []);
+    let due = d.deadline().expect("the held bytes have a deadline");
+    assert_eq!(d.expire(due, &keys), [forward(b"["), key_in("2", t)]);
+    assert_eq!(d.feed(b"2", due, &keys), [forward(b"2")]);
+
+    let (mut d, keys, t) = switched_while_holding();
+    assert_eq!(
+        d.feed(b"20h", ms(1001), &keys),
+        [forward(b"["), key_in("2", t), forward(b"0h")]
+    );
+}
+
+#[test]
+fn a_held_bracket_that_completes_after_a_switch_is_a_paste_that_ends_the_table() {
+    let (mut d, keys, _) = switched_while_holding();
+    assert_eq!(
+        d.feed(b"200~\x02c\x1b[201~h", ms(1001), &keys),
+        [pasted(b"\x1b[200~\x02c\x1b[201~"), forward(b"h")]
+    );
+
+    let (mut d, keys, _) = switched_while_holding();
+    assert_eq!(d.feed(b"200~", ms(1001), &keys), [pasted(PASTE_START)]);
+    let quiet = ms(1001) + PASTE_IDLE;
+    assert_eq!(d.feed(b"h", quiet, &keys), [forward(b"h")]);
+}
+
+#[test]
+fn a_table_waits_for_a_held_bracket_no_longer_than_its_taker() {
+    let (_, keys, t) = in_t();
+    let mut d = after_an_escape_that_was_a_prefix_key(&keys);
+    d.set_taker(Taker::Numbers { nth: 1 });
+    assert_eq!(d.feed(b"[", ms(1000), &keys), []);
+    d.switch_table(t);
+    d.set_taker(Taker::Pane);
+    assert_eq!(d.feed(b"h", ms(1001), &keys), [key_in("h", t)]);
 }

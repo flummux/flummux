@@ -286,12 +286,21 @@ fn reset_after_the_prefix_keeps_a_start_bracket_held_part_way() {
 
 /// A decoder that was fed the prefix and an Escape, which `escape-time`
 /// then ended as the key after the prefix, at `ms(1000)`.
-fn after_an_escape_that_was_a_prefix_key(keys: &KeyTable) -> PrefixDecoder {
+pub(super) fn after_an_escape_that_was_a_prefix_key(keys: &KeyTable) -> PrefixDecoder {
     let mut d = PrefixDecoder::default();
     let mut actions = d.feed(b"\x02\x1b", ms(0), keys);
     actions.extend(d.expire(ms(1000), keys));
     assert_eq!(actions, [key("Escape")]);
     d
+}
+
+/// [`after_an_escape_that_was_a_prefix_key`], then a `[` at `ms(1000)`, which
+/// is held, with the time it is held until.
+pub(super) fn holding_a_bracket(keys: &KeyTable) -> (PrefixDecoder, Instant) {
+    let mut d = after_an_escape_that_was_a_prefix_key(keys);
+    assert_eq!(d.feed(b"[", ms(1000), keys), []);
+    let due = d.deadline().expect("the held byte has a deadline");
+    (d, due)
 }
 
 #[test]
@@ -316,12 +325,31 @@ fn a_bracket_broken_off_after_its_escape_was_a_key_is_typed_text() {
 #[test]
 fn the_held_rest_of_a_start_bracket_is_typed_text_after_escape_time() {
     let keys = KeyTable::defaults();
-    let mut d = after_an_escape_that_was_a_prefix_key(&keys);
-    assert_eq!(d.feed(b"[", ms(1000), &keys), []);
-    let due = d.deadline().expect("the held byte has a deadline");
+    let (mut d, due) = holding_a_bracket(&keys);
     assert_eq!(forwarded(&d.expire(due, &keys)), b"[");
     assert_eq!(d.deadline(), None);
     assert_eq!(forwarded(&d.feed(b"a", due, &keys)), b"a");
+}
+
+#[test]
+fn a_reset_keeps_the_deadline_of_the_held_rest_of_a_start_bracket() {
+    let keys = KeyTable::defaults();
+    let (mut d, due) = holding_a_bracket(&keys);
+    assert_eq!(d.reset(), []);
+    assert_eq!(d.deadline(), Some(due));
+    assert_eq!(d.expire(due, &keys), [forward(b"[")]);
+    assert_eq!(d.deadline(), None);
+}
+
+#[test]
+fn a_held_start_bracket_that_completes_after_a_reset_reaches_the_pane_whole() {
+    let keys = KeyTable::defaults();
+    let (mut d, _) = holding_a_bracket(&keys);
+    assert_eq!(d.reset(), []);
+    assert_eq!(
+        d.feed(b"200~\x02c", ms(1001), &keys),
+        [pasted(b"\x1b[200~\x02c")]
+    );
 }
 
 #[test]
