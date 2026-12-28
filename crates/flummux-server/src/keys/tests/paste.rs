@@ -286,7 +286,7 @@ fn reset_after_the_prefix_keeps_a_start_bracket_held_part_way() {
 
 /// A decoder that was fed the prefix and an Escape, which `escape-time`
 /// then ended as the key after the prefix, at `ms(1000)`.
-fn after_an_escape_that_was_a_prefix_key(keys: &KeyTable) -> PrefixDecoder {
+pub(super) fn after_an_escape_that_was_a_prefix_key(keys: &KeyTable) -> PrefixDecoder {
     let mut d = PrefixDecoder::default();
     let mut actions = d.feed(b"\x02\x1b", ms(0), keys);
     actions.extend(d.expire(ms(1000), keys));

@@ -132,6 +132,23 @@ mod tests {
         (h, rx)
     }
 
+    /// [`holding_a_bracket`] under `head`, then `change` within `escape-time`,
+    /// which passes after it with no input.
+    fn change_while_holding(
+        head: &str,
+        change: impl FnOnce(&mut Harness),
+    ) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = holding_a_bracket(head);
+        change(&mut h);
+        pass_escape_time(&mut h);
+        (h, rx)
+    }
+
+    /// Reloads the configuration, which is [`BRACKET_T`].
+    fn reload(h: &mut Harness) {
+        h.state.apply_config(config_from(BRACKET_T));
+    }
+
     /// Opens a box on client 1 that `y` answers, feeds it `read` once the
     /// answer guard has passed, and asserts the box is still shown and
     /// nothing ran or was typed.
@@ -230,19 +247,49 @@ mod tests {
 
     #[test]
     fn a_bracket_held_through_a_reload_is_typed_after_escape_time() {
-        let (mut h, _rx) = holding_a_bracket("");
-        h.state.apply_config(config_from(BRACKET_T));
-        pass_escape_time(&mut h);
+        let (h, _rx) = change_while_holding("", reload);
         assert_state(&h, 1, 0, &[b"["]);
     }
 
     #[test]
     fn a_bracket_held_through_a_switch_to_the_root_is_typed_after_escape_time() {
-        let (mut h, _rx) = holding_a_bracket("");
-        switch(&mut h, "root").unwrap();
-        pass_escape_time(&mut h);
+        let (mut h, _rx) = change_while_holding("", |h| drop(switch(h, "root").unwrap()));
         assert_state(&h, 1, 0, &[b"["]);
         walk(&mut h, &[(b"h", 1, 0, &[b"h"])]);
+    }
+
+    #[test]
+    fn a_bracket_held_through_a_switch_is_read_in_the_table_it_was_typed_in() {
+        let to_t = |h: &mut Harness| drop(switch(h, "t").unwrap());
+        let (mut h, _rx) = change_while_holding("", to_t);
+        assert_state(&h, 1, 0, &[b"["]);
+        walk(&mut h, &[(b"h", 2, 0, &[])]);
+
+        let bound = "[root-bindings]\n\"[\" = \"new-window\"\n";
+        let (mut h, _rx) = change_while_holding(bound, to_t);
+        assert_state(&h, 2, 0, &[]);
+        walk(&mut h, &[(b"h", 3, 1, &[])]);
+    }
+
+    #[test]
+    fn a_bracket_typed_after_an_escape_that_switched_is_read_in_the_table() {
+        let head = "[bindings]\nEscape = \"switch-client -T t\"\n";
+        let (mut h, _rx) = in_table(&format!("{head}{BRACKET_T}"));
+        h.input(1, b"\x02\x1b");
+        pass_escape_time(&mut h);
+        walk(&mut h, &[(b"[", 2, 0, &[])]);
+    }
+
+    #[test]
+    fn a_reload_or_a_later_switch_forgets_a_table_waiting_on_a_held_bracket() {
+        let to_root = |h: &mut Harness| drop(switch(h, "root").unwrap());
+        for then in [&reload as &dyn Fn(&mut Harness), &to_root] {
+            let (mut h, _rx) = change_while_holding("", |h| {
+                switch(h, "t").unwrap();
+                then(h);
+            });
+            walk(&mut h, &[(b"h", 1, 0, &[b"[", b"h"])]);
+        }
     }
 
     #[test]
