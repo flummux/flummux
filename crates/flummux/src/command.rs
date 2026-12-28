@@ -1,89 +1,23 @@
 //! `flummux <command>`: runs one command line in the server, prints the
 //! command's output and reports how it went.
 
-use std::ffi::OsStr;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
-use flummux_protocol::{
-    ClientMessage, DEFAULT_SOCKET_NAME, SERVER_VAR, ServerMessage, from_env, read_message,
-    socket_from_var, write_message,
-};
-use tokio::net::UnixStream;
+use flummux_protocol::{ClientMessage, ServerMessage, read_message, write_message};
 use tokio::runtime::Runtime;
 
-/// Set inside every pane: the pane's id, such as `%3`.
-pub(crate) const PANE_VAR: &str = "FLUMMUX_PANE";
+use crate::server::{PANE_VAR, Server};
 
-/// The number in a pane id such as `%3`.
-fn pane_from_env(var: Option<&OsStr>) -> anyhow::Result<Option<u32>> {
-    let Some(text) = var else {
-        return Ok(None);
-    };
-    let id = text
-        .to_str()
-        .and_then(|text| text.strip_prefix('%'))
-        .and_then(|digits| digits.parse().ok());
-    match id {
-        Some(id) => Ok(Some(id)),
-        None => bail!(
-            "${PANE_VAR} is {}, not a pane id like %3",
-            text.to_string_lossy()
-        ),
-    }
-}
-
-/// Where a command goes.
-pub(crate) struct Target {
-    /// The server's socket.
-    pub(crate) socket: PathBuf,
-    /// The pane `$FLUMMUX_PANE` names, when that pane belongs to the server.
-    pub(crate) pane: Option<u32>,
-    /// Whether the socket is the one the pane's own `$FLUMMUX` names. That
-    /// server ran when the pane started and may be gone since.
-    pub(crate) own_server: bool,
-}
-
-/// Where a command goes: the server named by `-L` if given, else the one the
-/// pane's `$FLUMMUX` names, else the default one; and the pane `$FLUMMUX_PANE`
-/// names, when that pane belongs to the chosen server.
-pub(crate) fn target(
-    socket_name: Option<&str>,
-    server_var: Option<&OsStr>,
-    pane_var: Option<&OsStr>,
-) -> anyhow::Result<Target> {
-    let from_pane = server_var.and_then(socket_from_var);
-    let socket = match (socket_name, &from_pane) {
-        (Some(name), _) => from_env(name)?.socket,
-        (None, Some(socket)) => socket.clone(),
-        (None, None) => from_env(DEFAULT_SOCKET_NAME)?.socket,
-    };
-    let own_server = from_pane.as_ref() == Some(&socket);
-    let pane = if own_server {
-        pane_from_env(pane_var)?
-    } else {
-        None
-    };
-    Ok(Target {
-        socket,
-        pane,
-        own_server,
-    })
-}
-
-/// Runs `args` (a command word and its arguments) in the running server and
-/// waits for its answer. Writes the command's output, if any, to stdout as it
-/// is, the command's warnings to stderr, and returns an error carrying the
-/// command's error.
-pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Result<ExitCode> {
-    let server_var = std::env::var_os(SERVER_VAR);
-    let pane_var = std::env::var_os(PANE_VAR);
-    let Target { socket, pane, .. } =
-        target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
+/// Runs `args` (a command word and its arguments) in `server`, which must
+/// already be running, and waits for its answer. Writes the command's output,
+/// if any, to stdout as it is, the command's warnings to stderr, and returns
+/// an error carrying the command's error.
+pub(crate) fn run(server: &Server, args: Vec<String>) -> anyhow::Result<ExitCode> {
+    let pane = server.pane(std::env::var_os(PANE_VAR).as_deref())?;
     let runtime = Runtime::new()?;
-    let (output, error) = runtime.block_on(send(&socket, args, pane))?;
+    let (output, error) = runtime.block_on(send(server, args, pane))?;
     write_output(&output)?;
     match error {
         Some(message) => bail!(message),
@@ -110,37 +44,13 @@ fn print_output(out: &mut impl Write, output: &str) -> io::Result<()> {
     }
 }
 
-/// Connects to the server at `socket`, which must already be running.
-pub(crate) async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
-    try_connect(socket)
-        .await?
-        .with_context(|| format!("no server running on {}", socket.display()))
-}
-
-/// Connects to the server at `socket`; `None` when there is no socket, or
-/// one nobody is listening on any more.
-pub(crate) async fn try_connect(socket: &Path) -> anyhow::Result<Option<UnixStream>> {
-    match UnixStream::connect(socket).await {
-        Ok(stream) => Ok(Some(stream)),
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(e) => Err(e).context("cannot connect to the server"),
-    }
-}
-
 /// Sends the command and returns what it output and the error it ended with.
 async fn send(
-    socket: &Path,
+    server: &Server,
     args: Vec<String>,
     pane: Option<u32>,
 ) -> anyhow::Result<(String, Option<String>)> {
-    let mut stream = crate::greeting::connect_and_greet(socket, || connect(socket)).await?;
+    let mut stream = server.connect(None).await?;
     write_message(&mut stream, &ClientMessage::Command { args, pane }).await?;
     loop {
         match read_message::<_, ServerMessage>(&mut stream).await? {
@@ -161,41 +71,12 @@ pub(crate) fn print_warning(warning: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
+    use std::ffi::OsStr;
     use std::time::Duration;
 
+    use flummux_protocol::server_var;
+
     use super::*;
-
-    fn var(text: &str) -> OsString {
-        text.into()
-    }
-
-    #[test]
-    fn pane_comes_from_the_environment_of_the_servers_own_panes() {
-        let server = var("/run/f/work,9");
-        let pane = var("%3");
-        let own = target(None, Some(&server), Some(&pane)).unwrap();
-        assert_eq!((own.socket, own.pane), ("/run/f/work".into(), Some(3)));
-        let none = target(None, None, Some(&pane)).unwrap();
-        assert_eq!(none.pane, None, "without $FLUMMUX the pane has no server");
-        let other = target(Some("other"), Some(&server), Some(&pane)).unwrap();
-        assert_eq!(other.pane, None, "another server's pane ids mean nothing");
-        assert!(target(None, Some(&server), Some(&var("three"))).is_err());
-    }
-
-    #[test]
-    fn own_server_is_the_server_the_panes_variable_names() {
-        let server = var("/run/f/work,9");
-        let pane = var("%3");
-        assert!(target(None, Some(&server), Some(&pane)).unwrap().own_server);
-        assert!(!target(None, None, Some(&pane)).unwrap().own_server);
-        let other = target(Some("other"), Some(&server), Some(&pane)).unwrap();
-        assert!(!other.own_server);
-        for malformed in ["", "/run/f/work", "/run/f/work,pid"] {
-            let fallback = target(None, Some(&var(malformed)), None).unwrap();
-            assert!(!fallback.own_server, "{malformed:?}");
-        }
-    }
 
     /// A writer whose every call fails with one kind of error.
     struct Failing(io::ErrorKind);
@@ -241,7 +122,8 @@ mod tests {
             .unwrap();
         let socket = dir.path().join("s");
         let _silent = tokio::net::UnixListener::bind(&socket).unwrap();
-        let command = send(&socket, vec!["list-sessions".to_owned()], None);
+        let server = Server::choose(None, Some(OsStr::new(&server_var(&socket, 1)))).unwrap();
+        let command = send(&server, vec!["list-sessions".to_owned()], None);
         let result = tokio::time::timeout(Duration::from_secs(60), command).await;
         let err = result.expect("the command gives up by itself").unwrap_err();
         assert_eq!(

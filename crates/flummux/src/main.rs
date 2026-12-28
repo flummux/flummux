@@ -11,23 +11,24 @@ mod help;
 mod logging;
 #[cfg(feature = "mcp")]
 mod mcp;
+mod server;
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use flummux_client::{AttachOutcome, AttachTarget};
 use flummux_protocol::{
-    ClientMessage, DEFAULT_SOCKET_NAME, SERVER_VAR, ServerMessage, Size, SocketPaths,
-    ensure_private_dir, from_env, read_message, write_message,
+    ClientMessage, SERVER_VAR, ServerMessage, Size, SocketPaths, ensure_private_dir, read_message,
+    write_message,
 };
 use flummux_server::{ConfigLoader, ServeOptions, ServeOutcome, serve};
 use tokio::runtime::Runtime;
 
-/// Set inside every pane; its presence means we are already in a session.
-const NESTING_VAR: &str = SERVER_VAR;
+use crate::server::{NamedServer, Server};
+
 /// What `flummux mcp` says in a build without the `mcp` feature.
 #[cfg(not(feature = "mcp"))]
 const NO_MCP: &str = "this build has no MCP support; rebuild flummux with its default features (or --features mcp) to get it";
@@ -168,70 +169,41 @@ fn main() -> ExitCode {
     }
 }
 
-/// Which server a session command talks to, and the config it may start it
-/// with.
-struct Setup {
-    name: String,
-    paths: SocketPaths,
-    config: ConfigLoader,
-}
-
-impl Setup {
-    fn new(socket_name: Option<String>, config: Option<&Path>) -> anyhow::Result<Setup> {
-        let name = socket_name.unwrap_or_else(|| DEFAULT_SOCKET_NAME.to_owned());
-        Ok(Setup {
-            paths: from_env(&name)?,
-            config: config::config_loader(config)?,
-            name,
-        })
-    }
-}
-
-/// The socket of the server whose pane this process runs in, which `$FLUMMUX`
-/// names, or `None` when there is none or `-L` names a server instead.
-fn pane_server(socket_name: Option<&str>) -> anyhow::Result<Option<PathBuf>> {
-    if socket_name.is_some() {
-        return Ok(None);
-    }
-    let server_var = std::env::var_os(SERVER_VAR);
-    let target = command::target(None, server_var.as_deref(), None)?;
-    Ok(target.own_server.then_some(target.socket))
-}
-
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let command = cli
         .command
         .unwrap_or_else(|| Command::NewSession(NewSession::default()));
-    let setup = || Setup::new(cli.socket_name.clone(), cli.config.as_deref());
+    let server = || {
+        let server_var = std::env::var_os(SERVER_VAR);
+        Server::choose(cli.socket_name.as_deref(), server_var.as_deref())
+    };
+    let config = || config::config_loader(cli.config.as_deref());
     match command {
         Command::Help { command } => help::show(command.as_deref()),
         Command::Tmux(args) if flummux_server::asks_for_help(&args) => {
             help::show(args.first().map(String::as_str))
         }
-        Command::Tmux(args) => command::run(cli.socket_name.as_deref(), args),
+        Command::Tmux(args) => command::run(&server()?, args),
         #[cfg(feature = "mcp")]
-        Command::Mcp => mcp::run(cli.socket_name.as_deref(), cli.config.as_deref()),
+        Command::Mcp => mcp::run(&server()?, &config()?),
         #[cfg(not(feature = "mcp"))]
         Command::Mcp => bail!(NO_MCP),
         Command::Server => {
-            let Setup { paths, config, .. } = setup()?;
-            run_server(paths, config)
+            let paths = NamedServer::new(cli.socket_name.as_deref())?.paths;
+            run_server(paths, config()?)
         }
         Command::AttachSession { target } => {
             refuse_unattachable()?;
             let action = Action::Attach(AttachTarget::Existing { target });
-            run_client(&setup()?, action)
+            run_client(&server()?, &config()?, action)
         }
         Command::NewSession(new) if new.detached => {
-            match pane_server(cli.socket_name.as_deref())? {
-                Some(socket) => create_on(&socket, new),
-                None => run_client(&setup()?, Action::CreateDetached(new)),
-            }
+            run_client(&server()?, &config()?, Action::CreateDetached(new))
         }
         Command::NewSession(new) => {
             refuse_unattachable()?;
             let target = AttachTarget::New(new.into_request());
-            run_client(&setup()?, Action::Attach(target))
+            run_client(&server()?, &config()?, Action::Attach(target))
         }
     }
 }
@@ -246,8 +218,8 @@ fn refuse_unattachable() -> anyhow::Result<()> {
 
 /// Attaching from inside a pane would draw a session inside itself.
 fn refuse_nesting() -> anyhow::Result<()> {
-    if std::env::var_os(NESTING_VAR).is_some() {
-        bail!("sessions should be nested with care, unset ${NESTING_VAR} to force");
+    if std::env::var_os(SERVER_VAR).is_some() {
+        bail!("sessions should be nested with care, unset ${SERVER_VAR} to force");
     }
     Ok(())
 }
@@ -307,26 +279,21 @@ enum Action {
     CreateDetached(NewSession),
 }
 
-/// The client role, in either form.
-fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
-    let Setup {
-        name,
-        paths,
-        config,
-    } = setup;
+/// The client role, in either form, on `server`, which is started with
+/// `config` if it is not running and may be.
+fn run_client(server: &Server, config: &ConfigLoader, action: Action) -> anyhow::Result<ExitCode> {
     // Best effort: a client that cannot log should still work. Anything it
     // logs goes to the file, as the terminal belongs to the screen.
-    if ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw()).is_ok() {
+    if let Some(NamedServer { paths, .. }) = &server.named
+        && ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw()).is_ok()
+    {
         let _ = logging::init_file_logging(&paths.log, "warn");
     }
     let runtime = Runtime::new()?;
     // The client's stdin is read on a blocking thread that only ends when a
     // key is pressed. Not waiting for it is what makes detaching immediate.
     run_then_abandon(runtime, async {
-        let stream = greeting::connect_and_greet(&paths.socket, || {
-            autostart::connect_or_start(paths, name, config)
-        })
-        .await?;
+        let stream = server.connect(Some(config)).await?;
         match action {
             Action::Attach(target) => {
                 let outcome = flummux_client::attach(stream, target).await?;
@@ -362,16 +329,6 @@ fn exit_code(outcome: &AttachOutcome) -> ExitCode {
         | AttachOutcome::SessionExited
         | AttachOutcome::ServerExiting => ExitCode::SUCCESS,
     }
-}
-
-/// Creates the session of `new -d` on the server at `socket`, which must
-/// already be running.
-fn create_on(socket: &Path, new: NewSession) -> anyhow::Result<ExitCode> {
-    Runtime::new()?.block_on(async {
-        let stream = greeting::connect_and_greet(socket, || command::connect(socket)).await?;
-        create_detached(stream, new).await
-    })?;
-    Ok(ExitCode::SUCCESS)
 }
 
 /// Creates a session, or with `-A` finds one, without attaching, and waits

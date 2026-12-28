@@ -1,4 +1,4 @@
-//! Connecting to the server, starting it first when it is not running.
+//! Starting a server that is not running, and connecting to it.
 
 use std::fmt::Display;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -12,7 +12,7 @@ use rustix::io::Errno;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
 
-use crate::command::{PANE_VAR, try_connect};
+use crate::server::{NamedServer, PANE_VAR};
 
 /// How often to retry while a freshly started server comes up.
 const RETRY_EVERY: Duration = Duration::from_millis(10);
@@ -22,13 +22,13 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 /// The least time between two starts.
 const RESTART_EVERY: Duration = Duration::from_millis(100);
 
-/// Connects to the server called `name`, starting one if none is running.
+/// Starts `server`, which the caller has found not to be running, and
+/// connects to it.
 ///
-/// Before starting one it checks the config file `config` leads to,
-/// printing what the file warns about to stderr, and the socket directory. A
-/// running server is used as it is and `config` is ignored. While a server
-/// that is stopping still holds the name, the one started here cannot have
-/// it, and is started again until it can.
+/// Before starting it, checks the config file `config` leads to, printing
+/// what the file warns about to stderr, and the socket directory. While a
+/// server that is stopping still holds the name, the one started here cannot
+/// have it, and is started again until it can.
 ///
 /// # Errors
 ///
@@ -37,14 +37,11 @@ const RESTART_EVERY: Duration = Duration::from_millis(100);
 /// cannot be started, is seen to end in failure (reported at once), or does
 /// not accept connections within five seconds. The message for the last two
 /// points at its log file.
-pub(crate) async fn connect_or_start(
-    paths: &SocketPaths,
-    name: &str,
+pub(crate) async fn start(
+    server: &NamedServer,
     config: &ConfigLoader,
 ) -> anyhow::Result<UnixStream> {
-    if let Some(stream) = try_connect(&paths.socket).await? {
-        return Ok(stream);
-    }
+    let NamedServer { name, paths } = server;
     check_config(config)?;
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     start_until_connected(paths, START_TIMEOUT, || start_server(name, config)).await
@@ -261,11 +258,15 @@ mod tests {
         let (dir, _) = paths();
         let missing = dir.path().join("missing");
         let paths = resolve("s", Some(missing.as_os_str()), None, 0).expect("a valid name");
-        let result = connect_or_start(&paths, "s", &ConfigLoader::default()).await;
+        let server = NamedServer {
+            name: "s".to_owned(),
+            paths,
+        };
+        let result = start(&server, &ConfigLoader::default()).await;
         let err = format!("{:#}", result.expect_err("no directory"));
         let why = format!(
             "cannot use the socket directory {}: No such file or directory (os error 2)",
-            paths.dir.display()
+            server.paths.dir.display()
         );
         assert_eq!(err, why);
     }

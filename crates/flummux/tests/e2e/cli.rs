@@ -178,6 +178,18 @@ async fn cli_without_server_errors() {
 }
 
 #[tokio::test]
+async fn a_server_command_starts_no_server() {
+    let h = Harness::new("t6n");
+    let (status, stderr) = h.run_to_end(&["list-sessions"]).await;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    let socket = h.socket_path();
+    let expected = format!("flummux: no server running on {}\n", socket.display());
+    assert_eq!(stderr, expected);
+    let runtime_dir = h.dir.path().join("flummux");
+    assert!(!runtime_dir.exists(), "something was set up");
+}
+
+#[tokio::test]
 async fn server_does_not_stay_in_the_starting_directory() {
     let h = Harness::new("t5");
     // The client starts in the harness directory, so a server that kept it

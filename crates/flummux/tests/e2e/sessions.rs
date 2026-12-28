@@ -307,7 +307,8 @@ async fn new_detached_in_a_pane_uses_the_panes_server() {
     assert_eq!(stderr, "flummux: duplicate session: first\n");
 
     let run = ["-s", "second", "--", "/bin/sh", "-c", READY_THEN_CAT];
-    let create = [&["new", "-d"][..], &run[..]].concat();
+    // The server runs, so the file is not read.
+    let create = [&["-f", "/nonexistent.toml", "new", "-d"][..], &run[..]].concat();
     let find = [&["new", "-A", "-d"][..], &run[..]].concat();
     for (new, pane) in [(create, "%0"), (find, "not-a-pane")] {
         let (status, stderr) = h.run_in_pane_env(&new, Some(pane)).await;
