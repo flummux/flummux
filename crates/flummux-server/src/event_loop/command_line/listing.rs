@@ -77,6 +77,7 @@ impl Listed {
     fn narrow(self) -> &'static str {
         match self {
             Listed::Sessions => "use a shorter -F",
+            Listed::Panes(PaneScope::Pane(_)) => "use a shorter format",
             Listed::Windows(_) | Listed::Panes(_) => "list less with -t, or use a shorter -F",
         }
     }
