@@ -16,7 +16,7 @@ pub enum Motion {
     CursorDown,
     /// The start of the logical line.
     StartOfLine,
-    /// The end of the logical line.
+    /// The end of the logical line; in a rectangle, the edge of the screen.
     EndOfLine,
     /// The first character of the logical line that is not blank.
     BackToIndentation,
@@ -127,11 +127,11 @@ impl CopyMode {
     /// the line above or the start of the line below at a line's ends.
     fn step_col(&mut self, forward: bool, ctx: &Ctx<'_>) {
         let Pos { line, col } = self.cursor;
-        let last = self.last_col(line, ctx.keys);
+        let last = self.col_limit(line, ctx.keys);
         let to = match (forward, col) {
             (false, 0) if line > 0 => Pos {
                 line: line - 1,
-                col: self.last_col(line - 1, ctx.keys),
+                col: self.text_len(line - 1),
             },
             (false, 0) => return,
             (false, col) => Pos { line, col: col - 1 },
@@ -175,7 +175,7 @@ impl CopyMode {
 
     fn end_of_line(&mut self, ctx: &Ctx<'_>) {
         let line = self.logical(self.cursor.line).end - 1;
-        let col = self.text_len(line);
+        let col = self.col_limit(line, ctx.keys);
         self.move_to(Pos { line, col }, ctx);
     }
 
@@ -207,7 +207,7 @@ impl CopyMode {
     fn history_bottom(&mut self, ctx: &Ctx<'_>) {
         self.top = self.max_top(ctx.rows);
         let line = (self.top + usize::from(ctx.rows.saturating_sub(1))).min(self.last_line());
-        let col = self.text_len(line);
+        let col = self.last_col(line, ctx.keys);
         self.move_to(Pos { line, col }, ctx);
     }
 }
