@@ -192,7 +192,10 @@ as a key can. A client's read is therefore decoded one action at a time, in
 run; `state/aim.rs` turns a binding into what it does, for a key, a command line
 and a `choose-tree` template alike: a command to run, a question to ask the
 person, or nothing. That conversion names every binding, so one that is left out
-does not compile, and a caller that cannot ask reports an error. The server asks
+does not compile, and a caller that cannot ask reports an error. The `-t` target
+of a binding, what it prints and the client a command line runs it for are
+decided the same way, since a binding left out of those would act on the wrong
+thing or show nothing, without an error. The server asks
 `State::taker` what takes the client's keys now (`Taker`: the pane, a dead pane
 a key closes, the pane numbers, a box, or nobody in the pause after a question
 went by itself), decodes one action, acts on it, then decodes the next. So
