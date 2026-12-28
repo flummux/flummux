@@ -257,6 +257,22 @@ fn display_p_prints_the_expansion() {
 }
 
 #[test]
+fn display_p_past_the_limit_advises_a_shorter_format() {
+    let small = Limits {
+        output_bytes: 10,
+        ..Limits::default()
+    };
+    let mut state = one_session(small, "w", b"");
+    let printed = run(
+        &mut state,
+        &["display-message", "-p", "more than ten bytes"],
+        None,
+    );
+    let too_large = "listing too large: more than 10 bytes of text; use a shorter format";
+    assert_eq!(printed, (Some(too_large.into()), String::new()));
+}
+
+#[test]
 fn display_p_ignores_how_a_message_is_shown_but_refuses_a_bad_value() {
     let mut state = one_session(Limits::default(), "w", b"");
     let line = ["display", "-p", "-T", "line", "-P", "top", "-d", "0", "#S"];
