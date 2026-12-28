@@ -3,6 +3,7 @@ use flummux_protocol::{CellWidth, Color};
 use crate::testing::{at, cell, pads, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
+mod blank_rows;
 mod cleared;
 
 /// Asserts no view row of `t` keeps a background colour.
@@ -45,18 +46,18 @@ fn a_wide_character_that_no_longer_fits_moves_down_and_leaves_padding() {
 fn x20_padding_left_by_a_wide_character_does_not_move_the_cursor_back() {
     let mut t = term(10, 3, "\r\nabc中Z".as_bytes());
     t.resize(Size::new(4, 3));
-    assert_eq!(rows(&t), ["abc", "中 Z", ""]);
-    assert_eq!(at(&t), (1, 3));
+    assert_eq!(rows(&t), ["", "abc", "中 Z"]);
+    assert_eq!(at(&t), (2, 3));
     t.feed(b"Q");
-    assert_eq!(rows(&t)[1], "中 ZQ");
+    assert_eq!(rows(&t)[2], "中 ZQ");
 }
 
 #[test]
 fn x20_a_cursor_on_the_wide_character_moves_down_with_it() {
     let mut t = term(10, 3, "\r\nabc中Z\x1b[2;4H".as_bytes());
     t.resize(Size::new(4, 3));
-    assert_eq!(at(&t), (1, 0));
-    assert_eq!(cell(&t, 1, 0).ch, '中');
+    assert_eq!(at(&t), (2, 0));
+    assert_eq!(cell(&t, 2, 0).ch, '中');
 }
 
 #[test]
@@ -457,7 +458,7 @@ fn x31_a_cut_on_the_alternate_screen_takes_the_padding() {
 fn x31_coloured_padding_stays_a_coloured_blank_after_a_cut() {
     let mut t = term(4, 4, "\x1b[44mabc界\x1b[0m\x1b[2;1H\x1b[Lzz".as_bytes());
     t.resize(Size::new(2, 4));
-    assert_eq!(rows(&t), ["c", "zz", "界", ""]);
+    assert_eq!(rows(&t), ["ab", "c", "zz", "界"]);
     t.resize(Size::new(8, 4));
     assert_eq!(rows(&t), ["abc", "zz", "界", ""]);
     assert_eq!(cell(&t, 0, 3).bg, Color::Indexed(4));

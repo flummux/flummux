@@ -13,7 +13,8 @@
 //! scrolled back keeps the row holding the first cell of its top row on
 //! top, as far as the history allows (X26). Lines in history when the
 //! screen was last cleared stay there: blank rows at the bottom make up for
-//! the rows a join frees (X39).
+//! the rows a join frees (X39). Narrowing puts the rows it adds on the blank
+//! rows under the cursor, and only then pushes lines into history (X46).
 //!
 //! In one column a wide character is a cell with no spacer after it. The
 //! spacer comes back when the screen widens (X2).
@@ -473,10 +474,8 @@ fn fill_screen(state: &mut Width, out: &mut Vec<Vec<Slot>>) {
 /// content are never dropped). A cursor that would go above the screen goes
 /// to the top left, its character staying in history.
 fn pull_down(state: &mut Width, out: &mut Vec<Vec<Slot>>, up: usize) {
-    let under = usize::try_from(state.cursor_below()).unwrap_or(0);
-    let blank_tail = out.iter().rev().take_while(|line| is_clear(line)).count();
     let spare = out.len() - state.floor - state.rows;
-    let droppable = under.min(spare).min(blank_tail);
+    let droppable = blank_under_cursor(state, out).min(spare);
     let kept = up.saturating_sub(droppable);
     out.truncate(out.len() + kept - up);
     state.cursor = state.clamp(Point {
@@ -485,9 +484,17 @@ fn pull_down(state: &mut Width, out: &mut Vec<Vec<Slot>>, up: usize) {
     });
 }
 
+/// How many lines at the end of `out` are blank and under the cursor's.
+fn blank_under_cursor(state: &Width, out: &[Vec<Slot>]) -> usize {
+    let under = usize::try_from(state.cursor_below()).unwrap_or(0);
+    let blank_tail = out.iter().rev().take_while(|line| is_clear(line)).count();
+    under.min(blank_tail)
+}
+
 /// Narrows `lines`, moving what no longer fits onto the next line when it
-/// continues there and onto a new line otherwise. The oldest lines, whose
-/// rows the history limit would all drop, are skipped rather than split.
+/// continues there and onto a new line otherwise. Blank lines under the
+/// cursor make room for the lines the screen gains (X46). The oldest lines,
+/// whose rows the history limit would all drop, are skipped rather than split.
 fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     let first = first_kept(state, &lines);
     shrink_from(state, lines, first)
@@ -502,9 +509,13 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     let count = lines.len();
     let mut out: Vec<Vec<Slot>> = Vec::with_capacity(count - first);
     let mut carried: Option<Vec<Slot>> = None;
+    let mut screen_start = 0;
     for (index, mut line) in lines.into_iter().enumerate().skip(first) {
         let below = count - 1 - index;
         state.settled_reached(index, out.len());
+        if below + 1 == state.rows {
+            screen_start = out.len();
+        }
         let mut front_len = 0;
         if let Some(mut front) = carried.take() {
             if state.is_cursor_line(below) && !mem::take(&mut state.cursor_carried) {
@@ -517,6 +528,7 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
         state.top_entered(index, front_len);
         carried = split(state, &mut out, line, below);
     }
+    drop_blank_tail(state, &mut out, screen_start);
     let keep = state.rows + (out.len() - state.rows).min(state.limit);
     let drained = out.len() - keep;
     out.drain(..drained);
@@ -524,6 +536,18 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     state.settle_offset(out.len(), drained);
     settle_cursor(state, &out);
     out
+}
+
+/// Drops blank lines under the cursor to make room for the rows that
+/// splitting the screen's own lines added, so that only the rows left
+/// without one push lines into history (X46). `screen_start` is the output
+/// row where the screen's first line begins. A cursor still above the
+/// screen goes to the top row.
+fn drop_blank_tail(state: &mut Width, out: &mut Vec<Vec<Slot>>, screen_start: usize) {
+    let added = out.len().saturating_sub(screen_start + state.rows);
+    let dropped = added.min(blank_under_cursor(state, out));
+    out.truncate(out.len() - dropped);
+    state.cursor.row = (state.cursor.row + to_i64(dropped)).max(0);
 }
 
 /// The first line narrowing has to split: the newest line that is not
@@ -626,7 +650,7 @@ fn push_last(state: &mut Width, out: &mut Vec<Vec<Slot>>, line: Vec<Slot>) {
 fn new_line_under(state: &mut Width, below: usize, kept: usize) {
     let on_line = state.is_cursor_line(below);
     if (on_line && state.cursor.col < kept) || state.is_under_cursor(below) {
-        state.cursor.row = (state.cursor.row - 1).max(0);
+        state.cursor.row -= 1;
     }
     if on_line && state.cursor.col >= kept {
         state.cursor.col -= kept;

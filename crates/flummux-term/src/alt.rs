@@ -277,12 +277,12 @@ mod tests {
 
     #[test]
     fn a_resize_cuts_the_alternate_screen_and_reflows_the_primary() {
-        let mut t = term(6, 3, b"abcdef\x1b[?1049h\x1b[Hghijkl");
+        let mut t = term(6, 3, b"abcde\x1b[?1049h\x1b[Hghijkl");
         t.resize(crate::Size::new(3, 2));
         assert_eq!(rows(&t), ["ghi", ""]);
         t.feed(b"\x1b[?1049l");
-        assert_eq!(rows(&t), ["def", ""]);
-        assert_eq!(t.scroll_position(), (0, 1));
+        assert_eq!(rows(&t), ["abc", "de"]);
+        assert_eq!(t.scroll_position(), (0, 0));
         let blank = Cell::default();
         assert_eq!(*cell(&t, 1, 2), blank);
     }
