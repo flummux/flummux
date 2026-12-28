@@ -354,9 +354,11 @@ A character printed in the last column leaves the cursor past it, as in tmux:
 the next one goes to the next row, and clearing to the end (ED 0, EL 0),
 erasing, inserting or deleting characters there leaves the row as it is, so the
 corner of a box as wide as the pane stays. A tab there does nothing, and a tab
-back (CBT) starts from the last column and cancels the wrap. With wrap mode off
-the cursor is on the last character instead, so clearing, erasing, inserting and
-deleting act on it.
+back (CBT) starts from the last column and cancels the wrap. A backspace (BS) or
+a cursor left (CUB) steps back from past the column, so one step lands on the
+last character. With wrap mode off the cursor is on the last character instead,
+so clearing, erasing, inserting and deleting act on it, and BS and CUB step left
+from it.
 
 Clearing and editing there differ from tmux in three cases. A cursor restored to
 that place, by DECRC or by leaving the alternate screen, is past the column
@@ -366,11 +368,15 @@ tmux. The wrap mode in force at the erase decides, not the one when the row was
 printed. And with wrap mode off, a wide character in the last column is erased
 whole, where tmux keeps it. In the last two, EL 0 can remove a character that
 tmux keeps, which is a known defect:
-[#347](https://github.com/flummux/flummux/issues/347).
+[#347](https://github.com/flummux/flummux/issues/347). The first two hold for BS
+and CUB as well: after a restore that puts the cursor past the last column
+again, at the same width or in a pane narrowed in between, or when wrap mode was
+switched on after the row was printed, one step lands on the last character,
+where tmux lands on the one before it. When wrap mode was switched off after the
+row was printed, it is the other way round.
 
-BS, CUB and the cursor report (DSR 6) take the cursor to be on the last column,
-where tmux takes it to be past it: BS and CUB step left from the last column,
-and the report gives that column.
+The cursor report (DSR 6) takes the cursor to be on the last column and gives
+that column, where tmux takes it to be past it.
 
 Moving the cursor up or down by a count (CUU, CUD, CNL, CPL and VPR) stops at a
 scroll margin, as in tmux: up at the top margin when it starts there or below,

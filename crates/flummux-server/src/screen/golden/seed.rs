@@ -158,7 +158,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// the last stop` print in the last column and then tab, or tab back, by
 /// themselves; others can tab where an earlier feed left the cursor. Keeping
 /// them out would change every stream, so the seeds whose answer it changes
-/// run without a golden file (`NO_FILE_COMPOSED`), as X21's do.
+/// run without a golden file (`NO_FILE_COMPOSED`), as X21's do. BS and CUB
+/// with a wrap pending could reach it too, where an earlier feed left the
+/// cursor. No stream does so today, so none loses its golden file to them.
 ///
 /// X37, RIS keeping the history, is not reached: a feed may hold RIS only
 /// with `CSI 3 J` straight after it, ending the feed, which leaves the state

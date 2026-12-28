@@ -343,11 +343,15 @@ const NO_FILE: &[&str] = &[
     // character in the last column, a tab does nothing and a tab back cancels
     // the wrap; the oracle erased it, wrapped and kept the wrap. A tab in the
     // last column leaves a blank cell as it is; the oracle put a tab
-    // character in it.
+    // character in it. BS and CUB step back from past the last column; the
+    // oracle stepped from it.
     "ed below with a pending wrap",
     "cbt",
     "tbc",
     "tabs past the last stop",
+    "backspace at the last column",
+    "cub",
+    "motion cancels a pending wrap",
     // X43: an emoji made of several characters is one wide cell; the oracle
     // gave each character with columns a cell of its own.
     "an emoji line",
