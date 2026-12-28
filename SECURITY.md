@@ -136,9 +136,12 @@ By default:
   next automatic buffer is added, so until then a higher earlier limit
   (up to 1000) bounds them.
   A paste too long for the pane's input queue is
-  refused whole. A bracketed paste (`paste-buffer -p`, which `prefix ]` runs)
-  removes every `ESC [200~` and `ESC [201~` from the text first, so a buffer
-  cannot end the paste early and have the rest typed as commands. A
+  refused whole. A paste types the control characters in a buffer as visible
+  text (`^[` for an escape), but for tab, carriage return, bell and backspace,
+  so a buffer cannot end a bracketed paste (`paste-buffer -p`, which
+  `prefix ]` runs) early and have the rest typed as commands.
+  `paste-buffer -S`, which the agents' tool does not have, types them as they
+  are, and then it can. A
   program's OSC 52 query is never answered, so a program cannot read your
   clipboard that way.
 - Agents may repeat (`search-again`, `search-reverse`) only a copy-mode

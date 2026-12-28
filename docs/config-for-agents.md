@@ -388,7 +388,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Writes a paste buffer: `NAME`, or a new automatic one; `-a` appends; `-w` also sets the host clipboard. `set-buffer -n NEW [-b NAME]` renames, and takes neither `DATA`, `-a` nor `-w`. Kind `buffer.write`; `-w` also `client.clipboard` |
 | `delete-buffer [-b NAME]` (`deleteb`) | Deletes `NAME` or the newest automatic buffer. Kind `buffer.write` |
 | `list-buffers` (`lsb`) | Prints to the command line; cannot be bound; no `-F`. Kind `buffer.read` |
-| `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
+| `paste-buffer [-dprS] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). Other control characters are typed as visible text (`^[`), but for tab, carriage return, bell and backspace; `-S` types them as they are. `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
 | `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Opens a full-screen tree of sessions, windows and panes on the client, which takes the keys typed without the prefix until it closes. `-s` and `-w` start with sessions or windows folded; `-Z` does nothing. Under the list is a preview of the selected item: a pane's screen, a window's panes or a session's windows. `-N` starts without it and `-N` twice with a larger one; in the tree, `v` changes it and `<` and `>` scroll it. There is no preview while the tree is smaller than 40 columns or 21 rows, not counting the status bar's row. `FORMAT` is the text after each line's name, a format of that line's session, window or pane. `TEMPLATE` is one quoted command line: on Enter, its first `%%` and every `%1` become the chosen id (`$N`, `@N` or `%N`) and it runs; without it, the client goes to the chosen item. A template that does not parse, is a read, renames without a name, or opens `choose-tree` with a template of its own is a config error. In a key binding, a template whose command is a relative `source-file`, switches to an undeclared key table or sends `prefix2` with none set is a config error too. From the command line it shows on the client used most recently of those attached to the session. Kind `client.message`, denied to agents unless `[agents]` allows it |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
@@ -667,7 +667,7 @@ Do not write these. They are errors or do nothing.
   style words.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
-  `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.
+  `list-buffers -F` and `set-buffer -t`.
 - `cursor-style`, `cursor-colour`, `prompt-cursor-style` and
   `prompt-cursor-colour`. A program sets its cursor's shape itself.
 

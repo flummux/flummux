@@ -2152,16 +2152,22 @@ pane's input queue, so a pane whose queue cannot take all of it refuses it
 whole with `pane %N is busy`, keeping the buffer even with `-d`, and a pane
 scrolled back into its history returns to live output. A paste that would
 type nothing, such as a buffer of linefeeds pasted with an empty separator,
-or a bracketed paste of nothing but bracket markers, does nothing, sending
-no bracket markers either, and keeps the buffer even with `-d`: `-d`
-deletes only a buffer whose text was queued. Each linefeed is typed
+does nothing, sending no bracket markers either, and keeps the buffer even
+with `-d`: `-d` deletes only a buffer whose text was queued. Each linefeed is typed
 as a carriage return, the Enter key, unless `-s` or `-r` says otherwise. With
 `-p`, when the pane's program has turned on bracketed paste (mode 2004), the
 text is sent between `ESC [200~` and `ESC [201~`, so the program can tell a
-paste from typing. Every `ESC [200~` and `ESC [201~` inside the text is
-removed first, so a buffer cannot end the paste early and have the rest run as
-typed commands. Without `-p`, or when the program has not asked for it, the
-text is sent as it is.
+paste from typing.
+
+Each other control character in the text is typed as visible text, as in tmux:
+`^` and a letter or sign, so `^[` for an escape, `^C` for Ctrl-C and `^?` for
+DEL. Tab, carriage return, bell and backspace are typed as they are. So text
+that an agent or a program put in a buffer cannot send an escape or Ctrl-C, and
+cannot end a bracketed paste early and have the rest run as typed commands.
+Where the paste is not bracketed, the characters typed as they are still act
+as keys, and a line end still runs a command. `-S` types every control
+character as it is, an `ESC [201~` in the text included, which then ends a
+bracketed paste early. The separator is typed as given, with or without `-S`.
 
 **The host clipboard.** flummux sets the clipboard of the terminal you run it
 in with OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`). Most terminals support it, some
@@ -2205,8 +2211,6 @@ a remote host's output. See
 - A buffer holds at most 1 MiB, and there are at most 256 named buffers.
 - `set-buffer -n` with `DATA`, `-a` or `-w` is an error naming the conflict,
   not ignored.
-- A bracketed paste removes the bracket markers inside the text; tmux leaves
-  them in.
 - A paste that would type nothing sends nothing, not even bracket markers,
   and `-d` keeps its buffer; tmux sends the markers around nothing and
   deletes the buffer.
@@ -2680,7 +2684,7 @@ sends nothing.
   go on by itself
 - The status bar options [listed under it](#status-bar) as not built
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
-  `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
+  `list-buffers -F`, `set-buffer -t` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC
   52 query is never answered
 - Mouse key bindings (`MouseDrag1Pane`, `DoubleClick1Pane`, …),
