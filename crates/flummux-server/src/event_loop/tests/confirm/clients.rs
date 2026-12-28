@@ -67,7 +67,7 @@ fn allowed_after_one_left(request: fn() -> AgentRequest) -> Vec<(Scene, u64, u64
 fn a_confirmed_message_skips_a_client_that_left() {
     for (mut s, asked, gone) in allowed_after_one_left(say_hi) {
         assert!(shows(&mut s, asked, "hi"), "{gone} left");
-        assert!(!shows(&mut s, gone, "hi"), "{gone} left");
+        assert_eq!(s.wire.state.line_on(ClientId(gone)), None, "{gone} left");
     }
 }
 
