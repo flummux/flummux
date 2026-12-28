@@ -51,6 +51,10 @@ pub(crate) struct StatusOptions {
     /// reading one can wait for a network mount and the bar is drawn without
     /// anybody asking for it.
     pub(crate) fields: PaneFields,
+    /// Whether `window-status-format` reaches `pane_title`
+    /// ([`Format::reaches`]), so that the bar shows the titles of windows
+    /// other than the current one.
+    pub(crate) window_titles: bool,
 }
 
 impl StatusOptions {
@@ -97,6 +101,7 @@ impl StatusOptions {
                 .iter()
                 .any(|f| f.reaches(Variable::PaneCurrentPath, user)),
         };
+        let window_titles = window.reaches(Variable::PaneTitle, user);
         Ok(StatusOptions {
             position: (options.status == Status::On).then_some(options.status_position),
             interval: (options.status_interval > 0)
@@ -111,6 +116,7 @@ impl StatusOptions {
             separator,
             commands,
             fields,
+            window_titles,
         })
     }
 }
@@ -156,6 +162,7 @@ fn length(value: u32, name: &str) -> Result<u16, SettingsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::tests::user_options;
 
     fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<StatusOptions, SettingsError> {
         let mut options = Options::default();
@@ -282,14 +289,11 @@ mod tests {
             |o| &mut o.window_status_current_format,
             |o| &mut o.window_status_separator,
         ];
-        let table = [
+        let user = user_options(&[
             ("clock", "#S"),
             ("path", "#{=-30:pane_current_path}"),
             ("via", "#{E:@path}"),
-        ]
-        .map(|(name, value)| (name.to_owned(), value.to_owned()));
-        let user =
-            UserOptions::resolve(&table.into_iter().collect(), &mut Reading::default()).unwrap();
+        ]);
         for (text, reads) in [
             ("#{pane_current_path}", true),
             ("#{?pane_active,#{pane_current_path},}", true),
@@ -307,6 +311,27 @@ mod tests {
                 assert_eq!(fields.current_path, reads, "{text}");
                 assert_eq!(fields.current_command, text.contains("E:"), "{text}");
             }
+        }
+    }
+
+    #[test]
+    fn window_titles_follow_the_format_of_the_other_windows() {
+        let user = user_options(&[("title", "#T"), ("clock", "#S")]);
+        for (text, shows) in [
+            ("#{pane_title}", true),
+            ("#{?pane_title,x,}", true),
+            ("#{=21:pane_title}", true),
+            ("#{E:@title}", true),
+            ("#I:#W", false),
+            ("#{@title}#{E:@clock}", false),
+        ] {
+            let options = Options {
+                window_status_format: text.into(),
+                window_status_current_format: "#T".into(),
+                ..Options::default()
+            };
+            let status = StatusOptions::resolve(&options, &user, &mut Reading::default()).unwrap();
+            assert_eq!(status.window_titles, shows, "{text}");
         }
     }
 }

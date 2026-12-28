@@ -43,6 +43,9 @@ pub(super) struct StatusState {
     /// Whether something that any line may show has changed since the
     /// lines were expanded, beyond what marks a session dirty or printed.
     pub(super) stale: bool,
+    /// The sessions whose line may show a title that a pane of a window not
+    /// on show has set since the lines were expanded.
+    pub(super) retitled: HashSet<SessionId>,
     /// The latest reading of the local time.
     pub(super) time: Option<LocalTime>,
     /// The reading of the clock that [`StatusState::time`] came from.
@@ -402,13 +405,15 @@ impl State {
 
     /// Expands again the line of each session with an attached client whose
     /// line may have changed (the lines are stale, the session is dirty, a
-    /// pane of it on show printed, or a client of it needs a full redraw), and
-    /// marks dirty each session whose line did change. Forgets the lines of
-    /// sessions no client is attached to.
+    /// pane of it on show printed, a title its line shows changed in a window
+    /// not on show, or a client of it needs a full redraw), and marks dirty
+    /// each session whose line did change. Forgets the lines of sessions no
+    /// client is attached to.
     pub(crate) fn refresh_status(&mut self) {
         let attached: HashSet<SessionId> = self.viewed_sessions().collect();
         self.status.lines.retain(|id, _| attached.contains(id));
         let stale = std::mem::take(&mut self.status.stale);
+        let retitled = std::mem::take(&mut self.status.retitled);
         for session in attached {
             let dirty = self
                 .sessions
@@ -418,7 +423,7 @@ impl State {
                 .clients
                 .values()
                 .any(|client| client.attached == Some(session) && client.needs_full);
-            if !(stale || dirty || full) {
+            if !(stale || dirty || full || retitled.contains(&session)) {
                 continue;
             }
             let Some(line) = self.status_line(session) else {
