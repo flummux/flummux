@@ -6,7 +6,7 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use super::events::offer;
-use crate::buffers::{BufferError, paste_bytes};
+use crate::buffers::{BufferError, PasteAs, paste_bytes};
 use crate::command::{Actor, BufferRow, Command, CommandError, Outcome};
 use crate::model::{ClientId, PaneId};
 use crate::outbox::Delivery;
@@ -42,8 +42,16 @@ impl State {
                 delete,
                 bracket,
                 separator,
+                raw,
                 ..
-            } => self.paste_buffer(actor, pane, name.as_deref(), delete, bracket, &separator),
+            } => {
+                let how = PasteAs {
+                    separator: &separator,
+                    bracket,
+                    raw,
+                };
+                self.paste_buffer(actor, pane, name.as_deref(), delete, how)
+            }
             _ => Err(BufferError::NoBuffer.into()),
         }
     }
@@ -130,26 +138,25 @@ impl State {
     }
 
     /// Types the paste buffer `name`, or the newest automatic one, into
-    /// `pane` as `actor` types, each linefeed as `separator`, and wrapped in
-    /// bracketed paste markers when `bracket` and the pane's program asked
-    /// for them. With `delete`, deletes the buffer once it is queued. With no
-    /// buffer named and none to paste, or when nothing is left of the text
-    /// once its linefeeds are replaced, nothing is queued, no markers either,
-    /// and the buffer is kept even with `delete`. A paste longer than a
-    /// pane's input backlog, separators and visible control characters
-    /// counted, is refused as busy before it is built, as typing it would be
-    /// refused. A dead pane, or one whose respawn waits, refuses the paste as
-    /// it refuses typing, before any buffer is looked up, and the buffer is
-    /// kept even with `delete`; a paste is never a key press, so it closes no
-    /// pane kept in a key mode.
+    /// `pane` as `actor` types, in the way `how` says, but with no
+    /// bracketed paste markers unless the pane's program asked for them.
+    /// With `delete`, deletes the buffer once it is queued. With no
+    /// buffer named and none to paste, or when nothing is left of the
+    /// text once its linefeeds are replaced, nothing is queued, no
+    /// markers either, and the buffer is kept even with `delete`. A paste
+    /// longer than a pane's input backlog, separators and visible control
+    /// characters counted, is refused as busy before it is built, as
+    /// typing it would be refused. A dead pane, or one whose respawn
+    /// waits, refuses the paste as it refuses typing, before any buffer
+    /// is looked up, and the buffer is kept even with `delete`; a paste
+    /// is never a key press, so it closes no pane kept in a key mode.
     pub(super) fn paste_buffer(
         &mut self,
         actor: &Actor,
         pane: PaneId,
         name: Option<&str>,
         delete: bool,
-        bracket: bool,
-        separator: &str,
+        how: PasteAs<'_>,
     ) -> Result<Outcome, CommandError> {
         let modes = self
             .pane_modes(pane)
@@ -158,9 +165,11 @@ impl State {
         let Some(buffer) = self.buffers.get(name)? else {
             return self.pasted_nothing(actor, pane);
         };
-        let bracket = bracket && modes.bracketed_paste;
-        let Some(bytes) = paste_bytes(&buffer.text, separator, bracket, self.input_backlog())
-        else {
+        let how = PasteAs {
+            bracket: how.bracket && modes.bracketed_paste,
+            ..how
+        };
+        let Some(bytes) = paste_bytes(&buffer.text, how, self.input_backlog()) else {
             return Err(CommandError::PaneBusy(pane));
         };
         if bytes.is_empty() {
@@ -289,6 +298,7 @@ pub(super) mod tests {
             delete,
             bracket,
             separator: "\r".to_owned(),
+            raw: false,
             shown: None,
             pin: None,
         }
@@ -374,6 +384,7 @@ pub(super) mod tests {
             delete: false,
             bracket: false,
             separator: ", ".into(),
+            raw: false,
             shown: None,
             pin: None,
         };
@@ -431,6 +442,7 @@ pub(super) mod tests {
             delete: true,
             bracket,
             separator: String::new(),
+            raw: false,
             shown: None,
             pin: None,
         }
@@ -555,6 +567,7 @@ pub(super) mod tests {
             delete: true,
             bracket: false,
             separator: "x".repeat(INPUT_BACKLOG),
+            raw: false,
             shown: None,
             pin: None,
         };

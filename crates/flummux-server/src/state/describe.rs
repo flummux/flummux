@@ -161,12 +161,13 @@ impl State {
                 delete,
                 bracket,
                 separator,
+                raw,
                 shown,
                 ..
             } => {
                 let name = name.as_deref();
                 let text = shown.as_deref().unwrap_or_else(|| self.held_text(name));
-                pasting(name, text, *delete, *bracket, separator)
+                pasting(name, text, *delete, *bracket, separator, *raw)
             }
             Command::SetBuffer {
                 name,
@@ -438,13 +439,26 @@ fn buffer_detail(cmd: &Command) -> Option<String> {
 }
 
 /// `: {buffer}, holding {text}` for a paste of the buffer `name` that types
-/// `text`, then how it types each newline, whether it brackets the paste
-/// and whether it deletes the buffer.
-fn pasting(name: Option<&str>, text: &str, delete: bool, bracket: bool, separator: &str) -> String {
+/// `text`, then whether it types control characters as they are, how it
+/// types each newline, whether it brackets the paste and whether it deletes
+/// the buffer.
+fn pasting(
+    name: Option<&str>,
+    text: &str,
+    delete: bool,
+    bracket: bool,
+    separator: &str,
+    raw: bool,
+) -> String {
     let held = if text.is_empty() {
         "nothing".to_owned()
     } else {
         quoted(text)
+    };
+    let controls = if raw {
+        ", its control characters typed as they are"
+    } else {
+        ""
     };
     let bracketed = if bracket {
         ", bracketed if the program asks"
@@ -453,7 +467,7 @@ fn pasting(name: Option<&str>, text: &str, delete: bool, bracket: bool, separato
     };
     let deletes = if delete { ", then deletes it" } else { "" };
     format!(
-        ": {}, holding {held}, each newline as {}{bracketed}{deletes}",
+        ": {}, holding {held}{controls}, each newline as {}{bracketed}{deletes}",
         which_buffer(name),
         quoted(separator)
     )

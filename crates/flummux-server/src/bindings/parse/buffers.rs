@@ -46,8 +46,9 @@ pub(super) fn build_delete_buffer(scanned: &Scanned) -> Binding {
     Binding::Buffer(BufferBinding::Delete(buffer_name(scanned)))
 }
 
-/// `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]`: `-r` types each
-/// linefeed as itself, and `-s` as `SEP`.
+/// `paste-buffer [-dprS] [-b NAME] [-s SEP] [-t PANE]`: `-r` types each
+/// linefeed as itself, `-s` as `SEP`, and `-S` types control characters as
+/// they are.
 pub(super) fn build_paste_buffer(
     spec: &Spec,
     scanned: &Scanned,
@@ -61,6 +62,7 @@ pub(super) fn build_paste_buffer(
         delete: scanned.has("-d"),
         bracket: scanned.has("-p"),
         separator,
+        raw: scanned.has("-S"),
         target: target(scanned)?,
     }))
 }
@@ -88,19 +90,22 @@ mod tests {
     }
 
     /// `paste-buffer` of `name` into the pane `target` names, each linefeed
-    /// typed as `separator`, deleting and bracketing as `-d` and `-p` say.
+    /// typed as `separator`, deleting, bracketing and keeping control
+    /// characters as `-d`, `-p` and `-S` say.
     fn paste(
         name: Option<&str>,
         delete: bool,
         bracket: bool,
         separator: Option<&str>,
         target: Option<u32>,
+        raw: bool,
     ) -> Binding {
         Binding::Paste(PasteBinding {
             name: name.map(str::to_owned),
             delete,
             bracket,
             separator: separator.map(str::to_owned),
+            raw,
             target: target.map(|pane| PaneRef::Id(PaneId(pane))),
         })
     }
@@ -127,14 +132,22 @@ mod tests {
             ),
             ("list-buffers", Binding::Buffer(BufferBinding::List)),
             ("lsb", Binding::Buffer(BufferBinding::List)),
-            ("paste-buffer", paste(None, false, false, None, None)),
+            ("paste-buffer", paste(None, false, false, None, None, false)),
             (
                 "pasteb -dpr -b n -t %2",
-                paste(Some("n"), true, true, Some("\n"), Some(2)),
+                paste(Some("n"), true, true, Some("\n"), Some(2), false),
+            ),
+            (
+                "paste-buffer -S",
+                paste(None, false, false, None, None, true),
+            ),
+            (
+                "pasteb -dprS -b n -t %2",
+                paste(Some("n"), true, true, Some("\n"), Some(2), true),
             ),
             (
                 "paste-buffer -s ', '",
-                paste(None, false, false, Some(", "), None),
+                paste(None, false, false, Some(", "), None, false),
             ),
         ];
         for (line, binding) in cases {
@@ -166,7 +179,6 @@ mod tests {
             ("set-buffer -w -b n", "set-buffer needs DATA"),
             ("set-buffer a b", "invalid argument \"b\" for set-buffer"),
             ("list-buffers -F x", "unknown flag -F for list-buffers"),
-            ("paste-buffer -S", "unknown flag -S for paste-buffer"),
             (
                 "delete-buffer x",
                 "invalid argument \"x\" for delete-buffer",

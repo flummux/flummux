@@ -444,6 +444,7 @@ mod tests {
                     delete: true,
                     bracket: true,
                     separator: "\r".into(),
+                    raw: false,
                     shown: None,
                     pin: None,
                 },

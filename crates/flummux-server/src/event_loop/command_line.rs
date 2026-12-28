@@ -288,6 +288,7 @@ mod tests {
                     delete: false,
                     bracket: true,
                     separator: None,
+                    raw: false,
                     target: None,
                 }),
                 None,

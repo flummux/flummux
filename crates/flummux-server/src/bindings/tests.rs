@@ -105,6 +105,7 @@ fn defaults_match_m2() {
             delete: false,
             bracket: true,
             separator: None,
+            raw: false,
             target: None,
         }),
     );
@@ -353,19 +354,21 @@ fn buffer_bindings_stand_for_buffer_commands() {
         shown: None,
         pin: None,
     };
-    let paste = |separator: Option<&str>| PasteBinding {
+    let paste = |separator: Option<&str>, raw| PasteBinding {
         name: Some("n".into()),
         delete: true,
         bracket: true,
         separator: separator.map(str::to_owned),
+        raw,
         target: Some(PaneRef::Id(PaneId(99))),
     };
-    let pastes = |separator: &str| Command::PasteBuffer {
+    let pastes = |separator: &str, raw| Command::PasteBuffer {
         pane: PaneId(3),
         name: Some("n".into()),
         delete: true,
         bracket: true,
         separator: separator.to_owned(),
+        raw,
         shown: None,
         pin: None,
     };
@@ -399,8 +402,11 @@ fn buffer_bindings_stand_for_buffer_commands() {
     for (binding, requester, command) in cases {
         assert_eq!(binding.command(requester), command, "{binding:?}");
     }
-    assert_eq!(paste(None).command(PaneId(3)), pastes("\r"));
-    assert_eq!(paste(Some(", ")).command(PaneId(3)), pastes(", "));
+    assert_eq!(paste(None, false).command(PaneId(3)), pastes("\r", false));
+    assert_eq!(
+        paste(Some(", "), true).command(PaneId(3)),
+        pastes(", ", true)
+    );
 }
 
 #[test]

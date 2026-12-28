@@ -576,7 +576,7 @@ const SPECS: [Spec; 35] = [
     aliased(
         "pasteb",
         Spec {
-            switches: &["-d", "-p", "-r"],
+            switches: &["-d", "-p", "-r", "-S"],
             valued: &["-b", "-s", "-t"],
             ..plain(
                 "paste-buffer",
