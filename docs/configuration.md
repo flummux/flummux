@@ -2273,7 +2273,9 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
   a paste, or an append that sets your clipboard, whose buffer no longer holds
   the text its prompt showed, and a buffer command whose buffer name now
   names a different buffer (one that took the name while the prompt was
-  up). The agent is
+  up). A `display-message` or `detach-client` leaves out a client that has
+  left the session by then, and fails if none of those you were asked about
+  still shows it. The agent is
   told only that you refused, did not answer, or could not be asked. A paste
   never answers a prompt.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an

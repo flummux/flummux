@@ -2176,9 +2176,11 @@ killing a session.
   reload counts too. `State::authorize` is still the only place that asks the
   policy about a command. A confirmed setting is the person's, since nobody can be asked once
   the last client has left. A detach a person is asked about records the
-  session it takes each client off, and is refused if that client shows
-  another session by the time the person answers: their yes to ending one
-  session must not end another.
+  session it takes each client off, and leaves out a client that no longer
+  shows it by the time the person answers: their yes to ending one session
+  must not end another. A message to every client of a session leaves such a
+  client out too, and either request fails if that leaves none
+  (`State::dispatch_confirmed_to`).
   The prompt for a detach or a move that would end the session says so even
   when `session.kill` is allowed and not asked about. It follows the rule that
   ends the session (`State::unattached_end`), not the check of the agent, which
