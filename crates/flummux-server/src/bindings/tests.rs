@@ -5,8 +5,8 @@ use flummux_config::{Config, Origin, Table};
 
 use super::*;
 use crate::command::{
-    CaptureRange, DisplayText, LayoutChoice, LineBound, MessageOverrides, PaneFields, PaneScope,
-    Preset, WindowScope,
+    Axis, CaptureRange, DisplayText, LayoutChoice, LineBound, MessageOverrides, PaneFields,
+    PaneScope, Preset, WindowScope,
 };
 use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
@@ -42,13 +42,13 @@ fn user(key: &str, command: Option<&str>) -> BindingSpec {
 impl Binding {
     /// A `split-window` along `axis` with nothing else given.
     pub(super) fn split(axis: Axis) -> Binding {
-        Binding::SplitPane {
+        Binding::Launch(LaunchBinding::SplitPane {
             target: None,
             axis,
             focus: true,
             cwd: None,
             words: Vec::new(),
-        }
+        })
     }
 }
 
@@ -74,7 +74,7 @@ fn defaults_match_m2() {
     };
     check("\"", Binding::split(Axis::TopBottom));
     check("%", Binding::split(Axis::LeftRight));
-    check("c", Binding::NewWindow { cwd: None });
+    check("c", Binding::Launch(LaunchBinding::NewWindow { cwd: None }));
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
     check("l", Binding::SelectWindow(WindowTarget::Last));
@@ -100,7 +100,7 @@ fn defaults_match_m2() {
     check("C-b", Binding::SendPrefix { second: false });
     check(
         "]",
-        Binding::Buffer(BufferBinding::Paste {
+        Binding::Paste(PasteBinding {
             name: None,
             delete: false,
             bracket: true,
@@ -485,13 +485,11 @@ fn list_buffers_cannot_be_bound() {
 
 #[test]
 fn buffer_bindings_stand_for_buffer_commands() {
-    let set = |clipboard| {
-        Binding::Buffer(BufferBinding::Set {
-            name: Some("n".into()),
-            text: "x".into(),
-            append: true,
-            clipboard,
-        })
+    let set = |clipboard| BufferBinding::Set {
+        name: Some("n".into()),
+        text: "x".into(),
+        append: true,
+        clipboard,
     };
     let sets = |clipboard| Command::SetBuffer {
         name: Some("n".into()),
@@ -501,14 +499,12 @@ fn buffer_bindings_stand_for_buffer_commands() {
         shown: None,
         pin: None,
     };
-    let paste = |separator: Option<&str>| {
-        Binding::Buffer(BufferBinding::Paste {
-            name: Some("n".into()),
-            delete: true,
-            bracket: true,
-            separator: separator.map(str::to_owned),
-            target: Some(PaneRef::Id(PaneId(99))),
-        })
+    let paste = |separator: Option<&str>| PasteBinding {
+        name: Some("n".into()),
+        delete: true,
+        bracket: true,
+        separator: separator.map(str::to_owned),
+        target: Some(PaneRef::Id(PaneId(99))),
     };
     let pastes = |separator: &str| Command::PasteBuffer {
         pane: PaneId(3),
@@ -525,10 +521,10 @@ fn buffer_bindings_stand_for_buffer_commands() {
         (set(true), cli, sets(None)),
         (set(false), ATTACHED, sets(None)),
         (
-            Binding::Buffer(BufferBinding::Rename {
+            BufferBinding::Rename {
                 name: None,
                 new_name: "m".into(),
-            }),
+            },
             cli,
             Command::RenameBuffer {
                 name: None,
@@ -537,25 +533,20 @@ fn buffer_bindings_stand_for_buffer_commands() {
             },
         ),
         (
-            Binding::Buffer(BufferBinding::Delete(Some("n".into()))),
+            BufferBinding::Delete(Some("n".into())),
             ATTACHED,
             Command::DeleteBuffer {
                 name: Some("n".into()),
                 pin: None,
             },
         ),
-        (
-            Binding::Buffer(BufferBinding::List),
-            cli,
-            Command::ListBuffers,
-        ),
-        (paste(None), ATTACHED, pastes("\r")),
-        (paste(Some(", ")), cli, pastes(", ")),
+        (BufferBinding::List, cli, Command::ListBuffers),
     ];
     for (binding, requester, command) in cases {
-        let built = command_for(&binding, requester, FOCUS);
-        assert_eq!(built, Some(command), "{binding:?}");
+        assert_eq!(binding.command(requester), command, "{binding:?}");
     }
+    assert_eq!(paste(None).command(PaneId(3)), pastes("\r"));
+    assert_eq!(paste(Some(", ")).command(PaneId(3)), pastes(", "));
 }
 
 #[test]
@@ -603,12 +594,12 @@ fn respawn_pane_can_be_bound() {
     let keys = with(vec![user("R", Some("respawn-pane -k"))]);
     assert_eq!(
         bound(&keys, "R"),
-        Some(Binding::RespawnPane {
+        Some(Binding::Launch(LaunchBinding::RespawnPane {
             target: None,
             kill: true,
             cwd: None,
             words: Vec::new(),
-        })
+        }))
     );
 }
 
@@ -984,7 +975,7 @@ fn named_table_keys_are_bound_in_their_table() {
     let t = keys.table_named("t").expect("declared");
     assert_eq!(
         keys.get(t, &k("h")).map(|b| b.binding.clone()),
-        Some(Binding::NewWindow { cwd: None })
+        Some(Binding::Launch(LaunchBinding::NewWindow { cwd: None }))
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
     assert!(keys.get(TableId::ROOT, &k("h")).is_none());

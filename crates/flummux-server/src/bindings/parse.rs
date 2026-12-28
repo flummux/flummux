@@ -11,7 +11,8 @@ use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::TargetError;
 use super::{
-    Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template, lex,
+    Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
+    lex,
 };
 use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
@@ -652,12 +653,12 @@ fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
 
 /// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
 fn build_join(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    Ok(Binding::JoinPane {
+    Ok(Binding::Arrange(Arrange::Join {
         source: scanned.value("-s").map(str::parse).transpose()?,
         target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
-    })
+    }))
 }
 
 /// `break-pane [-d]`.
@@ -972,8 +973,8 @@ pub(super) fn words(line: &[&str]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::display;
     use super::super::target::{PaneRef, SessionRef, WindowRef};
+    use super::super::{LaunchBinding, display};
     use super::*;
     use crate::model::{PaneId, SessionId, WindowId};
 
@@ -1032,7 +1033,10 @@ mod tests {
                 Binding::ResizePane(Direction::Down, 1000),
             ),
             ("resize-pane -Z", ZoomPane),
-            ("new-window", Binding::NewWindow { cwd: None }),
+            (
+                "new-window",
+                Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
+            ),
             ("kill-pane", Binding::KillPane(None)),
             (
                 "kill-pane -t %3",
@@ -1100,11 +1104,13 @@ mod tests {
 
     #[test]
     fn parses_join_and_move_pane() {
-        let join = |source, target, axis, focus| Binding::JoinPane {
-            source,
-            target,
-            axis,
-            focus,
+        let join = |source, target, axis, focus| {
+            Binding::Arrange(Arrange::Join {
+                source,
+                target,
+                axis,
+                focus,
+            })
         };
         let by_id = |id| Some(PaneRef::Id(PaneId(id)));
         let table = [

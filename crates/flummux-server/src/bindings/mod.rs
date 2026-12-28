@@ -12,6 +12,7 @@ mod copy;
 mod environment_tests;
 mod help;
 mod highlight;
+mod launch;
 mod lex;
 mod option;
 mod parse;
@@ -32,7 +33,7 @@ use flummux_config::{BindingSpec, Options};
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, Command, Direction, DisplayText, MessageOverrides, PaneTarget, Requester, TreeOptions,
+    Command, Direction, DisplayText, MessageOverrides, PaneTarget, Requester, TreeOptions,
     WindowTarget,
 };
 use crate::floating::{Renaming, Searching};
@@ -41,10 +42,11 @@ use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
-pub(crate) use buffers::BufferBinding;
+pub(crate) use buffers::{BufferBinding, PasteBinding};
 pub(crate) use copy::{CopyBinding, SearchBinding};
 pub use help::{CommandGroup, CommandHelp, HelpText, asks_for_help, command_help, command_helps};
 pub(crate) use highlight::HighlightBinding;
+pub(crate) use launch::LaunchBinding;
 pub(crate) use option::SetOptionBinding;
 #[cfg(test)]
 pub(crate) use parse::parse_command;
@@ -62,27 +64,9 @@ pub(crate) use template::Template;
 pub(crate) enum Binding {
     /// Detach the client.
     Detach,
-    /// Split the pane a `-t` target names, or the active pane.
-    SplitPane {
-        /// The pane; the active one when `None`.
-        target: Option<PaneRef>,
-        /// Whether the new pane goes right of or below it.
-        axis: Axis,
-        /// Whether the new pane becomes its window's active pane.
-        focus: bool,
-        /// Where the new pane starts (`-c`), a format of the pane split; the
-        /// session's directory when `None` or when it expands to nothing.
-        cwd: Option<Format>,
-        /// The command's words: none for the default command, one for a shell
-        /// command line, more for a program and its arguments.
-        words: Vec<String>,
-    },
-    /// Open a window in the client's session.
-    NewWindow {
-        /// Where its pane starts (`-c`), a format of the active pane; the
-        /// session's directory when `None` or when it expands to nothing.
-        cwd: Option<Format>,
-    },
+    /// Start a program in a pane: a new window's, a split's or one that
+    /// exists.
+    Launch(LaunchBinding),
     /// Select a window of the client's session: the next, previous or last.
     SelectWindow(WindowTarget),
     /// Select the window a `-t` target names.
@@ -93,7 +77,7 @@ pub(crate) enum Binding {
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
     ZoomPane,
-    /// Arrange the panes of a window: a layout, a swap or a rotation.
+    /// Arrange panes: a layout, a swap, a rotation or a join.
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
@@ -103,20 +87,6 @@ pub(crate) enum Binding {
     /// Set or unset a user option of the session a `-t` target names, or of
     /// the current session.
     SetOption(SetOptionBinding),
-    /// Start a new process in the pane a `-t` target names, or the active
-    /// pane.
-    RespawnPane {
-        /// The pane; the active one when `None`.
-        target: Option<PaneRef>,
-        /// Whether a process still running there is hung up first (`-k`).
-        kill: bool,
-        /// Where the process starts (`-c`), a format of the pane; the pane's
-        /// last directory when `None` or when it expands to nothing.
-        cwd: Option<Format>,
-        /// The command's words: none for the pane's last command, one for a
-        /// shell command line, more for a program and its arguments.
-        words: Vec<String>,
-    },
     /// Close the session a `-t` target names, or the client's.
     KillSession(Option<SessionRef>),
     /// Close the window a `-t` target names, or the client's active one.
@@ -141,19 +111,6 @@ pub(crate) enum Binding {
     /// `focus` is false.
     BreakPane {
         /// Whether the new window becomes the active one.
-        focus: bool,
-    },
-    /// Move the pane `-s` names, or the active pane, beside the pane `-t`
-    /// names, or the active pane.
-    JoinPane {
-        /// The pane that moves; the active pane when `None`.
-        source: Option<PaneRef>,
-        /// The pane it is put beside; the active pane when `None`.
-        target: Option<PaneRef>,
-        /// How the two are arranged: the moved pane goes right of or below.
-        axis: Axis,
-        /// Whether the moved pane becomes its window's active pane and that
-        /// window the current one.
         focus: bool,
     },
     /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
@@ -197,8 +154,12 @@ pub(crate) enum Binding {
     /// A command that prints something of a session, a window or a pane.
     Read(ReadBinding),
 
-    /// A paste buffer command.
+    /// A paste buffer command, apart from a paste.
     Buffer(BufferBinding),
+
+    /// Type a paste buffer into the pane a `-t` target names, or the active
+    /// pane.
+    Paste(PasteBinding),
 
     /// A copy-mode command: entering copy mode, or `send-keys -X`.
     Copy(CopyBinding),
@@ -221,9 +182,11 @@ impl Binding {
         match self {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(&options.format),
-            Binding::NewWindow { cwd }
-            | Binding::RespawnPane { cwd, .. }
-            | Binding::SplitPane { cwd, .. } => cwd.as_ref(),
+            Binding::Launch(
+                LaunchBinding::NewWindow { cwd }
+                | LaunchBinding::RespawnPane { cwd, .. }
+                | LaunchBinding::SplitPane { cwd, .. },
+            ) => cwd.as_ref(),
             _ => self.format(),
         }
     }
@@ -232,12 +195,12 @@ impl Binding {
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
-            Binding::JoinPane { target, .. }
-            | Binding::RespawnPane { target, .. }
-            | Binding::SplitPane { target, .. }
+            Binding::Launch(
+                LaunchBinding::RespawnPane { target, .. } | LaunchBinding::SplitPane { target, .. },
+            )
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
-            | Binding::Buffer(BufferBinding::Paste { target, .. })
+            | Binding::Paste(PasteBinding { target, .. })
             | Binding::Copy(CopyBinding::Enter { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
             }
@@ -657,15 +620,13 @@ pub(crate) fn command_for(
         Binding::SendPrefix { .. }
         | Binding::SendKeys(_)
         | Binding::IfPaneCommand { .. }
-        | Binding::JoinPane { .. }
         | Binding::Arrange(_)
         | Binding::SwitchSession(_)
-        | Binding::NewWindow { .. }
-        | Binding::RespawnPane { .. }
-        | Binding::SplitPane { .. } => return None,
+        | Binding::Launch(_) => return None,
         Binding::Server(ref server) => return Some(server.command(requester)),
         Binding::Read(ref read) => return Some(read.command(focus)),
-        Binding::Buffer(ref buffer) => return buffer.command(requester, Some(focus.pane)),
+        Binding::Buffer(ref buffer) => return Some(buffer.command(requester)),
+        Binding::Paste(ref paste) => return Some(paste.command(focus.pane)),
         Binding::Copy(ref copy) => return copy.command(requester, focus.pane),
     };
     Some(command)

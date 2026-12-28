@@ -1,8 +1,8 @@
-//! The bindings that arrange the panes of a window, with the panes they name
-//! not yet resolved.
+//! The bindings that arrange the panes of a window or join a pane to one,
+//! with the panes they name not yet resolved.
 
 use super::{PaneRef, WindowRef};
-use crate::command::LayoutChoice;
+use crate::command::{Axis, LayoutChoice};
 
 /// What a command that arranges panes asks for, before its targets are
 /// resolved against the state (`State::arrange_command`).
@@ -32,6 +32,18 @@ pub(crate) enum Arrange {
         target: Option<WindowRef>,
         /// Whether each pane moves one place on (`-D`) rather than back.
         down: bool,
+    },
+    /// `join-pane`: move one pane beside another.
+    Join {
+        /// The pane that moves; the active pane when `None`.
+        source: Option<PaneRef>,
+        /// The pane it is put beside; the active pane when `None`.
+        target: Option<PaneRef>,
+        /// How the two are arranged: the moved pane goes right of or below.
+        axis: Axis,
+        /// Whether the moved pane becomes its window's active pane and that
+        /// window the current one.
+        focus: bool,
     },
 }
 

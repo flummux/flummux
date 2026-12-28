@@ -1,10 +1,10 @@
 //! From a binding to the command it stands for: the branch of an
-//! `if-pane-command`, the focus its `-t` target names and the pane its `-s`
-//! source names, all read from the state on the human's behalf. Key presses,
-//! command lines and `choose-tree` templates all come through here.
+//! `if-pane-command` and the focus its `-t` target names, both read from the
+//! state on the human's behalf. Key presses, command lines and `choose-tree`
+//! templates all come through here.
 
 use super::State;
-use crate::bindings::{Binding, BindingTarget, PaneRef, command_for, send_keys_command};
+use crate::bindings::{Binding, BindingTarget, command_for, send_keys_command};
 use crate::command::{Command, CommandError, Requester};
 use crate::model::{Focus, PaneId};
 
@@ -58,24 +58,6 @@ impl State {
         }
     }
 
-    /// The pane `source` names when a command is run from `current`, or the
-    /// pane `current` is on when there is no `source`.
-    ///
-    /// # Errors
-    ///
-    /// The [`CommandError`] naming the session, window or pane `source`
-    /// names that does not exist.
-    pub(crate) fn source_pane(
-        &self,
-        source: Option<&PaneRef>,
-        current: Focus,
-    ) -> Result<PaneId, CommandError> {
-        match source {
-            Some(pane) => Ok(pane.resolve(&self.sessions, current.session)?.pane),
-            None => Ok(current.pane),
-        }
-    }
-
     /// The command a resolved `binding` stands for when `requester` is
     /// looking at `focus`, aimed at the focus its `-t` target names, or
     /// `None` when it has nothing to run.
@@ -91,7 +73,6 @@ impl State {
         requester: Requester,
         focus: Focus,
     ) -> Result<Option<Command>, CommandError> {
-        let current = focus;
         let focus = self.aim(binding, focus)?;
         let pane = focus.pane;
         Ok(match binding {
@@ -111,21 +92,8 @@ impl State {
             Binding::SendKeys(keys) => self
                 .pane_modes(pane)
                 .and_then(|modes| send_keys_command(pane, keys, modes)),
-            Binding::JoinPane {
-                source,
-                axis,
-                focus: select,
-                ..
-            } => Some(Command::JoinPane {
-                pane: self.source_pane(source.as_ref(), current)?,
-                beside: pane,
-                axis: *axis,
-                focus: *select,
-            }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
-            Binding::NewWindow { .. } | Binding::RespawnPane { .. } | Binding::SplitPane { .. } => {
-                self.launch_command(binding, focus)?
-            }
+            Binding::Launch(launch) => Some(self.launch_command(launch, focus)?),
             Binding::SwitchSession(_) => {
                 Some(Command::show_session(requester.client(), focus.session))
             }
@@ -138,7 +106,9 @@ impl State {
 mod tests {
     use super::super::harness::{Harness, P0, P2, P3};
     use super::*;
-    use crate::bindings::{BufferBinding, ReadBinding, ServerBinding, SessionRef, WindowRef};
+    use crate::bindings::{
+        LaunchBinding, PaneRef, PasteBinding, ReadBinding, ServerBinding, SessionRef, WindowRef,
+    };
     use crate::command::{Axis, CaptureRange};
     use crate::model::{SessionId, WindowId};
 
@@ -282,7 +252,7 @@ mod tests {
         for binding in [
             Binding::KillPane(None),
             Binding::ZoomPane,
-            Binding::NewWindow { cwd: None },
+            Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
             respawn(None),
         ] {
             let aimed = h.state.aim(&binding, current);
@@ -292,12 +262,12 @@ mod tests {
 
     /// `respawn-pane`, with `-t target` when there is one.
     fn respawn(target: Option<&str>) -> Binding {
-        Binding::RespawnPane {
+        Binding::Launch(LaunchBinding::RespawnPane {
             target: target.map(|text| text.parse().expect("a pane target")),
             kill: false,
             cwd: None,
             words: Vec::new(),
-        }
+        })
     }
 
     #[test]
@@ -353,7 +323,7 @@ mod tests {
         };
         assert_aims_at_the_pane(&h, current, capture);
         let paste = |target: &str| {
-            Binding::Buffer(BufferBinding::Paste {
+            Binding::Paste(PasteBinding {
                 name: None,
                 delete: false,
                 bracket: true,
@@ -369,29 +339,6 @@ mod tests {
         });
         let aimed = aim_read(&h, current, &panes).map(|focus| focus.window);
         assert_eq!(aimed, Ok(second));
-    }
-
-    #[test]
-    fn join_pane_aims_at_its_target_and_resolves_its_source() {
-        let (h, current, _) = targets();
-        let join = |target: Option<&str>| Binding::JoinPane {
-            source: None,
-            target: target.map(|text| text.parse().unwrap()),
-            axis: Axis::LeftRight,
-            focus: true,
-        };
-        let aimed = h.state.aim(&join(Some(":1")), current);
-        assert_eq!(aimed.ok().map(|focus| focus.pane), Some(P2));
-        assert_eq!(h.state.aim(&join(None), current).ok(), Some(current));
-        let source = |text: Option<&str>| {
-            let pane: Option<PaneRef> = text.map(|text| text.parse().unwrap());
-            h.state
-                .source_pane(pane.as_ref(), current)
-                .map_err(|e| e.to_string())
-        };
-        assert_eq!(source(Some("1:")), Ok(P3));
-        assert_eq!(source(None), Ok(P0));
-        assert_eq!(source(Some("%9")), Err("can't find pane: %9".to_owned()));
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! Arranging the panes of a window: preset layouts, swapping and rotating.
+//! Arranging the panes of a window: preset layouts, swapping and rotating;
+//! and resolving the panes that a join names.
 
 use super::State;
 use super::panes::{layout_error, set_active};
@@ -9,8 +10,9 @@ use crate::model::{Focus, PaneId, Window, WindowId};
 
 impl State {
     /// The command `arrange` stands for when it is run from `current`, with
-    /// the windows and panes it names, and the pane to swap with, resolved
-    /// now, so that policy judges and a prompt names the panes that move.
+    /// the windows and panes it names, and the pane to swap with or to join,
+    /// resolved now, so that policy judges and a prompt names the panes that
+    /// move.
     ///
     /// # Errors
     ///
@@ -55,6 +57,20 @@ impl State {
                 Ok(Command::SwapPane {
                     pane,
                     with,
+                    focus: *focus,
+                })
+            }
+            Arrange::Join {
+                source,
+                target,
+                axis,
+                focus,
+            } => {
+                let beside = pane_at(target)?.pane;
+                Ok(Command::JoinPane {
+                    pane: pane_at(source)?.pane,
+                    beside,
+                    axis: *axis,
                     focus: *focus,
                 })
             }
@@ -442,6 +458,39 @@ mod tests {
     fn arranged(h: &Harness, arrange: &Arrange) -> Result<Command, CommandError> {
         let current = h.state.focus(ClientId(1)).expect("client 1 is viewing");
         h.state.arrange_command(arrange, current)
+    }
+
+    #[test]
+    fn a_join_resolves_its_panes_before_running() {
+        let (h, _rx) = three();
+        let pane = |id| Some(PaneRef::Id(PaneId(id)));
+        let join = |source, target| {
+            let arrange = Arrange::Join {
+                source,
+                target,
+                axis: Axis::LeftRight,
+                focus: true,
+            };
+            arranged(&h, &arrange).map_err(|err| err.to_string())
+        };
+        let joins = |pane, beside| {
+            Ok(Command::JoinPane {
+                pane,
+                beside,
+                axis: Axis::LeftRight,
+                focus: true,
+            })
+        };
+        assert_eq!(join(pane(1), pane(2)), joins(P1, P2));
+        assert_eq!(join(pane(1), None), joins(P1, P0));
+        assert_eq!(join(None, pane(2)), joins(P0, P2));
+        assert_eq!(join(pane(9), None), Err("can't find pane: %9".to_owned()));
+        let both = join(pane(9), pane(8));
+        assert_eq!(
+            both,
+            Err("can't find pane: %8".to_owned()),
+            "the target first"
+        );
     }
 
     fn swapping(target: Option<PaneRef>, source: SwapSource) -> Arrange {

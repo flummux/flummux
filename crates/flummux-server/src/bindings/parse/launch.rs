@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use super::{Build, CommandLineError, Spec, aliased, axis_of, format_at, plain, target};
-use crate::bindings::Binding;
 use crate::bindings::help;
 use crate::bindings::scan::Scanned;
+use crate::bindings::{Binding, LaunchBinding};
 use crate::format::{Format, Scope};
 
 /// The commands that start a program in a pane.
@@ -70,17 +70,17 @@ fn start_directory(spec: &Spec, scanned: &Scanned) -> Result<Option<Format>, Com
 /// `new-window [-c DIR]`.
 fn build_new_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let cwd = start_directory(spec, scanned)?;
-    Ok(Binding::NewWindow { cwd })
+    Ok(Binding::Launch(LaunchBinding::NewWindow { cwd }))
 }
 
 /// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`.
 fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    Ok(Binding::RespawnPane {
+    Ok(Binding::Launch(LaunchBinding::RespawnPane {
         target: target(scanned)?,
         kill: scanned.has("-k"),
         cwd: start_directory(spec, scanned)?,
         words: scanned.positional.clone(),
-    })
+    }))
 }
 
 /// `split-window [-h|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]`. One empty
@@ -92,20 +92,20 @@ fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineErr
     {
         return Err(spec.bad(word));
     }
-    Ok(Binding::SplitPane {
+    Ok(Binding::Launch(LaunchBinding::SplitPane {
         target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
         cwd: start_directory(spec, scanned)?,
         words: scanned.positional.clone(),
-    })
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::super::target::PaneRef;
     use super::super::{CommandLineError, parse_args, parse_command, words};
-    use crate::bindings::Binding;
+    use crate::bindings::{Binding, LaunchBinding};
     use crate::command::Axis;
     use crate::format::{Format, Scope};
     use crate::model::PaneId;
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn new_window_takes_a_directory() {
-        let new_window = |cwd| Ok(Binding::NewWindow { cwd });
+        let new_window = |cwd| Ok(Binding::Launch(LaunchBinding::NewWindow { cwd }));
         for plain in ["new-window", "neww"] {
             assert_eq!(parse_command(plain), new_window(None));
         }
@@ -142,13 +142,13 @@ mod tests {
         );
         assert_eq!(
             parse_command("splitw -dh -c /srv -t %2 less -h"),
-            Ok(Binding::SplitPane {
+            Ok(Binding::Launch(LaunchBinding::SplitPane {
                 target: Some(PaneRef::Id(PaneId(2))),
                 axis: Axis::LeftRight,
                 focus: false,
                 cwd: Some(Format::parse("/srv", Scope::Pane, "split-window").unwrap()),
                 words: words(&["less", "-h"]),
-            })
+            }))
         );
         let empty = parse_args(&words(&["split-window", ""])).unwrap_err();
         assert_eq!(empty.to_string(), "invalid argument \"\" for split-window");
@@ -158,21 +158,21 @@ mod tests {
     fn respawn_pane_takes_a_command_and_where_to_run_it() {
         assert_eq!(
             parse_command("respawn-pane"),
-            Ok(Binding::RespawnPane {
+            Ok(Binding::Launch(LaunchBinding::RespawnPane {
                 target: None,
                 kill: false,
                 cwd: None,
                 words: Vec::new(),
-            })
+            }))
         );
         assert_eq!(
             parse_command("respawnp -k -c /srv -t %2 make test"),
-            Ok(Binding::RespawnPane {
+            Ok(Binding::Launch(LaunchBinding::RespawnPane {
                 target: Some(PaneRef::Id(PaneId(2))),
                 kill: true,
                 cwd: Some(Format::parse("/srv", Scope::Pane, "respawn-pane").unwrap()),
                 words: words(&["make", "test"]),
-            })
+            }))
         );
     }
 

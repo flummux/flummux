@@ -161,13 +161,13 @@ impl State {
 /// even with no session or with `$FLUMMUX_PANE` naming a pane that has gone.
 /// The lists of the whole server are among them, so a server with no
 /// sessions answers them with nothing rather than with `no sessions`, and
-/// so are the paste buffer commands, which are server-wide, except a paste
-/// and a `set-buffer -w`, which need a pane and a session.
+/// so are the paste buffer commands, which are server-wide, except a
+/// `set-buffer -w`, which needs a session.
 fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
     match binding {
         Binding::Server(server) => Some(server.command(Requester::Cli(client))),
         Binding::Buffer(buffer) if buffer.is_unaimed() => {
-            buffer.command(Requester::Cli(client), None)
+            Some(buffer.command(Requester::Cli(client)))
         }
         _ => None,
     }
@@ -187,7 +187,7 @@ fn refused(binding: &Binding) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bindings::{ReadBinding, ServerBinding};
+    use crate::bindings::{PasteBinding, ReadBinding, ServerBinding};
     use crate::command::{PaneFields, PaneScope, WindowScope};
 
     #[test]
@@ -281,7 +281,7 @@ mod tests {
                 Some(Command::ListBuffers),
             ),
             (
-                Binding::Buffer(BufferBinding::Paste {
+                Binding::Paste(PasteBinding {
                     name: None,
                     delete: false,
                     bracket: true,

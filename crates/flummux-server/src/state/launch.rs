@@ -4,57 +4,51 @@
 use std::path::PathBuf;
 
 use super::State;
-use crate::bindings::Binding;
+use crate::bindings::LaunchBinding;
 use crate::command::{Command, CommandError, PaneFields};
 use crate::format::{Context, Format};
 use crate::model::{Focus, PaneId};
 
 impl State {
-    /// The command a binding that starts a program in a pane stands for when
-    /// aimed at `focus`, or `None` for any other binding.
+    /// The command `launch` stands for when it is aimed at `focus`.
     ///
     /// # Errors
     ///
     /// Those of a `-c` directory: see [`State::start_directory`].
     pub(crate) fn launch_command(
         &self,
-        binding: &Binding,
+        launch: &LaunchBinding,
         focus: Focus,
-    ) -> Result<Option<Command>, CommandError> {
-        let (cwd, words) = match binding {
-            Binding::NewWindow { cwd } => (cwd, &[] as &[String]),
-            Binding::RespawnPane { cwd, words, .. } | Binding::SplitPane { cwd, words, .. } => {
-                (cwd, words.as_slice())
-            }
-            _ => return Ok(None),
-        };
-        let command = self.program(words);
-        let cwd = self.start_directory(cwd.as_ref(), focus.pane)?;
-        Ok(match *binding {
-            Binding::NewWindow { .. } => Some(Command::NewWindow {
+    ) -> Result<Command, CommandError> {
+        let directory = |cwd: &Option<Format>| self.start_directory(cwd.as_ref(), focus.pane);
+        Ok(match launch {
+            LaunchBinding::NewWindow { cwd } => Command::NewWindow {
                 session: focus.session,
-                command,
-                cwd,
+                command: None,
+                cwd: directory(cwd)?,
                 focus: true,
-            }),
-            Binding::RespawnPane { kill, .. } => Some(Command::RespawnPane {
+            },
+            LaunchBinding::RespawnPane {
+                kill, cwd, words, ..
+            } => Command::RespawnPane {
                 pane: focus.pane,
-                kill,
-                command,
-                cwd,
-            }),
-            Binding::SplitPane {
+                kill: *kill,
+                command: self.program(words),
+                cwd: directory(cwd)?,
+            },
+            LaunchBinding::SplitPane {
                 axis,
                 focus: select,
+                cwd,
+                words,
                 ..
-            } => Some(Command::SplitPane {
+            } => Command::SplitPane {
                 pane: focus.pane,
-                axis,
-                command,
-                cwd,
-                focus: select,
-            }),
-            _ => None,
+                axis: *axis,
+                command: self.program(words),
+                cwd: directory(cwd)?,
+                focus: *select,
+            },
         })
     }
 
@@ -114,7 +108,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::super::harness::{CWD, Harness, INPUT_BACKLOG, P0, P1, P2, dead_split, human};
-    use crate::bindings::{Binding, parse_command};
+    use crate::bindings::{Binding, LaunchBinding, parse_command};
     use crate::command::{Axis, Command, CommandError, Outcome, Requester};
     use crate::format::{Format, Scope};
     use crate::model::{ClientId, PaneId};
@@ -122,17 +116,24 @@ mod tests {
     use crate::start_dir::StartDir;
     use crate::testing::config_from;
 
+    /// The command `line` stands for when it is run at `pane`.
+    fn launched(h: &Harness, line: &str, pane: PaneId) -> Result<Command, CommandError> {
+        let Binding::Launch(launch) = parse_command(line).unwrap() else {
+            panic!("{line} starts a program");
+        };
+        let focus = h.state.focus_of_pane(pane).unwrap();
+        h.state.launch_command(&launch, focus)
+    }
+
     /// What `line`, run at `pane`, starts a process in, or the error it
     /// gives.
     fn directory(h: &Harness, line: &str, pane: PaneId) -> Result<Option<PathBuf>, String> {
-        let focus = h.state.focus_of_pane(pane).unwrap();
-        let binding = parse_command(line).unwrap();
-        match h.state.launch_command(&binding, focus) {
-            Ok(Some(
+        match launched(h, line, pane) {
+            Ok(
                 Command::RespawnPane { cwd, .. }
                 | Command::SplitPane { cwd, .. }
                 | Command::NewWindow { cwd, .. },
-            )) => Ok(cwd),
+            ) => Ok(cwd),
             Ok(other) => panic!("{line}: {other:?}"),
             Err(err) => Err(err.to_string()),
         }
@@ -159,28 +160,24 @@ mod tests {
         let focus = h.state.focus_of_pane(P1).unwrap();
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
         let run = |given: &[&str]| {
-            let binding = Binding::RespawnPane {
+            let launch = LaunchBinding::RespawnPane {
                 target: None,
                 kill: true,
                 cwd: Some(Format::parse("/srv", Scope::Pane, "respawn-pane").unwrap()),
                 words: words(given),
             };
-            h.state.launch_command(&binding, focus).unwrap()
+            h.state.launch_command(&launch, focus).unwrap()
         };
-        let respawn = |command: Option<&[&str]>| {
-            Some(Command::RespawnPane {
-                pane: P1,
-                kill: true,
-                command: command.map(words),
-                cwd: Some(PathBuf::from("/srv")),
-            })
+        let respawn = |command: Option<&[&str]>| Command::RespawnPane {
+            pane: P1,
+            kill: true,
+            command: command.map(words),
+            cwd: Some(PathBuf::from("/srv")),
         };
         assert_eq!(run(&[]), respawn(None), "the pane's last command");
         let one = run(&["make test"]);
         assert_eq!(one, respawn(Some(&["/bin/sh", "-c", "make test"])));
         assert_eq!(run(&["make", "test"]), respawn(Some(&["make", "test"])));
-        let other = h.state.launch_command(&Binding::ZoomPane, focus);
-        assert_eq!(other.ok(), Some(None));
     }
 
     #[test]
@@ -199,14 +196,12 @@ mod tests {
     #[test]
     fn a_plain_split_names_only_its_pane() {
         let (h, _rx) = Harness::viewing_pair();
-        let focus = h.state.focus_of_pane(P1).unwrap();
         for (line, axis) in [
             ("split-window", Axis::TopBottom),
             ("split-window -h", Axis::LeftRight),
         ] {
-            let command = h.state.launch_command(&parse_command(line).unwrap(), focus);
             assert_eq!(
-                command.ok().flatten(),
+                launched(&h, line, P1).ok(),
                 Some(Command::SplitPane {
                     pane: P1,
                     axis,
@@ -265,11 +260,8 @@ mod tests {
     fn a_plain_new_window_names_nothing() {
         let (h, _rx) = Harness::viewing_pair();
         let focus = h.state.focus_of_pane(P1).unwrap();
-        let command = h
-            .state
-            .launch_command(&Binding::NewWindow { cwd: None }, focus);
         assert_eq!(
-            command.ok().flatten(),
+            launched(&h, "new-window", P1).ok(),
             Some(Command::NewWindow {
                 session: focus.session,
                 command: None,
