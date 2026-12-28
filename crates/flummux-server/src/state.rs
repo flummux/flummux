@@ -97,6 +97,7 @@ mod unattached;
 mod warnings;
 mod windows;
 
+pub(crate) use authorize::Confirmed;
 use capture::CAPTURE_CELLS;
 use highlight::HighlightLog;
 use output::Backlog;

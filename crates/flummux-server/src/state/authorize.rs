@@ -6,8 +6,8 @@
 use super::{Grant, State};
 use crate::buffers::Buffer;
 use crate::command::{
-    Actor, Ask, BufferPin, CaptureRange, Check, Command, CommandError, CommandKind, Outcome,
-    Requester, Subject,
+    Actor, Ask, BufferPin, CaptureRange, Check, Command, CommandError, CommandKind, CommandTarget,
+    Outcome, Requester, Subject,
 };
 use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId, visible_label};
 use crate::peer::Sender;
@@ -85,6 +85,26 @@ impl State {
             .into_iter()
             .map(|cmd| self.dispatch_granted(&actor, to_confirmer(cmd, by), Some(grant)))
             .collect()
+    }
+
+    /// Runs `confirmed`, whose commands each act on one client that showed
+    /// `session` when the person was asked, as [`Self::dispatch_confirmed`]
+    /// does, leaving out those whose client has gone, or shows another
+    /// session or none. The result is empty when that leaves no command.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::dispatch_confirmed`], for the commands that are left.
+    pub(crate) fn dispatch_confirmed_to(
+        &mut self,
+        session: SessionId,
+        mut confirmed: Confirmed,
+    ) -> Result<Vec<Outcome>, CommandError> {
+        let there = self.clients_attached_to(session);
+        confirmed.commands.retain(|cmd| {
+            matches!(cmd.target(), Some(CommandTarget::Client(client)) if there.contains(&client))
+        });
+        self.dispatch_confirmed(confirmed)
     }
 
     /// Refuses `cmd` unless `actor` may run it now: [`Self::authorize`], with
@@ -707,5 +727,21 @@ mod tests {
         let (mut h, _rx) = two_panes_requesting_kill();
         assert_eq!(h.run(human(1), kill_p0()).ok(), Some(Outcome::PaneKilled));
         assert!(h.state.locate(P0).is_none());
+    }
+
+    #[test]
+    fn a_grant_to_detach_spares_a_client_that_moved() {
+        let (mut h, _rx) = requesting("\"client.detach\"");
+        let detach = Command::DetachClient {
+            client: ClientId(1),
+            from: Some(SessionId(9)),
+        };
+        let confirmed = grant(vec![detach], vec![CommandKind::DetachClient]);
+        let moved = h.state.dispatch_confirmed(confirmed).unwrap_err();
+        assert_eq!(
+            moved.to_string(),
+            format!("client.detach denied: {CHANGED}")
+        );
+        assert_eq!(h.state.clients[&ClientId(1)].attached, Some(SessionId(0)));
     }
 }

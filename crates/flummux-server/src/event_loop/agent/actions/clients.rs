@@ -8,7 +8,7 @@ use flummux_protocol::{
     AgentReply, AgentRequest, MAX_MESSAGE_MS, MessageKind, MessagePosition, PromptOption,
 };
 
-use super::super::{Confirming, Reply};
+use super::super::{Confirming, Reply, replied};
 use super::same_variants;
 use crate::command::{
     Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, QuestionError,
@@ -191,8 +191,9 @@ fn detach_clients(
 /// Dispatches the command `command` makes for each client attached to
 /// `session`, given that client and `session`, in id order, as `actor`. Each is judged by policy on its own.
 /// The first error stops the rest and is the answer. When the policy asks
-/// about one, the person is asked once for it and the ones after it, and the
-/// request is answered `Done` once they have run.
+/// about one, the person is asked once for it and the ones after it. Once
+/// allowed, they run for the clients that still show `session`, and the
+/// request fails if none does.
 fn fan_out(
     state: &mut State,
     actor: &Actor,
@@ -218,7 +219,18 @@ fn fan_out(
                     actor: *actor,
                     commands: std::iter::once(command).chain(commands).collect(),
                     kinds,
-                    map: Box::new(|_, _| Reply::Now(Ok(AgentReply::Done))),
+                    run: Box::new(move |state, confirmed| {
+                        let outcomes = state.dispatch_confirmed_to(session, confirmed);
+                        replied(state, outcomes, |_, reached| {
+                            if reached.is_empty() {
+                                let left =
+                                    format!("every client asked about has left ${}", session.0);
+                                Reply::Now(Err(left))
+                            } else {
+                                Reply::Now(Ok(AgentReply::Done))
+                            }
+                        })
+                    }),
                 });
             }
             Err(err) => return Reply::Now(Err(err.to_string())),
