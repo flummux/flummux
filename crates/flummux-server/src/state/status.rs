@@ -316,6 +316,14 @@ impl State {
         }
     }
 
+    /// Forgets the outputs and the owed runs of each directory no session has,
+    /// so that a new session there is owed a first run again.
+    pub(super) fn forget_unused_status_dirs(&mut self) {
+        let used = |dir: &Option<PathBuf>| self.sessions.values().any(|s| s.cwd == *dir);
+        self.status.outputs.retain(|dir, _| used(dir));
+        self.status.owed.retain(|job| used(&job.dir));
+    }
+
     /// Whether the bar is on and a client is attached, so that the bar is
     /// on some screen and its `#(command)`s may run.
     fn status_shown(&self) -> bool {
@@ -331,9 +339,7 @@ impl State {
     /// its directory, the command is still configured, fewer than
     /// [`MAX_STATUS_COMMANDS`] runs go on and no run of it goes on (one a
     /// reload dropped included); one that may not stays owed, unless its
-    /// command is no longer configured or no session has its directory. The
-    /// outputs in such a directory are forgotten with it, so that a new session
-    /// there is owed a first run again. This is the only place a status
+    /// command is no longer configured. This is the only place a status
     /// command starts, and it is called on every event that can make that
     /// condition hold: a tick, a run ending, a client attaching and a reload.
     pub(super) fn start_status_commands(&mut self) {
@@ -341,10 +347,8 @@ impl State {
             return;
         }
         let viewed = self.viewed_dirs();
-        let used = |dir: &Option<PathBuf>| self.sessions.values().any(|s| s.cwd == *dir);
-        self.status.outputs.retain(|dir, _| used(dir));
         let mut owed = std::mem::take(&mut self.status.owed);
-        owed.retain(|job| used(&job.dir) && self.config.status.commands.contains(&job.command));
+        owed.retain(|job| self.config.status.commands.contains(&job.command));
         for job in owed {
             let full = self.status.running.len() >= MAX_STATUS_COMMANDS;
             if full || !viewed.contains(&job.dir) || self.status.runs(&job, false) {
