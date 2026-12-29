@@ -32,7 +32,8 @@ pub enum CopyAction {
 pub enum AtCell {
     /// Nothing more.
     Move,
-    /// Starts a selection by character there.
+    /// Starts a selection by character there, or on the selection takes
+    /// hold of its nearer end, to adjust it.
     BeginSelection,
     /// Selects the word there.
     SelectWord,
@@ -359,11 +360,15 @@ impl CopyMode {
     }
 
     /// Moves the cursor to `pos`, as [`Self::move_to`] does, then runs
-    /// what `then` asks for there. A selection to begin there also begins
-    /// before the move, so that with the rectangle setting on its anchor may
-    /// be past the text.
+    /// what `then` asks for there. A selection to begin on the one there is
+    /// takes hold of that one instead: see [`Self::take_hold`]. Any other
+    /// also begins before the move, so that with the rectangle setting on
+    /// its anchor may be past the text.
     pub(crate) fn act_at(&mut self, pos: Pos, then: AtCell, ctx: &Ctx<'_>) {
         if then == AtCell::BeginSelection {
+            if self.take_hold(pos, ctx) {
+                return;
+            }
             self.begin_selection();
         }
         self.move_to(pos, ctx);

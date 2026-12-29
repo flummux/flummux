@@ -13,6 +13,9 @@ pub(crate) struct Selection {
     pub(crate) anchor: Pos,
     /// Whether whole logical lines are selected.
     pub(crate) lines: bool,
+    /// Whether the cursor is on the end the selection began at, and the
+    /// anchor on the other.
+    swapped: bool,
 }
 
 /// How a selection's cells are chosen.
@@ -126,7 +129,51 @@ impl CopyMode {
             return;
         };
         let anchor = std::mem::replace(&mut selection.anchor, self.cursor);
+        selection.swapped = !selection.swapped;
         self.move_to(anchor, ctx);
+    }
+
+    /// Takes hold of the selection if `pos` is on it, so that a drag from
+    /// there adjusts it: the end nearer `pos` in reading order becomes the
+    /// cursor, moved to `pos` as [`Self::move_to`] does, and the other the
+    /// anchor. From midway the end the selection began at moves. Both ends'
+    /// own cells are on the selection, and so is every column between the
+    /// sides of a rectangle. Selected lines run from the start of the first
+    /// to just past the text of the last, and are selected by character
+    /// from then on. It stays the same selection. Returns whether it took
+    /// hold; if not, nothing changed.
+    pub(super) fn take_hold(&mut self, pos: Pos, ctx: &Ctx<'_>) -> bool {
+        let (Some(selection), Some(mut span)) = (self.selection, self.span(ctx.keys)) else {
+            return false;
+        };
+        span.inclusive = true;
+        let (began, other) = if selection.lines {
+            span.end.col = self.text_len(span.end.line);
+            span.shape = if self.rect { Shape::Rect } else { Shape::Chars };
+            (span.start, span.end)
+        } else if selection.swapped {
+            (self.cursor, selection.anchor)
+        } else {
+            (selection.anchor, self.cursor)
+        };
+        let cols = self.lines.cols();
+        let at = Pos {
+            line: pos.line.min(self.last_line()),
+            col: pos.col.min(cols.saturating_sub(1)),
+        };
+        if !span.contains(at) {
+            return false;
+        }
+        let place = |pos: Pos| pos.line * (usize::from(cols) + 1) + usize::from(pos.col);
+        let distance = |end: Pos| place(end).abs_diff(place(at));
+        let swapped = distance(began) <= distance(other);
+        self.selection = Some(Selection {
+            anchor: if swapped { other } else { began },
+            lines: false,
+            swapped,
+        });
+        self.move_to(pos, ctx);
+        true
     }
 
     /// The selection, if there is one.
@@ -181,7 +228,11 @@ impl CopyMode {
     }
 
     fn select(&mut self, anchor: Pos, lines: bool) {
-        self.selection = Some(Selection { anchor, lines });
+        self.selection = Some(Selection {
+            anchor,
+            lines,
+            swapped: false,
+        });
         self.selections += 1;
     }
 }

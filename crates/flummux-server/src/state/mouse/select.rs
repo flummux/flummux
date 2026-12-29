@@ -81,10 +81,11 @@ impl State {
 
     /// What a left press in `pane` that copy mode takes grabs. `from` is
     /// the pressed cell of the pane, `pointer` the pressed cell of the
-    /// client's terminal. A single click grabs `from`, to select from it
-    /// once a drag begins, while the second or third press of a double or
-    /// triple click enters copy mode, selects the word or line at once,
-    /// schedules its copy [`CLICK_TIME`] later and grabs nothing.
+    /// client's terminal. A single click grabs `from`, to select from it or
+    /// take hold of the selection there once a drag begins, while the
+    /// second or third press of a double or triple click enters copy mode,
+    /// selects the word or line at once, schedules its copy [`CLICK_TIME`]
+    /// later and grabs nothing.
     pub(super) fn select_grab(
         &mut self,
         client: ClientId,
@@ -188,7 +189,7 @@ impl State {
     /// [`Self::drag_place`]). A pointer at no edge any more, or a frame
     /// that shows another window, stops the scrolling and leaves the drag
     /// and its selection as they are. The grab ends if the selection it
-    /// began ended or its pane is no longer on show.
+    /// began or took hold of ended or its pane is no longer on show.
     fn edge_due(&mut self, client: ClientId) {
         let Some(Grab::Select(mut selecting)) = self.clients.get(&client).and_then(|c| c.grab)
         else {
@@ -269,12 +270,13 @@ impl State {
     /// Moves the selection's free end, the copy-mode cursor, to the cell
     /// of the pane nearest the pointer, on the cell `pointer` of the
     /// client's terminal. The first drag puts the pane in copy mode if it
-    /// is not in it, anchors the selection at the cell pressed and ends
-    /// the client's run of clicks, so the next press is a single click.
-    /// The grab ends if the pane is no longer on show, or if the selection
-    /// the drag began ended. At an edge of the part of the pane the client
-    /// shows, the drag also scrolls if [`scrolls`] says so, and stops
-    /// scrolling if not: see [`Self::drag_place`] and [`Self::drag_edge`].
+    /// is not in it, begins a selection at the cell pressed or takes hold
+    /// of the one there, and ends the client's run of clicks, so the next
+    /// press is a single click. The grab ends if the pane is no longer on
+    /// show, or if the selection the drag began or took hold of ended. At
+    /// an edge of the part of the pane the client shows, the drag also
+    /// scrolls if [`scrolls`] says so, and stops scrolling if not: see
+    /// [`Self::drag_place`] and [`Self::drag_edge`].
     pub(super) fn drag_select(
         &mut self,
         client: ClientId,
@@ -416,7 +418,7 @@ impl State {
 
     /// Copies what a drag or a click of `client` selected on `pane`, as
     /// `copy-selection-and-cancel`, unless the pane is no longer on show to
-    /// the client or `run`, the selection it made, ended.
+    /// the client or `run`, the selection it made or took hold of, ended.
     pub(super) fn copy_selected(&mut self, client: ClientId, pane: PaneId, run: SelectionRun) {
         if self.has_on_show(client, pane) && self.selection_run(pane) == Some(run) {
             self.mouse_copy(client, pane);
