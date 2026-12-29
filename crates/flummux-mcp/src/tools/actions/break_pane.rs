@@ -30,10 +30,10 @@ target_tool!(
     concat!(
         "Moves a flummux pane into a new window of its own. A window's only pane takes its \
             window along instead: the window keeps its id and name and gets a free index, and \
-            if it was the one shown, another is shown unless `focus`. Returns the window and \
-            the pane, like {\"window\": \"@4\", \"pane\": \"%6\"}. Kind pane.break: allowed on \
-            panes this agent created, denied on others by default; focusing that window also \
-            needs window.focus. ",
+            if it was the one shown, another may be shown instead unless `focus`. Returns the \
+            window and the pane, like {\"window\": \"@4\", \"pane\": \"%6\"}. Kind pane.break: \
+            allowed on panes this agent created, denied on others by default; focusing that \
+            window also needs window.focus. ",
         missing_target!(pane),
     ),
     reply: ReplyKind::WindowCreated,

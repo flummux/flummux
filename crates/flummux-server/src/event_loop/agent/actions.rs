@@ -332,7 +332,7 @@ fn reply(outcome: &Outcome) -> Reply {
     Reply::Later(Start::agent(pane, started))
 }
 
-/// The reply that names `window`, just made, and its pane, `pane`.
+/// The reply that names `window` and its pane, `pane`.
 fn window_created(window: WindowId, pane: PaneId) -> AgentReply {
     AgentReply::WindowCreated {
         window: window.0,
