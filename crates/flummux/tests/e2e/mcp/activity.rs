@@ -1,8 +1,10 @@
 //! `flummux list-agent-activity` end to end: what a person reads of what
 //! agents did through real bridges.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use super::{SPLIT_FIRST, assert_made, start_session};
-use crate::harness::{Bridge, Harness};
+use crate::harness::{Bridge, Harness, NEW_DETACHED};
 
 const KILL_DENIED: &str = "agent 0 \"e2e-agent\": pane.kill %0: denied: agents may not close a pane they did not create unless allowed in [agents] allow";
 const READ_DENIED: &str = "agent 1 \"e2e-agent\": pane.read %0: denied: agents may not read a pane they did not create unless allowed in [agents] allow (x2)";
@@ -65,6 +67,34 @@ async fn a_person_lists_what_two_agents_did() {
         h.script_err(&["list-agent-activity", "-a", "x"]).await,
         "flummux: invalid argument \"x\" for list-agent-activity -a: expected an agent's id, such as 3\n"
     );
+}
+
+/// The seconds since the Unix epoch.
+fn unix_now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap().as_secs()
+}
+
+#[tokio::test]
+async fn the_time_of_an_entry_is_in_the_servers_zone() {
+    const DAY: u64 = 86_400;
+    const AHEAD: u64 = 3 * 3600;
+    let h = Harness::new("mcp-activity-zone");
+    let (status, stderr) = h.run_to_end_with(NEW_DETACHED, &[("TZ", "FLX-3")]).await;
+    assert!(status.success(), "{stderr}");
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let before = unix_now();
+    denied(&mut bridge, "kill-pane").await;
+    let listed = h.script_ok(&["list-agent-activity"]).await;
+    let took = unix_now() - before;
+
+    let clock = listed.split(' ').nth(1).expect("a date, a time and more");
+    let of_day = clock
+        .split(':')
+        .fold(0, |sum, part| sum * 60 + part.parse::<u64>().unwrap());
+    let since = (of_day + DAY - (before + AHEAD) % DAY) % DAY;
+    assert!(since <= took, "{listed:?} is not {before} in FLX-3");
 }
 
 #[tokio::test]
