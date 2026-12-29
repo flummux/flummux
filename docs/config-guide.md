@@ -574,7 +574,8 @@ without one:
 flummux list-panes -a -F '#{pane_agent_state} #{pane_id} #{pane_agent}'
 ```
 
-To go to those agents with a key, the one that has waited longest first:
+To go to the agents that wait for you with a key, the one that has waited
+longest first:
 
 ```toml
 [bindings]
@@ -970,8 +971,8 @@ These are deliberately not built yet.
   `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
 - `switch-client -t`, `display-message` without `-p`, `display-panes`,
   `next-agent` and `choose-tree` from the command line fail with
-  `no client attached` when the session has no client, where tmux takes a
-  client of another session.
+  `no client attached` when the session has no client. For those of these
+  commands that tmux has, it takes a client of another session.
 - `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - `split-window` has only `-c`, `-d`, `-h`, `-t` and `-v` (no `-b`, `-e`, `-F`,
