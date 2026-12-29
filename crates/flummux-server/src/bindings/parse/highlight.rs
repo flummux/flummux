@@ -39,8 +39,10 @@ fn build_highlight(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
 mod tests {
     use super::super::super::target::PaneRef;
     use super::super::{CommandLineError, parse_args, parse_command, words};
+    use crate::bindings::help::panes::HIGHLIGHT_PANE;
     use crate::bindings::{Binding, HighlightBinding};
     use crate::model::PaneId;
+    use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, HIGHLIGHT_MS_RANGE};
 
     fn highlight(target: Option<PaneRef>, duration_ms: Option<u32>) -> Binding {
         Binding::HighlightPane(HighlightBinding {
@@ -84,6 +86,15 @@ mod tests {
             parse_command("highlight-pane x"),
             Err(CommandLineError::BadArgument { .. })
         ));
+    }
+
+    #[test]
+    fn the_help_quotes_the_range_and_the_default() {
+        let (low, high) = (HIGHLIGHT_MS_RANGE.start(), HIGHLIGHT_MS_RANGE.end());
+        let (flag, says) = HIGHLIGHT_PANE.arguments[0];
+        assert_eq!(flag, "-d DURATION");
+        let quoted = format!("{low} to {high} (default: {DEFAULT_HIGHLIGHT_MS})");
+        assert!(says.ends_with(&quoted), "{says}");
     }
 
     #[test]

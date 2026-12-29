@@ -2,7 +2,7 @@
 
 use crate::tools::seconds::millis;
 use crate::tools::{Hints, InvalidParams, ReplyKind};
-use flummux_protocol::{AgentRequest, WAIT_MS_RANGE};
+use flummux_protocol::{AgentRequest, DEFAULT_WAIT_TIMEOUT_MS, WAIT_MS_RANGE};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -40,9 +40,6 @@ pub(crate) struct Params {
     /// was dropped. Without it the wait reads from the call.
     after: Option<u64>,
 }
-
-/// The timeout of a call that gives none, in seconds.
-const DEFAULT_TIMEOUT_SECONDS: f64 = 30.0;
 
 target_params!(Params => Pane);
 
@@ -98,11 +95,11 @@ target_tool!(
             .quiet
             .map(|seconds| millis("quiet", seconds, &WAIT_MS_RANGE))
             .transpose()?;
-        let timeout_ms = millis(
-            "timeout",
-            params.timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
-            &WAIT_MS_RANGE,
-        )?;
+        let timeout_ms = params
+            .timeout
+            .map(|seconds| millis("timeout", seconds, &WAIT_MS_RANGE))
+            .transpose()?
+            .unwrap_or(DEFAULT_WAIT_TIMEOUT_MS);
         if params.pattern.is_none() && quiet_ms.is_none() && !params.until_exit {
             return Err(InvalidParams(
                 "give pattern, quiet or until_exit: a wait with only a timeout is a sleep"
@@ -297,7 +294,8 @@ mod tests {
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);
         assert!(schema.contains("0.001 to 600"), "{schema}");
         assert!(WaitForOutput::DESCRIPTION.contains("at most 600"));
-        assert_eq!(DEFAULT_TIMEOUT_SECONDS, 30.0);
+        assert_eq!(DEFAULT_WAIT_TIMEOUT_MS, 30_000);
+        assert!(schema.contains("default 30"), "{schema}");
         assert!(WaitForOutput::DESCRIPTION.contains("default 30"));
     }
 

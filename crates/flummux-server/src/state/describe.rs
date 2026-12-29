@@ -4,7 +4,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::State;
-use super::highlight::DEFAULT_HIGHLIGHT_MS;
 use crate::command::{
     Axis, BufferPin, CaptureRange, Choice, Command, CommandKind, CommandTarget, Direction,
     LayoutChoice, LineBound, MessageOverrides, Named, PaneScope, PaneTarget, QuestionText, WaitFor,
@@ -14,7 +13,7 @@ use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId, caret_letter};
 use crate::pty::ProcessProbe;
 use crate::session_options::turns_on_destroy_unattached;
-use flummux_protocol::Size;
+use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, Size};
 
 /// The buffer a paste buffer command that names none uses.
 const NEWEST_BUFFER: &str = "the newest automatic buffer";

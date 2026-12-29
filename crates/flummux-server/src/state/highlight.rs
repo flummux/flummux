@@ -3,16 +3,13 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::Instant;
 
-use flummux_protocol::HIGHLIGHT_MS_RANGE;
+use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, HIGHLIGHT_MS_RANGE};
 
 use super::State;
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{AgentId, Cause, Highlight, PaneId, SessionId};
 use crate::policy::HIGHLIGHT_WINDOW;
 use crate::render::ticks_for;
-
-/// How long a highlight pulses when it names no time, in milliseconds.
-pub(crate) const DEFAULT_HIGHLIGHT_MS: u32 = 3_000;
 
 /// The fewest ticks a requested highlight runs. A tick already queued when
 /// the request arrives can pass before the first frame, so one tick alone

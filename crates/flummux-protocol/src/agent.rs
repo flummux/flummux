@@ -370,8 +370,8 @@ pub enum AgentRequest {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,
         /// How long the pulse runs in milliseconds, within
-        /// [`HIGHLIGHT_MS_RANGE`] (100 to 10,000); `None` means 3000. The
-        /// server refuses any other value.
+        /// [`HIGHLIGHT_MS_RANGE`] (100 to 10,000); `None` means
+        /// [`DEFAULT_HIGHLIGHT_MS`]. The server refuses any other value.
         duration_ms: Option<u32>,
     },
     /// Sets or unsets one option of a session, as `set-option` does. Answered
@@ -560,9 +560,15 @@ pub enum SwapWith {
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
 /// server refuses a value outside this range; it never clamps one.
 pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
+/// The `timeout_ms` of a wait whose caller names none. The wire carries a
+/// timeout with every wait, so the front end fills this in.
+pub const DEFAULT_WAIT_TIMEOUT_MS: u32 = 30_000;
 /// The milliseconds a highlight's `duration_ms` may be. The server refuses a
 /// value outside this range; it never clamps one.
 pub const HIGHLIGHT_MS_RANGE: RangeInclusive<u32> = 100..=10_000;
+/// How many milliseconds a highlight whose `duration_ms` is `None` runs. The
+/// server fills this in.
+pub const DEFAULT_HIGHLIGHT_MS: u32 = 3_000;
 /// The most milliseconds an [`AgentRequest::DisplayMessage`]'s
 /// `display_time_ms` may be. The server refuses a longer time; it never
 /// clamps one.
@@ -1408,11 +1414,13 @@ mod tests {
     #[test]
     fn highlight_bounds_are_pinned() {
         assert_eq!(HIGHLIGHT_MS_RANGE, 100..=10_000);
+        assert_eq!(DEFAULT_HIGHLIGHT_MS, 3_000);
     }
 
     #[test]
     fn wait_bounds_are_pinned() {
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);
+        assert_eq!(DEFAULT_WAIT_TIMEOUT_MS, 30_000);
         assert_eq!(MAX_WAIT_TEXT, 65_536);
         assert_eq!(MAX_WAIT_PATTERN, 1_024);
     }

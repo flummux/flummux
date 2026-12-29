@@ -50,9 +50,11 @@ target_tool!(
 
 #[cfg(test)]
 mod tests {
-    use crate::tools::InvalidParams;
+    use super::HighlightPane;
     use crate::tools::actions::tests::{prepare, request};
-    use flummux_protocol::AgentRequest;
+    use crate::tools::test_support::schema;
+    use crate::tools::{InvalidParams, Tool};
+    use flummux_protocol::{AgentRequest, DEFAULT_HIGHLIGHT_MS, HIGHLIGHT_MS_RANGE};
     use serde_json::json;
 
     fn highlight(pane: Option<u32>, duration_ms: Option<u32>) -> AgentRequest {
@@ -94,5 +96,18 @@ mod tests {
             assert_eq!(message, refused, "{duration}");
         }
         assert!(prepare("highlight-pane", &json!({"effects": []})).is_err());
+    }
+
+    #[test]
+    fn the_numbers_the_tool_quotes_are_the_servers() {
+        assert_eq!(HIGHLIGHT_MS_RANGE, 100..=10_000);
+        assert_eq!(DEFAULT_HIGHLIGHT_MS, 3_000);
+        let schema = schema::<HighlightPane>();
+        assert_eq!(
+            schema["properties"]["duration"]["description"],
+            "Seconds the pulse runs: 0.1 to 10, default 3."
+        );
+        let says = HighlightPane::DESCRIPTION;
+        assert!(says.contains("(default 3, from 0.1 to 10)"), "{says}");
     }
 }
