@@ -62,8 +62,9 @@ client fails. Attaching is refused when the chosen server is the one `$FLUMMUX`
 names, as it could draw a session inside itself. The server exits
 once its last session has ended and no client is connected, or when
 `kill-server` or a SIGTERM stops it, and a client that connected just as it
-decided to exit, whose `Hello` is dropped unanswered, connects again once,
-starting a new server if it may.
+decided to exit, whose `Hello` is dropped unanswered, connects again, starting
+a new server if it may. It tries five connections at most, as the next server
+may be exiting too.
 A server has 5 s to answer the `Hello`, the same time it gives a client to send
 one. After that the client gives up with an error that names the socket. It has
 sent no request by then, and it neither connects again nor starts a server: the

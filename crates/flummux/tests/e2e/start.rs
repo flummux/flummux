@@ -50,6 +50,25 @@ async fn the_config_warning_is_printed_once_however_many_starts_it_takes() {
 }
 
 #[tokio::test]
+async fn a_client_dropped_by_two_exiting_servers_starts_one() {
+    let h = Harness::new("st13");
+    let listener = h.fake_server();
+    let exiting = tokio::spawn(async move {
+        let first = listener.accept().await.expect("accept a connection");
+        drop(first);
+        let second = listener.accept().await.expect("accept another");
+        // An exiting server closes its listener first, so that no third
+        // connection reaches it.
+        drop(listener);
+        drop(second);
+    });
+    let (status, stderr) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
+    exiting.await.expect("both connections were dropped");
+    h.end_with_only_session("0").await;
+}
+
+#[tokio::test]
 async fn a_server_that_cannot_start_is_reported_and_logs_why() {
     let h = Harness::new("st3");
     std::fs::create_dir(h.lock_path()).expect("put a directory where the lock goes");
