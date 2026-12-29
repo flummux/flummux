@@ -711,6 +711,9 @@ scripts. The default formats name none of them; the config guide has
 [an example](config-guide.md#a-status-bar-of-your-own). Agents do not see them.
 The server's log has each change at debug level, as `agent state changed`.
 
+[`next-agent`](configuration.md#bindings) takes you to the next pane whose agent
+is waiting. There is no tool for it.
+
 To refuse reports, put `agent.state` in `deny`. Under
 `request` each report asks you first, and the pane is waiting until you answer.
 

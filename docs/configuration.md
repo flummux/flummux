@@ -2382,14 +2382,14 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
 | `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d`, also to a session `-A` found, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, also to a session `-A` found, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree`, `next-agent` to a pane in another session | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
-| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
-| `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar | dangerous: denied | dangerous: denied |
+| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `join-pane` that focuses, `next-agent` to another pane | dangerous: denied | dangerous: denied |
+| `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar, `next-agent` to another window | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
@@ -2641,9 +2641,9 @@ already. `display-message`, `display-panes` and `choose-tree`
 look in the target session (the session of `display-message`'s `-t` pane, if it
 has one). `switch-client -t` looks in the session the command runs in (the
 session of `$FLUMMUX_PANE`, else the one you created or attached to last),
-whichever session `-t` names. These four, `display-message` with `-p`
-excepted, fail with `no client attached` if the session they look in has no
-client. A key always acts on the client that pressed it. `flummux kill-server` stops the server even
+whichever session `-t` names, and so does `next-agent`. These five,
+`display-message` with `-p` excepted, fail with `no client attached` if the
+session they look in has no client. A key always acts on the client that pressed it. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and

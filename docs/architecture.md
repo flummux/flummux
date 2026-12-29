@@ -142,9 +142,9 @@ Consequences:
   should be able to do if policy allows, and the reverse. What `[agents]`
   denies or asks about is policy, not a gap. Two kinds of command are not gaps
   either: one that serves a person's own keys or screen (`attach`,
-  `send-prefix`, `switch-client -T`, `display-panes`, `choose-tree`), and one
-  whose answer an agent gets from a listing (`has-session`,
-  `if-pane-command`). These differences remain.
+  `send-prefix`, `switch-client -T`, `display-panes`, `next-agent`,
+  `choose-tree`), and one whose answer an agent gets from a listing
+  (`has-session`, `if-pane-command`). These differences remain.
 
   Only an agent can:
   - open a window in a session it names, with a command, without selecting it
@@ -203,9 +203,9 @@ root table between keys) is switched by `switch-client -T`, a `Command` of kind
 as a key can. A client's read is therefore decoded one action at a time, in
 `state/events/input.rs`, which holds the path from the bytes read to the command
 run; `state/aim.rs` turns a binding into what it does, for a key, a command line
-and a `choose-tree` template alike: a command to run, a question to ask the
-person, or nothing. That conversion names every binding, so one that is left out
-does not compile, and a caller that cannot ask reports an error. The `-t` target
+and a `choose-tree` template alike: a command to run, several to run in order, a
+question to ask the person, or nothing. That conversion names every binding, so
+one that is left out does not compile, and a caller that cannot ask reports an error. The `-t` target
 of a binding, what it prints and the client a command line runs it for are
 decided the same way, since a binding left out of those would act on the wrong
 thing or show nothing, without an error. The target is decided for each variant
@@ -1283,6 +1283,12 @@ a window's panes (`WindowRow::agent_state`, by the order of `AgentState`'s
 variants), and formats read them there. Agents do not get them: their
 `list-panes` would tell each agent what every other one is doing, which nothing
 needs.
+
+`next-agent` has no `Command` of its own. `State::steps_to_next_agent` picks the
+pane, by the moment its agent began to wait and then by pane id, and
+`State::steps_to` gives the commands a choice in `choose-tree` would run, each
+judged by its own kind. Nothing is remembered between two presses: the client's
+active pane is the position.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
