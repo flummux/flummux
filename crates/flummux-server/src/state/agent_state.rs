@@ -40,8 +40,9 @@ impl State {
     /// Keeps the agent of `pane` in step with the connected agents that were
     /// started there: one comes with the first of them and goes with the
     /// last, with its state, and in between it has the label of the one
-    /// connected longest.
+    /// connected longest. A status bar that shows agents is expanded again.
     pub(super) fn seats_changed(&mut self, pane: PaneId) {
+        self.status.stale |= self.config.status.agents;
         let now = self.clock.unix_seconds();
         let started_there = self.seats().filter(|seat| seat.origin_pane == Some(pane));
         let label = started_there
@@ -58,7 +59,8 @@ impl State {
     }
 
     /// Works out the state shown of the agent in each pane that has one, and
-    /// logs those that changed. The person sees a pane that the client used
+    /// logs those that changed, for which a status bar that shows agents is
+    /// expanded again. The person sees a pane that the client used
     /// most recently [has on show](State::has_on_show).
     pub(crate) fn settle_agent_states(&mut self) {
         let now = self.clock.unix_seconds();
@@ -74,6 +76,7 @@ impl State {
             };
             if let Some((before, lasted)) = agent.settle(asks, seen, now) {
                 let state = agent.shown();
+                self.status.stale |= self.config.status.agents;
                 tracing::debug!(pane = %origin, ?before, ?state, lasted, "agent state changed");
             }
         }

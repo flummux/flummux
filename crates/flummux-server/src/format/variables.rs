@@ -83,6 +83,14 @@ variables! {
 }
 
 impl Variable {
+    /// Those that describe the agent in a pane or the agents in a window.
+    pub(crate) const OF_AN_AGENT: [Variable; 4] = [
+        Variable::WindowAgentState,
+        Variable::PaneAgent,
+        Variable::PaneAgentState,
+        Variable::PaneAgentSince,
+    ];
+
     /// The variable called `name`, if there is one.
     pub(crate) fn from_name(name: &str) -> Option<Variable> {
         Self::ALL

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use flummux_config::{Config, MessageType, Options, Status, StatusPosition, WindowSize};
-use flummux_protocol::{Attrs, ServerMessage, Size};
+use flummux_protocol::{Attrs, ReportedState, ServerMessage, Size};
 
 use super::*;
 use crate::command::{Axis, Command, WindowTarget};
@@ -11,7 +11,7 @@ use crate::job::JobStart;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::{Buttons, ClientId, Grab, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
-use crate::render::compose;
+use crate::render::{compose, parse_style};
 use crate::settings::ServerConfig;
 use crate::state::harness::{CWD, Harness, INPUT_BACKLOG, PaneRequest, drain, human};
 use crate::state::naming::RENAME_DELAY;
@@ -292,8 +292,14 @@ fn a_bar_over_a_window_not_shown(format: &str) -> (Harness, OutboxReceiver, Pane
 /// Has `pane` print `output`, draws, and returns whether the bar was expanded
 /// again.
 fn expands_after(h: &mut Harness, pane: PaneId, output: &[u8]) -> bool {
+    expands_when(h, |h| h.state.pane_output(pane, output))
+}
+
+/// Has `change` happen, draws, and returns whether the bar was expanded
+/// again.
+fn expands_when(h: &mut Harness, change: impl FnOnce(&mut Harness)) -> bool {
     let before = h.foreground.directory_lookups();
-    h.state.pane_output(pane, output);
+    change(h);
     h.state.render_dirty();
     h.foreground.directory_lookups() != before
 }
@@ -339,6 +345,104 @@ fn a_title_the_bar_does_not_show_does_not_expand_it() {
         "no client on its session"
     );
     assert!(expands_after(&mut h, pane, TITLE));
+}
+
+/// Client 1 as [`a_bar_over_a_window_not_shown`] has it, with client 2
+/// connected and silent. Returns window 1's pane, then client 2's outbox.
+fn a_bar_and_an_agent_to_come(format: &str) -> (Harness, OutboxReceiver, PaneId, OutboxReceiver) {
+    let (mut h, rx, pane) = a_bar_over_a_window_not_shown(format);
+    let agent = h.client(2, 80, 24);
+    h.state.render_dirty();
+    (h, rx, pane, agent)
+}
+
+/// Has client 2 say hello as the agent `claude`, started in `pane`.
+fn an_agent_comes(h: &mut Harness, pane: PaneId) {
+    let name = Some("claude".to_owned());
+    h.state
+        .register_agent(ClientId(2), Some(pane.0), name)
+        .unwrap();
+}
+
+/// Has the agent in `pane` turn to `state` a second later, with no command.
+fn the_agent_turns(h: &mut Harness, pane: PaneId, state: ReportedState) {
+    h.clock.advance(Duration::from_secs(1));
+    let agent = h.state.pane_mut(pane).unwrap().agent.as_mut().unwrap();
+    agent.report(state);
+    h.state.settle_agent_states();
+}
+
+/// Has `change` happen and asserts that client 1, whose outbox is `rx`, is
+/// sent a bar with `entry` for window 1.
+#[track_caller]
+fn assert_redrawn(
+    h: &mut Harness,
+    rx: &mut OutboxReceiver,
+    entry: &str,
+    change: impl FnOnce(&mut Harness),
+) {
+    assert!(expands_when(h, change), "expanded for {entry:?}");
+    let line = &h.state.status.lines[&SessionId(0)].line;
+    assert_eq!(entries(line)[1], entry);
+    assert!(sent_a_frame(rx), "drawn for {entry:?}");
+}
+
+#[test]
+fn a_change_of_state_alone_redraws_a_bar_that_names_a_variable() {
+    for (format, came, works) in [
+        ("#{pane_agent_state}", "unknown", "working"),
+        ("#{window_agent_state}", "unknown", "working"),
+        ("#{pane_agent_since}", "1700000000", "1700000001"),
+    ] {
+        let (mut h, mut rx, pane, _agent) = a_bar_and_an_agent_to_come(format);
+        assert_redrawn(&mut h, &mut rx, came, |h| an_agent_comes(h, pane));
+        assert_redrawn(&mut h, &mut rx, works, |h| {
+            the_agent_turns(h, pane, ReportedState::Working);
+        });
+        h.state.settle_agent_states();
+        assert!(!h.state.status.stale, "the same state changes nothing");
+    }
+}
+
+#[test]
+fn an_agent_that_leaves_is_gone_from_the_bar() {
+    let (mut h, mut rx, pane, _agent) = a_bar_and_an_agent_to_come("#{pane_agent}");
+    assert_redrawn(&mut h, &mut rx, "claude", |h| an_agent_comes(h, pane));
+    assert_redrawn(&mut h, &mut rx, "", |h| h.state.remove_client(ClientId(2)));
+}
+
+#[test]
+fn a_change_of_state_draws_nothing_for_a_bar_that_names_no_variable() {
+    let (mut h, mut rx, pane, _agent) = a_bar_and_an_agent_to_come("#I:#W");
+    assert!(!expands_when(&mut h, |h| an_agent_comes(h, pane)));
+    assert!(!expands_when(&mut h, |h| {
+        the_agent_turns(h, pane, ReportedState::Working);
+    }));
+    let reporter = h.state.agent_actor(ClientId(2)).unwrap();
+    let report = Command::ReportState {
+        state: ReportedState::Waiting,
+    };
+    h.run(reporter, report).unwrap();
+    h.state.settle_agent_states();
+    h.state.render_dirty();
+    assert!(!sent_a_frame(&mut rx));
+}
+
+#[test]
+fn the_guides_format_colours_the_entry_of_a_window_whose_agent_waits() {
+    let format = "#{?#{==:#{window_agent_state},waiting},#[bg=yellow],}\
+                  #{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
+    let (mut h, _rx, pane, _agent) = a_bar_and_an_agent_to_come(format);
+    an_agent_comes(&mut h, pane);
+    let yellow = parse_style("bg=yellow").unwrap().bg;
+    let marked = |h: &Harness| {
+        line_of(h).windows[1]
+            .iter()
+            .all(|span| span.style.bg == yellow)
+    };
+    assert!(!marked(&h));
+    the_agent_turns(&mut h, pane, ReportedState::Waiting);
+    assert!(marked(&h));
 }
 
 #[test]

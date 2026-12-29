@@ -75,10 +75,10 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{ServerMessage, Size};
+    use flummux_protocol::{ReportedState, ServerMessage, Size};
 
     use super::MAX_HOST_TITLE_BYTES;
-    use crate::model::SessionId;
+    use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, drain, human};
@@ -149,6 +149,29 @@ mod tests {
         h.run(human(1), set).unwrap();
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), ["1"]);
+    }
+
+    #[test]
+    fn a_title_follows_the_state_of_the_panes_agent() {
+        let (mut h, mut rx) = viewing_titled(
+            "[options]\nset-titles = true\nset-titles-string = \"#{pane_agent_state}\"",
+        );
+        h.state.render_dirty();
+        drain(&mut rx);
+        let _agent = h.client(2, 80, 24);
+        h.state
+            .register_agent(ClientId(2), Some(P0.0), None)
+            .unwrap();
+        h.state.render_dirty();
+        assert_eq!(titles(&mut rx), ["unknown"]);
+        let reporter = h.state.agent_actor(ClientId(2)).unwrap();
+        let report = Command::ReportState {
+            state: ReportedState::Working,
+        };
+        h.run(reporter, report).unwrap();
+        h.state.settle_agent_states();
+        h.state.render_dirty();
+        assert_eq!(titles(&mut rx), ["working"]);
     }
 
     #[test]
