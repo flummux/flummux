@@ -358,8 +358,13 @@ impl CopyMode {
     }
 
     /// Moves the cursor to `pos`, as [`Self::move_to`] does, then runs
-    /// what `then` asks for there.
+    /// what `then` asks for there. A selection to begin there also begins
+    /// before the move, so that with the rectangle setting on its anchor may
+    /// be past the text.
     pub(crate) fn act_at(&mut self, pos: Pos, then: AtCell, ctx: &Ctx<'_>) {
+        if then == AtCell::BeginSelection {
+            self.begin_selection();
+        }
         self.move_to(pos, ctx);
         if let Some(action) = then.action() {
             let no_copy = CopyLimits {

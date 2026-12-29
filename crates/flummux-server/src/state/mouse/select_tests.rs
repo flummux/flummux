@@ -716,3 +716,4 @@ mod buttons;
 mod edge_row;
 mod endings;
 mod other_window;
+mod rectangle;

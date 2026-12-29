@@ -4,7 +4,7 @@ use flummux_config::ModeKeys;
 use flummux_protocol::{CellWidth, Size, TermModes};
 
 use super::tests::{PERSON, copy_of, ctx, rect_of};
-use super::{AtCell, CopyAction, CopyMode, Motion, Pos};
+use super::{AtCell, CopyAction, CopyMode, Motion, Pos, RectChange};
 use crate::render::Look;
 
 const KEYS: [ModeKeys; 2] = [ModeKeys::Vi, ModeKeys::Emacs];
@@ -298,5 +298,43 @@ fn other_end_moves_an_entry_cursor_past_the_text_only_with_a_selection() {
         c.motion(Motion::CursorUp, &k);
         c.other_end(&k);
         assert_eq!(c.cursor(), at(1, end), "{keys:?}");
+    }
+}
+
+#[test]
+fn a_drag_with_the_setting_on_anchors_at_the_pointer() {
+    for (output, pointer, free, vi, emacs) in [
+        (TABLE, 6, 6, 1, 2),
+        (TABLE, 40, 12, 1, 2),
+        (WIDE, 3, 3, 2, 2),
+    ] {
+        for (keys, in_text) in [(ModeKeys::Vi, vi), (ModeKeys::Emacs, emacs)] {
+            for (setting, col) in [(true, free), (false, in_text)] {
+                let mut c = copy_of(12, 3, 0, output);
+                c.set_rect(setting);
+                for selected in [false, true] {
+                    c.act_at(at(1, pointer), AtCell::BeginSelection, &ctx(3, keys));
+                    let anchor = c.selection().map(|s| s.anchor);
+                    let case = format!("{pointer}, {keys:?}, {setting}, {selected}");
+                    assert_eq!(anchor, Some(at(1, col)), "{case}");
+                    assert_eq!(c.cursor(), at(1, col), "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_anchor_on_a_right_half_leaves_its_character_out_once_the_rectangle_is_off() {
+    for (keys, last) in [(ModeKeys::Vi, "ab"), (ModeKeys::Emacs, "a")] {
+        let k = ctx(3, keys);
+        let mut c = copy_of(12, 3, 0, WIDE);
+        c.set_rect(true);
+        c.act_at(at(1, 3), AtCell::BeginSelection, &k);
+        c.act_at(at(2, 1), AtCell::Move, &k);
+        c.act(CopyAction::Rect(RectChange::Off), 1, &k, PERSON);
+        assert_eq!(c.selection_text(keys, usize::MAX), format!("\n{last}"));
+        assert_eq!(drawn(&c, 1, keys), "", "{keys:?}");
+        assert_eq!(drawn(&c, 2, keys), last, "{keys:?}");
     }
 }
