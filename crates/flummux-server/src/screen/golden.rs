@@ -30,6 +30,9 @@
 //!   the dump leaves the cursor's style out.
 //! - Composed streams that reach X47 and have a file end with the oracle's
 //!   answer, since no cell on their screen blinks at the end.
+//! - Composed streams that reach X48 and have a file end with the oracle's
+//!   answer, since the dump leaves wrap marks out and their resizes change only
+//!   the rows.
 //!
 //! No case or composed stream sends ED 0 from the top left of the primary
 //! screen, which moves the screen into history (X41).
