@@ -88,8 +88,7 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a bound key whose `-t` or `-s` target names
-    /// nothing, or whose `-c` directory cannot be told or is relative.
+    /// The [`CommandError`] of a bound key, as [`State::action_for`] gives it.
     fn command_for_action(
         &self,
         client: ClientId,

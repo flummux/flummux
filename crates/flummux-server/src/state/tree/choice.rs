@@ -38,9 +38,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of the first command that fails or of a `-t`
-    /// target, or [`CommandError::NeedsArgument`] for a binding that asks for
-    /// an argument.
+    /// The [`CommandError`] of the first command that fails, one that
+    /// [`State::action_for`] gives, or [`CommandError::NeedsArgument`] for a
+    /// binding that asks for an argument.
     fn run_template(
         &mut self,
         actor: &Actor,
