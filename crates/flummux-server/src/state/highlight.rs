@@ -739,9 +739,10 @@ mod tests {
         let config = flummux_config::parse("[bindings]\nh = \"highlight-pane -d 50\"\n").unwrap();
         let error = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap_err();
         assert_eq!(error.at, "[bindings] \"h\"");
-        assert!(
-            error.message.contains("invalid argument \"50\""),
-            "{error:?}"
+        assert_eq!(
+            error.message,
+            "invalid argument \"50\" for highlight-pane -d: expected a number of \
+             milliseconds from 100 to 10000"
         );
     }
 }

@@ -1,6 +1,8 @@
 //! Parses command lines, in the grammar of `docs/configuration.md`, into
 //! bindings.
 
+use std::fmt::Display;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -93,16 +95,16 @@ pub(crate) enum CommandLineError {
         /// The argument as written.
         argument: String,
     },
-    /// A flag is given a value it does not take.
+    /// A flag or a named argument is given a value it does not take.
     #[error("invalid argument {argument:?} for {command} {flag}: expected {expected}")]
     BadValue {
         /// The command that was given the flag.
         command: &'static str,
-        /// The flag.
+        /// The flag, or the argument's name in the command's usage.
         flag: &'static str,
         /// The value as written.
         argument: String,
-        /// The values the flag takes, in words.
+        /// The values it takes, in words.
         expected: String,
     },
     /// The pattern of an `if-pane-command` is not a regular expression.
@@ -225,6 +227,45 @@ impl Spec {
             command: self.name,
             argument: argument.to_owned(),
         }
+    }
+
+    /// The error for the value `argument` of `flag`, which takes `expected`.
+    pub(super) fn bad_value(
+        &self,
+        flag: &'static str,
+        argument: &str,
+        expected: String,
+    ) -> CommandLineError {
+        CommandLineError::BadValue {
+            command: self.name,
+            flag,
+            argument: argument.to_owned(),
+            expected,
+        }
+    }
+
+    /// The number `text` gives `flag`, which takes `what` within `range`.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandLineError::BadValue`], naming `range`, for any other `text`.
+    pub(super) fn number_in<T>(
+        &self,
+        flag: &'static str,
+        text: &str,
+        what: &str,
+        range: &RangeInclusive<T>,
+    ) -> Result<T, CommandLineError>
+    where
+        T: FromStr + PartialOrd + Display,
+    {
+        text.parse()
+            .ok()
+            .filter(|number| range.contains(number))
+            .ok_or_else(|| {
+                let expected = format!("{what} from {} to {}", range.start(), range.end());
+                self.bad_value(flag, text, expected)
+            })
     }
 
     /// The error for a command that lacks `flag`, or for a flag that lacks

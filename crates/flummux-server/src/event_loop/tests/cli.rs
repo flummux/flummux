@@ -128,7 +128,10 @@ async fn highlight_pane_from_the_command_line_prints_nothing() {
     let short = f.run(&["highlight-pane", "-d", "50"], None).await;
     assert_eq!(
         short.as_deref(),
-        Some("invalid argument \"50\" for highlight-pane")
+        Some(
+            "invalid argument \"50\" for highlight-pane -d: expected a number of \
+             milliseconds from 100 to 10000"
+        )
     );
 }
 
