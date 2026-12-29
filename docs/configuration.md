@@ -2248,7 +2248,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,
-  `window`, `pane`, `client`, `config`, `server` and `buffer` (`pane.zoom`,
+  `window`, `pane`, `client`, `config`, `server`, `buffer` and `agent` (`pane.zoom`,
   `pane.focus`, `config.reload`, `server.list`). A kind is not a command
   line. A command, key, mouse action or agent tool exercises one kind, and
   sometimes a second as a side effect;
@@ -2414,7 +2414,7 @@ Keys, the mouse and your own command line run as you, and the kinds are never
 checked for them (whether an agent's processes may use the command line, see
 `command-line` above): the "Reached by" column says what an agent's tool would be doing. An agent tool has
 the name of the command, plus `zoom-pane`, `scroll-pane`, `wait-for-output`,
-`prompt-user`, and `await-prompt` and `withdraw-prompt`, which have no kind and
+`prompt-user`, `report-state`, and `await-prompt` and `withdraw-prompt`, which have no kind and
 are always allowed;
 `client.attach`, `client.resize` and `client.switch` have no tool. The
 `display-message` and `detach-client` tools reach every client attached to a
@@ -2473,6 +2473,10 @@ ends the questions already asked, on screen or waiting, with an error that
 starts with `client.prompt denied:`. If the kind is then in `request`, the error
 tells the agent to call again. A question that no call of the agent's has waited
 for in 30 seconds [is taken down](mcp.md#a-question-that-outlives-its-call).
+
+`agent.state` lets an agent say [what it is doing](mcp.md#what-an-agent-is-doing)
+in the pane it runs in. That is only what the agent claims: flummux does not
+check it.
 
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
 writer is the agent that wrote it, or nobody when you or a pane's program

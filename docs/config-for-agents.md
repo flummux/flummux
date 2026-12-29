@@ -434,7 +434,7 @@ else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
+| `session.new`, `pane.split`, `window.new`, `server.list`, `agent.state` | allowed anywhere (`agent.state` only for the pane you run in) |
 | `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.respawn`, `pane.highlight` | allowed on panes you created, denied on others (`pane.highlight` is also limited to at most 5 highlights a minute; `pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename`, `session.option` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
@@ -447,7 +447,7 @@ else its default.
 
 Each of your tools is named after its command, plus `zoom-pane`,
 `scroll-pane`, `wait-for-output` (a `pane.read`), `prompt-user` (a
-`client.prompt`), and `await-prompt` and `withdraw-prompt` (always allowed).
+`client.prompt`), `report-state` (an `agent.state`), and `await-prompt` and `withdraw-prompt` (always allowed).
 While the user can see your pane, `prompt-user` shows nothing and returns
 `unanswered` with the reason `pane-visible`: ask in your own session then.
 `source-file` always needs the user's confirmation.

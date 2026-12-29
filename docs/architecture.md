@@ -46,7 +46,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket, and is refused to an agent's processes unless `[agents] command-line` allows them. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question, waiting for it again and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question, waiting for it again and taking it back, saying what it is doing, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -162,6 +162,7 @@ Consequences:
   - show a message on every client of a session: a person's `display-message`
     reaches one client;
   - wait for a pane's output (`wait-for-output`);
+  - report what it is doing (`report-state`), for the pane it runs in;
   - list which agent created a pane or wrote a paste buffer, and whether the
     server named the buffer.
 
@@ -1254,6 +1255,24 @@ answer can be lost: when the host cancels an `await-prompt` while its answer is
 on the way, the bridge drops the answer, and the server, which cannot see that,
 counts it as given.
 
+**An agent's state.** `report-state` is `Command::ReportState`, which names no
+pane: a report is about the actor's own origin pane, so no front end can report
+for another agent's, and the policy has no owner to check. The state is kept on
+the pane (`Pane::agent`), not on the connection, because some hosts open a
+connection for each report. A pane has an agent while a connection of an agent
+started in it is there, and moving or closing the pane takes the state along.
+`State::settle_agent_states` works out what is shown after every message, last,
+and whenever a client is removed, which can happen while a frame is drawn. What
+it depends on (reports, questions, confirmations, what clients show) changes in
+too many places for each to keep it up to date, and working it out only when
+asked could not tell since when it holds, nor whether the person saw the pane in
+between. An open question or confirmation is waiting, whatever was reported. An
+agent that went idle is finished until the person has seen its pane: until
+`State::has_on_show` holds for the client used most recently, the rule questions
+use, so another attached client that shows the pane does not count. The moment
+the shown state last changed is kept in whole Unix seconds, as a session's
+activity is. A state is only what the agent claims.
+
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
 text (a pane's title, a `#()` command's output), but it is only shown, never
@@ -1949,7 +1968,8 @@ feature](#the-mcp-feature)).
 - `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when the
   bridge makes its first tool call (it registers as an agent then), so "split
   the pane I'm in" needs no setup. A bridge started outside any pane that asks
-  for it gets `no target pane: this agent was not started inside a pane`.
+  for it gets `no target pane: this agent was not started inside a pane`. The
+  origin pane has an agent, whose state it keeps, while such a connection lasts.
 - Requests name panes, windows and sessions by id, never by name or by a tmux
   target string. A request that names none means the agent's origin pane, or the
   window or session that holds it. An agent finds ids with the listing tools.
@@ -2194,7 +2214,8 @@ Examples are splitting a pane, opening a window, resizing, killing a pane or
 killing a session.
 
 - **Safe by default:** actions that only add (a session, a window, a split) are
-  allowed to agents.
+  allowed to agents. So is `agent.state`: a report changes no pane, takes neither
+  focus nor keys, and is only about the agent's own pane.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
   `pane.join`, `pane.swap`, `pane.kill`, `pane.read`, `pane.respawn` and
   `pane.highlight` are allowed on a pane the agent created (`pane.swap` on
@@ -2297,8 +2318,8 @@ killing a session.
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
-  `session.new`, `pane.split`, `window.new` and `server.list` (the lists and
-  `has-session`). Safe on panes the agent created, dangerous on others:
+  `session.new`, `pane.split`, `window.new`, `server.list` (the lists and
+  `has-session`) and `agent.state` (only for the pane the agent runs in). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
   `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn`, `pane.highlight` and `pane.zoom`, and
