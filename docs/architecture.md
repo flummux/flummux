@@ -1659,8 +1659,9 @@ or audit line an agent gets holds search text it did not supply.
   has started (the line `new -P` shows on the client it attached is held the
   same way, and several clients can wait for one
   start), an agent's `source-file` once its file has been applied or has
-  failed (a newer `source-file` answers it as superseded), and an agent's
-  wait, question or confirmation. One registry in the state
+  failed (a newer `source-file` answers it as superseded), an agent's
+  wait, question or confirmation, and a `list-agent-activity` once its text
+  has been written. One registry in the state
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
