@@ -3,6 +3,7 @@
 //! grant a person's yes becomes, and running what it covers. And asking it
 //! whether a client may use the command line at all.
 
+use super::agent_history::{AgentEvent, EntryResult};
 use super::{Grant, State};
 use crate::buffers::Buffer;
 use crate::command::{
@@ -90,7 +91,8 @@ impl State {
     /// Runs `confirmed`, whose commands each act on one client that showed
     /// `session` when the person was asked, as [`Self::dispatch_confirmed`]
     /// does, leaving out those whose client has gone, or shows another
-    /// session or none. The result is empty when that leaves no command.
+    /// session or none. The result is empty when that leaves no command,
+    /// which the history of what agents did keeps as a failure of the first.
     ///
     /// # Errors
     ///
@@ -101,9 +103,16 @@ impl State {
         mut confirmed: Confirmed,
     ) -> Result<Vec<Outcome>, CommandError> {
         let there = self.clients_attached_to(session);
+        let first = confirmed.commands.first();
+        let unreached = first.map(|cmd| AgentEvent::of(cmd, EntryResult::Failed));
         confirmed.commands.retain(|cmd| {
             matches!(cmd.target(), Some(CommandTarget::Client(client)) if there.contains(&client))
         });
+        if confirmed.commands.is_empty()
+            && let Some(event) = unreached
+        {
+            self.note_agent(confirmed.actor.agent(), event);
+        }
         self.dispatch_confirmed(confirmed)
     }
 

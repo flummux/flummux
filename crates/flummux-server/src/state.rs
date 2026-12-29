@@ -99,6 +99,8 @@ mod warnings;
 mod windows;
 
 use agent_history::AgentHistory;
+#[cfg(test)]
+pub(crate) use agent_history::{AgentEvent, EntryResult};
 pub(crate) use authorize::Confirmed;
 use capture::CAPTURE_CELLS;
 use highlight::HighlightLog;

@@ -1,12 +1,13 @@
 //! What agents did, kept in memory within fixed bounds: each command and how
-//! it went, and agents coming and going. An entry holds ids, kinds, the
+//! it went, one that needs a confirmation as one entry that is replaced when
+//! the confirmation is over, and agents coming and going. An entry holds ids, kinds, the
 //! agent's label and the server's own words, never what an agent sent: a
 //! failure is kept without its error, since errors quote.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use super::State;
-use crate::command::{CommandKind, CommandTarget};
+use crate::command::{Command, CommandKind, CommandTarget};
 use crate::model::{AgentId, PaneId};
 use crate::policy::Denied;
 
@@ -48,6 +49,26 @@ pub(crate) enum EntryResult {
     Denied(Denied),
     /// It could not be carried out.
     Failed,
+    /// The person is asked by the prompt of this number, or waits to be.
+    Waiting {
+        /// The number of the prompt.
+        prompt: u64,
+    },
+    /// The person refused it.
+    Refused,
+    /// Its confirmation went away unanswered, in the server's own words.
+    Ended(String),
+}
+
+impl AgentEvent {
+    /// That an agent asked to run `cmd`, which went as `result`.
+    pub(crate) fn of(cmd: &Command, result: EntryResult) -> AgentEvent {
+        AgentEvent::Command {
+            kind: cmd.kind(),
+            target: cmd.target(),
+            result,
+        }
+    }
 }
 
 /// Who an entry is about.
@@ -131,6 +152,20 @@ impl AgentHistory {
             event,
             times: 1,
         });
+    }
+
+    /// Takes out the entry that waits for `prompt`, if it is still there.
+    pub(crate) fn settle(&mut self, prompt: u64) {
+        let waits = |entry: &Entry| match entry.event {
+            AgentEvent::Command {
+                result: EntryResult::Waiting { prompt: asked },
+                ..
+            } => asked == prompt,
+            _ => false,
+        };
+        if let Some(at) = self.entries.iter().rposition(waits) {
+            self.entries.remove(at);
+        }
     }
 
     /// Who `agent` is, whose newest entry is at `newest`: as it connected,
