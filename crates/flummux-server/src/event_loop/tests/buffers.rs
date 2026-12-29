@@ -83,6 +83,24 @@ fn a_copy_from_the_cli_goes_to_the_sessions_latest_client() {
 }
 
 #[test]
+fn a_copy_from_the_cli_in_a_detached_session_only_sets_the_buffer() {
+    let mut wire = detached(test_config(), &["w", "b"]);
+    wire.attach(2, "b");
+    wire.state.pane_output(PaneId(0), b"hello");
+    for line in [
+        &["copy-mode"][..],
+        &["send-keys", "-X", "begin-selection"],
+        &["send-keys", "-X", "start-of-line"],
+        &["send-keys", "-X", "copy-selection"],
+    ] {
+        assert_eq!(wire.run(1, line, Some(0)), None, "{line:?}");
+    }
+    let listed = wire.command_line(1, &["list-buffers"]);
+    assert_eq!(listed, "buffer0: 5 bytes: \"hello\"\n");
+    assert_eq!(wire.clipboards(2), [] as [&str; 0]);
+}
+
+#[test]
 fn set_buffer_w_with_no_client_sets_the_buffer() {
     let mut wire = detached(test_config(), &["w"]);
     assert_eq!(wire.command_line(1, &["set-buffer", "-w", "x"]), "");
