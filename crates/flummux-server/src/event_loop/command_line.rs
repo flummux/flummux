@@ -79,8 +79,8 @@ impl State {
 
     /// Runs the command line `args`: its outcome, the last one if it runs
     /// several commands, and the `-F` format its output is written with, or
-    /// `None` when it had nothing to run. A
-    /// target that does not exist is reported before a missing client.
+    /// `None` when it had nothing to run. A target that does not exist is
+    /// reported before a missing client.
     fn run_command_line(
         &mut self,
         client: ClientId,

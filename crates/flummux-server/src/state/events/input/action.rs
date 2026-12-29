@@ -69,8 +69,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of the command, or of a prompt for a window or
-    /// session that is gone.
+    /// The [`CommandError`] of the first command that fails, or of a prompt
+    /// for a window or session that is gone.
     fn run_key_action(
         &mut self,
         client: ClientId,

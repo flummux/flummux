@@ -1,7 +1,7 @@
-//! From a binding to what it does, which is a command to run, a question to
-//! ask or nothing: the branch of an `if-pane-command`, the focus a target
-//! names, and the one conversion that names every binding. All of it is read
-//! from the state on the human's behalf. Key presses, command lines and
+//! From a binding to what it does, which is one or more commands to run, a
+//! question to ask or nothing: the branch of an `if-pane-command`, the focus a
+//! target names, and the one conversion that names every binding. All of it is
+//! read from the state on the human's behalf. Key presses, command lines and
 //! `choose-tree` templates all come through here.
 
 use super::State;

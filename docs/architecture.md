@@ -200,13 +200,14 @@ root table between keys) is switched by `switch-client -T`, a `Command` of kind
 as a key can. A client's read is therefore decoded one action at a time, in
 `state/events/input.rs`, which holds the path from the bytes read to the command
 run; `state/aim.rs` turns a binding into what it does, for a key, a command line
-and a `choose-tree` template alike: a command to run, a question to ask the
-person, or nothing. That conversion names every binding, so one that is left out
-does not compile, and a caller that cannot ask reports an error. The `-t` target
-of a binding, what it prints and the client a command line runs it for are
-decided the same way, since a binding left out of those would act on the wrong
-thing or show nothing, without an error. The target is decided for each variant
-of a group with a type of its own too, such as the paste buffer commands.
+and a `choose-tree` template alike: one or more commands to run, a question to
+ask the person, or nothing. That conversion names every binding, so one that is
+left out does not compile, and a caller that cannot ask reports an error. The
+target of a binding (its `-t`, or the `-s` of `detach-client`), what it prints
+and the client a command line runs it for are decided the same way, since a
+binding left out of those would act on the wrong thing or show nothing, without
+an error. The target is decided for each variant of a group with a type of its
+own too, such as the paste buffer commands.
 The server asks
 `State::taker` what takes the client's keys now (`Taker`: the pane, a dead pane
 a key closes, the pane numbers, a box, or nobody in the pause after a question
