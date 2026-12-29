@@ -207,20 +207,21 @@ The kinds and their defaults are listed in
 The server keeps a record of what agents did, which
 [`flummux list-agent-activity`](docs/configuration.md#what-agents-did) prints:
 each command by its kind, what it acted on and how it went, how a question
-ended, each command line refused, and agents coming and going. It holds ids, the
-agents' labels and the server's own words, never what was typed, written, read,
-asked or answered. A label is the agent's own claim, with hidden characters
-shown as U+FFFD; the number before it is flummux's and cannot be imitated. The
-record is in the server's memory only, and nothing clears or changes it but the
-end of the server. It is bounded: at most 200 entries for one agent and 2,000 for
-all. A busy agent loses its own older entries first, so it can push out what it
-did before, and when the record is full the entries of agents that have left go
-first. The first line of the listing then says that older entries were dropped.
-In `choose-tree -A`, the key `a` shows you the part of the record that is about
-the agents of one pane. No agent tool opens that view on your screen, types into
-it or returns what it shows. A process that gets through to the command line can
-attach a client of its own and read the view there
-([below](#what-it-does-not-promise)).
+ended, each command line refused, and agents coming and going. Only the state
+reports (`agent.state`) that were allowed without asking you are left out; the
+log has them. It holds ids, the agents' labels and the server's own words, never
+what was typed, written, read, asked or answered. A label is the agent's own
+claim, with hidden characters shown as U+FFFD; the number before it is flummux's
+and cannot be imitated. The record is in the server's memory only, and nothing
+clears or changes it but the end of the server. It is bounded: at most 200
+entries for one agent and 2,000 for all. A busy agent loses its own older
+entries first, so it can push out what it did before, and when the record is
+full the entries of agents that have left go first. The first line of the
+listing then says that older entries were dropped. In `choose-tree -A`, the key
+`a` shows you the part of the record that is about the agents of one pane. No
+agent tool opens that view on your screen, types into it or returns what it
+shows. A process that gets through to the command line can attach a client of
+its own and read the view there ([below](#what-it-does-not-promise)).
 
 ## What a question from an agent shows
 

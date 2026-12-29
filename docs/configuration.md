@@ -2602,6 +2602,10 @@ lines, newest first, for one pane: what every agent started in it did, also one
 that has left. `d` there does what `-d` does. What an `unknown agent` was refused,
 and what agents started outside every pane did, is only in the command's output.
 
+An agent's reports of [what it is doing](mcp.md#what-an-agent-is-doing)
+(`agent.state`) come often, so they are left out when the policy lets them
+through. One that was denied or failed, or that you were asked about, is in it.
+
 The server keeps at most 200 entries for one agent and 2,000 for all. When older
 ones were dropped, the first line says how many, over all agents, whatever the
 flags: `older entries dropped: 301 (all agents)`. The entries are in the server's

@@ -1,7 +1,8 @@
 //! What agents did, kept in memory within fixed bounds: each command and how
 //! it went, one that needs a confirmation as one entry that is replaced when
 //! the confirmation is over, how a question ended, the command lines agents
-//! were refused, and agents coming and going. An entry holds ids, kinds, the
+//! were refused, and agents coming and going. A report of an agent's state
+//! that was simply allowed is left out. An entry holds ids, kinds, the
 //! agent's label and the server's own words, never what an agent sent: a
 //! failure is kept without its error, since errors quote.
 

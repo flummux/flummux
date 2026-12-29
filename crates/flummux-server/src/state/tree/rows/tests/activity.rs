@@ -73,18 +73,15 @@ fn top_of(screen: &Painted) -> String {
 #[test]
 fn a_shows_what_the_agents_of_the_selected_pane_did() {
     let (mut h, mut rx, _agents, mut screen) = after("", b"a");
-    let first = [
-        format!("{TIME} agent 0: agent.state: allowed"),
-        format!("{TIME} agent 0: connected in %2"),
-    ];
-    assert_eq!(listed(&screen, 2), first);
+    let first = [format!("{TIME} agent 0: connected in %2")];
+    assert_eq!(listed(&screen, 1), first);
     assert!(screen.row_text(0).contains(" agent activity in %2 "));
     assert!(screen.row_text(23).contains(" d denied only, q back "));
     split(&mut h, 0, 2, EntryResult::Allowed);
     split(&mut h, 1, 3, EntryResult::Allowed);
     let _other = joins(&mut h, 14, 2, "x\": y");
     screen.take(&mut rx, &mut h);
-    let lines = listed(&screen, 4);
+    let lines = listed(&screen, 3);
     assert_eq!(
         lines[0],
         format!("{TIME} agent 2 \"x\\\": y\": connected in %2")
@@ -140,7 +137,7 @@ fn the_preview_goes_with_the_list_and_comes_back_with_it() {
     h.input(1, b"a");
     zone_comes(&mut h);
     let screen = paint(&mut h, &mut rx);
-    assert!(listed(&screen, 2)[1].ends_with("connected in %2"));
+    assert!(listed(&screen, 1)[0].ends_with("connected in %2"));
     assert_eq!(divider(&screen), None);
     h.input(1, b"q");
     assert_eq!(body(&paint(&mut h, &mut rx)), body(&list));
@@ -255,7 +252,7 @@ fn nothing_shows_until_the_zone_is_there() {
     assert_eq!(listed(&screen, 0), [""; 0]);
     zone_comes(&mut h);
     screen.take(&mut rx, &mut h);
-    assert!(listed(&screen, 2)[1].ends_with("connected in %2"));
+    assert!(listed(&screen, 1)[0].ends_with("connected in %2"));
 }
 
 #[test]
@@ -389,7 +386,7 @@ fn the_last_line_counts_what_was_dropped() {
     }
     h.input(1, b"G");
     let lines = body(&paint(&mut h, &mut rx));
-    assert_eq!(lines[21], "older entries dropped: 12 (all agents)");
+    assert_eq!(lines[21], "older entries dropped: 11 (all agents)");
     assert_eq!(
         lines[20],
         format!("{TIME} agent 0: pane.split %10: allowed")

@@ -200,15 +200,17 @@ Consequences:
   (`state/agent_history.rs`): each command and how it went, a command that needs
   a confirmation as one entry that is updated, how a question ended, a command
   line refused to an agent or to a process that may be one, and agents coming
-  and going. The log stays the lasting record. An entry holds the agent's id,
-  label and origin pane, kinds, ids and the server's own words, never what an
-  agent typed, wrote or asked, nor what a person answered: a failure is kept
-  without its error, since errors quote. The same event in a row is one entry
-  with a count. A refusal the server can match to no agent is kept under none.
-  An agent has at most 200 entries, those of no known agent have 200 between
-  them, and all have 2,000. When those are full, the oldest entry of an agent
-  that has left or of no known agent goes, else the oldest of the agent with the
-  most, so a busy agent does not push out a quiet one.
+  and going. A state report that was simply allowed is left out: agents send
+  them all the time, and they would push out the rest. The log stays the lasting
+  record. An entry holds the agent's id, label and origin pane, kinds, ids and
+  the server's own words, never what an agent typed, wrote or asked, nor what a
+  person answered: a failure is kept without its error, since errors quote. The
+  same event in a row is one entry with a count. A refusal the server can match
+  to no agent is kept under none. An agent has at most 200 entries, those of no
+  known agent have 200 between them, and all have 2,000. When those are full,
+  the oldest entry of an agent that has left or of no known agent goes, else the
+  oldest of the agent with the most, so a busy agent does not push out a quiet
+  one.
   `list-agent-activity` shows it, oldest first, by agent or only what was
   refused, after a line that counts what was dropped. The state makes a row of
   each entry, a time and a finished text, so the history's own types stay in the

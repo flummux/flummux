@@ -1,7 +1,9 @@
+use flummux_protocol::ReportedState;
+
 use super::AgentEvent::{Connected, Left};
 use super::*;
 use crate::clock::MANUAL_START;
-use crate::command::{Axis, Command, CommandError};
+use crate::command::{Actor, Axis, Command, CommandError, Outcome};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::pty::INPUT_BACKLOG;
@@ -242,6 +244,43 @@ fn each_command_of_an_agent_is_an_entry_with_its_result() {
         assert_eq!(entry.time, MANUAL_START);
         assert_eq!((entry.by.label.as_str(), entry.by.origin), ("cc", Some(P0)));
     }
+}
+
+#[test]
+fn a_report_is_an_entry_only_when_refused_failed_or_confirmed() {
+    let report = || Command::ReportState {
+        state: ReportedState::Working,
+    };
+    let entry = |result| AgentEvent::of(&report(), result);
+
+    let (mut h, _rxs) = an_agent_that_split();
+    h.report(2, ReportedState::Working);
+    h.agent_split(0, 0);
+    let split = ran(CommandKind::SplitPane, 0, EntryResult::Allowed);
+    let expected = [(Connected, 1), (split, 2)];
+    assert_eq!(h.state.agent_history.of(0), expected);
+
+    let paneless = Actor::Agent {
+        id: AgentId(7),
+        origin_pane: None,
+    };
+    assert!(h.run(paneless, report()).is_err());
+    let failed = [(entry(EntryResult::Failed), 1)];
+    assert_eq!(h.state.agent_history.of(7), failed);
+
+    let audit = |by| h.state.audit(&agent(0), &report(), by).unwrap();
+    let denied = Denied {
+        kind: CommandKind::ReportState,
+        reason: "no",
+    };
+    assert_eq!(
+        audit(None).event(&Err(CommandError::Denied(denied))),
+        Some(entry(EntryResult::Denied(denied)))
+    );
+    assert_eq!(
+        audit(Some(ClientId(1))).event(&Ok(Outcome::StateReported)),
+        Some(entry(EntryResult::Confirmed))
+    );
 }
 
 #[test]

@@ -187,12 +187,14 @@ impl State {
 
 impl AgentAudit {
     /// What the history keeps of the command and how it went; `None` while
-    /// it waits for the person's answer.
+    /// it waits for the person's answer, and for a report of the agent's state
+    /// that nobody was asked about: agents send those all the time, and they
+    /// would push out what the agent did.
     pub(super) fn event(&self, result: &Result<Outcome, CommandError>) -> Option<AgentEvent> {
         let result = match result {
             Ok(_) if self.confirmed_by.is_some() => EntryResult::Confirmed,
+            Ok(Outcome::StateReported) | Err(CommandError::NeedsConfirmation(_)) => return None,
             Ok(_) => EntryResult::Allowed,
-            Err(CommandError::NeedsConfirmation(_)) => return None,
             Err(CommandError::Denied(denied)) => EntryResult::Denied(*denied),
             Err(_) => EntryResult::Failed,
         };

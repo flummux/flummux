@@ -67,8 +67,8 @@ command that needs your confirmation logs "needs confirmation" when it asks, a
 `flummux list-agent-activity` prints the latest of what agents did, a line each,
 with the time, the agent and how it went; `-a 3` prints only agent 3, and `-d`
 only what was denied or refused. Inside flummux, `a` in `choose-tree -A` shows it
-for one pane. No agent tool offers it. It leaves out what the agent's own shell
-and the programs in its panes do. See
+for one pane. No agent tool offers it. It leaves out the state reports that were
+allowed, and what the agent's own shell and the programs in its panes do. See
 [What agents did](configuration.md#what-agents-did).
 
 ## Targets and FLUMMUX_PANE
