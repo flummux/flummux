@@ -72,6 +72,17 @@ impl Direction {
             Self::Up | Self::Down => Axis::TopBottom,
         }
     }
+
+    /// The other direction along the same axis.
+    #[must_use]
+    pub fn opposite(self) -> Direction {
+        match self {
+            Self::Up => Self::Down,
+            Self::Down => Self::Up,
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
 }
 
 /// Which window of a session to select.

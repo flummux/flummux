@@ -3,7 +3,7 @@
 use super::super::copy::MAX_COUNT;
 use super::super::scan::Scanned;
 use super::super::{Binding, CopyBinding, SearchBinding};
-use super::{CommandLineError, Spec, count_up_to, target};
+use super::{CommandLineError, Spec, target};
 use crate::copy::{CopyAction, SearchDirection, SearchText};
 
 /// `copy-mode [-eu] [-t PANE]`.
@@ -27,7 +27,9 @@ pub(super) fn build_copy_command(
         .positional
         .split_first()
         .ok_or_else(|| spec.needs("NAME"))?;
-    let count = count_up_to(spec, "-N", scanned.value("-N"), MAX_COUNT)?;
+    let count = scanned.value("-N").map_or(Ok(1), |text| {
+        spec.number_in("-N", text, "a number", &(1..=MAX_COUNT))
+    })?;
     let target = target(scanned)?;
     if let Some(search) = search_named(spec, name, rest)? {
         return Ok(Binding::Copy(CopyBinding::Search {

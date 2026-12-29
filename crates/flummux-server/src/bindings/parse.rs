@@ -33,15 +33,12 @@ mod message;
 mod option;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
-pub(super) const DIRECTIONS: [(&str, Direction); 4] = [
+const DIRECTIONS: [(&str, Direction); 4] = [
     ("-U", Direction::Up),
     ("-D", Direction::Down),
     ("-L", Direction::Left),
     ("-R", Direction::Right),
 ];
-
-/// The most cells one `resize-pane` may move a border by.
-const MAX_RESIZE: u16 = 1000;
 
 /// Why a command line was not understood.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -103,7 +100,8 @@ pub(crate) enum CommandLineError {
         command: &'static str,
         /// The flag, or the argument's name in the command's usage.
         flag: &'static str,
-        /// The value as written.
+        /// The value as written, but for the blanks before a `resize-pane`
+        /// count.
         argument: String,
         /// The values it takes, in words.
         expected: String,
@@ -191,8 +189,8 @@ pub(super) struct Spec {
     pub(super) valued: &'static [&'static str],
     /// The switches that may be given more than once.
     pub(super) repeats: &'static [&'static str],
-    /// Whether the four direction flags are accepted.
-    pub(super) directions: bool,
+    /// Flags followed by a value that may be left out.
+    pub(super) optional: &'static [&'static str],
     /// How many non-flag arguments follow.
     pub(super) positionals: usize,
     /// What it does and how it is used, for a person.
@@ -212,13 +210,11 @@ pub(super) enum Build {
 impl Spec {
     /// The canonical spelling of `arg` if this command takes it as a flag.
     pub(super) fn flag_name(&self, arg: &str) -> Option<&'static str> {
-        let direction = DIRECTIONS.iter().map(|(flag, _)| *flag);
-        let directions = direction.filter(|_| self.directions);
         self.switches
             .iter()
             .chain(self.valued)
+            .chain(self.optional)
             .copied()
-            .chain(directions)
             .find(|flag| *flag == arg)
     }
 
@@ -287,7 +283,7 @@ const fn plain(name: &'static str, help: &'static HelpText, build: Build) -> Spe
         switches: &[],
         valued: &[],
         repeats: &[],
-        directions: false,
+        optional: &[],
         positionals: 0,
         help,
         build,
@@ -400,9 +396,8 @@ const SPECS: [Spec; 37] = [
     aliased(
         "selectp",
         Spec {
-            switches: &["-l"],
+            switches: &["-l", "-U", "-D", "-L", "-R"],
             valued: &["-t"],
-            directions: true,
             ..plain(
                 "select-pane",
                 &help::panes::SELECT_PANE,
@@ -415,7 +410,7 @@ const SPECS: [Spec; 37] = [
         Spec {
             switches: &["-Z"],
             valued: &["-t"],
-            directions: true,
+            optional: &["-U", "-D", "-L", "-R"],
             positionals: 1,
             ..plain(
                 "resize-pane",
@@ -771,19 +766,22 @@ fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
     })
 }
 
-/// `resize-pane [-t PANE] -U|-D|-L|-R [N]` or `resize-pane [-t PANE] -Z`.
+/// `resize-pane [-t PANE] -U|-D|-L|-R [N]` or `resize-pane [-t PANE] -Z`. The
+/// count is the direction flag's value or, when it has none, the argument.
 fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let count = scanned.positional.first();
     let Some(flag) = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-Z"])? else {
         return Err(spec.needs("-U|-D|-L|-R|-Z"));
     };
+    let count = scanned
+        .value(flag)
+        .or(scanned.positional.first().map(String::as_str));
     let Some(direction) = direction_of(flag) else {
         return match count {
             Some(count) => Err(spec.bad(count)),
             None => Ok(Binding::ZoomPane(target(scanned)?)),
         };
     };
-    let cells = count_up_to(spec, "N", count.map(String::as_str), MAX_RESIZE)?;
+    let (direction, cells) = resize_by(spec, direction, count)?;
     Ok(Binding::ResizePane {
         target: target(scanned)?,
         direction,
@@ -791,22 +789,35 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
     })
 }
 
-/// The count `text` gives, from 1 to `max`, or 1 when it is not given.
-/// `flag` is the flag that takes the count, or the count's name in the
-/// command's usage.
-pub(super) fn count_up_to<T>(
+/// The way and the cells a `resize-pane` towards `direction` moves a border
+/// with the count `text`, or by 1 when it is not given. A negative count moves
+/// it the other way. No window is wider than [`u16::MAX`], so that is as far
+/// as any count goes. Blanks before the count are not part of it, nor of the
+/// error that names it.
+///
+/// # Errors
+///
+/// [`CommandLineError::BadValue`] for a `text` that is not an [`i32`].
+fn resize_by(
     spec: &Spec,
-    flag: &'static str,
+    direction: Direction,
     text: Option<&str>,
-    max: T,
-) -> Result<T, CommandLineError>
-where
-    T: FromStr + PartialOrd + From<u8> + Display,
-{
+) -> Result<(Direction, u16), CommandLineError> {
     let Some(text) = text else {
-        return Ok(T::from(1));
+        return Ok((direction, 1));
     };
-    spec.number_in(flag, text, "a number", &(T::from(1)..=max))
+    let count = spec.number_in(
+        "N",
+        text.trim_ascii_start(),
+        "a number",
+        &(i32::MIN..=i32::MAX),
+    )?;
+    let way = if count < 0 {
+        direction.opposite()
+    } else {
+        direction
+    };
+    Ok((way, u16::try_from(count.unsigned_abs()).unwrap_or(u16::MAX)))
 }
 
 /// `send-keys [-l] [-t PANE] KEY...`: arguments that name keys are keys unless
@@ -1018,7 +1029,7 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
     let bound = |flag, default| {
         scanned
             .value(flag)
-            .map_or(Ok(default), |text| line_bound(spec, text))
+            .map_or(Ok(default), |text| line_bound(spec, flag, text))
     };
     let defaults = CaptureRange::default();
     Ok(Binding::Read(ReadBinding::CapturePane {
@@ -1046,17 +1057,18 @@ fn build_list_agent_activity(spec: &Spec, scanned: &Scanned) -> Result<Binding, 
     }))
 }
 
-/// The line a `-S` or `-E` value names: `-` for the edge, or a decimal
-/// number with an optional leading `-`.
-fn line_bound(spec: &Spec, text: &str) -> Result<LineBound, CommandLineError> {
+/// The line the value `text` of `flag`, `-S` or `-E`, names: `-` for the
+/// edge, or a decimal number with an optional leading `-`.
+fn line_bound(spec: &Spec, flag: &'static str, text: &str) -> Result<LineBound, CommandLineError> {
+    let bad = || spec.bad_value(flag, text, "a line number or -".to_owned());
     if text == "-" {
         return Ok(LineBound::Edge);
     }
     let digits = text.strip_prefix('-').unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(spec.bad(text));
+        return Err(bad());
     }
-    text.parse().map(LineBound::At).map_err(|_| spec.bad(text))
+    text.parse().map(LineBound::At).map_err(|_| bad())
 }
 
 /// The binding a command line stands for. Its formats read `environment`,
@@ -1260,11 +1272,43 @@ mod tests {
             ("resize-pane -t %3 -R 5", resize(Direction::Right, 5)),
             ("resize-pane -U -t %3", resize(Direction::Up, 1)),
             ("resize-pane -Z -t %3", Binding::ZoomPane(Some(by_id(3)))),
+            ("resize-pane -R 5 -t %3", resize(Direction::Right, 5)),
+            ("resize-pane -U 5 -t %3", resize(Direction::Up, 5)),
+            ("resize-pane -D 5 -t %3", resize(Direction::Down, 5)),
+            ("resizep -L5 -t%3", resize(Direction::Left, 5)),
+            ("resize-pane -R -t %3", resize(Direction::Right, 1)),
+            ("resize-pane -R -t %3 5", resize(Direction::Right, 5)),
+            ("resize-pane -t %3 -R -- 5", resize(Direction::Right, 5)),
+            ("resize-pane -t %3 -R 5 3", resize(Direction::Right, 5)),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
         }
-        assert!(parse_command("resize-pane -R 5 -t %3").is_err());
+    }
+
+    #[test]
+    fn a_word_attached_to_a_resize_direction_is_its_count() {
+        let error = parse_command("resize-pane -Rt %3").unwrap_err().to_string();
+        assert!(
+            error.starts_with("invalid argument \"t\" for resize-pane N: expected a number"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn other_commands_take_no_flag_after_an_argument() {
+        for (line, argument) in [
+            ("rename-window w -t @2", "-t"),
+            ("select-layout tiled -t %1", "-t"),
+            ("set-buffer data -b n", "-b"),
+            ("resize-pane -t %3 5 -R", "-R"),
+        ] {
+            let error = parse_command(line).unwrap_err().to_string();
+            assert!(
+                error.starts_with(&format!("invalid argument {argument:?} for")),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -1467,13 +1511,47 @@ mod tests {
     }
 
     #[test]
+    fn a_resize_takes_the_counts_tmux_takes() {
+        use Direction::{Down, Left, Right, Up};
+        for (count, direction, cells) in [
+            ("0", Up, 0),
+            ("1001", Up, 1001),
+            ("65535", Up, u16::MAX),
+            ("65536", Up, u16::MAX),
+            ("2147483647", Up, u16::MAX),
+            ("-5", Down, 5),
+            ("-0", Up, 0),
+            ("-2147483648", Down, u16::MAX),
+            ("+5", Up, 5),
+            ("05", Up, 5),
+            ("'      5'", Up, 5),
+        ] {
+            let line = format!("resize-pane -U {count}");
+            assert_eq!(
+                parse_command(&line),
+                Ok(Binding::resizing(direction, cells)),
+                "{line}"
+            );
+        }
+        for (flag, direction) in [("-D", Up), ("-L", Right), ("-R", Left)] {
+            let line = format!("resize-pane {flag} -2");
+            assert_eq!(
+                parse_command(&line),
+                Ok(Binding::resizing(direction, 2)),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn a_bad_resize_count_is_refused_with_the_range() {
         let message = |line: &str| parse_command(line).unwrap_err().to_string();
-        for bad in ["0", "1001", "70000", "x"] {
+        for bad in ["x", "", "5.5", "10%", "5 ", "2147483648", "-2147483649"] {
             assert_eq!(
-                message(&format!("resize-pane -U {bad}")),
+                message(&format!("resize-pane -U '{bad}'")),
                 format!(
-                    "invalid argument {bad:?} for resize-pane N: expected a number from 1 to 1000"
+                    "invalid argument {bad:?} for resize-pane N: expected a number from \
+                     -2147483648 to 2147483647"
                 )
             );
         }
@@ -1799,20 +1877,17 @@ mod tests {
             error("capture-pane"),
             "capture-pane needs -p: flummux does not capture into a paste buffer, so it can only print"
         );
-        for bound in ["x", "+5", "--1", "1.5", "", "2147483648"] {
-            assert_eq!(
-                parse_command(&format!("capture-pane -p -S '{bound}'")),
-                Err(CommandLineError::BadArgument {
-                    command: "capture-pane",
-                    argument: bound.to_owned(),
-                }),
-                "{bound:?}"
-            );
+        for flag in ["-S", "-E"] {
+            for bound in ["x", "+5", "--1", "1.5", "", "2147483648"] {
+                assert_eq!(
+                    error(&format!("capture-pane -p {flag} '{bound}'")),
+                    format!(
+                        "invalid argument {bound:?} for capture-pane {flag}: \
+                         expected a line number or -"
+                    )
+                );
+            }
         }
-        assert_eq!(
-            error("capture-pane -p -S x"),
-            "invalid argument \"x\" for capture-pane"
-        );
         assert_eq!(
             error("list-windows -a -t w"),
             "-t cannot be combined with -a for list-windows"

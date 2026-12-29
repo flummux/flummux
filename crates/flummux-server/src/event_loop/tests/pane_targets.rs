@@ -29,6 +29,12 @@ fn shows(wire: &mut Wire, pane: &str, format: &str) -> String {
     wire.command_line(1, &line).trim_end().to_owned()
 }
 
+/// How many columns wide `pane` is.
+fn width(wire: &mut Wire, pane: &str) -> u16 {
+    wire.state.render_dirty();
+    shows(wire, pane, "#{pane_width}").parse().unwrap()
+}
+
 #[test]
 fn select_pane_names_a_pane_without_showing_its_window() {
     let mut wire = scene();
@@ -58,15 +64,47 @@ fn select_pane_steps_from_the_pane_it_names() {
 #[test]
 fn resize_pane_moves_the_border_of_the_pane_it_names() {
     let mut wire = scene();
-    let width = |wire: &mut Wire| -> u16 {
-        wire.state.render_dirty();
-        shows(wire, "%0", "#{pane_width}").parse().unwrap()
-    };
-    let (before, panes) = (width(&mut wire), listed(&mut wire));
-    let line = ["resize-pane", "-t", "%0", "-R", "1"];
-    assert_eq!(wire.run(1, &line, Some(1)), None);
-    assert_eq!(width(&mut wire), before + 1);
+    let (before, panes) = (width(&mut wire, "%0"), listed(&mut wire));
+    for (line, wider) in [
+        (["resize-pane", "-t", "%0", "-R", "1"], 1),
+        (["resize-pane", "-R", "1", "-t", "%0"], 2),
+    ] {
+        assert_eq!(wire.run(1, &line, Some(1)), None, "{line:?}");
+        assert_eq!(width(&mut wire, "%0"), before + wider, "{line:?}");
+    }
     assert_eq!(listed(&mut wire), panes, "nothing was selected");
+}
+
+#[test]
+fn resize_pane_moves_a_border_as_far_as_any_count_can() {
+    let mut wire = scene();
+    let before = width(&mut wire, "%0");
+    for (flag, count, expected) in [
+        ("-R", "-1", before - 1),
+        ("-L", "-1", before),
+        ("-L", "5000", 1),
+        ("-U", "5000", 1),
+        ("-R", "-2147483648", 1),
+    ] {
+        let line = ["resize-pane", flag, count, "-t", "%0"];
+        assert_eq!(wire.run(1, &line, Some(1)), None, "{line:?}");
+        assert_eq!(width(&mut wire, "%0"), expected, "{line:?}");
+    }
+    let widest = ["resize-pane", "-R", "5000", "-t", "%0"];
+    assert_eq!(wire.run(1, &widest, Some(1)), None);
+    assert_eq!(width(&mut wire, "%3"), 1);
+}
+
+#[test]
+fn resize_pane_by_nothing_only_unzooms() {
+    let mut wire = scene();
+    let before = width(&mut wire, "%0");
+    let zoom = ["resize-pane", "-Z", "-t", "%0"];
+    assert_eq!(wire.run(1, &zoom, Some(1)), None);
+    let nothing = ["resize-pane", "-R", "0", "-t", "%0"];
+    assert_eq!(wire.run(1, &nothing, Some(1)), None);
+    assert_eq!(shows(&mut wire, "%0", "#{window_zoomed_flag}"), "0");
+    assert_eq!(width(&mut wire, "%0"), before);
 }
 
 #[test]

@@ -341,7 +341,7 @@ word    = (bare | '...' | "...")+             adjacent parts join
 "..." and bare : \a \b \e \f \n \r \s \t \v, \001-\177, \uXXXX, \UXXXXXXXX,
           any other \0-\7, \u or \U is an error,
           \ before any other char is that char, \ before a blank or at the end is \
-flags   = several, any order, each once; -hd = -h -d; -t V or -tV; end at the first argument or --
+flags   = several, any order, each once; -hd = -h -d; -t V or -tV; a resize-pane direction may omit V; end at the first argument or --
 ```
 
 A command line that is an argument (an `if-pane-command` branch) is one quoted
@@ -360,7 +360,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` | From `PANE`, a pane target, or the active pane; `-l` is the last pane |
 | `select-pane -t PANE` | makes `PANE` its window's active pane; the window shown stays the same |
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
-| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` | `PANE`, a pane target, or the active pane; `N` from 1 to 1000, default 1; `-t` goes before `N` |
+| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` | `PANE`, a pane target, or the active pane; `N` defaults to 1, directly after its flag or after all the flags; too large a count goes as far as the border can, a negative one the other way, `0` only unzooms; not `-Rt PANE`, which reads `t` as `N` |
 | `resize-pane [-t PANE] -Z` | toggle zoom; zooming makes `PANE` its window's active pane |
 | `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | `LAYOUT` is `even-horizontal`, `even-vertical`, `main-horizontal`, `main-horizontal-mirrored`, `main-vertical`, `main-vertical-mirrored` or `tiled`, written in full. `-n` and `-p` pick the layout after or before the window's last one; with none of the three it applies the last one again. `-t` names a pane, or a window for its active pane. Kind `window.layout` |
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `-p`. Kind `window.layout` |
