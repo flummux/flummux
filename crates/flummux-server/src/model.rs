@@ -435,9 +435,9 @@ pub(crate) struct Highlight {
     pub(crate) started: u64,
     /// How many ticks it pulses.
     pub(crate) ticks: u64,
-    /// When it ends even if fewer ticks have passed, as ticks stop while no
-    /// pulse has anything to draw and can be dropped; `None` once that has
-    /// ended it.
+    /// When it ends even if fewer ticks have passed, as ticks can be dropped
+    /// and stop while no window on show pulses (see [`Window::pulses`]);
+    /// `None` once that has ended it.
     pub(crate) expires: Option<Instant>,
 }
 
