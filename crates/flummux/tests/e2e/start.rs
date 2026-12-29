@@ -105,3 +105,15 @@ async fn dash_l_starts_the_server_it_names_even_from_that_servers_own_pane() {
     assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
     h.end_with_only_session("0").await;
 }
+
+/// A client that raced others to start the server left its own behind, which
+/// took the name once the server that won was gone, and served nobody forever.
+#[tokio::test]
+async fn a_server_whose_starter_is_gone_does_not_serve() {
+    let h = Harness::new("st8");
+    let status = h.run_unneeded_server().await;
+    assert!(status.success(), "{status}: {}", h.server_log());
+    let log = h.server_log();
+    assert!(!log.contains("listening"), "{log}");
+    assert!(!h.socket_path().exists());
+}

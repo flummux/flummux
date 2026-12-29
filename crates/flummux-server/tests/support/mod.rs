@@ -62,6 +62,7 @@ pub(crate) fn options_with(paths: &SocketPaths, edit: impl FnOnce(&mut Options))
         paths: paths.clone(),
         config: ServerConfig::resolve(&config, Some("/bin/sh")).expect("valid test options"),
         loader: loader(None),
+        starter_on_stdin: false,
     }
 }
 
