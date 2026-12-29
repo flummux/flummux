@@ -556,6 +556,24 @@ start of the path:
 status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
 ```
 
+To mark each window in which an agent waits for you:
+
+```toml
+[options]
+window-status-format = "#{?#{==:#{window_agent_state},waiting},#[bg=yellow],}#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }"
+```
+
+This is the default with the first condition added. Give
+`window-status-current-format` the same text to mark the current window too. An
+agent waits while a question or a confirmation of its is open, or once it has
+[said that it does](mcp.md#what-an-agent-is-doing). For a script, this lists
+every pane with the state and the name of the agent in it, both empty for a pane
+without one:
+
+```sh
+flummux list-panes -a -F '#{pane_agent_state} #{pane_id} #{pane_agent}'
+```
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a

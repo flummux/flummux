@@ -180,9 +180,10 @@ Consequences:
     (`paste-buffer -S`): an agent's paste always makes them visible, and
     `send-keys` types them;
   - read a session's user options, which an agent can set but not read,
-    whether a window is highlighted (`window_highlight_flag`) and when a
-    session was last used (`session_activity`): an agent's listing does not
-    say.
+    whether a window is highlighted (`window_highlight_flag`), when a
+    session was last used (`session_activity`) and which agent runs in a pane
+    and in what state (`pane_agent`, `pane_agent_state`, `pane_agent_since`,
+    `window_agent_state`): an agent's listing does not say.
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
   into pulses for 3 s, and every agent command is logged with the agent,
@@ -1118,11 +1119,12 @@ with the rows that tree was last drawn from: a tree is drawn again when they
 differ, whatever changed them (a command, pane output setting a title, a pane
 exiting, a client leaving), or when a command ran, since a command can change
 what a tree draws beyond its rows (a user option its format reads). History
-sizes count only for a tree whose format reads `history_size`, and the time a
-session was last used only for one that reads `session_activity`, so output
-scrolling in a pane not on show or input in a session redraws no tree that shows
-neither that value nor, in its preview, that pane, whatever another client's
-tree shows.
+sizes count only for a tree whose format reads `history_size`, the time a
+session was last used only for one that reads `session_activity`, and the agents
+in panes only for one that reads a variable of theirs
+(`Variable::OF_AN_AGENT`), so output scrolling in a pane not on show, input in a
+session or a change of an agent's state redraws no tree that shows neither that
+value nor, in its preview, that pane, whatever another client's tree shows.
 `pane_current_command` and `pane_current_path` are probed, not pushed, so they
 are read afresh only when the tree is drawn again for another reason, which
 includes output of a pane it previews. A tree
@@ -1273,6 +1275,15 @@ use, so another attached client that shows the pane does not count. The moment
 the shown state last changed is kept in whole Unix seconds, as a session's
 activity is. A state is only what the agent claims.
 
+The pane also keeps the label of the agent in it: with several, that of the one
+connected longest, which has the lowest id, so a connection opened for one
+report does not change it (`State::seats_changed`). The listing rows carry the
+label, the state and its moment (`PaneRow::agent`) and the most urgent state of
+a window's panes (`WindowRow::agent_state`, by the order of `AgentState`'s
+variants), and formats read them there. Agents do not get them: their
+`list-panes` would tell each agent what every other one is doing, which nothing
+needs.
+
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
 text (a pane's title, a `#()` command's output), but it is only shown, never
@@ -1296,7 +1307,9 @@ ran, a status reading arrived, the config was reloaded, a window's name
 changed outside a command (an automatic rename, a program's `ESC k`), a program
 in a window not on show changed a title that the window list shows (looked for
 only when `window-status-format` reaches `pane_title`, since programs set
-titles often), a pane on
+titles often), an agent came to a pane, left it or changed its state (looked for
+only when one of the five formats reaches a variable of `Variable::OF_AN_AGENT`,
+`StatusOptions::agents`), a pane on
 show printed, or the session was going to be redrawn anyway. A changed line
 marks its session for redrawing. The window is fitted to the client's
 *window area*, its terminal less

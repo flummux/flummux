@@ -850,6 +850,7 @@ active pane is, such as `work:1.0`.
 | `window_width`, `window_height` | The window's size in cells |
 | `window_zoomed_flag` | `1` if a pane of the window is zoomed, else `0` |
 | `window_highlight_flag` | `1` if `highlight-pane` highlighted one of the window's panes while the window was not its session's active window, and no client has shown the window since; else `0`, and always `0` for the active window. The default `window-status-format` draws such a window's entry in reverse |
+| `window_agent_state` | The most urgent `pane_agent_state` among the window's panes, in the order `waiting`, `working`, `finished`, `idle`, `unknown`; empty if no agent runs in any of them |
 | `pane_id` | The pane's id, `%N` |
 | `pane_index` | The pane's place in its window's layout order, from `pane-base-index` |
 | `pane_active` | `1` for the window's active pane, else `0` |
@@ -862,6 +863,9 @@ active pane is, such as `work:1.0`.
 | `pane_dead` | `1` for a dead pane (see `remain-on-exit`), else `0` |
 | `pane_dead_status` | The exit status of a dead pane's program; empty otherwise |
 | `pane_dead_signal` | The signal that killed a dead pane's program; empty otherwise |
+| `pane_agent` | The name of the agent that runs in the pane, as its MCP client gives it, made visible and cut to 32 characters; with several there, that of the one connected longest. Empty if no agent runs there, or if it gave no name (`pane_agent_state` tells the two apart). This is not the agent that created the pane, which an agent's `list-panes` names |
+| `pane_agent_state` | What that agent is doing: `waiting`, `working`, `finished`, `idle` or `unknown` (see [What an agent is doing](mcp.md#what-an-agent-is-doing)); empty if no agent runs in the pane. It is only what the agent claims |
+| `pane_agent_since` | When that state began, in whole seconds since the Unix epoch; empty if no agent runs in the pane |
 | `host` | The name of the host the server runs on, as `uname -n` prints it |
 | `host_short` | `host` up to its first `.` |
 
@@ -2069,8 +2073,10 @@ bytes together than their budget`.
 **When it is drawn.** The bar is expanded again, and drawn if it changed,
 whenever a command has run, a `#()` command has finished, the local time has
 been read, the config has been reloaded, the program in another window's active
-pane has changed a title that `window-status-format` shows, or the session is
-redrawn anyway (a shown pane prints, a client resizes). Besides, while the bar
+pane has changed a title that `window-status-format` shows, an agent has come to
+a pane, left it or changed its state there while one of the five formats names
+`pane_agent`, `pane_agent_state`, `pane_agent_since` or `window_agent_state`
+(directly or through an `E:`), or the session is redrawn anyway (a shown pane prints, a client resizes). Besides, while the bar
 is on and a client is attached, the server ticks: at once when the first client
 attaches or the config is reloaded, then every `status-interval` seconds (`0`:
 the first tick only). Each tick reads the local time and starts the

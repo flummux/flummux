@@ -449,7 +449,8 @@ A buffer you or a pane's program wrote is never an agent's.
 
 One bridge connection is one agent. A restarted bridge is a new agent: it no
 longer owns its predecessor's panes, which keep running. The label shown in
-`list-panes` is the MCP client's own name, cut to 32 characters.
+`list-panes` is the MCP client's own name, cut to 32 characters. It is that of
+the agent that created the pane, not of one that runs in it.
 
 ## Asking you a question
 
@@ -703,8 +704,14 @@ the client you used last, with no other pane zoomed over it.
 An agent can report only for the pane it runs in. One started outside any pane
 gets `no pane to report a state for: this agent was not started inside a pane`.
 
-Nothing shows the state yet: only the server's log has it, at debug level, as
-`agent state changed`. To refuse reports, put `agent.state` in `deny`. Under
+The [format variables](configuration.md#formats) `pane_agent`,
+`pane_agent_state`, `pane_agent_since` and `window_agent_state` show you the
+agent, its state and since when, in the status bar, in `choose-tree` and in
+scripts. The default formats name none of them; the config guide has
+[an example](config-guide.md#a-status-bar-of-your-own). Agents do not see them.
+The server's log has each change at debug level, as `agent state changed`.
+
+To refuse reports, put `agent.state` in `deny`. Under
 `request` each report asks you first, and the pane is waiting until you answer.
 
 ## Cancelling and waiting
