@@ -86,8 +86,8 @@ pub struct WindowRow {
     pub last: bool,
     /// Whether one pane of the window is zoomed.
     pub zoomed: bool,
-    /// Whether the window is flagged for a highlight not yet seen: never
-    /// for the session's active window.
+    /// Whether the window is flagged for a highlight not yet seen: for the
+    /// session's active window, only that of a pane behind its zoomed one.
     pub highlighted: bool,
     /// How many panes the window has.
     pub panes: usize,

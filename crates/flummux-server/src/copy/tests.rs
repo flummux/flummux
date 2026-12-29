@@ -1,5 +1,5 @@
 use flummux_config::ModeKeys;
-use flummux_protocol::{Size, TermModes};
+use flummux_protocol::{Cell, Size, TermModes};
 
 use super::action::{ALIASES, NAMES};
 use super::{
@@ -57,6 +57,23 @@ pub(super) fn rect_of(
     c.set_rect(true);
     c.move_to(pos(cursor), &k);
     c
+}
+
+/// The columns drawn in the look's `mode` style on each row of a pane of
+/// `size` showing `c` under `keys`.
+pub(super) fn painted(c: &CopyMode, size: Size, keys: ModeKeys) -> Vec<Vec<usize>> {
+    let look = Look::default();
+    let snapshot = c.snapshot(size, TermModes::default(), &look, keys);
+    let columns = |row: &[Cell]| {
+        (0..row.len())
+            .filter(|&col| row[col].bg == look.mode.bg)
+            .collect()
+    };
+    snapshot
+        .cells
+        .chunks(usize::from(size.cols))
+        .map(columns)
+        .collect()
 }
 
 /// The lines `0` to `n - 1`, one per row.

@@ -532,10 +532,10 @@ fn effects(cmd: &Command) -> Vec<String> {
 
 /// What `cmd` ends besides when the pane it takes out of its window is the
 /// last there, or the window it closes is its session's last; `None` for a
-/// command that empties neither. A window whose only pane `break-pane -s`
-/// names moves rather than closes. It is said as a condition, not as what the
-/// layout shows now: a pane may close, or be moved, before the person
-/// answers.
+/// command that empties neither. A window whose only pane `break-pane` names
+/// moves rather than closes, and its session can end only if it goes to
+/// another. It is said as a condition, not as what the layout shows now: a
+/// pane may close, or be moved, before the person answers.
 fn empties(cmd: &Command) -> Option<String> {
     match cmd {
         Command::JoinPane { pane, .. } | Command::KillPane { pane } => Some(format!(
@@ -543,13 +543,15 @@ fn empties(cmd: &Command) -> Option<String> {
              its session's last window, the session ends and its clients are detached",
             CommandTarget::Pane(*pane)
         )),
-        Command::BreakPane {
-            pane, to: Some(_), ..
-        } => Some(format!(
-            "; if {} is its window's only pane, that window moves instead, and if \
-             its session is left with no window, the session ends and its clients \
-             are detached",
-            CommandTarget::Pane(*pane)
+        Command::BreakPane { pane, to, .. } => Some(format!(
+            "; if {} is its window's only pane, that window moves instead{}",
+            CommandTarget::Pane(*pane),
+            if to.is_some() {
+                ", and if its session is left with no window, the session ends \
+                 and its clients are detached"
+            } else {
+                ""
+            }
         )),
         Command::KillWindow { window } => Some(format!(
             "; if {} is its session's only window, the session ends and its clients \

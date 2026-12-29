@@ -901,6 +901,12 @@ A drag pressed on a selection that is already there starts none.
 `CopyMode::take_hold` makes the end nearer the pressed cell the cursor and the
 other the anchor, by tmux's rule, and it stays the same selection: another
 viewer's drag or waiting copy bound to it goes on.
+The cells drawn as selected and those that take hold come from one `Span`.
+`take_hold` also counts the end's own column where it is not drawn, and a press
+outside the copy as one on the nearest cell in it. It looks at the pressed cell
+itself, while the right half of a wide character is drawn as its left half is.
+Selected lines end in the span just past the text of the last row; a copy of
+them reads the lines whole.
 `CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
@@ -2370,9 +2376,12 @@ killing a session.
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** A highlight pulses the pane's
   border, ripples from its edge (inward across its cells by default, so a lone
-  or zoomed pane, which has no border, still shows it), and flags a window
-  other than its session's active one with `^` in the status bar until a
-  client shows it, since a pulse nobody sees draws no eye. The ripple only
+  or zoomed pane, which has no border, still shows it), and, when the pane is
+  not on show, because its window is not its session's active one or another
+  pane is zoomed over it, flags its window with `^` in the status bar until a
+  client shows the pane, since a pulse nobody sees draws no eye. The flag is
+  the window's: when the pane closes or moves to another window, it stays
+  until a client shows the window. The ripple only
   ever tints cells' background: by default only the pane's own cells, and the
   cells of the panes around it only when the person opts in with
   `highlight-ripple-direction`, never over a border. Only a requested
@@ -2386,9 +2395,10 @@ killing a session.
   request runs at least two ticks, because a tick already queued when it
   arrives can use one up before the first frame. Every pulse, an agent's
   typing pulse included, also ends by the clock, because ticks can be dropped
-  and stop while every pulse is in a hidden window, behind a zoomed pane, or a
-  typing pulse in a window that shows no border: without that it would appear
-  long after its time, when the pane is next shown or gets a border.
+  and stop while every pulse is in a hidden window, behind a zoomed pane, or
+  in a window that shows no border and not a request that ripples inward:
+  without that it would appear long after its time, when the pane is next
+  shown or gets a border.
   With the bound of 5 per 60 s, one agent can never keep a border pulsing, as
   5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second
@@ -2424,7 +2434,9 @@ killing a session.
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
   `window.focus`, `client.message`, `client.prompt`, `server.kill`,
   `client.clipboard` and `agent.activity`. A
-  `break-pane` that moves focus also needs `window.focus`. A `join-pane` that
+  `break-pane` that moves focus also needs `window.focus`. Moving the window on
+  show, after which the session may show another, does not need `window.focus`
+  by itself: closing that window with `pane.kill` does the same. A `join-pane` that
   moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
   the pane it moves, not the pane it goes beside, since splitting any pane is
   safe. `rotate-window`, a `swap-pane` that makes its target active and a zoom

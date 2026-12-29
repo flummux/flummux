@@ -12,7 +12,7 @@ use flummux_protocol::{DetachReason, ServerMessage, TermModes};
 use super::State;
 use crate::model::{Cause, ClientId, Focus, Highlight, HostModesSent, PaneId, SessionId, WindowId};
 use crate::outbox::{Delivery, OutboxSender};
-use crate::render::{PULSE_TICKS, TICK_MS};
+use crate::render::{PULSE_TICKS, Ripple, TICK_MS};
 use crate::screen::{MouseReport, PaneModes};
 
 mod deadlines;
@@ -336,12 +336,13 @@ impl State {
     /// The sessions that show a highlight that ticks move (see
     /// [`Window::pulses`](crate::model::Window::pulses)).
     fn pulsing_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        let inward = self.config.look.pulse.ripple.is_some_and(Ripple::inward);
         self.sessions
             .values()
-            .filter(|session| {
+            .filter(move |session| {
                 session
                     .active_window()
-                    .is_some_and(|window| window.pulses(self.tick))
+                    .is_some_and(|window| window.pulses(self.tick, inward))
             })
             .map(|session| session.id)
     }

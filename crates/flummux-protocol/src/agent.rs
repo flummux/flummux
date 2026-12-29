@@ -97,7 +97,7 @@ pub enum AgentRequest {
     BreakPane {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,
-        /// Whether the new window becomes the session's active window.
+        /// Whether the pane's window becomes the session's active window.
         focus: bool,
     },
     /// Closes a pane.
@@ -709,10 +709,11 @@ pub enum AgentReply {
         /// That window's pane's id.
         pane: u32,
     },
-    /// An [`AgentRequest::NewWindow`] or [`AgentRequest::BreakPane`] created
-    /// a window.
+    /// An [`AgentRequest::NewWindow`] or [`AgentRequest::BreakPane`] put a
+    /// pane in a window of its own: a new one, or the one that a `BreakPane`
+    /// of its only pane moved.
     WindowCreated {
-        /// The new window's id.
+        /// That window's id.
         window: u32,
         /// Its pane's id.
         pane: u32,

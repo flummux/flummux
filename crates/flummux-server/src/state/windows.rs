@@ -57,9 +57,9 @@ impl State {
         })
     }
 
-    /// Moves `pane` into a new window of the session `to`, or of its own.
-    /// With `to`, a window's only pane takes its window along; without, it is
-    /// refused. Every check is made before anything changes.
+    /// Moves `pane` into a new window of the session `to`, or of its own. A
+    /// window's only pane takes its window along instead. Every check is made
+    /// before anything changes.
     pub(super) fn break_pane(
         &mut self,
         pane: PaneId,
@@ -79,7 +79,9 @@ impl State {
         }
         let size = self.session(to)?.size;
         let mut broken = if alone {
-            self.window_leaving(from)?
+            self.take_window(from)
+                .map(|(window, _)| window)
+                .ok_or(CommandError::WindowNotFound(from.window))?
         } else {
             let old = self
                 .window_mut(from)
@@ -104,14 +106,10 @@ impl State {
     ///
     /// # Errors
     ///
-    /// [`CommandError::OnlyPane`] for a window's only pane without `to`, and
-    /// the error of a pane, a session or a free index that does not exist.
+    /// The error of a pane, a session or a free index that does not exist.
     fn breakout(&self, pane: PaneId, to: Option<SessionId>) -> Result<Breakout, CommandError> {
         let (from, count) = self.laid_out(pane)?;
         let alone = count < 2;
-        if alone && to.is_none() {
-            return Err(CommandError::OnlyPane);
-        }
         let to = to.unwrap_or(from.session);
         let index = lowest_free_index(self.session(to)?, self.config.windows.base_index)
             .ok_or(CommandError::NoFreeWindowIndex)?;
@@ -124,7 +122,8 @@ impl State {
     }
 
     /// Gives the window at `loc` the free index `index` of its session, and
-    /// shows it if `focus`; otherwise it gives way ([`give_way`]).
+    /// shows it if `focus`. Otherwise the window shown gives way
+    /// ([`give_way`]), and any other keeps its place in the history.
     fn reindex(&mut self, loc: PaneLoc, index: u32, focus: bool) -> Result<(), CommandError> {
         let session = self.session_mut(loc.session)?;
         let window = session
@@ -134,22 +133,11 @@ impl State {
         let old = std::mem::replace(&mut window.index, index);
         if focus {
             select(session, loc.window);
-        } else {
+        } else if session.active == loc.window {
             give_way(session, loc.window, old);
         }
         session.dirty = true;
         Ok(())
-    }
-
-    /// Takes the window at `loc` out of its session for another one. If it
-    /// was shown it gives way first ([`give_way`]).
-    fn window_leaving(&mut self, loc: PaneLoc) -> Result<Window, CommandError> {
-        let gone = CommandError::WindowNotFound(loc.window);
-        let session = self.session_mut(loc.session)?;
-        if let Some(index) = session.windows.get(&loc.window).map(|w| w.index) {
-            give_way(session, loc.window, index);
-        }
-        self.take_window(loc).map(|(window, _)| window).ok_or(gone)
     }
 
     pub(super) fn select_window(
@@ -184,11 +172,10 @@ impl State {
     }
 
     /// Takes the window at `loc` out of its session, leaving the indices of
-    /// the rest as they are. If it was active, the session falls back to the
-    /// window used most recently that is still open, otherwise the nearest
-    /// lower index, otherwise the nearest higher one; with no windows left
-    /// the session ends. Returns the window and whether the session ended,
-    /// or `None` if there is no such window.
+    /// the rest as they are. If it was active, the session shows what
+    /// [`give_way`] picks; with no windows left the session ends. Returns the
+    /// window and whether the session ended, or `None` if there is no such
+    /// window.
     fn take_window(&mut self, loc: PaneLoc) -> Option<(Window, bool)> {
         let Some(session) = self.sessions.get_mut(&loc.session) else {
             tracing::warn!(session = %loc.session, "closing a window of a missing session");
@@ -202,21 +189,15 @@ impl State {
             self.end_session(loc.session);
             return Some((removed, true));
         }
-        let nearest = nearest_index(session, removed.index);
-        leave_focus(
-            &mut session.active,
-            &mut session.last_windows,
-            removed.id,
-            nearest,
-        );
+        give_way(session, removed.id, removed.index);
         session.dirty = true;
         Some((removed, false))
     }
 }
 
-/// Forgets `window`, which leaves the index `old`. If it was shown, the one
-/// used before it is, or with none the nearest below `old`, else the highest,
-/// which may be `window` itself, as in tmux.
+/// Forgets `window`, which leaves the index `old` or has closed. If it was
+/// shown, the one used before it is, or with none the nearest below `old`,
+/// else the highest, which may be `window` itself, as in tmux.
 fn give_way(session: &mut Session, window: WindowId, old: u32) {
     let nearest = session
         .windows
@@ -266,21 +247,6 @@ fn lowest_free_index(session: &Session, base: u32) -> Option<u32> {
     (base..=u32::MAX)
         .chain(0..base)
         .find(|index| !used.contains(index))
-}
-
-/// The window with the nearest index below `index`, otherwise the nearest
-/// above it.
-fn nearest_index(session: &Session, index: u32) -> Option<WindowId> {
-    let windows = || session.windows.values();
-    windows()
-        .filter(|w| w.index < index)
-        .max_by_key(|w| w.index)
-        .or_else(|| {
-            windows()
-                .filter(|w| w.index > index)
-                .min_by_key(|w| w.index)
-        })
-        .map(|w| w.id)
 }
 
 /// The window of `session` that `target` names. Stepping through a
@@ -501,9 +467,27 @@ mod tests {
     }
 
     #[test]
-    fn without_a_lower_index_the_nearest_higher_one_is_selected() {
-        let (mut h, _rx) = gapped();
-        assert_eq!(h.active_after_exit(P0), WindowId(3));
+    fn without_a_lower_index_the_highest_one_is_selected_however_the_window_closes() {
+        let closings: [fn(&mut Harness); 3] = [
+            |h| assert!(!h.state.pane_exited(P0)),
+            |h| assert!(h.run(human(1), kill(0)).is_ok()),
+            |h| {
+                let killed = h.run(human(1), Command::KillWindow { window: W0 });
+                assert_eq!(killed.ok(), Some(Outcome::WindowKilled));
+            },
+        ];
+        for close in closings {
+            let (mut h, _rx) = gapped();
+            close(&mut h);
+            assert_eq!(h.window_focus(0), (W2, None));
+        }
+    }
+
+    #[test]
+    fn renumbering_after_the_lowest_window_closes_shows_the_highest() {
+        let mut h = three_from_one(|o| o.renumber_windows = true);
+        assert_eq!(h.active_after_exit(P0), W2);
+        assert_eq!(indices(&h), [(W1, 1), (W2, 2)]);
     }
 
     #[test]
@@ -789,6 +773,11 @@ mod tests {
         }
     }
 
+    /// The two ways to break `%pane` out within session `$0`: without a
+    /// target session, and naming its own.
+    const WITHIN: [fn(u32, bool) -> Command; 2] =
+        [break_pane, |pane, focus| break_into(pane, 0, focus)];
+
     /// `break-pane -s` of `%pane`, run in session `$session`.
     fn break_into(pane: u32, session: u32, focus: bool) -> Command {
         Command::BreakPane {
@@ -949,11 +938,8 @@ mod tests {
     }
 
     #[test]
-    fn break_only_pane_is_an_error() {
+    fn breaking_a_missing_pane_is_an_error() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let err = h.run(human(1), break_pane(0, true)).unwrap_err();
-        assert_eq!(err.to_string(), "can't break with only one pane");
-        assert_eq!(h.session(0).windows.len(), 1);
         h.assert_pane_not_found(human(1), break_pane(9, true), PaneId(9));
     }
 
@@ -1005,30 +991,34 @@ mod tests {
 
     #[test]
     fn a_windows_only_pane_takes_its_window_to_a_free_index_of_its_own_session() {
-        let mut h = Harness::with_options(|o| o.renumber_windows = true);
-        h.create(None);
-        h.new_window(0, false);
-        h.new_window(0, false);
-        for (pane, focus, order, shown) in [
-            (1, true, [(W0, 0), (W2, 2), (W1, 3)], (W1, Some(W0))),
-            (1, false, [(W0, 0), (W1, 1), (W2, 2)], (W0, None)),
-            (0, false, [(W1, 1), (W2, 2), (W0, 3)], (W0, None)),
-        ] {
-            let outcome = h.run(human(1), break_into(pane, 0, focus));
-            let (window, pane) = (WindowId(pane), PaneId(pane));
-            assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window, pane }));
-            assert_eq!(indices(&h), order);
-            assert_eq!(h.window_focus(0), shown);
+        for within in WITHIN {
+            let mut h = Harness::with_options(|o| o.renumber_windows = true);
+            h.create(None);
+            h.new_window(0, false);
+            h.new_window(0, false);
+            for (pane, focus, order, shown) in [
+                (1, true, [(W0, 0), (W2, 2), (W1, 3)], (W1, Some(W0))),
+                (1, false, [(W0, 0), (W1, 1), (W2, 2)], (W0, None)),
+                (0, false, [(W1, 1), (W2, 2), (W0, 3)], (W0, None)),
+            ] {
+                let outcome = h.run(human(1), within(pane, focus));
+                let (window, pane) = (WindowId(pane), PaneId(pane));
+                assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window, pane }));
+                assert_eq!(indices(&h), order);
+                assert_eq!(h.window_focus(0), shown);
+            }
         }
     }
 
     #[test]
     fn a_sessions_only_window_moves_to_a_free_index() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        for (focus, index) in [(true, 1), (false, 0)] {
-            h.run(human(1), break_into(0, 0, focus)).unwrap();
-            assert_eq!(indices(&h), [(W0, index)]);
-            assert_eq!(h.window_focus(0), (W0, None));
+        for within in WITHIN {
+            let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+            for (focus, index) in [(true, 1), (false, 0)] {
+                h.run(human(1), within(0, focus)).unwrap();
+                assert_eq!(indices(&h), [(W0, index)]);
+                assert_eq!(h.window_focus(0), (W0, None));
+            }
         }
     }
 
@@ -1057,6 +1047,38 @@ mod tests {
         assert_eq!(h.window_focus(0), (W0, None));
         h.run(human(1), break_into(0, 0, false)).unwrap();
         assert_eq!(h.window_focus(0), (W2, None));
+    }
+
+    #[test]
+    fn a_window_not_shown_that_moves_within_its_session_keeps_its_place_in_the_history() {
+        for (pane, focus) in [
+            (0, (W2, Some(W1))),
+            (1, (W2, Some(W1))),
+            (2, (W1, Some(W0))),
+        ] {
+            let (mut h, _rx) = Harness::viewing_three_windows();
+            h.run(human(1), break_into(pane, 0, false)).unwrap();
+            assert_eq!(h.window_of(pane).index, 3);
+            assert_eq!(h.window_focus(0), focus, "%{pane}");
+        }
+    }
+
+    #[test]
+    fn last_window_finds_the_only_window_used_before_after_it_moved() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, true);
+        h.run(human(1), break_pane(0, false)).unwrap();
+        assert_eq!(indices(&h), [(W1, 1), (W0, 2)]);
+        h.assert_selects(&[to(WindowTarget::Last, W0)]);
+    }
+
+    #[test]
+    fn an_older_window_that_moves_does_not_become_the_last_one() {
+        let (mut h, _rx) = Harness::viewing_three_windows();
+        h.run(human(1), break_pane(0, false)).unwrap();
+        h.assert_selects(&[to(WindowTarget::Last, W1)]);
+        h.run(human(1), Command::KillWindow { window: W2 }).unwrap();
+        assert_eq!(h.window_focus(0), (W1, Some(W0)));
     }
 
     #[test]
@@ -1113,6 +1135,30 @@ mod tests {
         );
         assert_eq!(h.focus_of(0), (P0, None));
         assert_eq!(h.session(0).active, W0);
+    }
+
+    #[test]
+    fn agent_break_pane_of_its_windows_only_pane_moves_the_window_like_break_pane_d() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.run(agent(7), new_window(0, false)).unwrap();
+        for index in [2, 1] {
+            let outcome = h.run(agent(7), break_pane(1, false));
+            let moved = Outcome::PaneBroken {
+                window: W1,
+                pane: P1,
+            };
+            assert_eq!(outcome.ok(), Some(moved));
+            assert_eq!(indices(&h), [(W0, 0), (W1, index)]);
+            assert_eq!(h.window_focus(0), (W0, None));
+        }
+        h.assert_agent_owns(7, 1);
+        h.assert_selects(&[to(WindowTarget::Id(W1), W1)]);
+        h.run(agent(7), break_pane(1, false)).unwrap();
+        assert_eq!(h.window_focus(0), (W0, None));
+        let denied = h.run(agent(7), break_pane(0, false));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::BreakPane));
+        let denied = h.run(agent(7), break_pane(1, true));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectWindow));
     }
 
     #[test]

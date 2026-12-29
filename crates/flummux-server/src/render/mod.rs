@@ -33,7 +33,7 @@ pub(crate) use message::{MESSAGE_STYLE, overlay_message_at};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
 pub(crate) use preview::{Column, preview_rows};
 pub(crate) use question::{lay_out_question, lay_out_summary};
-pub(crate) use ripple::MAX_RIPPLE_DEPTH;
+pub(crate) use ripple::{MAX_RIPPLE_DEPTH, Ripple};
 pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;

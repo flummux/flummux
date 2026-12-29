@@ -1,6 +1,6 @@
 //! Identifiers and the session model.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
 use std::os::unix::process::ExitStatusExt;
@@ -475,10 +475,6 @@ impl Highlight {
 
 /// A window: panes arranged by a layout, one of them active. Its panes
 /// follow the layout's sizes only while it is its session's active window.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "zoom, automatic naming, a stale name and the highlight flag change independently"
-)]
 pub(crate) struct Window {
     /// This window's id.
     pub(crate) id: WindowId,
@@ -510,9 +506,10 @@ pub(crate) struct Window {
     /// When the name is checked next, and the active pane the check was
     /// scheduled for, if a check is scheduled.
     pub(crate) name_due: Option<(Instant, PaneId)>,
-    /// Whether one of its panes was highlighted while the window was not
-    /// on show, and no client has shown the window since.
-    pub(crate) highlighted: bool,
+    /// The panes `highlight-pane` named while they were not on show and no
+    /// client has shown since, which flag the window. One that closed or
+    /// moved away stays until the next is added or a client shows the window.
+    pub(crate) unseen_highlights: BTreeSet<PaneId>,
 }
 
 impl Window {
@@ -533,7 +530,7 @@ impl Window {
             name_stale: false,
             named_for: Some(active),
             name_due: None,
-            highlighted: false,
+            unseen_highlights: BTreeSet::new(),
         };
         tracing::debug!(window = %id, index, name = %window.name, "window opened");
         window
@@ -555,6 +552,36 @@ impl Window {
         !self.zoomed || pane == self.active
     }
 
+    /// Whether `pane` is one of the window's own, behind its zoomed one.
+    fn covers(&self, pane: PaneId) -> bool {
+        self.panes.contains_key(&pane) && !self.shows(pane)
+    }
+
+    /// Whether the window is flagged for a highlight not yet seen. While it
+    /// is its session's `active` window, only that of a pane behind its zoomed
+    /// one flags it.
+    pub(crate) fn flagged(&self, active: bool) -> bool {
+        self.unseen_highlights
+            .iter()
+            .any(|&pane| !active || self.covers(pane))
+    }
+
+    /// Notes that `pane`, one of the window's, was highlighted while not on
+    /// show. It takes the place of any pane that is gone.
+    pub(crate) fn flag_for(&mut self, pane: PaneId) {
+        self.unseen_highlights
+            .retain(|unseen| self.panes.contains_key(unseen));
+        self.unseen_highlights.insert(pane);
+    }
+
+    /// Notes that a client shows the window: only the highlights of panes
+    /// behind its zoomed one are still unseen.
+    pub(crate) fn seen(&mut self) {
+        let mut unseen = std::mem::take(&mut self.unseen_highlights);
+        unseen.retain(|&pane| self.covers(pane));
+        self.unseen_highlights = unseen;
+    }
+
     /// The separators on show: none when zoomed.
     pub(crate) fn visible_separators(&self) -> Vec<Separator> {
         if self.zoomed {
@@ -564,10 +591,10 @@ impl Window {
         }
     }
 
-    /// Whether ticks move a highlight on show at state tick `tick`: activity
-    /// pulses only on a border, while a requested highlight can ripple on a
-    /// pane without one.
-    pub(crate) fn pulses(&self, tick: u64) -> bool {
+    /// Whether ticks move a highlight on show at state tick `tick`: any while
+    /// a border is on show, and without one only a requested highlight that
+    /// ripples `inward`.
+    pub(crate) fn pulses(&self, tick: u64, inward: bool) -> bool {
         let runs = |mark: fn(&Pane) -> Option<Highlight>| {
             self.panes
                 .values()
@@ -575,8 +602,9 @@ impl Window {
                 .filter_map(mark)
                 .any(|mark| mark.running(tick))
         };
-        runs(|pane| pane.asked)
-            || (runs(|pane| pane.highlight) && !self.visible_separators().is_empty())
+        let asked = runs(|pane| pane.asked);
+        (asked && inward)
+            || ((asked || runs(|pane| pane.highlight)) && !self.visible_separators().is_empty())
     }
 
     /// Each pane in layout order with its number: its position in that
