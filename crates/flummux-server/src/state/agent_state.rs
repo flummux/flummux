@@ -9,7 +9,8 @@ use crate::model::{PaneAgent, PaneId};
 
 impl State {
     /// Carries out `cmd`, a command only an agent has a use for: the question
-    /// it may now ask, or a report about its origin pane.
+    /// it may now ask, or a report about its origin pane. Any other command
+    /// reports nothing and fails as [`CommandError::NoAgentPane`].
     ///
     /// # Errors
     ///
@@ -21,15 +22,17 @@ impl State {
         actor: &Actor,
         cmd: &Command,
     ) -> Result<Outcome, CommandError> {
-        let Command::ReportState { state } = cmd else {
-            return Ok(Outcome::QuestionAllowed);
+        let state = match cmd {
+            Command::ReportState { state } => *state,
+            Command::PromptUser(_) => return Ok(Outcome::QuestionAllowed),
+            _ => return Err(CommandError::NoAgentPane),
         };
         let origin = actor.origin_pane().ok_or(CommandError::NoAgentPane)?;
         let pane = self
             .pane_mut(origin)
             .ok_or(CommandError::PaneNotFound(origin))?;
         if let Some(agent) = &mut pane.agent {
-            agent.report(*state);
+            agent.report(state);
         }
         Ok(Outcome::StateReported)
     }
@@ -81,5 +84,21 @@ impl State {
     pub(crate) fn agent_state(&self, pane: PaneId) -> Option<(AgentState, u64)> {
         let agent = self.pane(pane)?.agent.as_ref()?;
         Some((agent.shown(), agent.since()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::command::{Command, CommandError};
+    use crate::state::harness::{Harness, human};
+
+    #[test]
+    fn a_command_not_for_agents_alone_is_refused() {
+        let mut h = Harness::safe();
+        let result = h.state.agent_only(&human(1), &Command::ListSessions);
+        assert!(
+            matches!(result, Err(CommandError::NoAgentPane)),
+            "{result:?}"
+        );
     }
 }
