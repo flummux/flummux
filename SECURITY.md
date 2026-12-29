@@ -267,10 +267,11 @@ agent that may create panes, which the defaults allow, can run any program as
 you without typing a key. That program has the server's socket in its
 environment, like every pane's.
 
-It does not record what an agent does outside flummux's tools. What the agent's
-own shell does, and what the programs in its panes do, is not in what
-`flummux list-agent-activity` prints. That is a record of what agents did through
-flummux, not a security boundary.
+It does not record what an agent does outside flummux's tools, apart from the
+`flummux` command lines it was refused. What else the agent's own shell does, and
+what the programs in its panes do, is not in what `flummux list-agent-activity`
+prints. That is a record of what agents did through flummux, not a security
+boundary.
 
 It does not filter what an agent types into a pane. The `send-keys` tool types
 text exactly as given, control characters and escape sequences included, so
