@@ -102,7 +102,6 @@ fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
         saved: &mut saved,
         history: &mut history,
         reflow: true,
-        wrap: emu.dec.wrap,
     };
     prepare(&mut screen, to, top)
 }
@@ -397,17 +396,41 @@ fn x30_a_wide_character_in_the_last_column_is_followed_after_widening() {
     }
 }
 
-/// X30 with autowrap off: the last column still leaves a wrap pending
-/// that printing never takes, and alacritty keeps it through widening, so
-/// `d` overwrites `c` and the stale wrap moves `e` down once autowrap is
-/// back on. Widening takes it back as on the primary screen.
+/// X30 with autowrap off: the cursor is on the last character, not after it,
+/// and stays on it, as in tmux. alacritty keeps the wrap that the last column
+/// left pending, which moves `e` down once autowrap is back on.
 #[test]
-fn x30_widening_with_autowrap_off_prints_after_the_last_cell() {
+fn x30_with_autowrap_off_the_cursor_stays_on_the_last_character() {
     for mut t in x30_on_both_screens(3, b"\x1b[?7labc", Size::new(5, 3)) {
-        assert_eq!(at(&t), (0, 3));
+        assert_eq!(at(&t), (0, 2));
         t.feed(b"d\x1b[?7he");
-        assert_eq!(rows(&t)[..2], ["abcde", ""]);
+        assert_eq!(rows(&t)[..2], ["abde", ""]);
         assert_eq!(at(&t), (0, 4));
+    }
+    let mut t = term(5, 3, b"\x1b[?7labcde");
+    t.resize(Size::new(3, 3));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["abc", "dX", ""]);
+}
+
+/// As in tmux, the wrap mode the row was printed with decides, not the one in
+/// force at the resize, and a cursor that narrowing left at the edge is after
+/// its character with wrap mode off too. The saved cursor does the same.
+#[test]
+fn x30_the_wrap_mode_the_row_was_printed_with_decides() {
+    for (text, widths, end) in [
+        ("\x1b[?7labc", &[3, 5][..], "abcX"),
+        ("abcde\x1b[?7l", &[10], "abcdeX"),
+        ("\x1b[?7labcde\x1b[?7h", &[10], "abcdX"),
+    ] {
+        for (save, restore) in [("", ""), ("\x1b7", "\x1b[H\x1b8")] {
+            let mut t = term(5, 3, format!("{text}{save}").as_bytes());
+            for &cols in widths {
+                t.resize(Size::new(cols, 3));
+            }
+            t.feed(format!("{restore}X").as_bytes());
+            assert_eq!(rows(&t), [end, "", ""], "{text:?} {save:?}");
+        }
     }
 }
 

@@ -37,8 +37,6 @@ pub(crate) struct Screen<'a> {
     pub(crate) history: &'a mut History,
     /// Whether rows joined by a wrap are rejoined at the new width.
     pub(crate) reflow: bool,
-    /// Whether wrap mode is on, so a saved cursor's pending wrap counts.
-    pub(crate) wrap: bool,
 }
 
 /// Changes `screen` to `size`.

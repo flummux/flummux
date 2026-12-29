@@ -11,7 +11,7 @@ use flummux_protocol::Cell;
 
 use crate::cell::blank_with_bg;
 use crate::cursor;
-use crate::terminal::{CursorState, Emulator, Region};
+use crate::terminal::{Emulator, Region};
 
 /// LF: one row down, scrolling the region when the cursor is on its bottom
 /// row. Below the region the cursor stops at the bottom of the screen. A
@@ -320,9 +320,7 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
 /// by CR or a relative move after writing cells: tmux takes that for a clear
 /// too, and adds a copy of the prompt to history each time.
 fn clears_from_home(emu: &Emulator) -> bool {
-    !emu.modes.alt_screen
-        && emu.cursor == CursorState::default()
-        && cursor::wrote_no_cell_since_home(emu)
+    !emu.modes.alt_screen && emu.cursor.is_home() && cursor::wrote_no_cell_since_home(emu)
 }
 
 /// What RIS, and on the primary screen ED 2 and an ED 0 that

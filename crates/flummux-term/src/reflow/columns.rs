@@ -56,7 +56,8 @@ struct Width {
     /// is on the live screen.
     top: Option<Mark>,
     /// The cell of the saved cursor (X50), or the one after it when a wrap
-    /// is pending and wrap mode is on. `None` when nothing was saved.
+    /// is pending, but for a cursor that is on its character
+    /// ([`CursorState::on_char`]). `None` when nothing was saved.
     saved: Option<Mark>,
     /// The new saved cursor, once the lines have moved.
     restored: Option<CursorState>,
@@ -111,6 +112,7 @@ impl Width {
                 row: to_u16(row),
                 col: to_u16(col.min(self.cols - 1)),
                 pending_wrap: col == self.cols,
+                ..CursorState::default()
             })
         });
     }
@@ -207,6 +209,7 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
     let screen_start = lines.len() - rows;
     let cursor_line = screen_start + usize::from(screen.cursor.row);
+    screen.cursor.pending_wrap &= !screen.cursor.on_char;
     let cursor_col = character_col(&lines[cursor_line], *screen.cursor, cols);
     let saved = saved_mark(screen, &lines[screen_start..], screen_start, cols);
     if cols < 2 {
@@ -237,11 +240,12 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
 
 /// Where to follow `screen`'s saved cursor from. `shown` are the screen's
 /// lines before their spacers change for `cols` columns, the first of them
-/// input line `start`. A wrap pending with wrap mode on puts it on the column
-/// after its character, so it moves with what it would print next.
+/// input line `start`. A wrap pending puts it on the column after its
+/// character, so it moves with what it would print next, unless it is on that
+/// character ([`CursorState::on_char`]).
 fn saved_mark(screen: &Screen<'_>, shown: &[Vec<Slot>], start: usize, cols: u16) -> Option<Mark> {
     screen.saved.map(|mut at| {
-        at.pending_wrap &= screen.wrap;
+        at.pending_wrap &= !at.on_char;
         let row = usize::from(at.row);
         let mut col = character_col(&shown[row], at, cols);
         if !screen.reflow {
@@ -262,6 +266,7 @@ fn cursor_state(point: Point) -> CursorState {
         row: u16::try_from(point.row.max(0)).unwrap_or(u16::MAX),
         col: to_u16(point.col),
         pending_wrap: point.pending_wrap,
+        ..CursorState::default()
     }
 }
 

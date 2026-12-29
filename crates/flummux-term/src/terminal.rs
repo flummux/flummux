@@ -98,6 +98,18 @@ pub(crate) struct CursorState {
     /// The last column was printed to, so the next printed character wraps
     /// to the next row first.
     pub(crate) pending_wrap: bool,
+    /// That wrap was left by printing with wrap mode off. As in tmux, the
+    /// cursor is then on the character in the last column when the width
+    /// changes, and after it otherwise (X30). Means nothing while no wrap is
+    /// pending.
+    pub(crate) on_char: bool,
+}
+
+impl CursorState {
+    /// Whether it is at the top left with no wrap pending.
+    pub(crate) fn is_home(self) -> bool {
+        (self.row, self.col, self.pending_wrap) == (0, 0, false)
+    }
 }
 
 /// The rows that scroll: `top..bottom`.
@@ -273,10 +285,9 @@ impl Emulator {
             saved: &mut self.saved.cursor,
             history: shown,
             reflow: !alt,
-            wrap: self.dec.wrap,
         };
         reflow::resize(&mut screen, size);
-        self.stash.resize(size, hidden, alt, self.dec.wrap);
+        self.stash.resize(size, hidden, alt);
         resize_tabs(&mut self.tabs, size.cols);
         self.region = Region::full(size.rows);
     }
@@ -832,7 +843,7 @@ mod tests {
         t.emu.cursor = CursorState {
             row: 0,
             col: 4,
-            pending_wrap: false,
+            ..CursorState::default()
         };
         t.feed(b"x");
         assert!(t.emu.grid.row(0).is_some_and(|r| !r.wraps()));

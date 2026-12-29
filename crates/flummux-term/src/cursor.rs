@@ -102,7 +102,7 @@ pub(crate) fn goto(emu: &mut Emulator, row: u16, col: u16) {
     emu.cursor = CursorState {
         row: row.clamp(first, last),
         col: col.min(emu.grid.cols() - 1),
-        pending_wrap: false,
+        ..CursorState::default()
     };
 }
 
@@ -116,7 +116,7 @@ pub(crate) fn goto_origin(emu: &mut Emulator, row: u16, col: u16) {
 /// whether that is the top left.
 pub(crate) fn address(emu: &mut Emulator, row: u16, col: u16) {
     goto_origin(emu, row, col);
-    let home = emu.cursor == CursorState::default();
+    let home = emu.cursor.is_home();
     emu.homed_at = home.then_some(emu.cells_written);
 }
 
