@@ -485,22 +485,23 @@ a command line:
 | `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
 | `new-window [-c DIR]` | Open a window. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
-| `send-keys -X [-N COUNT] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
-| `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
+| `send-keys -X [-N COUNT] [-t PANE] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on `PANE` (see [Targets](#targets)), or the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
+| `send-keys [-l] [-t PANE] KEY…` (`send`) | Type into `PANE`, or the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows. `last-window` goes to the window used before this one; once that one has closed, to the one used before it |
 | `last-pane` | Select the pane active before this one; once that one has closed or left the window, the one active before it |
 | `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` | Split `PANE`, or the active pane; `-v` (the default) stacks panes, `-h` puts them side by side. The new pane becomes its window's active pane unless `-d`; the current window stays the same, also when `PANE` is in another one. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `select-window -t WINDOW` | Select the window `WINDOW` names: see [Targets](#targets). `-t :=N` (or `-t N`) is window number `N` of the current session |
-| `select-pane -U\|-D\|-L\|-R\|-l` | Select the pane above, below, left, right, or the last one |
+| `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` (`selectp`) | Select the pane above, below, left or right of `PANE` (see [Targets](#targets)), or of the active pane, or the last pane of its window |
+| `select-pane -t PANE` | Make `PANE` the active pane of its window. The window shown stays the same |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
-| `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
-| `resize-pane -Z` | Toggle zoom |
+| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` (`resizep`) | Resize `PANE` (see [Targets](#targets)), or the active pane, by `N` cells (1 to 1000, default 1). `-t` goes before `N` |
+| `resize-pane [-t PANE] -Z` | Toggle zoom. `PANE` becomes its window's active pane when this zooms it; a window that is already zoomed is unzoomed, whichever pane `PANE` is |
 | `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | Arrange the window of `PANE`, or the current window, as the preset `LAYOUT`; `-n` and `-p` pick the one after or before the window's last one. With none of them it applies the window's last layout again: see [Layouts](#layouts). `-t` takes any [target](#targets) that names a pane |
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `select-layout -p` |
 | `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchange the places of the `-t` pane and the `-s` pane, each the current pane when not given, or of the `-t` pane and the one after it (`-D`) or before it (`-U`) in layout order, wrapping. Both must be in one window. Unless `-d`, the `-t` pane becomes the active pane |
 | `rotate-window [-D\|-U] [-t WINDOW]` (`rotatew`) | Move every pane one place back in layout order (`-U`, the default), the first to the last place, or one place on (`-D`). The pane that arrives in the active pane's place becomes the active pane |
 | `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. If it was the active pane, the one active before it takes over, or with none the pane before it in layout order, else the one after it. Its window closes with its last pane, and the session with its last window. Unbound by default |
-| `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
+| `break-pane [-d] [-s PANE]` (`breakp`) | Move `PANE` (see [Targets](#targets)), or the active pane, into a new window of the current session and select it. With `-d` that window is not selected; if it was the one its session shows, the session shows the window used before it instead, or with none the nearest lower index, else the highest. `PANE` may come from another session. With `-s`, the only pane of a window takes the window itself along: it keeps its name, gets the lowest free index of the current session (a new one if it was there already), and a session left with no window ends. Without `-s`, the only pane of a window is refused. Unbound by default |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the pane's own directory (see below); one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the working directory (see below); if it cannot be used the command fails with an error that names it, and a program still running in the pane is left running, even with `-k`. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`, while a ripple moves from its edge, inward across the pane's cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so (see `highlight-ripple-depth`). A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or text, and prints nothing from the command line. A pane in a window other than its session's active one also flags that window (`window_highlight_flag`, `^` in `window_flags`) until a client shows it; the flag stays with the window when the highlight ends or the pane moves to another window. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Unbound by default |
@@ -632,7 +633,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the
-  key (from the command line, the client `display-message` would show on),
+  key (from the command line, the client `display-message` with the same `-t`
+  would show on),
   unless `set-clipboard = "off"`. Rows joined by wrapping are joined without a
   newline, blanks past the end of a line are left out, and a wide character is
   written once, as itself even where a pane one column wide shows `?`.
@@ -682,9 +684,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   the pane closing and `respawn-pane` starting a new program in it. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
 
-`send-keys -X [-N COUNT] NAME` runs the copy-mode command `NAME` on the active
-pane, or fails with `pane %N is not in copy mode`. `-N`, from 1 to 65535,
-repeats a movement; a selection or copy ignores it. The names are tmux's:
+`send-keys -X [-N COUNT] [-t PANE] NAME` runs the copy-mode command `NAME` on
+`PANE`, or the active pane, or fails with `pane %N is not in copy mode`. `-N`,
+from 1 to 65535, repeats a movement; a selection or copy ignores it. The names
+are tmux's:
 
 - moving: `cursor-left`, `cursor-right`, `cursor-up`, `cursor-down`,
   `start-of-line`, `end-of-line`, `back-to-indentation`, `next-word`,
@@ -1962,8 +1965,8 @@ others.
 - **How long it lasts.** The options belong to the session: they stay when it is
   renamed and when the config is reloaded, and go when it ends. A new session
   starts with none, also under the name of one that had some. A pane moved to
-  another session with `join-pane` shows that session's. Nothing is written to
-  disk.
+  another session with `join-pane` or `break-pane -s` shows that session's.
+  Nothing is written to disk.
 - **In a style.** A value used in a `#[…]`, as in `#[fg=#{@accent}]`, must make
   a valid style there. It may hold more style words: `red,bold,bg=blue` also
   sets the attribute and the background. A value that makes no valid style (here
@@ -2385,7 +2388,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
-| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
+| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `resize-pane -Z -t PANE`, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
 | `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
@@ -2764,7 +2767,7 @@ sends nothing.
   marks, brackets, paragraphs, `goto-line`, `scroll-middle`, `scroll-top`,
   `scroll-bottom`, digit counts (`5j`; use `-N`), `refresh-from-pane`,
   `stop-selection`, `pipe`, `copy-pipe` with a command, `copy-mode -q`,
-  `-H`, `-M`, `-S`, `-d` and `-s`, `send-keys -t`,
+  `-H`, `-M`, `-S`, `-d` and `-s`,
   `copy-mode-mark-style`, line numbers and the position indicator's format.
   A resize does not reflow the copy. Searching is plain text only: no
   regular expressions, no incremental search

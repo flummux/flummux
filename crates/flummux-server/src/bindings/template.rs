@@ -261,5 +261,6 @@ mod tests {
         assert!(Template::parse("kill-session -t '%%'", None).is_ok());
         assert!(Template::parse("kill-pane", None).is_ok());
         assert!(Template::parse("kill-pane -t '%%'", None).is_ok());
+        assert!(Template::parse("select-pane -t '%%'", None).is_ok());
     }
 }

@@ -303,6 +303,7 @@ fn a_selection_whose_pane_is_hidden_ends_without_a_copy() {
     h.human_selects(1);
     let zoom = Command::ZoomPane {
         window: WindowId(0),
+        pane: None,
     };
     h.run(human(1), zoom).unwrap();
     assert_the_rest_copies_nothing(&mut h);

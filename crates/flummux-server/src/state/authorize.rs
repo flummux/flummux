@@ -421,7 +421,7 @@ impl State {
             Subject::Panes(a, b) => self.pair_owner(a, b),
             Subject::Window(window) => self.window_owner(window),
             Subject::Session(session) => self.session_owner(session),
-            Subject::Zoom(window) => self.zoom_owner(window),
+            Subject::Zoom(window, pane) => self.zoom_owner(window, pane),
             Subject::Buffer(name) => PaneOwner(self.writer_of(name)),
             Subject::Written { name, append } => PaneOwner(self.written_owner(actor, name, append)),
             Subject::Renamed { name, new_name } => PaneOwner(self.renamed_owner(name, new_name)),
@@ -492,17 +492,18 @@ impl State {
     }
 
     /// Who created every pane that zooming `window` changes. Zooming out
-    /// changes the zoomed pane, and zooming in hides every pane but the
-    /// active one. A window with one pane, which zooming leaves as it is,
-    /// is judged by that pane.
-    fn zoom_owner(&self, window: WindowId) -> PaneOwner {
+    /// changes the zoomed pane, and zooming in hides every pane but `pane`,
+    /// or the active one when that is `None`. A window with one pane, which
+    /// zooming leaves as it is, is judged by that pane.
+    fn zoom_owner(&self, window: WindowId, pane: Option<PaneId>) -> PaneOwner {
         let Some(found) = self.find_window(window) else {
             return PaneOwner(None);
         };
         if found.zoomed || found.panes.len() < 2 {
             return self.owner_of(found.active);
         }
-        sole_owner(found.panes.values().filter(|pane| pane.id != found.active))
+        let kept = pane.unwrap_or(found.active);
+        sole_owner(found.panes.values().filter(|pane| pane.id != kept))
     }
 
     /// Who created both `a` and `b`; unowned when either does not exist.
@@ -625,6 +626,7 @@ mod tests {
         h.split(0, Axis::LeftRight, false);
         let zoom = Command::ZoomPane {
             window: WindowId(0),
+            pane: None,
         };
         assert_eq!(
             h.run(human(1), zoom).ok(),

@@ -44,7 +44,11 @@ fn select_1() -> Command {
 /// Client 2's `break-pane` of `pane` out of `@0` into a new window that
 /// becomes the active one.
 fn break_out(pane: PaneId) -> Command {
-    Command::BreakPane { pane, focus: true }
+    Command::BreakPane {
+        pane,
+        to: None,
+        focus: true,
+    }
 }
 
 #[test]

@@ -316,6 +316,9 @@ pub enum Command {
     ZoomPane {
         /// The window to zoom or unzoom.
         window: WindowId,
+        /// The pane of it to make active when this zooms it; the active
+        /// pane when `None`. Unzooming leaves the active pane alone.
+        pane: Option<PaneId>,
     },
     /// Arrange the panes of a window as a preset layout, unzooming it. A
     /// window of one pane is left as it is.
@@ -351,11 +354,16 @@ pub enum Command {
         /// The pane to close.
         pane: PaneId,
     },
-    /// Move a pane out of its window into a new window of the same session.
+    /// Move a pane out of its window into a new window. With `to`, a window's
+    /// only pane takes its window along instead, to a free index of that
+    /// session.
     BreakPane {
         /// The pane to move.
         pane: PaneId,
-        /// Whether the new window becomes the session's active window.
+        /// The session the pane's window is then in. `None` is the pane's own,
+        /// and then a window's only pane is refused.
+        to: Option<SessionId>,
+        /// Whether that window becomes the session's active window.
         focus: bool,
     },
     /// Move a pane beside another, in its own window or any other, splitting

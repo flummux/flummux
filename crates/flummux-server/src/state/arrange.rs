@@ -38,13 +38,26 @@ impl State {
         Ok(Outcome::PaneResized)
     }
 
-    pub(super) fn zoom_pane(&mut self, window: WindowId) -> Result<Outcome, CommandError> {
+    /// Zooms `window`, on `pane` if one is given, or unzooms it if it is
+    /// zoomed on any pane.
+    pub(super) fn zoom_pane(
+        &mut self,
+        window: WindowId,
+        pane: Option<PaneId>,
+    ) -> Result<Outcome, CommandError> {
         let (session, found) = self.window_by_id_mut(window)?;
+        let pane = pane.unwrap_or(found.active);
+        if !found.panes.contains_key(&pane) {
+            return Err(CommandError::PaneNotFound(pane));
+        }
         if found.panes.len() < 2 {
             return Ok(Outcome::ZoomToggled { zoomed: false });
         }
         found.zoomed = !found.zoomed;
         let zoomed = found.zoomed;
+        if zoomed && pane != found.active {
+            set_active(found, pane);
+        }
         self.mark_dirty(session);
         Ok(Outcome::ZoomToggled { zoomed })
     }
@@ -145,7 +158,16 @@ mod tests {
     }
 
     fn zoom(h: &mut Harness, window: WindowId) -> Result<Outcome, CommandError> {
-        h.run(human(1), Command::ZoomPane { window })
+        h.run(human(1), Command::ZoomPane { window, pane: None })
+    }
+
+    /// Zooms window `@0` on `pane`, or unzooms it.
+    fn zoom_on(h: &mut Harness, pane: PaneId) -> Result<Outcome, CommandError> {
+        let cmd = Command::ZoomPane {
+            window: W0,
+            pane: Some(pane),
+        };
+        h.run(human(1), cmd)
     }
 
     fn zoomed(zoomed: bool) -> Outcome {
@@ -285,11 +307,29 @@ mod tests {
         h.state.render_dirty();
         for _ in 0..2 {
             assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(false)));
+            assert_eq!(zoom_on(&mut h, P0).ok(), Some(zoomed(false)));
             assert!(!h.window_of(0).zoomed);
         }
         assert!(!h.session(0).dirty);
         h.settle();
         assert_eq!(h.requests(0), NOTHING);
+    }
+
+    #[test]
+    fn zooming_a_named_pane_makes_it_active_and_unzooming_keeps_the_active_one() {
+        let (mut h, _rx) = pair();
+        assert_eq!(zoom_on(&mut h, P0).ok(), Some(zoomed(true)));
+        assert_eq!(h.focus_of(0), (P0, Some(P1)));
+        assert_eq!(zoom_on(&mut h, P1).ok(), Some(zoomed(false)));
+        assert_eq!(h.focus_of(0), (P0, Some(P1)));
+    }
+
+    #[test]
+    fn zooming_a_pane_the_window_lacks_changes_nothing() {
+        let (mut h, _rx) = pair();
+        assert_eq!(error(zoom_on(&mut h, PaneId(9))), "can't find pane: %9");
+        assert!(!h.window_of(0).zoomed);
+        assert_eq!(h.focus_of(0).0, P1);
     }
 
     #[test]
@@ -384,41 +424,86 @@ mod tests {
         assert_eq!(h.pane(0).size, Size::new(38, 24));
     }
 
-    fn agent_zoom(h: &mut Harness, window: WindowId) -> Result<Outcome, CommandError> {
-        h.run(agent(7), Command::ZoomPane { window })
+    /// Has agent 7 zoom `window`, on `pane` if one is given, or unzoom it.
+    fn agent_zoom(
+        h: &mut Harness,
+        window: WindowId,
+        pane: Option<PaneId>,
+    ) -> Result<Outcome, CommandError> {
+        h.run(agent(7), Command::ZoomPane { window, pane })
+    }
+
+    /// Asserts that [`agent_zoom`] runs and leaves `window` zoomed, or not,
+    /// as `zooms` says.
+    fn assert_agent_zooms(h: &mut Harness, window: WindowId, pane: Option<PaneId>, zooms: bool) {
+        assert_eq!(agent_zoom(h, window, pane).ok(), Some(zoomed(zooms)));
+    }
+
+    /// Has agent 7 open a window and split it: the window, its active pane
+    /// and the other one.
+    fn agents_window(h: &mut Harness) -> (WindowId, PaneId, PaneId) {
+        let (window, active) = h.agent_new_window(7);
+        let other = h.agent_split(7, active.0);
+        (window, active, other)
+    }
+
+    /// Lets agents move a window's focus to another pane.
+    fn allow_pane_focus(h: &mut Harness) {
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::SelectPane], InputMode::OwnPanes);
     }
 
     #[test]
     fn agent_zoom_pane_needs_every_pane_it_hides() {
         let (mut h, _rx) = Harness::viewing_agent_split();
-        assert_eq!(agent_zoom(&mut h, W0).ok(), Some(zoomed(true)));
+        assert_agent_zooms(&mut h, W0, None, true);
         assert_eq!(h.window_of(0).active, P0);
 
-        let out_of_a_persons = agent_zoom(&mut h, W0);
+        let out_of_a_persons = agent_zoom(&mut h, W0, None);
         assert_eq!(denied_kind(&out_of_a_persons), Some(CommandKind::ZoomPane));
         assert!(h.window_of(0).zoomed);
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(false)));
 
         h.human_selects(1);
-        let hiding_a_persons = agent_zoom(&mut h, W0);
+        let hiding_a_persons = agent_zoom(&mut h, W0, None);
         assert_eq!(denied_kind(&hiding_a_persons), Some(CommandKind::ZoomPane));
         assert!(!h.window_of(0).zoomed);
         assert_eq!(h.window_of(0).active, P1);
 
-        let (window, pane) = h.agent_new_window(7);
-        h.agent_split(7, pane.0);
-        assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(true)));
+        let (window, pane, _) = agents_window(&mut h);
+        assert_agent_zooms(&mut h, window, None, true);
         assert_eq!(h.window_of(pane.0).active, pane);
-        assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
+        assert_agent_zooms(&mut h, window, None, false);
     }
 
     #[test]
     fn agent_zoom_of_a_one_pane_window_needs_its_pane() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let denied = agent_zoom(&mut h, W0);
+        let denied = agent_zoom(&mut h, W0, None);
         assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
         let (window, _) = h.agent_new_window(7);
-        assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
+        assert_agent_zooms(&mut h, window, None, false);
+    }
+
+    #[test]
+    fn agent_zoom_that_names_a_pane_needs_pane_focus() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (window, active, other) = agents_window(&mut h);
+        let denied = agent_zoom(&mut h, window, Some(other));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectPane));
+        assert_eq!(h.focus_of(active.0).0, active);
+        allow_pane_focus(&mut h);
+        assert_agent_zooms(&mut h, window, Some(other), true);
+        assert_eq!(h.focus_of(active.0).0, other);
+    }
+
+    #[test]
+    fn agent_zoom_that_names_a_pane_is_judged_by_the_panes_it_hides() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        allow_pane_focus(&mut h);
+        let over_a_persons = agent_zoom(&mut h, W0, Some(P1));
+        assert_eq!(denied_kind(&over_a_persons), Some(CommandKind::ZoomPane));
+        assert!(!h.window_of(0).zoomed);
     }
 
     const UNZOOM_DENIED: &str = "pane.zoom denied: this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";
@@ -438,6 +523,7 @@ mod tests {
             Command::KillPane { pane: P1 },
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: false,
             },
         ];

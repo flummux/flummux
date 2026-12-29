@@ -11,7 +11,7 @@ use super::dead::stays;
 use super::{Effect, State};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{
-    ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, PANE_VAR, Pane, PaneExit, PaneId,
+    ClientId, CopyRun, DroppedReplies, Launched, Life, PANE_VAR, Pane, PaneExit, PaneId,
     RecentOutput, SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
@@ -133,11 +133,7 @@ impl State {
             screen: new_screen(size, self.config.panes.history),
             revision: 0,
             size,
-            highlight: owner.map(|_| Highlight {
-                started: self.tick,
-                ticks: PULSE_TICKS,
-                expires: None,
-            }),
+            highlight: owner.map(|_| self.new_mark(PULSE_TICKS)),
             asked: None,
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
@@ -563,6 +559,7 @@ mod tests {
             human(1),
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: false,
             },
         );

@@ -50,6 +50,28 @@ impl Binding {
             words: Vec::new(),
         })
     }
+
+    /// A `select-pane` that makes `step` from the current pane.
+    pub(crate) fn stepping(step: PaneTarget) -> Binding {
+        Binding::SelectPane {
+            target: None,
+            step: Some(step),
+        }
+    }
+
+    /// A `send-keys` that types into the current pane.
+    pub(crate) fn typing(keys: Vec<SendKey>) -> Binding {
+        Binding::SendKeys { target: None, keys }
+    }
+
+    /// A `resize-pane` that moves the current pane's border.
+    pub(crate) fn resizing(direction: Direction, cells: u16) -> Binding {
+        Binding::ResizePane {
+            target: None,
+            direction,
+            cells,
+        }
+    }
 }
 
 /// The default bindings with `extra` applied over them, under `prefix`.
@@ -78,9 +100,9 @@ fn defaults_match_m2() {
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
     check("l", Binding::SelectWindow(WindowTarget::Last));
-    check("o", Binding::SelectPane(PaneTarget::Next));
-    check(";", Binding::SelectPane(PaneTarget::Last));
-    check("z", Binding::ZoomPane);
+    check("o", Binding::stepping(PaneTarget::Next));
+    check(";", Binding::stepping(PaneTarget::Last));
+    check("z", Binding::ZoomPane(None));
     check("d", Binding::Detach);
     check(
         ",",
@@ -126,13 +148,13 @@ fn defaults_match_m2() {
         ("Right", Direction::Right),
     ];
     for (name, dir) in directions {
-        check(name, Binding::SelectPane(PaneTarget::Towards(dir)));
-        check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
-        check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
+        check(name, Binding::stepping(PaneTarget::Towards(dir)));
+        check(&format!("C-{name}"), Binding::resizing(dir, 1));
+        check(&format!("M-{name}"), Binding::resizing(dir, 5));
     }
     assert_eq!(keys.len(), 54, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
-        let resizes = matches!(bound.binding, Binding::ResizePane(..));
+        let resizes = matches!(bound.binding, Binding::ResizePane { .. });
         assert_eq!(bound.repeat, resizes, "{key:?}");
     }
     assert_eq!(keys.repeat_time, Duration::from_millis(500));
@@ -587,7 +609,7 @@ fn root_and_prefix_tables_are_separate() {
     assert_eq!(
         keys.get(TableId::ROOT, &k("C-\\"))
             .map(|b| b.binding.clone()),
-        Some(Binding::SelectPane(PaneTarget::Last))
+        Some(Binding::stepping(PaneTarget::Last))
     );
     assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_none());
     assert!(keys.get(TableId::PREFIX, &k("z")).is_some());
@@ -774,8 +796,8 @@ fn only_a_listing_has_a_format() {
     assert_eq!(sessions(None).format(), None);
     let has = Binding::Read(ReadBinding::HasSession(None));
     assert_eq!(has.format(), None);
-    assert_eq!(Binding::ZoomPane.format(), None);
-    assert_eq!(Binding::ZoomPane.prints(), None);
+    assert_eq!(Binding::ZoomPane(None).format(), None);
+    assert_eq!(Binding::ZoomPane(None).prints(), None);
     assert_eq!(display("#S").format(), None);
     assert_eq!(display("#S").prints(), None);
 }
@@ -1035,11 +1057,11 @@ fn choose_tree_is_bindable() {
 fn every_command_given_a_target_names_it() {
     for spec in parse::specs().filter(|spec| spec.valued.contains(&"-t")) {
         let rest = match spec.name {
-            // Its `-t` takes only `:.+` and `:.-`.
-            "select-pane" => continue,
             "set-option" => " @a b",
             "capture-pane" => " -p",
             "display-message" => " text",
+            "resize-pane" => " -Z",
+            "send-keys" => " x",
             _ => "",
         };
         let line = format!("{} -t 0{rest}", spec.name);

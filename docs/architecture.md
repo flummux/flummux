@@ -149,12 +149,6 @@ Consequences:
   Only an agent can:
   - open a window in a session it names, with a command, without selecting it
     (#314): a person's `new-window` takes only `-c`;
-  - scroll a pane it names by a number of lines (#315): a person's wheel
-    scrolls the pane under the pointer, and `send-keys -X` the current one;
-  - name the pane that `resize-pane`, `break-pane`, `select-pane` and
-    `send-keys` act on, or the window to zoom: a person's commands act on the
-    current pane or window, or step from it (from the command line,
-    `$FLUMMUX_PANE` says which pane is current);
   - get back the id of the pane or window that `split-window`, `new-window` or
     `break-pane` creates: a person's commands print nothing;
   - detach every client of a session: a person's `detach-client` is for keys
@@ -168,6 +162,8 @@ Consequences:
   Only a person can:
   - use copy mode (`copy-mode`, `send-keys -X`);
   - move a client to another session (`switch-client -t`);
+  - move a pane into a new window of another session (`break-pane -s`): an
+    agent's `break-pane` keeps the pane's session;
   - use a session if it exists and create it if not, in one step (`new -A`);
   - go back to the window used before (`last-window`): an agent's listing does
     not say which it was;
@@ -2293,9 +2289,11 @@ killing a session.
   pane.
   The duration is 100 ms to 10 s (long enough to find a pane), and every
   request runs at least two ticks, because a tick already queued when it
-  arrives can use one up before the first frame. It also ends by the clock,
-  because ticks stop while its window is hidden and can be dropped: without
-  that it would appear long after its time, when the window is next shown.
+  arrives can use one up before the first frame. Every pulse, an agent's
+  typing pulse included, also ends by the clock, because ticks stop while no
+  pulsing pane is on show (its window is hidden, or another pane is zoomed
+  over it) and can be dropped: without that it would appear long after its
+  time, when the pane is next shown.
   With the bound of 5 per 60 s, one agent can never keep a border pulsing, as
   5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second
@@ -2334,8 +2332,8 @@ killing a session.
   `break-pane` that moves focus also needs `window.focus`. A `join-pane` that
   moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
   the pane it moves, not the pane it goes beside, since splitting any pane is
-  safe. `rotate-window` and a `swap-pane` that makes its target active also
-  need `pane.focus`. Text on a human's
+  safe. `rotate-window`, a `swap-pane` that makes its target active and a zoom
+  that names its pane also need `pane.focus`. Text on a human's
   screen could pass for flummux's own, so `client.message` is dangerous, and a
   question takes their keys as well, so `client.prompt` is. What agents did
   tells one agent what others did, and in which panes, so `agent.activity` is

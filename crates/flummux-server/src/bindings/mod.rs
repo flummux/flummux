@@ -71,13 +71,27 @@ pub(crate) enum Binding {
     SelectWindow(WindowTarget),
     /// Select the window a `-t` target names.
     SelectWindowAt(WindowRef),
-    /// Select a pane of the client's active window.
-    SelectPane(PaneTarget),
-    /// Move the active pane's border by this many cells.
-    ResizePane(Direction, u16),
-    /// Toggle zoom on the active window.
-    ZoomPane,
-    /// Arrange panes: a layout, a swap, a rotation or a join.
+    /// Select a pane of its window.
+    SelectPane {
+        /// The pane to select, or the one `step` starts from; the current
+        /// pane when `None`.
+        target: Option<PaneRef>,
+        /// Which pane to select from there; `None`: the target itself.
+        step: Option<PaneTarget>,
+    },
+    /// Move the border of a pane.
+    ResizePane {
+        /// The pane; the current pane when `None`.
+        target: Option<PaneRef>,
+        /// Which way to move its border.
+        direction: Direction,
+        /// How many cells to move it by.
+        cells: u16,
+    },
+    /// Zoom the pane a `-t` target names, or the active pane, or unzoom its
+    /// window.
+    ZoomPane(Option<PaneRef>),
+    /// Arrange panes: a layout, a swap, a rotation, a break or a join.
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
@@ -107,12 +121,6 @@ pub(crate) enum Binding {
         /// do.
         name: Option<String>,
     },
-    /// Move the active pane into a window of its own, selecting it unless
-    /// `focus` is false.
-    BreakPane {
-        /// Whether the new window becomes the active one.
-        focus: bool,
-    },
     /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
     SendPrefix {
         /// Whether to send `prefix2` instead of `prefix`.
@@ -129,8 +137,13 @@ pub(crate) enum Binding {
     },
     /// Show each pane's number over it on the client's screen.
     DisplayPanes,
-    /// Type these keys and text into the active pane.
-    SendKeys(Vec<SendKey>),
+    /// Type keys and text into a pane.
+    SendKeys {
+        /// The pane; the current pane when `None`.
+        target: Option<PaneRef>,
+        /// What to type.
+        keys: Vec<SendKey>,
+    },
     /// Run `then` when the active pane's command matches `pattern`, else
     /// `otherwise`, if there is one.
     IfPaneCommand {
@@ -197,16 +210,23 @@ impl Binding {
     /// type with a `target` of its own does the same for its variants.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
-            Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
+            Binding::KillPane(pane) | Binding::ZoomPane(pane) => {
+                pane.as_ref().map(BindingTarget::Pane)
+            }
             Binding::Launch(
                 LaunchBinding::RespawnPane { target, .. } | LaunchBinding::SplitPane { target, .. },
             )
+            | Binding::SelectPane { target, .. }
+            | Binding::ResizePane { target, .. }
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Paste(PasteBinding { target, .. })
-            | Binding::Copy(CopyBinding::Enter { target, .. }) => {
-                target.as_ref().map(BindingTarget::Pane)
-            }
+            | Binding::SendKeys { target, .. }
+            | Binding::Copy(
+                CopyBinding::Enter { target, .. }
+                | CopyBinding::Action { target, .. }
+                | CopyBinding::Search { target, .. },
+            ) => target.as_ref().map(BindingTarget::Pane),
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
             Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
             Binding::RenameWindow { target, .. } => target.as_ref().map(BindingTarget::Window),
@@ -222,31 +242,16 @@ impl Binding {
             Binding::Detach
             | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
             | Binding::SelectWindow(_)
-            | Binding::SelectPane(_)
-            | Binding::ResizePane(_, _)
-            | Binding::ZoomPane
             | Binding::Arrange(_)
-            | Binding::BreakPane { focus: _ }
             | Binding::SendPrefix { second: _ }
             | Binding::DisplayPanes
-            | Binding::SendKeys(_)
             | Binding::IfPaneCommand {
                 pattern: _,
                 then: _,
                 otherwise: _,
             }
             | Binding::SwitchClient(_)
-            | Binding::ChooseTree(_)
-            | Binding::Copy(
-                CopyBinding::Action {
-                    action: _,
-                    count: _,
-                }
-                | CopyBinding::Search {
-                    search: _,
-                    count: _,
-                },
-            ) => None,
+            | Binding::ChooseTree(_) => None,
         }
     }
 
@@ -270,9 +275,9 @@ impl Binding {
             | Binding::Launch(_)
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)
-            | Binding::SelectPane(_)
-            | Binding::ResizePane(..)
-            | Binding::ZoomPane
+            | Binding::SelectPane { .. }
+            | Binding::ResizePane { .. }
+            | Binding::ZoomPane(_)
             | Binding::Arrange(_)
             | Binding::KillPane(_)
             | Binding::HighlightPane(_)
@@ -281,11 +286,10 @@ impl Binding {
             | Binding::KillWindow(_)
             | Binding::RenameSession { .. }
             | Binding::RenameWindow { .. }
-            | Binding::BreakPane { .. }
             | Binding::SendPrefix { .. }
             | Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
-            | Binding::SendKeys(_)
+            | Binding::SendKeys { .. }
             | Binding::IfPaneCommand { .. }
             | Binding::SwitchClient(_)
             | Binding::SwitchSession(_)

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::lex::quote;
 use super::parse::{CommandLineError, parse_args, parse_command, words as strings};
-use super::{Binding, PanePattern, SendKey, ServerBinding, display};
+use super::{Arrange, Binding, PanePattern, SendKey, ServerBinding, TargetError, display};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -14,11 +14,11 @@ fn key(name: &str) -> Key {
 }
 
 fn keys(names: &[&str]) -> Binding {
-    Binding::SendKeys(names.iter().map(|n| SendKey::Key(key(n))).collect())
+    Binding::typing(names.iter().map(|n| SendKey::Key(key(n))).collect())
 }
 
 fn text(words: &[&str]) -> Binding {
-    Binding::SendKeys(words.iter().map(|w| SendKey::Text((*w).into())).collect())
+    Binding::typing(words.iter().map(|w| SendKey::Text((*w).into())).collect())
 }
 
 fn source(path: &str) -> Binding {
@@ -26,7 +26,7 @@ fn source(path: &str) -> Binding {
 }
 
 fn towards(direction: Direction) -> Binding {
-    Binding::SelectPane(PaneTarget::Towards(direction))
+    Binding::stepping(PaneTarget::Towards(direction))
 }
 
 fn if_pane(pattern: &str, then: Binding, otherwise: Binding) -> Binding {
@@ -49,14 +49,20 @@ const CROSSINGS: [(&str, &str, Direction); 4] = [
 #[test]
 fn command_lines_from_the_docs_keep_their_meaning() {
     let table = vec![
-        ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
-        ("resize-pane -R 5", Binding::ResizePane(Direction::Right, 5)),
-        ("resize-pane -D 5", Binding::ResizePane(Direction::Down, 5)),
-        ("resize-pane -L 5", Binding::ResizePane(Direction::Left, 5)),
-        ("resize-pane -U", Binding::ResizePane(Direction::Up, 1)),
-        ("break-pane -d", Binding::BreakPane { focus: false }),
+        ("resize-pane -U 5", Binding::resizing(Direction::Up, 5)),
+        ("resize-pane -R 5", Binding::resizing(Direction::Right, 5)),
+        ("resize-pane -D 5", Binding::resizing(Direction::Down, 5)),
+        ("resize-pane -L 5", Binding::resizing(Direction::Left, 5)),
+        ("resize-pane -U", Binding::resizing(Direction::Up, 1)),
+        (
+            "break-pane -d",
+            Binding::Arrange(Arrange::Break {
+                source: None,
+                focus: false,
+            }),
+        ),
         ("killp", Binding::KillPane(None)),
-        ("select-pane -l", Binding::SelectPane(PaneTarget::Last)),
+        ("select-pane -l", Binding::stepping(PaneTarget::Last)),
         ("send-prefix -2", Binding::SendPrefix { second: true }),
         ("send-keys C-w s", keys(&["C-w", "s"])),
         ("send-keys C-w v", keys(&["C-w", "v"])),
@@ -67,7 +73,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
             if_pane(
                 "^(nvim|fzf)$",
                 keys(&[r"C-\"]),
-                Binding::SelectPane(PaneTarget::Last),
+                Binding::stepping(PaneTarget::Last),
             ),
         ),
     ];
@@ -99,7 +105,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         Ok(if_pane(
             "^g?(view|l?n?vim?x?|fzf)(diff)?$",
             keys(&[r"C-\"]),
-            Binding::SelectPane(PaneTarget::Last)
+            Binding::stepping(PaneTarget::Last)
         ))
     );
 }
@@ -111,10 +117,7 @@ fn argument_lists_keep_their_meaning() {
         (&["select-pane", "-D"], towards(Direction::Down)),
         (&["select-pane", "-U"], towards(Direction::Up)),
         (&["select-pane", "-R"], towards(Direction::Right)),
-        (
-            &["select-pane", "-l"],
-            Binding::SelectPane(PaneTarget::Last),
-        ),
+        (&["select-pane", "-l"], Binding::stepping(PaneTarget::Last)),
         (
             &["split-window", "-h"],
             Binding::split(crate::command::Axis::LeftRight),
@@ -122,7 +125,7 @@ fn argument_lists_keep_their_meaning() {
         (&["kill-pane"], Binding::KillPane(None)),
         (&["send-keys", "x"], keys(&["x"])),
         (&["send-keys", "zz", "Enter"], {
-            Binding::SendKeys(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
+            Binding::typing(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
         }),
         (&["display-message", "hello"], display("hello")),
         (&["source-file", "/a b.toml"], source("/a b.toml")),
@@ -159,7 +162,7 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
         // Was the text `Up`, sent literally.
         (
             "send-keys Up -l",
-            Ok(Binding::SendKeys(vec![
+            Ok(Binding::typing(vec![
                 SendKey::Key(key("Up")),
                 SendKey::Text("-l".into()),
             ])),
@@ -169,7 +172,7 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
         // Was the unknown flag `-la`.
         (
             "send-keys ls -la Enter",
-            Ok(Binding::SendKeys(vec![
+            Ok(Binding::typing(vec![
                 SendKey::Text("ls".into()),
                 SendKey::Text("-la".into()),
                 SendKey::Key(key("Enter")),
@@ -192,20 +195,16 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
                 with: "-h",
             }),
         ),
-        // Was a bad argument `-L`.
+        // Was a bad argument `-L`: a direction starts from a pane target,
+        // which `:.+` is not.
         (
             "select-pane -t :.+ -L",
-            Err(CommandLineError::ConflictingFlags {
-                command: "select-pane",
-                flag: "-L",
-                with: "-t",
-            }),
+            Err(CommandLineError::Target(TargetError::BadIndex(
+                ":.+".into(),
+            ))),
         ),
         // Was the unknown flag `-t:.+`.
-        (
-            "select-pane -t:.+",
-            Ok(Binding::SelectPane(PaneTarget::Next)),
-        ),
+        ("select-pane -t:.+", Ok(Binding::stepping(PaneTarget::Next))),
         // Was the unknown flag `-hx`.
         (
             "split-window -hx",

@@ -22,15 +22,19 @@ pub(crate) enum CopyBinding {
         /// (`-e`).
         exit_at_bottom: bool,
     },
-    /// `send-keys -X [-N COUNT] NAME`.
+    /// `send-keys -X [-N COUNT] [-t PANE] NAME`.
     Action {
+        /// The pane; the current one when `None`.
+        target: Option<PaneRef>,
         /// The copy-mode command `NAME` names.
         action: CopyAction,
         /// How many times a movement is made (`-N`).
         count: u32,
     },
-    /// `send-keys -X [-N COUNT] search-*`.
+    /// `send-keys -X [-N COUNT] [-t PANE] search-*`.
     Search {
+        /// The pane; the current one when `None`.
+        target: Option<PaneRef>,
         /// The search the name and its pattern ask for.
         search: SearchBinding,
         /// How many times to search, each from the match before (`-N`).
@@ -71,7 +75,7 @@ impl CopyBinding {
                 page_up,
                 exit_at_bottom,
             },
-            CopyBinding::Action { action, count } => Command::CopyModeAction {
+            CopyBinding::Action { action, count, .. } => Command::CopyModeAction {
                 pane,
                 action,
                 count,
@@ -80,7 +84,9 @@ impl CopyBinding {
                     Requester::Cli(_) => None,
                 },
             },
-            CopyBinding::Search { ref search, count } => Command::CopyModeSearch {
+            CopyBinding::Search {
+                ref search, count, ..
+            } => Command::CopyModeSearch {
                 pane,
                 search: match *search {
                     SearchBinding::New {
@@ -132,6 +138,7 @@ mod tests {
     #[test]
     fn a_search_without_text_asks_and_one_with_text_runs() {
         let asking = CopyBinding::Search {
+            target: None,
             search: SearchBinding::New {
                 text: None,
                 direction: SearchDirection::Down,
@@ -148,6 +155,7 @@ mod tests {
         );
         let text = SearchText::new("foo").unwrap();
         let typed = CopyBinding::Search {
+            target: None,
             search: SearchBinding::New {
                 text: Some(text.clone()),
                 direction: SearchDirection::Up,
@@ -165,6 +173,7 @@ mod tests {
             )
         );
         let again = CopyBinding::Search {
+            target: None,
             search: SearchBinding::Again,
             count: 1,
         };
@@ -177,6 +186,7 @@ mod tests {
     #[test]
     fn a_copy_goes_to_an_attached_requesters_clipboard_only() {
         let binding = CopyBinding::Action {
+            target: None,
             action: CopyAction::from_name("copy-selection").unwrap(),
             count: 1,
         };

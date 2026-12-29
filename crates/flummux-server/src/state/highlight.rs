@@ -7,7 +7,7 @@ use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, HIGHLIGHT_MS_RANGE};
 
 use super::State;
 use crate::command::{Actor, CommandError, Outcome};
-use crate::model::{AgentId, Cause, Highlight, PaneId, SessionId};
+use crate::model::{AgentId, Cause, PaneId, SessionId};
 use crate::policy::HIGHLIGHT_WINDOW;
 use crate::render::ticks_for;
 
@@ -115,19 +115,18 @@ impl State {
         }
     }
 
-    /// Ends every requested highlight whose time is up, on show or not, and
-    /// has the sessions still drawing one redrawn.
+    /// Ends every highlight whose time is up, on show or not, and has the
+    /// sessions still drawing one redrawn.
     pub(super) fn expire_highlights(&mut self) {
         let (now, tick) = (self.clock.now(), self.tick);
         for session in self.sessions.values_mut() {
-            for (&id, window) in &mut session.windows {
-                for pane in window.panes.values_mut() {
-                    let due = |mark: &mut Highlight| mark.expires.is_some_and(|at| at <= now);
-                    if let Some(mark) = pane.asked.take_if(due) {
-                        session.dirty |= id == session.active && mark.running(tick);
-                    }
-                }
-            }
+            let ended: Vec<PaneId> = session
+                .windows
+                .values_mut()
+                .flat_map(|window| window.panes.values_mut())
+                .filter_map(|pane| pane.end_due_highlights(now, tick).then_some(pane.id))
+                .collect();
+            session.dirty |= ended.into_iter().any(|pane| session.shows(pane));
         }
     }
 }
@@ -281,6 +280,7 @@ mod tests {
             human(1),
             Command::ZoomPane {
                 window: WindowId(0),
+                pane: None,
             },
         )
         .unwrap();
@@ -378,6 +378,101 @@ mod tests {
         h.assert_unmarked(P0);
     }
 
+    /// Asserts that `pane`'s highlight ends, and its end is drawn, once `ms`
+    /// more milliseconds have passed with no animation tick.
+    fn assert_ends_drawn(h: &mut Harness, pane: PaneId, ms: u64) {
+        h.take_dirty(0);
+        pass(h, ms);
+        assert!(h.take_dirty(0), "its end is drawn");
+        h.assert_unmarked(pane);
+    }
+
+    /// Client 1 viewing session `$0` with a second window shown over `%0`'s
+    /// and nothing waiting to be drawn.
+    fn hidden_window() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, true);
+        h.take_dirty(0);
+        (h, rx)
+    }
+
+    #[test]
+    fn a_typing_pulse_in_a_hidden_window_does_not_play_once_its_time_is_up() {
+        let (mut h, _rx) = hidden_window();
+        let due = h.clock.now() + Duration::from_secs(3);
+        h.state.restart_pulse(P0);
+        assert_eq!(h.state.next_deadline(), Some(due));
+        pass(&mut h, 3_000);
+        assert!(!h.take_dirty(0), "ending a hidden pulse draws nothing");
+        assert_eq!(h.state.next_deadline(), None);
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        h.assert_unmarked(P0);
+    }
+
+    #[test]
+    fn an_agents_pane_created_in_a_hidden_window_is_steady_once_its_pulse_is_over() {
+        let (mut h, _rx) = hidden_window();
+        let pane = h.agent_split(7, 0);
+        pass(&mut h, 3_000);
+        assert_eq!(h.state.next_deadline(), None);
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        assert!(!h.state.is_animating());
+        h.assert_agent_mark_steady(pane);
+    }
+
+    #[test]
+    fn a_typing_pulse_shown_midway_plays_only_until_its_time_is_up() {
+        let (mut h, _rx) = hidden_window();
+        h.state.restart_pulse(P0);
+        pass(&mut h, 2_000);
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        assert!(h.state.is_animating());
+        assert_ends_drawn(&mut h, P0, 1_000);
+    }
+
+    #[test]
+    fn a_request_outlasts_a_typing_pulse_that_ends_by_the_clock() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        let due = h.clock.now() + Duration::from_secs(5);
+        h.state.start_mark(P1, Cause::Asked, 50);
+        h.state.restart_pulse(P1);
+        pass(&mut h, 3_000);
+        assert_eq!(h.border(P1).map(|pulse| pulse.cue), Some(Cue::Request));
+        assert_eq!(h.state.next_deadline(), Some(due));
+    }
+
+    #[test]
+    fn a_typing_pulse_on_show_ends_by_its_own_time_without_ticks() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.state.restart_pulse(P1);
+        pass(&mut h, 2_000);
+        h.state.restart_pulse(P1);
+        pass(&mut h, 2_999);
+        assert!(h.state.is_animating(), "typing again starts its time again");
+        assert_ends_drawn(&mut h, P1, 1);
+    }
+
+    #[test]
+    fn highlights_hidden_by_zoom_end_on_time_undrawn() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.zoom();
+        h.take_dirty(0);
+        h.state.restart_pulse(P1);
+        h.state.start_mark(P1, Cause::Asked, PULSE_TICKS);
+        pass(&mut h, 3_000);
+        assert!(!h.take_dirty(0), "ending a hidden pulse draws nothing");
+        h.zoom();
+        h.assert_unmarked(P1);
+    }
+
+    #[test]
+    fn a_pulse_on_the_zoomed_pane_ends_drawn() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.zoom();
+        h.state.restart_pulse(P0);
+        assert_ends_drawn(&mut h, P0, 3_000);
+    }
+
     /// Whether window `window` of session `$0` carries the highlight flag.
     fn flagged(h: &Harness, window: WindowId) -> bool {
         h.session(0).windows[&window].highlighted
@@ -465,10 +560,7 @@ mod tests {
         h.run(human(1), highlight(P1, Some(500))).unwrap();
         pass(&mut h, 499);
         assert_eq!(h.border(P1).map(|pulse| pulse.cue), Some(Cue::Request));
-        h.take_dirty(0);
-        pass(&mut h, 1);
-        assert!(h.take_dirty(0), "its end is drawn");
-        h.assert_unmarked(P1);
+        assert_ends_drawn(&mut h, P1, 1);
     }
 
     #[test]
@@ -647,9 +739,10 @@ mod tests {
         let config = flummux_config::parse("[bindings]\nh = \"highlight-pane -d 50\"\n").unwrap();
         let error = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap_err();
         assert_eq!(error.at, "[bindings] \"h\"");
-        assert!(
-            error.message.contains("invalid argument \"50\""),
-            "{error:?}"
+        assert_eq!(
+            error.message,
+            "invalid argument \"50\" for highlight-pane -d: expected a number of \
+             milliseconds from 100 to 10000"
         );
     }
 }

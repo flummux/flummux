@@ -281,7 +281,7 @@ mod tests {
         };
         assert_eq!((rows[0].pid, rows[0].command.as_deref()), (None, None));
         assert_eq!(rows[0].path, None);
-        let otherwise = Binding::SelectPane(PaneTarget::Next);
+        let otherwise = Binding::stepping(PaneTarget::Next);
         let binding = Binding::IfPaneCommand {
             pattern: PanePattern::new(".").unwrap(),
             then: Box::new(Binding::KillPane(None)),

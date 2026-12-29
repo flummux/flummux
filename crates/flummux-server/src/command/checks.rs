@@ -49,8 +49,9 @@ pub(crate) enum Subject<'a> {
     Window(WindowId),
     /// Every pane of every window of this session.
     Session(SessionId),
-    /// The panes that zooming or unzooming this window changes.
-    Zoom(WindowId),
+    /// The panes that zooming this window, on this pane or else its active
+    /// one, or unzooming it changes.
+    Zoom(WindowId, Option<PaneId>),
     /// The paste buffer of this name, or the newest automatic one.
     Buffer(Option<&'a str>),
     /// The paste buffer a `set-buffer` writes. A name no buffer has is the
@@ -109,7 +110,7 @@ impl Command {
             | Command::CopyModeAt { pane, .. }
             | Command::CopyModeSearch { pane, .. } => Subject::Pane(*pane),
             Command::SwapPane { pane, with, .. } => Subject::Panes(*pane, *with),
-            Command::ZoomPane { window } => Subject::Zoom(*window),
+            Command::ZoomPane { window, pane } => Subject::Zoom(*window, *pane),
             Command::SelectLayout { window, .. }
             | Command::RotateWindow { window, .. }
             | Command::KillWindow { window }

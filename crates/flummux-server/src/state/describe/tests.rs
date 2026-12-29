@@ -233,13 +233,14 @@ fn rows_moving() -> Vec<Row> {
             "resize-pane %1 (vim): 1 cell down",
         ),
         (
-            Command::ZoomPane { window },
+            Command::ZoomPane { window, pane: None },
             vec![],
             "zoom-pane @0 \"w\": zooms its active pane, or unzooms it if it is zoomed",
         ),
         (
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: false,
             },
             vec![],
@@ -248,6 +249,7 @@ fn rows_moving() -> Vec<Row> {
         (
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: true,
             },
             vec![CommandKind::BreakPane, CommandKind::SelectWindow],
@@ -285,6 +287,28 @@ fn rows_moving() -> Vec<Row> {
             },
             vec![],
             "respawn-pane %0 (zsh): runs its last command again",
+        ),
+    ]
+}
+
+fn rows_naming_a_pane() -> Vec<Row> {
+    vec![
+        (
+            Command::ZoomPane {
+                window: WindowId(0),
+                pane: Some(P1),
+            },
+            vec![],
+            "zoom-pane @0 \"w\": zooms %1 (zsh), or unzooms the window if it is zoomed, and moves your focus",
+        ),
+        (
+            Command::BreakPane {
+                pane: P1,
+                to: Some(SessionId(0)),
+                focus: false,
+            },
+            vec![],
+            "break-pane %1 (vim) into a new window of $0; if %1 is its window's only pane, that window moves instead, and if its session is left with no window, the session ends and its clients are detached",
         ),
     ]
 }
@@ -907,6 +931,11 @@ fn each_kind_is_described_in_one_shape() {
 }
 
 #[test]
+fn a_command_that_names_its_pane_says_what_that_changes() {
+    assert_rows_described(&setup(), rows_naming_a_pane());
+}
+
+#[test]
 fn a_kill_names_what_else_it_may_end() {
     assert_rows_described(&setup(), rows_killing());
 }
@@ -1021,6 +1050,7 @@ fn a_zoom_is_described_the_same_whichever_way_it_would_go() {
     let mut h = setup();
     let zoom = Command::ZoomPane {
         window: WindowId(0),
+        pane: None,
     };
     let unzoomed = described(&h, &zoom, &[]);
     h.window_of_mut(0).zoomed = true;
