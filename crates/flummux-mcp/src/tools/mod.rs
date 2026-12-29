@@ -4,7 +4,7 @@
 //! A tool is one file holding a [`Tool`] implementation. It never sees the
 //! server's socket, the request ids or the MCP transport. Registering a tool
 //! is one entry in the `routes` of its group, such as `actions` or `read`, which
-//! [`routes`] joins, or for a tool without a group in [`routes`] itself.
+//! [`routes`] joins.
 
 #[macro_use]
 mod target;
