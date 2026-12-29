@@ -765,7 +765,7 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
             None => Ok(Binding::ZoomPane(target(scanned)?)),
         };
     };
-    let cells = count_up_to(spec, count.map(String::as_str), MAX_RESIZE)?;
+    let cells = count_up_to(spec, "N", count.map(String::as_str), MAX_RESIZE)?;
     Ok(Binding::ResizePane {
         target: target(scanned)?,
         direction,
@@ -774,17 +774,21 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
 }
 
 /// The count `text` gives, from 1 to `max`, or 1 when it is not given.
-pub(super) fn count_up_to<T>(spec: &Spec, text: Option<&str>, max: T) -> Result<T, CommandLineError>
+/// `flag` is the flag that takes the count, or the count's name in the
+/// command's usage.
+pub(super) fn count_up_to<T>(
+    spec: &Spec,
+    flag: &'static str,
+    text: Option<&str>,
+    max: T,
+) -> Result<T, CommandLineError>
 where
-    T: FromStr + PartialOrd + From<u8>,
+    T: FromStr + PartialOrd + From<u8> + Display,
 {
     let Some(text) = text else {
         return Ok(T::from(1));
     };
-    text.parse()
-        .ok()
-        .filter(|count| (T::from(1)..=max).contains(count))
-        .ok_or_else(|| spec.bad(text))
+    spec.number_in(flag, text, "a number", &(T::from(1)..=max))
 }
 
 /// `send-keys [-l] [-t PANE] KEY...`: arguments that name keys are keys unless
@@ -1336,14 +1340,6 @@ mod tests {
             argument: argument.to_owned(),
         };
         assert_eq!(
-            parse_command("resize-pane -U 0"),
-            Err(bad("resize-pane", "0"))
-        );
-        assert_eq!(
-            parse_command("resize-pane -U 1001"),
-            Err(bad("resize-pane", "1001"))
-        );
-        assert_eq!(
             parse_command("select-window -t"),
             Err(CommandLineError::MissingArgument {
                 command: "select-window",
@@ -1397,6 +1393,23 @@ mod tests {
         assert_eq!(
             parse_command("kill-server now"),
             Err(bad("kill-server", "now"))
+        );
+    }
+
+    #[test]
+    fn a_bad_resize_count_is_refused_with_the_range() {
+        let message = |line: &str| parse_command(line).unwrap_err().to_string();
+        for bad in ["0", "1001", "70000", "x"] {
+            assert_eq!(
+                message(&format!("resize-pane -U {bad}")),
+                format!(
+                    "invalid argument {bad:?} for resize-pane N: expected a number from 1 to 1000"
+                )
+            );
+        }
+        assert_eq!(
+            message("resize-pane -Z 5"),
+            "invalid argument \"5\" for resize-pane"
         );
     }
 
