@@ -1574,9 +1574,10 @@ show asks for it (mode 1003)) and the server acts on it:
   and the other end stays. From a cell midway, the end the selection began at
   moves. The cells of both ends count, also the one emacs keys do not copy, and
   in a rectangle every column from one side to the other. A selected word or
-  line is adjusted by character. The blanks after the last selected line's text
-  do not count, nor does the right half of the selection's last wide character
-  with no rectangle. A drag that begins anywhere else starts a new selection.
+  line is adjusted by character. Selected lines end at the cell just after the
+  last one's text: the blanks beyond it do not count. With no rectangle, nor
+  does the right half of a wide character the selection's last end is on. A
+  drag that begins anywhere else starts a new selection.
 - Releasing the button copies the selection as `copy-selection-and-cancel`
   does: into a new buffer and to your terminal's clipboard unless
   `set-clipboard = "off"`, and copy mode ends. A click with no drag copies
