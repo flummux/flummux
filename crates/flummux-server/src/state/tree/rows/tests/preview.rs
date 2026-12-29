@@ -275,7 +275,12 @@ fn looking_changes_nothing() {
     let seen = |h: &Harness| {
         let window = h.window_of(2);
         let sizes = (h.pane(2).size, h.pane(2).screen.size());
-        (sizes, window.active, window.highlighted, h.window_focus(0))
+        (
+            sizes,
+            window.active,
+            window.flagged(false),
+            h.window_focus(0),
+        )
     };
     let before = seen(&h);
     assert_eq!(before.0.0, Size::new(80, 24), "hidden, so not fitted yet");

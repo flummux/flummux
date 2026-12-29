@@ -2321,9 +2321,12 @@ killing a session.
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** A highlight pulses the pane's
   border, ripples from its edge (inward across its cells by default, so a lone
-  or zoomed pane, which has no border, still shows it), and flags a window
-  other than its session's active one with `^` in the status bar until a
-  client shows it, since a pulse nobody sees draws no eye. The ripple only
+  or zoomed pane, which has no border, still shows it), and, when the pane is
+  not on show, because its window is not its session's active one or another
+  pane is zoomed over it, flags its window with `^` in the status bar until a
+  client shows the pane, since a pulse nobody sees draws no eye. The flag is
+  the window's: when the pane closes or moves to another window, it stays
+  until a client shows the window. The ripple only
   ever tints cells' background: by default only the pane's own cells, and the
   cells of the panes around it only when the person opts in with
   `highlight-ripple-direction`, never over a border. Only a requested
@@ -2337,9 +2340,10 @@ killing a session.
   request runs at least two ticks, because a tick already queued when it
   arrives can use one up before the first frame. Every pulse, an agent's
   typing pulse included, also ends by the clock, because ticks can be dropped
-  and stop while every pulse is in a hidden window, behind a zoomed pane, or a
-  typing pulse in a window that shows no border: without that it would appear
-  long after its time, when the pane is next shown or gets a border.
+  and stop while every pulse is in a hidden window, behind a zoomed pane, or
+  in a window that shows no border and not a request that ripples inward:
+  without that it would appear long after its time, when the pane is next
+  shown or gets a border.
   With the bound of 5 per 60 s, one agent can never keep a border pulsing, as
   5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second

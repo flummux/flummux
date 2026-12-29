@@ -316,7 +316,7 @@ pub(in crate::state) fn window_row(
         active: session.active == window.id,
         last: session.last_windows.previous() == Some(window.id),
         zoomed: window.zoomed,
-        highlighted: window.highlighted && session.active != window.id,
+        highlighted: window.flagged(session.active == window.id),
         panes: window.panes.len(),
         size: window.layout.size(),
         agent_state: agents.map(PaneAgent::shown).min(),

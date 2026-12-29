@@ -76,33 +76,34 @@ impl State {
         }
         let ticks = ticks_for(ms).max(MIN_HIGHLIGHT_TICKS);
         self.start_mark(pane, Cause::Asked, ticks);
-        self.flag_hidden_window(pane);
+        self.flag_unless_shown(pane);
         if let Some(agent) = actor.agent() {
             self.highlights.record(agent, self.clock.now());
         }
         Ok(Outcome::PaneHighlighted)
     }
 
-    /// Flags the window `pane` is in, unless it is its session's active
-    /// window, and has the session's bar drawn again.
-    fn flag_hidden_window(&mut self, pane: PaneId) {
+    /// Flags the window `pane` is in, unless the pane is on show to whoever
+    /// views its session, and has the session's bar drawn again.
+    fn flag_unless_shown(&mut self, pane: PaneId) {
         let Some(loc) = self.locate(pane) else {
             return;
         };
         let Some(session) = self.sessions.get_mut(&loc.session) else {
             return;
         };
-        if session.active == loc.window {
+        if session.shows(pane) {
             return;
         }
         if let Some(window) = session.windows.get_mut(&loc.window) {
-            window.highlighted = true;
+            window.flag_for(pane);
             session.dirty = true;
         }
     }
 
-    /// Clears the flag of each session's active window, in each session an
-    /// attached client shows. A session no client shows keeps its flags.
+    /// Clears the flag of each session's active window, but for panes behind
+    /// its zoomed one, in each session an attached client shows. A session no
+    /// client shows keeps its flags.
     pub(super) fn clear_shown_flags(&mut self) {
         let shown: HashSet<SessionId> = self.viewed_sessions().collect();
         for session in self.sessions.values_mut() {
@@ -110,7 +111,7 @@ impl State {
                 continue;
             }
             if let Some(window) = session.windows.get_mut(&session.active) {
-                window.highlighted = false;
+                window.seen();
             }
         }
     }
@@ -135,7 +136,7 @@ impl State {
 mod tests {
     use flummux_protocol::Color;
 
-    use flummux_config::InputMode;
+    use flummux_config::{InputMode, Options, PulseEffect, RippleDirection};
     use flummux_protocol::Size;
 
     use super::super::harness::{
@@ -146,7 +147,9 @@ mod tests {
 
     use super::*;
     use crate::clock::Clock;
-    use crate::command::{Axis, CommandError, CommandKind, Outcome, PaneFields, WindowTarget};
+    use crate::command::{
+        Axis, CommandError, CommandKind, Outcome, PaneFields, PaneTarget, WindowTarget,
+    };
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::{Cue, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
@@ -480,14 +483,19 @@ mod tests {
     }
 
     #[test]
-    fn a_typing_pulse_without_a_border_shows_on_one_until_its_time_is_up() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.state.restart_pulse(P0);
-        pass(&mut h, 2_000);
-        h.split(0, Axis::LeftRight, false);
-        assert!(h.state.is_animating());
-        assert_eq!(h.border(P0).map(|pulse| pulse.cue), Some(Cue::Mark));
-        assert_ends_drawn(&mut h, P0, 1_000);
+    fn a_pulse_with_nothing_to_draw_on_shows_on_a_split_until_its_time_is_up() {
+        let (mut typed, _rx) = Harness::viewing(INPUT_BACKLOG);
+        typed.state.restart_pulse(P0);
+        let (mut asked, _rx) = Harness::viewing_options(outward);
+        asked.run(human(1), highlight(P0, None)).unwrap();
+        for (mut h, cue) in [(typed, Cue::Mark), (asked, Cue::Request)] {
+            pass(&mut h, 2_000);
+            h.split(0, Axis::LeftRight, false);
+            assert!(h.state.is_animating());
+            let shown = h.border(P0).map(|pulse| (pulse.cue, pulse.age));
+            assert_eq!(shown, Some((cue, 0)), "from its beginning");
+            assert_ends_drawn(&mut h, P0, 1_000);
+        }
     }
 
     #[test]
@@ -500,7 +508,7 @@ mod tests {
 
     /// Whether window `window` of session `$0` carries the highlight flag.
     fn flagged(h: &Harness, window: WindowId) -> bool {
-        h.session(0).windows[&window].highlighted
+        !h.session(0).windows[&window].unseen_highlights.is_empty()
     }
 
     /// Client 1 viewing session `$0` with a second window open and shown,
@@ -527,10 +535,13 @@ mod tests {
     }
 
     #[test]
-    fn highlighting_the_shown_window_flags_nothing() {
+    fn highlighting_a_pane_on_show_flags_nothing() {
         let (mut h, _rx) = Harness::viewing_pair();
         h.run(human(1), highlight(P1, None)).unwrap();
         assert!(!flagged(&h, WindowId(0)));
+        h.zoom();
+        h.run(human(1), highlight(P0, None)).unwrap();
+        assert!(!flagged(&h, WindowId(0)), "the zoomed pane is on show");
     }
 
     #[test]
@@ -542,10 +553,17 @@ mod tests {
         let shown = &rows[0].window;
         assert!(
             shown.active && !shown.highlighted,
-            "a shown window is never flagged"
+            "a window that shows its pane is not flagged"
         );
         h.state.render_dirty();
         assert!(!flagged(&h, WindowId(0)));
+    }
+
+    /// Asserts that a person showing window `@0` takes its flag away.
+    fn assert_showing_unflags(h: &mut Harness) {
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        h.state.render_dirty();
+        assert!(!flagged(h, WindowId(0)));
     }
 
     #[test]
@@ -558,9 +576,7 @@ mod tests {
             flagged(&h, WindowId(0)),
             "it waits for the window to be shown"
         );
-        h.run(human(1), select_window(WindowId(0))).unwrap();
-        h.state.render_dirty();
-        assert!(!flagged(&h, WindowId(0)));
+        assert_showing_unflags(&mut h);
     }
 
     #[test]
@@ -575,6 +591,188 @@ mod tests {
         h.attach(1, None).unwrap();
         h.state.render_dirty();
         assert!(!flagged(&h, WindowId(0)));
+    }
+
+    /// Client 1 viewing session `$0`, its panes `%0 | %1` with `%0` zoomed,
+    /// and `%1`, behind it, highlighted for half a second.
+    fn highlight_behind_zoom() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_pair();
+        h.zoom();
+        h.state.render_dirty();
+        h.run(human(1), highlight(P1, Some(500))).unwrap();
+        (h, rx)
+    }
+
+    /// The `highlighted` of window `@0`'s row in a listing.
+    fn listed_flag(h: &Harness) -> bool {
+        h.state.status_rows(SessionId(0), PaneFields::NONE)[0]
+            .window
+            .highlighted
+    }
+
+    fn zoom_on(pane: Option<PaneId>) -> Command {
+        Command::ZoomPane {
+            window: WindowId(0),
+            pane,
+        }
+    }
+
+    #[test]
+    fn highlighting_a_pane_behind_a_zoomed_one_flags_the_window() {
+        let (mut h, _rx) = highlight_behind_zoom();
+        assert!(h.take_dirty(0), "the bar is drawn again");
+        assert!(listed_flag(&h));
+        assert!(!h.state.is_animating(), "the flag needs no ticks");
+        h.state.render_dirty();
+        pass(&mut h, 500);
+        h.state.render_dirty();
+        assert_eq!(h.pane(1).asked, None);
+        assert!(listed_flag(&h), "it outlives the highlight");
+    }
+
+    #[test]
+    fn the_flag_of_a_pane_behind_a_zoomed_one_clears_once_it_is_on_show() {
+        let unzoom = [zoom_on(None)];
+        let zoom_onto_it = [zoom_on(None), zoom_on(Some(P1))];
+        let select = [Command::SelectPane {
+            window: WindowId(0),
+            origin: None,
+            target: PaneTarget::Id(P1),
+        }];
+        for shows_it in [&unzoom[..], &zoom_onto_it, &select] {
+            let (mut h, _rx) = highlight_behind_zoom();
+            assert!(listed_flag(&h));
+            for cmd in shows_it {
+                h.run(human(1), cmd.clone()).unwrap();
+            }
+            assert!(!listed_flag(&h), "{shows_it:?}");
+            h.state.render_dirty();
+            assert!(!flagged(&h, WindowId(0)), "{shows_it:?}");
+        }
+    }
+
+    #[test]
+    fn showing_a_window_keeps_the_flag_of_a_pane_behind_its_zoomed_one() {
+        let (mut h, _rx) = highlight_behind_zoom();
+        h.run(human(1), highlight(P0, None)).unwrap();
+        h.new_window(0, true);
+        h.state.render_dirty();
+        assert!(listed_flag(&h), "hidden window");
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        h.state.render_dirty();
+        assert!(listed_flag(&h), "its pane is still hidden");
+        h.zoom();
+        h.state.render_dirty();
+        assert!(!flagged(&h, WindowId(0)));
+    }
+
+    #[test]
+    fn the_flag_left_by_a_pane_that_is_gone_clears_when_its_zoomed_window_is_shown() {
+        let close = Command::KillPane { pane: P1 };
+        let move_away = Command::BreakPane {
+            pane: P1,
+            to: None,
+            focus: false,
+        };
+        for leaves in [close, move_away] {
+            let (mut h, _rx) = Harness::viewing_three_panes();
+            h.new_window(0, true);
+            h.run(human(1), highlight(P1, None)).unwrap();
+            h.run(human(1), leaves).unwrap();
+            h.zoom();
+            h.state.render_dirty();
+            assert!(listed_flag(&h), "the flag is the window's");
+            assert_showing_unflags(&mut h);
+        }
+    }
+
+    #[test]
+    fn a_window_nobody_views_forgets_highlighted_panes_that_are_gone() {
+        let mut h = Harness::with_session();
+        for _ in 0..3 {
+            let pane = h.split(0, Axis::LeftRight, false);
+            h.new_window(0, true);
+            h.run(human(0), highlight(pane, None)).unwrap();
+            h.run(human(0), Command::KillPane { pane }).unwrap();
+            assert!(flagged(&h, WindowId(0)), "the flag is the window's");
+            h.run(human(0), select_window(WindowId(0))).unwrap();
+        }
+        assert_eq!(
+            h.session(0).windows[&WindowId(0)].unseen_highlights.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_session_no_client_views_flags_a_pane_behind_a_zoomed_one() {
+        let mut h = Harness::with_session();
+        h.split(0, Axis::LeftRight, false);
+        h.run(human(0), zoom_on(None)).unwrap();
+        h.run(human(0), highlight(P1, None)).unwrap();
+        assert!(listed_flag(&h));
+        let _rx = h.client(1, 80, 24);
+        h.attach(1, None).unwrap();
+        h.state.render_dirty();
+        assert!(listed_flag(&h), "the client sees only the zoomed pane");
+    }
+
+    /// The ripple moves only outward.
+    fn outward(options: &mut Options) {
+        options.highlight_ripple_direction = RippleDirection::Out;
+    }
+
+    /// The pulse only fades the border.
+    fn no_ripple(options: &mut Options) {
+        options.pane_highlight_pulse = vec![PulseEffect::Colour];
+    }
+
+    /// Highlights `%0` for the default time and asserts that it asks for no
+    /// ticks.
+    fn assert_asks_for_no_ticks(h: &mut Harness) {
+        h.run(human(1), highlight(P0, None)).unwrap();
+        h.take_dirty(0);
+        assert!(!h.state.is_animating());
+        h.state.tick();
+        assert!(!h.take_dirty(0), "a tick draws nothing");
+    }
+
+    #[test]
+    fn a_request_with_nothing_to_draw_asks_for_no_ticks_and_ends_by_the_clock() {
+        for options in [outward, no_ripple] {
+            let (mut h, _rx) = Harness::viewing_options(options);
+            assert_asks_for_no_ticks(&mut h);
+            pass(&mut h, 3_000);
+            assert_eq!(h.pane(0).asked, None);
+        }
+    }
+
+    #[test]
+    fn a_request_on_a_zoomed_pane_with_nothing_to_draw_asks_for_no_ticks() {
+        for options in [outward, no_ripple] {
+            let (mut h, _rx) = Harness::viewing_options(options);
+            h.split(0, Axis::LeftRight, false);
+            h.zoom();
+            assert_asks_for_no_ticks(&mut h);
+            h.zoom();
+            assert!(h.state.is_animating(), "a border is on show");
+        }
+    }
+
+    #[test]
+    fn a_request_that_ripples_inward_too_keeps_its_ticks_without_a_border() {
+        let (mut h, _rx) = Harness::viewing_options(|options| {
+            options.highlight_ripple_direction = RippleDirection::Both;
+        });
+        h.run(human(1), highlight(P0, None)).unwrap();
+        assert!(h.state.is_animating());
+    }
+
+    #[test]
+    fn a_reload_that_turns_the_ripple_inward_brings_the_ticks_back() {
+        let (mut h, _rx) = Harness::viewing_options(outward);
+        assert_asks_for_no_ticks(&mut h);
+        h.state.apply_config(config_from(""));
+        assert!(h.state.is_animating());
     }
 
     #[test]
