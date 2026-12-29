@@ -360,10 +360,10 @@ pub enum Command {
     BreakPane {
         /// The pane to move.
         pane: PaneId,
-        /// The session the new window is made in. `None` is the pane's own,
+        /// The session the pane's window is then in. `None` is the pane's own,
         /// and then a window's only pane is refused.
         to: Option<SessionId>,
-        /// Whether the new window becomes the session's active window.
+        /// Whether that window becomes the session's active window.
         focus: bool,
     },
     /// Move a pane beside another, in its own window or any other, splitting

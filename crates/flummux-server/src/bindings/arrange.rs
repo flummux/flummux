@@ -38,7 +38,7 @@ pub(crate) enum Arrange {
         /// The pane that moves, to the current session; the active pane, in
         /// its own session, when `None`.
         source: Option<PaneRef>,
-        /// Whether the new window becomes the active one (no `-d`).
+        /// Whether the pane's window becomes the active one (no `-d`).
         focus: bool,
     },
     /// `join-pane`: move one pane beside another.
