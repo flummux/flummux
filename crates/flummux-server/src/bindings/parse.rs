@@ -39,9 +39,6 @@ const DIRECTIONS: [(&str, Direction); 4] = [
     ("-R", Direction::Right),
 ];
 
-/// The most cells one `resize-pane` may move a border by.
-const MAX_RESIZE: u16 = 1000;
-
 /// Why a command line was not understood.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CommandLineError {
@@ -773,7 +770,7 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
             None => Ok(Binding::ZoomPane(target(scanned)?)),
         };
     };
-    let cells = count_up_to(spec, "N", count, MAX_RESIZE)?;
+    let (direction, cells) = resize_by(spec, direction, count)?;
     Ok(Binding::ResizePane {
         target: target(scanned)?,
         direction,
@@ -781,22 +778,35 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
     })
 }
 
-/// The count `text` gives, from 1 to `max`, or 1 when it is not given.
-/// `flag` is the flag that takes the count, or the count's name in the
-/// command's usage.
-pub(super) fn count_up_to<T>(
+/// The way and the cells a `resize-pane` towards `direction` moves a border
+/// with the count `text`, or by 1 when it is not given. A negative count moves
+/// it the other way. No window is wider than [`u16::MAX`], so that is as far
+/// as any count goes. Blanks before the count are not part of it, nor of the
+/// error that names it.
+///
+/// # Errors
+///
+/// [`CommandLineError::BadValue`] for a `text` that is not an [`i32`].
+fn resize_by(
     spec: &Spec,
-    flag: &'static str,
+    direction: Direction,
     text: Option<&str>,
-    max: T,
-) -> Result<T, CommandLineError>
-where
-    T: FromStr + PartialOrd + From<u8> + Display,
-{
+) -> Result<(Direction, u16), CommandLineError> {
     let Some(text) = text else {
-        return Ok(T::from(1));
+        return Ok((direction, 1));
     };
-    spec.number_in(flag, text, "a number", &(T::from(1)..=max))
+    let count = spec.number_in(
+        "N",
+        text.trim_ascii_start(),
+        "a number",
+        &(i32::MIN..=i32::MAX),
+    )?;
+    let way = if count < 0 {
+        direction.opposite()
+    } else {
+        direction
+    };
+    Ok((way, u16::try_from(count.unsigned_abs()).unwrap_or(u16::MAX)))
 }
 
 /// `send-keys [-l] [-t PANE] KEY...`: arguments that name keys are keys unless
@@ -1451,13 +1461,47 @@ mod tests {
     }
 
     #[test]
+    fn a_resize_takes_the_counts_tmux_takes() {
+        use Direction::{Down, Left, Right, Up};
+        for (count, direction, cells) in [
+            ("0", Up, 0),
+            ("1001", Up, 1001),
+            ("65535", Up, u16::MAX),
+            ("65536", Up, u16::MAX),
+            ("2147483647", Up, u16::MAX),
+            ("-5", Down, 5),
+            ("-0", Up, 0),
+            ("-2147483648", Down, u16::MAX),
+            ("+5", Up, 5),
+            ("05", Up, 5),
+            ("'      5'", Up, 5),
+        ] {
+            let line = format!("resize-pane -U {count}");
+            assert_eq!(
+                parse_command(&line),
+                Ok(Binding::resizing(direction, cells)),
+                "{line}"
+            );
+        }
+        for (flag, direction) in [("-D", Up), ("-L", Right), ("-R", Left)] {
+            let line = format!("resize-pane {flag} -2");
+            assert_eq!(
+                parse_command(&line),
+                Ok(Binding::resizing(direction, 2)),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn a_bad_resize_count_is_refused_with_the_range() {
         let message = |line: &str| parse_command(line).unwrap_err().to_string();
-        for bad in ["0", "1001", "70000", "x"] {
+        for bad in ["x", "", "5.5", "10%", "5 ", "2147483648", "-2147483649"] {
             assert_eq!(
-                message(&format!("resize-pane -U {bad}")),
+                message(&format!("resize-pane -U '{bad}'")),
                 format!(
-                    "invalid argument {bad:?} for resize-pane N: expected a number from 1 to 1000"
+                    "invalid argument {bad:?} for resize-pane N: expected a number from \
+                     -2147483648 to 2147483647"
                 )
             );
         }

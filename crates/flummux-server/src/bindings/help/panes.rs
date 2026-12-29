@@ -154,7 +154,10 @@ pub(in crate::bindings) const RESIZE_PANE: HelpText = HelpText {
         ("-D", "Move its border down"),
         ("-L", "Move its border left"),
         ("-R", "Move its border right"),
-        ("N", "By how many cells: 1 to 1000 (default: 1)"),
+        (
+            "N",
+            "By how many cells (default: 1); a negative count goes the other way",
+        ),
         (
             "-Z",
             "Give it the whole window, or give the others their places back",
