@@ -516,8 +516,10 @@ resize can clear only what is on the screen, so half of a wrapped prompt left
 in history would come back as a stale line when the pane grows.
 
 When the pane gets wider again, the lines that narrowing moved into history come
-back first and then those blank rows, so the screen is as it was. Older lines
-come down only for rows that are free after that, as in tmux. A line that
+back first and then those blank rows, so the screen is as it was. Blank rows
+do not hold back text that was in history at the wider width: it can go back
+there when the pane gets narrower still, even with some left. Older lines come
+down only for rows that are free after that, as in tmux. A line that
 scrolls off in between uses up one of the blank rows, since the wider pane would
 have had room for it. Rows that the program frees while the pane is narrow stay
 blank when it gets wider again.

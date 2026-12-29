@@ -19,11 +19,12 @@
 //! keeps its row and stops at the last column. Lines in history when the
 //! screen was last cleared stay there: blank rows at the bottom make up for
 //! the rows a join frees (X39). Narrowing puts the rows it adds on the blank
-//! rows under the cursor, and only then pushes lines into history (X46),
-//! but never the start of the cursor's own line while a row under the
-//! cursor can go instead (X53). What it takes that way is lent: the history
-//! remembers how many rows, with text or not, and which cell was the first
-//! on the screen, and widening puts the screen back from that (X52).
+//! rows under the cursor, and only then pushes text into history that was on
+//! the screen at the wider width (X46), but never the start of the cursor's
+//! own line while a row under the cursor can go instead (X53). What it
+//! takes that way is lent: the history remembers how many rows, with text
+//! or not, and which cell was the first on the screen, and widening puts
+//! the screen back from that (X52).
 //!
 //! In one column a wide character is a cell with no spacer after it. The
 //! spacer comes back when the screen widens (X2).
@@ -224,11 +225,11 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
 /// from it they get them back (X2). The cursors stay on their characters, and
 /// one waiting to wrap after a wide character waits after its spacer.
 ///
-/// Narrowing pushes lines into history only once it has taken every blank row
-/// under the cursor, and widening leaves none under such lines ([`bring_home`]).
-/// Where there are both all the same, the program has freed the rows since, so
-/// before a narrower width the screen as it is becomes what belongs on the
-/// screen (X52).
+/// Narrowing pushes lines that were on the screen at the wider width into
+/// history only once it has taken every blank row under the cursor, and
+/// widening leaves none under such lines ([`bring_home`]). Where there are both
+/// all the same, the program has freed the rows since, so before a narrower
+/// width the screen as it is becomes what belongs on the screen (X52).
 fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Vec<Vec<Slot>>) {
     let rows = usize::from(screen.grid.rows());
     let settled = screen.history.settled();
