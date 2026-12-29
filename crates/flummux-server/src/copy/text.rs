@@ -116,14 +116,19 @@ impl CopyMode {
     }
 
     /// From the cursor to the end of its logical line, with no newline,
-    /// built only until it is longer than `limit` bytes.
+    /// built only until it is longer than `limit` bytes. A wide character
+    /// the cursor is on is included, whichever half that is.
     pub(crate) fn end_of_line_text(&self, limit: usize) -> String {
         let mut text = Text::new(limit);
         let end = Pos {
             line: self.logical(self.cursor.line).end - 1,
             col: u16::MAX,
         };
-        self.push_range(&mut text, self.cursor, end);
+        let start = Pos {
+            col: self.off_spacer(self.cursor.line, self.cursor.col),
+            ..self.cursor
+        };
+        self.push_range(&mut text, start, end);
         text.out
     }
 

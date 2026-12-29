@@ -285,7 +285,8 @@ impl CopyMode {
     /// moves; any other action runs once. Copies copy nothing themselves:
     /// they give the text, built only until it is longer than `limits`
     /// allow. With `-e`, scrolling down to the bottom ends copy mode. An
-    /// action that ends a rectangle brings a cursor past the text back to it.
+    /// action that ends a rectangle brings a cursor past the text back to it,
+    /// and one on the right half of a wide character to its left.
     pub(crate) fn act(
         &mut self,
         action: CopyAction,

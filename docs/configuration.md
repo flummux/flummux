@@ -625,7 +625,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   character, so neither a short line nor a wide character narrows it, and
   `end-of-line` goes to that edge; when the rectangle ends the cursor goes back
   to the text, and to the character's left half. As in tmux, a wide character is
-  in a rectangle when its left half is.
+  in a rectangle when its left half is. Unlike in tmux, `copy-end-of-line` with
+  the cursor on a right half copies that character too.
   `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the

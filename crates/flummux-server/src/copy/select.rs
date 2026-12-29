@@ -91,8 +91,9 @@ impl CopyMode {
         self.move_to(end, ctx);
     }
 
-    /// Drops the selection, and moves a cursor past the text back to it.
-    /// The rectangle setting stays.
+    /// Drops the selection, and moves a cursor past the text back to it, or
+    /// one on the right half of a wide character to its left. The rectangle
+    /// setting stays.
     pub(crate) fn clear_selection(&mut self, ctx: &Ctx<'_>) {
         self.selection = None;
         self.selections += 1;

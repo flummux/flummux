@@ -179,6 +179,18 @@ fn a_wide_character_is_in_a_rectangle_when_its_left_half_is() {
 }
 
 #[test]
+fn copying_to_the_lines_end_keeps_the_wide_character_the_cursor_is_on() {
+    let output = "abcdefgh\r\n漢字a".as_bytes();
+    for keys in KEYS {
+        for (col, want) in [(1, "漢字a"), (2, "字a"), (3, "字a"), (4, "a")] {
+            let c = rect_of(12, output, keys, (0, 0), (1, col));
+            assert_eq!(c.cursor(), at(1, col), "{keys:?}");
+            assert_eq!(c.end_of_line_text(usize::MAX), want, "{col}, {keys:?}");
+        }
+    }
+}
+
+#[test]
 fn motions_from_the_right_half_of_a_wide_character_in_a_rectangle() {
     use Motion::{CursorLeft, CursorRight, HistoryBottom, NextWord, NextWordEnd, PreviousWord};
     let last: &[u8] = "abcdefgh\r\nabcdefgh\r\n漢字".as_bytes();
