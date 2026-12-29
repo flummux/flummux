@@ -79,7 +79,9 @@ impl State {
         }
         let size = self.session(to)?.size;
         let mut broken = if alone {
-            self.window_leaving(from)?
+            self.take_window(from)
+                .map(|(window, _)| window)
+                .ok_or(CommandError::WindowNotFound(from.window))?
         } else {
             let old = self
                 .window_mut(from)
@@ -141,17 +143,6 @@ impl State {
         Ok(())
     }
 
-    /// Takes the window at `loc` out of its session for another one. If it
-    /// was shown it gives way first ([`give_way`]).
-    fn window_leaving(&mut self, loc: PaneLoc) -> Result<Window, CommandError> {
-        let gone = CommandError::WindowNotFound(loc.window);
-        let session = self.session_mut(loc.session)?;
-        if let Some(index) = session.windows.get(&loc.window).map(|w| w.index) {
-            give_way(session, loc.window, index);
-        }
-        self.take_window(loc).map(|(window, _)| window).ok_or(gone)
-    }
-
     pub(super) fn select_window(
         &mut self,
         session: SessionId,
@@ -184,11 +175,10 @@ impl State {
     }
 
     /// Takes the window at `loc` out of its session, leaving the indices of
-    /// the rest as they are. If it was active, the session falls back to the
-    /// window used most recently that is still open, otherwise the nearest
-    /// lower index, otherwise the nearest higher one; with no windows left
-    /// the session ends. Returns the window and whether the session ended,
-    /// or `None` if there is no such window.
+    /// the rest as they are. If it was active, the session shows what
+    /// [`give_way`] picks; with no windows left the session ends. Returns the
+    /// window and whether the session ended, or `None` if there is no such
+    /// window.
     fn take_window(&mut self, loc: PaneLoc) -> Option<(Window, bool)> {
         let Some(session) = self.sessions.get_mut(&loc.session) else {
             tracing::warn!(session = %loc.session, "closing a window of a missing session");
@@ -202,21 +192,15 @@ impl State {
             self.end_session(loc.session);
             return Some((removed, true));
         }
-        let nearest = nearest_index(session, removed.index);
-        leave_focus(
-            &mut session.active,
-            &mut session.last_windows,
-            removed.id,
-            nearest,
-        );
+        give_way(session, removed.id, removed.index);
         session.dirty = true;
         Some((removed, false))
     }
 }
 
-/// Forgets `window`, which leaves the index `old`. If it was shown, the one
-/// used before it is, or with none the nearest below `old`, else the highest,
-/// which may be `window` itself, as in tmux.
+/// Forgets `window`, which leaves the index `old` or has closed. If it was
+/// shown, the one used before it is, or with none the nearest below `old`,
+/// else the highest, which may be `window` itself, as in tmux.
 fn give_way(session: &mut Session, window: WindowId, old: u32) {
     let nearest = session
         .windows
@@ -266,21 +250,6 @@ fn lowest_free_index(session: &Session, base: u32) -> Option<u32> {
     (base..=u32::MAX)
         .chain(0..base)
         .find(|index| !used.contains(index))
-}
-
-/// The window with the nearest index below `index`, otherwise the nearest
-/// above it.
-fn nearest_index(session: &Session, index: u32) -> Option<WindowId> {
-    let windows = || session.windows.values();
-    windows()
-        .filter(|w| w.index < index)
-        .max_by_key(|w| w.index)
-        .or_else(|| {
-            windows()
-                .filter(|w| w.index > index)
-                .min_by_key(|w| w.index)
-        })
-        .map(|w| w.id)
 }
 
 /// The window of `session` that `target` names. Stepping through a
@@ -501,9 +470,27 @@ mod tests {
     }
 
     #[test]
-    fn without_a_lower_index_the_nearest_higher_one_is_selected() {
-        let (mut h, _rx) = gapped();
-        assert_eq!(h.active_after_exit(P0), WindowId(3));
+    fn without_a_lower_index_the_highest_one_is_selected_however_the_window_closes() {
+        let closings: [fn(&mut Harness); 3] = [
+            |h| assert!(!h.state.pane_exited(P0)),
+            |h| assert!(h.run(human(1), kill(0)).is_ok()),
+            |h| {
+                let killed = h.run(human(1), Command::KillWindow { window: W0 });
+                assert_eq!(killed.ok(), Some(Outcome::WindowKilled));
+            },
+        ];
+        for close in closings {
+            let (mut h, _rx) = gapped();
+            close(&mut h);
+            assert_eq!(h.window_focus(0), (W2, None));
+        }
+    }
+
+    #[test]
+    fn renumbering_after_the_lowest_window_closes_shows_the_highest() {
+        let mut h = three_from_one(|o| o.renumber_windows = true);
+        assert_eq!(h.active_after_exit(P0), W2);
+        assert_eq!(indices(&h), [(W1, 1), (W2, 2)]);
     }
 
     #[test]

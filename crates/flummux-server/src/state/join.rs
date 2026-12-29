@@ -300,6 +300,16 @@ mod tests {
     }
 
     #[test]
+    fn joining_away_the_lowest_windows_only_pane_shows_the_highest() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        for _ in 0..3 {
+            h.new_window(0, false);
+        }
+        joins(&mut h, 0, 1, Axis::LeftRight, false);
+        assert_eq!(h.window_focus(0), (WindowId(3), None));
+    }
+
+    #[test]
     fn join_pane_unzooms_both_windows() {
         let (mut h, _rx) = two_windows(false, false);
         h.split(0, Axis::LeftRight, false);
