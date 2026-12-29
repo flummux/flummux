@@ -963,9 +963,10 @@ impl PrefixDecoder {
         self.is_prefix(byte, out) && !self.taker.takes_prefix()
     }
 
-    /// Whether `byte` is a prefix key, the erase byte being Backspace.
+    /// Whether `byte` is a prefix key, the erase byte being Backspace. An
+    /// Escape is not taken for Backspace here, as it may begin another key.
     fn is_prefix(&self, byte: u8, out: &Output<'_>) -> bool {
-        let erases = self.erase == Some(byte);
+        let erases = byte != ESC && self.erase == Some(byte);
         out.keys
             .is_prefix(if erases { flummux_pty::ERASE } else { byte })
     }

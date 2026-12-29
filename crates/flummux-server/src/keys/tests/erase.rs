@@ -101,6 +101,14 @@ fn the_prefix_is_compared_after_the_mapping() {
 }
 
 #[test]
+fn an_arrow_key_is_no_backspace_prefix_where_escape_erases() {
+    let keys = key_table("BSpace", "none", 10, &[]);
+    let mut d = erasing(0x1b);
+    assert_eq!(d.feed(b"\x1b[A", t0(), &keys), [forward(b"\x1b[A")]);
+    assert_eq!(d.feed(b"\x7fq", t0(), &keys), [key("q")]);
+}
+
+#[test]
 fn only_whole_keys_are_mapped() {
     let keys = table();
     let paste = b"\x1b[200~a\x08\x1b[201~";
