@@ -1,8 +1,8 @@
 //! From a binding to what it does, which is a command to run, a question to
-//! ask or nothing: the branch of an `if-pane-command`, the focus a `-t`
-//! target names, and the one conversion that names every binding. All of it
-//! is read from the state on the human's behalf. Key presses, command lines
-//! and `choose-tree` templates all come through here.
+//! ask or nothing: the branch of an `if-pane-command`, the focus a target
+//! names, and the one conversion that names every binding. All of it is read
+//! from the state on the human's behalf. Key presses, command lines and
+//! `choose-tree` templates all come through here.
 
 use super::State;
 use super::prompt::rename_command;
@@ -47,9 +47,9 @@ impl State {
     }
 
     /// Where `binding` acts when it is run from `current`: the focus its
-    /// `-t` target names, or `current` for a binding without one, for an
-    /// [`Arrange`](crate::bindings::Arrange) one and for a `new-window`
-    /// ([`State::aimed_action`]).
+    /// target ([`Binding::target`]) names, or `current` for a binding without
+    /// one, for an [`Arrange`](crate::bindings::Arrange) one and for a
+    /// `new-window` ([`State::aimed_action`]).
     ///
     /// # Errors
     ///
@@ -65,8 +65,7 @@ impl State {
     }
 
     /// What `binding` does when `requester` runs it from `current`: the
-    /// branch an `if-pane-command` takes, aimed at the focus its `-t` target
-    /// names.
+    /// branch an `if-pane-command` takes, aimed at the focus its target names.
     ///
     /// # Errors
     ///
@@ -86,7 +85,7 @@ impl State {
     }
 
     /// What `binding` does when `requester` runs it. `focus` is what
-    /// [`State::aim`] gave for it: where its `-t` target is, except for an
+    /// [`State::aim`] gave for it: where its target is, except for an
     /// [`Arrange`](crate::bindings::Arrange) binding, which can name two
     /// panes, and for a `new-window`, whose target need not exist yet. For
     /// those it is where the command runs, and [`State::arrange_command`] and

@@ -109,7 +109,7 @@ impl State {
     }
 
     /// Who asks for `binding` when the command-line client `client` runs it
-    /// at `focus`, `aimed` at what its `-t` target names: an attached client,
+    /// at `focus`, `aimed` at what its target names: an attached client,
     /// for a command that acts on one, or `client` itself.
     ///
     /// A message, the pane numbers and a tree go to a client of the session
