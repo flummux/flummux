@@ -219,6 +219,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `prompt-user` | `client.prompt` | `id`, `text`, `title`, `options`, `multiple`, `allow_text`, `timeout` (seconds), `wait` (seconds) | Denied: a question takes your keys. See [Asking you a question](#asking-you-a-question) |
 | `await-prompt` | none | `id`, `wait` (seconds) | Always allowed: it only waits for the agent's own question. See [A question that outlives its call](#a-question-that-outlives-its-call) |
 | `withdraw-prompt` | none | `id` | Always allowed: it only takes back the agent's own question |
+| `report-state` | `agent.state` | `state` (`working`, `waiting` or `idle`) | Allowed: it only says what the agent is doing in the pane it runs in. See [What an agent is doing](#what-an-agent-is-doing) |
 | `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
@@ -672,6 +673,12 @@ If a question that has your keys goes away by itself, what you type next goes
 nowhere until you have paused for 0.5 s, so the rest of an answer never runs in
 your shell. A warning's box or a prompt that is up meanwhile still takes its
 keys.
+
+## What an agent is doing
+
+An agent can tell flummux what it is doing with `report-state`. A state is only
+what the agent claims: flummux does not check it and never guesses it from what
+a pane prints.
 
 ## Cancelling and waiting
 

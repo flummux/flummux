@@ -4,7 +4,7 @@
 //! A tool is one file holding a [`Tool`] implementation. It never sees the
 //! server's socket, the request ids or the MCP transport. Registering a tool
 //! is one entry in the `routes` of its group, such as `actions` or `read`, which
-//! [`routes`] joins.
+//! [`routes`] joins, or for a tool without a group in [`routes`] itself.
 
 #[macro_use]
 mod target;
@@ -15,6 +15,7 @@ mod input;
 mod questions;
 mod read;
 mod reply;
+mod report_state;
 mod seconds;
 
 use flummux_protocol::{AgentReply, AgentRequest};
@@ -183,6 +184,7 @@ pub(crate) fn routes() -> Vec<Route> {
     routes.extend(input::routes());
     routes.extend(questions::routes());
     routes.extend(read::routes());
+    routes.push(route::<report_state::ReportState>());
     routes
 }
 
@@ -472,6 +474,7 @@ mod tests {
             ("rename-session", Hints::SETS),
             ("rename-window", Hints::SETS),
             ("source-file", Hints::SETS),
+            ("report-state", Hints::SETS),
             ("new-session", Hints::DESTROYS),
             ("set-option", Hints::DESTROYS),
             ("new-window", Hints::DESTROYS),
