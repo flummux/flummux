@@ -25,6 +25,10 @@
 //! read; no seed reaches it.
 //! X47 (SGR 5 and 6 setting blink) is not read either: the one stream whose
 //! final answer it changes, 34, already has no golden file (X42).
+//! X48 (rows scrolled up in a region ending the line that wrapped below it)
+//! is not read either: it shows only when the columns change, which composed
+//! resizes never do, or when the oracle's ED 2 on the primary screen counts
+//! the wrap mark, which no feed sends (X17).
 
 use flummux_term::char_width;
 

@@ -365,11 +365,19 @@ alacritty before it was removed, pin the behaviour they shared; the places
 where `flummux-term` deliberately differs are tested directly.
 
 A row left by wrapping is joined to the next one: they become one line when
-the pane widens, and copy mode reads across them with no line end. As in
-tmux, the join ends when the next row is scrolled away or deleted, or when one
-sequence clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program then
-draws there, such as a shell's prompt, never joins the output above. Overwriting
-the row, or erasing part of it, keeps the join.
+the pane widens, and copy mode reads across them with no line end. The join ends
+when the next row is scrolled away, and, as in tmux, when it is deleted or when
+one sequence clears all of it (EL, ED, ECH, DCH or DECCOLM), so what a program
+then draws there, such as a shell's prompt, never joins the output above.
+Overwriting the row, or erasing part of it, keeps the join.
+
+The join also ends when rows scroll up inside a region and the next row, below
+the region, stays where it is: a line feed on the region's bottom row, SU or DL.
+The blank row that comes between them is then a line of its own. tmux ends the
+join there only for DL. After a line feed or SU it keeps the blank row when the
+pane widens, but joins it to the line above in copy mode, and joins text drawn
+on it later. A line that itself wraps on the region's bottom row goes on on the
+row that scrolls in, and stays joined.
 
 A character printed in the last column leaves the cursor past it, as in tmux:
 the next one goes to the next row, and clearing to the end (ED 0, EL 0),

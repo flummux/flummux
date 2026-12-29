@@ -17,17 +17,27 @@ use crate::terminal::{CursorState, Emulator, Region};
 /// row. Below the region the cursor stops at the bottom of the screen. A
 /// pending wrap stays pending.
 pub(crate) fn linefeed(emu: &mut Emulator) {
+    if emu.cursor.row + 1 == emu.region.bottom {
+        cut_wrap(emu, emu.region.bottom);
+    }
+    wrap_down(emu);
+}
+
+/// The line feed of a line that wraps: moves as [`linefeed`] does, but the
+/// line goes on on the next row, so it is not cut (X48).
+pub(crate) fn wrap_down(emu: &mut Emulator) {
     let next = emu.cursor.row + 1;
     if next == emu.region.bottom {
-        scroll_up(emu, 1);
+        scroll_region(emu, 1, true);
     } else if next < emu.grid.rows() {
         emu.cursor.row = next;
     }
 }
 
-/// SU, and the scroll of a line feed: moves the scroll region's rows up by
-/// `lines`, filling the bottom with blank rows in the pen's background.
+/// SU: moves the scroll region's rows up by `lines`, filling the bottom with
+/// blank rows in the pen's background.
 pub(crate) fn scroll_up(emu: &mut Emulator, lines: u16) {
+    cut_wrap(emu, emu.region.bottom);
     scroll_region(emu, lines, true);
 }
 
@@ -96,7 +106,8 @@ fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
 
 /// X17, X36: the row the line above `row` wrapped onto was scrolled away,
 /// deleted or cleared, so that line no longer wraps, and a later, unrelated
-/// row never joins it on a resize.
+/// row never joins it on a resize. Or the line's own rows are about to
+/// scroll away from `row`, which stays where it is (X48).
 /// Its padding goes too, where alacritty keeps it and narrowing then wraps
 /// the line again (X31).
 fn cut_wrap(emu: &mut Emulator, row: u16) {
@@ -182,6 +193,7 @@ fn shift_lines(emu: &mut Emulator, count: u16, insert: bool) {
     if insert {
         lower(emu, row, region.bottom, lines);
     } else {
+        cut_wrap(emu, region.bottom);
         lift(emu, row, region.bottom, lines, Lifted::Deleted);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
@@ -354,7 +366,8 @@ fn blank(emu: &Emulator) -> Cell {
 mod tests {
     use flummux_protocol::CellWidth;
 
-    use crate::testing::{at, cell, restored_after_widening, rows, term, text};
+    use crate::Size;
+    use crate::testing::{at, cell, pads, restored_after_widening, rows, term, text};
 
     /// Five full rows of ten columns, `a` to `e`, with no wrap pending.
     const FIVE_ROWS: &[u8] = b"\x1b[1;1Haaaaaaaaaa\x1b[2;1Hbbbbbbbbbb\x1b[3;1Hcccccccccc\
@@ -642,6 +655,93 @@ mod tests {
                 let t = restored_after_widening((1, cols), "中\x1b7", seq);
                 assert_eq!(rows(&t), ["中", "", ""], "{cols} {seq:?}");
             }
+        }
+    }
+
+    /// Each scrolls `abcd` up a row and leaves the `e` it wrapped onto, below
+    /// the region, where it is.
+    const X48_SCROLLS: [&str; 8] = [
+        "\x1b[1;3r\x1b[H\x1b[M",
+        "\x1b[1;3r\x1b[S",
+        "\x1b[1;3r\x1b[3;1H\n",
+        "\x1b[1;3r\x1b[3;1H\x1bD",
+        "\x1b[1;3r\x1b[3;1H\x1bE",
+        "\x1b[2;3r\x1b[2;1H\x1b[M",
+        "\x1b[2;3r\x1b[S",
+        "\x1b[2;3r\x1b[3;1H\n",
+    ];
+
+    /// X48: alacritty keeps the wrap, so widening joins the blank row to
+    /// `abcd` and it disappears.
+    #[test]
+    fn x48_scrolling_a_region_up_ends_the_line_that_wrapped_out_of_it() {
+        for scroll in X48_SCROLLS {
+            for (typed, third) in [("", ""), ("\x1b[3;1Hxy", "xy")] {
+                let bytes = format!("\r\n\r\nabcde{scroll}\x1b[r{typed}");
+                let mut t = term(4, 4, bytes.as_bytes());
+                for cols in [4, 8] {
+                    t.resize(Size::new(cols, 4));
+                    assert_eq!(rows(&t), ["", "abcd", third, "e"], "{bytes:?} at {cols}");
+                }
+            }
+        }
+    }
+
+    /// X48 where the whole region scrolls away: `abcd` is then the newest line
+    /// of history, and does not come back to join the blank top row.
+    #[test]
+    fn x48_scrolling_a_whole_region_away_ends_the_line_it_leaves_in_history() {
+        let mut t = term(4, 4, b"\r\n\r\nabcde\x1b[1;3r\x1b[3S\x1b[r");
+        t.resize(Size::new(8, 4));
+        assert_eq!(rows(&t), ["", "", "", "e"]);
+        t.scroll(1);
+        assert_eq!(rows(&t), ["abcd", "", "", ""]);
+    }
+
+    /// X48 with X31: the padding a wide character left goes with the wrap.
+    #[test]
+    fn x48_the_padding_goes_with_the_wrap() {
+        for scroll in X48_SCROLLS {
+            let mut t = term(4, 4, format!("\r\n\r\nabc界{scroll}\x1b[r").as_bytes());
+            assert!(!pads(&t, 1), "{scroll:?}");
+            for cols in [3, 8] {
+                t.resize(Size::new(cols, 4));
+                assert_eq!(rows(&t), ["", "abc", "", "界"], "{scroll:?} at {cols}");
+            }
+        }
+    }
+
+    /// X48 on the alternate screen, which does not reflow, as copy mode sees it.
+    #[test]
+    fn x48_the_alternate_screen_ends_the_line_too() {
+        for scroll in X48_SCROLLS {
+            let bytes = format!("\x1b[?1049h\x1b[H\r\n\r\nabcde{scroll}");
+            let t = term(4, 4, bytes.as_bytes());
+            assert_eq!(rows(&t), ["", "abcd", "", "e"], "{scroll:?}");
+            assert!(!t.scrollback().wraps(1), "{scroll:?}");
+        }
+    }
+
+    /// The line that wraps at the bottom of a region goes on on the row its own
+    /// scroll blanks, so X48 leaves it joined.
+    #[test]
+    fn a_line_that_wraps_at_the_bottom_of_a_region_stays_joined() {
+        for line in ["abcde", "abc界"] {
+            let bytes = format!("\x1b[4;1Hz\x1b[1;3r\x1b[3;1H{line}\x1b[r");
+            let mut t = term(4, 4, bytes.as_bytes());
+            t.resize(Size::new(8, 4));
+            assert_eq!(rows(&t), ["", "", line, "z"], "{line:?}");
+        }
+    }
+
+    /// X48 for a line that wrapped on the last row, below a region: no row was
+    /// there to go on on, and the one a line feed scrolls in is not it.
+    #[test]
+    fn x48_a_line_feed_on_the_last_row_ends_a_line_that_wrapped_there() {
+        let mut t = term(4, 4, b"\x1b[1;2r\x1b[4;1Habcdef\x1b[r\x1b[4;1H\n");
+        for cols in [4, 8] {
+            t.resize(Size::new(cols, 4));
+            assert_eq!(rows(&t), ["", "", "efcd", ""], "at {cols}");
         }
     }
 }
