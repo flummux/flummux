@@ -184,8 +184,8 @@ pub(crate) struct State {
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
     gone: Vec<ClientId>,
-    /// How many ticks the state has counted: the clock that highlight
-    /// pulses are timed by.
+    /// How many ticks the state has counted: what steps highlight pulses,
+    /// which end by `clock` at the latest.
     tick: u64,
     /// Where the time comes from: of input's arrival, of timers and of a
     /// session's last use.

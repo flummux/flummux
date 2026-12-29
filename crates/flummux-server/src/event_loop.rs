@@ -285,8 +285,8 @@ async fn next_message(
 /// `animating` closes.
 ///
 /// Ticks are offered with `try_send`: a tick that finds the inbox full is
-/// dropped, which only slows the pulse, while waiting could hold up the
-/// messages that do need handling.
+/// dropped, which only makes the pulse less smooth, as it still ends by the
+/// clock, while waiting could hold up the messages that do need handling.
 pub(crate) async fn tick_while_animating(
     inbox: mpsc::Sender<StateMsg>,
     mut animating: watch::Receiver<bool>,
