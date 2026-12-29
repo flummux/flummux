@@ -606,9 +606,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   The wheel over a pane in copy mode scrolls the copy, also on
   the alternate screen and when the program asked for the mouse. No mouse
   report reaches the program, and a click still selects the pane. A left drag
-  selects and its release copies and leaves copy mode, and a double or triple
-  click selects a word or a line, as outside copy mode (see [mouse](#mouse)),
-  also when the program asked for the mouse. The one exception: a program
+  selects, or adjusts the selection it begins on, and its release copies and
+  leaves copy mode. A double or triple click selects a word or a line, as
+  outside copy mode. Both work also when the program asked for the mouse (see
+  [mouse](#mouse)). The one exception: a program
   that heard a press before its pane entered copy mode hears that press's
   release, unless the pane was hidden or respawned meanwhile (see
   [mouse](#mouse)).
@@ -1575,9 +1576,9 @@ show asks for it (mode 1003)) and the server acts on it:
   moves. The cells of both ends count, also the one emacs keys do not copy, and
   in a rectangle every column from one side to the other. A selected word or
   line is adjusted by character. Selected lines end at the cell just after the
-  last one's text: the blanks beyond it do not count. With no rectangle, nor
-  does the right half of a wide character the selection's last end is on. A
-  drag that begins anywhere else starts a new selection.
+  last one's text: the blanks beyond it do not count. Nor does the right half
+  of a wide character whose left half is the selection's last column. A drag
+  that begins anywhere else starts a new selection.
 - Releasing the button copies the selection as `copy-selection-and-cancel`
   does: into a new buffer and to your terminal's clipboard unless
   `set-clipboard = "off"`, and copy mode ends. A click with no drag copies
