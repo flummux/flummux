@@ -41,7 +41,7 @@ impl Size {
 /// Limits on what a terminal keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
-    /// Lines kept in history once they scroll off the top of the screen.
+    /// The most lines kept in history.
     pub history: usize,
 }
 

@@ -71,17 +71,30 @@ enum Lifted {
 
 /// Moves rows `top..bottom` up by `lines`, filling the bottom with blank
 /// rows in the pen's background. On the primary screen, rows
-/// [`Lifted::Scrolled`] off the top row go to history, whatever the region's
-/// bottom. Any others are dropped, which ends the line that wrapped onto the
-/// first of them.
+/// [`Lifted::Scrolled`] off the top go to history, whatever the region
+/// (X49). Those from below the top row go between the lines there and the
+/// screen, which ends the line of history that went on on the top row, and
+/// ends one whose rest is still in the region until that follows. Any others
+/// are dropped. Unless rows went to history from the top row, the line that
+/// wrapped onto the first row lifted ends.
 fn lift(emu: &mut Emulator, top: u16, bottom: u16, lines: u16, lifted: Lifted) {
     let blank = blank(emu);
-    if lifted == Lifted::Scrolled && top == 0 && !emu.modes.alt_screen {
-        let history = &mut emu.history;
-        emu.grid
-            .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
-    } else {
+    if lifted == Lifted::Deleted || emu.modes.alt_screen {
         emu.grid.scroll_up(top, bottom, lines, &blank, drop);
+        cut_wrap(emu, top);
+        return;
+    }
+    let below_top_row = top > 0;
+    let history = &mut emu.history;
+    if below_top_row && let Some(next) = emu.grid.row(top) {
+        history.rejoin(next);
+    }
+    emu.grid
+        .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
+    if below_top_row {
+        if let Some(rest) = emu.grid.shared_rows().nth(usize::from(top)) {
+            history.part(rest);
+        }
         cut_wrap(emu, top);
     }
 }
@@ -366,8 +379,8 @@ fn blank(emu: &Emulator) -> Cell {
 mod tests {
     use flummux_protocol::CellWidth;
 
-    use crate::Size;
     use crate::testing::{at, cell, pads, restored_after_widening, rows, term, text};
+    use crate::{Size, Terminal};
 
     /// Five full rows of ten columns, `a` to `e`, with no wrap pending.
     const FIVE_ROWS: &[u8] = b"\x1b[1;1Haaaaaaaaaa\x1b[2;1Hbbbbbbbbbb\x1b[3;1Hcccccccccc\
@@ -743,5 +756,109 @@ mod tests {
             t.resize(Size::new(cols, 4));
             assert_eq!(rows(&t), ["", "", "efcd", ""], "at {cols}");
         }
+    }
+
+    /// The text of every line of `t`, history first, as copy mode reads it:
+    /// rows joined where one wraps onto the next.
+    fn lines(t: &Terminal) -> Vec<String> {
+        let copy = t.scrollback();
+        let mut lines = vec![String::new()];
+        for row in 0..copy.len() {
+            let cells = copy.cells(row).iter();
+            let shown = cells.filter(|cell| cell.width != CellWidth::WideSpacer);
+            let line = lines.last_mut().unwrap();
+            line.extend(shown.map(|cell| cell.ch));
+            if !copy.wraps(row) && row + 1 < copy.len() {
+                lines.push(String::new());
+            }
+        }
+        lines
+            .iter()
+            .map(|line| line.trim_end().to_owned())
+            .collect()
+    }
+
+    /// X49: a line whose rows leave the region one by one is one line in
+    /// history, as in tmux.
+    #[test]
+    fn x49_a_line_scrolled_out_of_a_region_a_row_at_a_time_stays_whole() {
+        for line in ["abcdef", "abc界", "abcdefghijklmnopqr"] {
+            for scroll in ["\x1b[3S", "\x1b[S\x1b[S\x1b[S", "\x1b[4;1H\n\n\n"] {
+                let bytes = format!("hd\x1b[2;4r\x1b[2;1H{line}{scroll}");
+                let t = term(4, 4, bytes.as_bytes());
+                assert_eq!(lines(&t)[0], line, "{bytes:?}");
+                assert!(lines(&t).contains(&"hd".to_owned()), "{bytes:?}");
+            }
+        }
+    }
+
+    /// X49: tmux joins `abcd` to the row above the region.
+    #[test]
+    fn x49_a_line_half_scrolled_out_of_a_region_does_not_join_the_rows_above_it() {
+        for head in ["hd", ""] {
+            let bytes = format!("{head}\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[r");
+            let mut t = term(4, 4, bytes.as_bytes());
+            for cols in [4, 8] {
+                t.resize(Size::new(cols, 4));
+                assert_eq!(
+                    lines(&t),
+                    ["abcd", head, "ef", "g", ""],
+                    "{head:?} at {cols}"
+                );
+            }
+        }
+    }
+
+    /// X49: the row that `abcd` went on on is another by the time it follows.
+    #[test]
+    fn x49_a_line_does_not_join_a_row_drawn_over_its_rest() {
+        let bytes = b"hd\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[2;1H\x1b[2Kxy\x1b[S";
+        assert_eq!(lines(&term(4, 4, bytes)), ["abcd", "xy", "hd", "g", "", ""]);
+    }
+
+    /// X49: tmux joins `abcd` to `i`, which comes between it and `efgh`.
+    #[test]
+    fn x49_a_line_that_goes_on_on_the_top_row_ends_when_a_region_puts_a_row_between() {
+        let t = term(4, 3, b"abcdefgh\r\ni\r\nj\x1b[2;3r\x1b[S");
+        assert_eq!(lines(&t), ["abcd", "i", "efgh", "j", ""]);
+    }
+
+    /// X49: an edit of the row below the rest of a line does not split it,
+    /// even one that ends the line there, as clearing `ij` does.
+    #[test]
+    fn x49_an_edit_below_the_rest_of_a_line_leaves_the_line_whole() {
+        for edit in ["\x1b[K", "\x1b[2K", "\x1b[J", "\x1b[M", "\x1b[L"] {
+            for (printed, whole) in [("abcdef\r\ng", "abcdef"), ("abcdefghij", "abcdefgh")] {
+                let bytes = format!("hd\r\n{printed}\x1b[2;4r\x1b[S\x1b[3;1H{edit}z\x1b[S");
+                let t = term(4, 4, bytes.as_bytes());
+                assert_eq!(lines(&t)[..3], [whole, "hd", "z"], "{bytes:?}");
+            }
+        }
+    }
+
+    /// X49: a resize ends a half-scrolled line for good, and its marks go to
+    /// no other line: `x` is the newest line once the taller pane has taken
+    /// `abcd` back.
+    #[test]
+    fn x49_a_resize_ends_a_line_half_scrolled_out_of_a_region() {
+        let half = b"x\r\nhd\r\nabcdef\r\ng\x1b[2;4r\x1b[S";
+        for (size, region, expected) in [
+            (Size::new(5, 4), "2;4", ["x", "abcd", "ef", "hd", "g"]),
+            (Size::new(4, 5), "3;5", ["x", "ef", "abcd", "hd", "g"]),
+        ] {
+            let mut t = term(4, 4, half);
+            t.resize(size);
+            t.feed(format!("\x1b[{region}r\x1b[S").as_bytes());
+            assert_eq!(lines(&t)[..5], expected, "{size:?}");
+        }
+    }
+
+    /// X49: a row from above the region ends a half-scrolled line for good,
+    /// even one that reads like its rest, and does not take its marks.
+    #[test]
+    fn x49_a_half_scrolled_line_ends_when_a_row_from_above_the_region_follows_it() {
+        let bytes = b"ef\r\nhd\r\nabcdef\r\ng\x1b[3;5r\x1b[S\x1b[r\x1b[5;1H\n\x1b[2;4r\x1b[S";
+        let t = term(4, 5, bytes);
+        assert_eq!(lines(&t)[..5], ["abcd", "ef", "ef", "hd", "g"]);
     }
 }

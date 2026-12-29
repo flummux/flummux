@@ -396,7 +396,7 @@ fn x31_cut_under(cut: &str) {
 fn x31_il_dl_su_and_sd_take_the_padding_with_the_wrap() {
     x31_cut_under("\x1b[2;1H\x1b[L");
     x31_cut_under("\x1b[2;1H\x1b[M");
-    x31_cut_under("\x1b[2;4r\x1b[S\x1b[r");
+    x31_cut_under("\x1b[2;4r\x1b[S\x1b[r\x1b[3J");
     x31_cut_under("\x1b[2;4r\x1b[T\x1b[r");
 }
 

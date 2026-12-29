@@ -206,6 +206,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// change only the rows, or when the oracle's ED 2 on the primary screen
 /// counts the wrap mark, and no feed sends ED 2 there (X17). So it costs no
 /// stream its golden file, and no feed is kept out for it.
+///
+/// X49, lines that leave a region below the top row going into history, is
+/// not reached: no feed sets a top margin below row 1 (X5).
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

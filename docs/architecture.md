@@ -457,11 +457,20 @@ Copy mode entered at one column shows `?` until it ends, even if the pane widens
 Captures, copies and searches read the stored character. The alternate screen
 is cut, not reflowed, so there only a wide character in the first column is kept.
 
-Lines go into history when they scroll off the top of the primary screen, by a
-line feed or SU, when a resize leaves no room for them, and when the screen is
-cleared as described below. Lines that a program deletes there (DL) are gone, as
-in tmux: a program that scrolls its own display by deleting its top lines pushes
-no output out of the history.
+Lines go into history when they scroll off the top of the primary screen, or of
+a scroll region on it, by a line feed or SU, when a resize leaves no room for
+them, and when the screen is cleared as described below. Lines that a program
+deletes there (DL) are gone, as in tmux: a program that scrolls its own display
+by deleting its top lines pushes no output out of the history.
+
+A line that leaves a region below the top row goes above the rows that stay on
+top, such as a header, as in tmux. A long line may leave a row at a time. It is
+one line in history once all of it is there. Until then the part in history ends
+where it is, where tmux joins it to the header. It ends there for good if, before
+the rest follows, the pane gets taller or changes its width, the program changes
+the text of the rest, or another row goes into history first. A line of history
+that went on on the top row ends as well when a line from the region comes
+between.
 
 When a pane gets narrower, the rows that wrapping adds take the blank rows
 under the cursor first, and only then do the top rows go into history. tmux

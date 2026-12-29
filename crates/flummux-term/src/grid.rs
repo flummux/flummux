@@ -379,8 +379,8 @@ pub(crate) fn view_row<'a>(
     }
 }
 
-/// The lines that scrolled off the top of the primary screen, oldest
-/// first, and how far back the view is into them.
+/// The lines that scrolled off the top of the primary screen, or of a
+/// region on it (X49), oldest first, and how far back the view is into them.
 ///
 /// A line holds its cells only up to the last that is not a default blank
 /// or that carries an end; the cells after it, up to the width, are
@@ -397,6 +397,17 @@ pub(crate) struct History {
     pushed: u64,
     /// How many of the oldest lines never come back onto the screen (X39).
     settled: usize,
+    /// What the newest line lost when only its first rows left a region.
+    parted: Option<Parted>,
+}
+
+/// The newest line's ends, kept while the row it goes on on is on the screen
+/// below others (X49).
+#[derive(Debug, Clone)]
+struct Parted {
+    ends: Vec<(u16, End)>,
+    /// The row the line goes on on.
+    rest: Arc<Row>,
 }
 
 impl History {
@@ -409,6 +420,7 @@ impl History {
             offset: 0,
             pushed: 0,
             settled: 0,
+            parted: None,
         }
     }
 
@@ -484,6 +496,7 @@ impl History {
         if self.limit == 0 {
             return;
         }
+        self.parted = None;
         if self.rows.len() == self.limit {
             self.rows.pop_front();
             self.settled = self.settled.saturating_sub(1);
@@ -496,12 +509,41 @@ impl History {
         }
     }
 
+    /// Ends the newest line if it goes on on `rest`, which is not the row
+    /// below it (X49), until [`History::rejoin`] finds that row next.
+    pub(crate) fn part(&mut self, rest: Arc<Row>) {
+        if let Some(row) = self.rows.back_mut()
+            && !row.ends.is_empty()
+        {
+            let ends = mem::take(&mut Arc::make_mut(row).ends);
+            self.parted = Some(Parted { ends, rest });
+        }
+    }
+
+    /// Joins the newest line to `next`, the top row of a region below the top
+    /// row, about to be pushed, if [`History::part`] ended it before a row
+    /// that reads the same. Ends it otherwise: it went on on the top row of
+    /// the screen, or on a row that has changed since (X49). Only the cells
+    /// count, since an edit of the row below can take `next`'s ends.
+    pub(crate) fn rejoin(&mut self, next: &Row) {
+        let parted = self.parted.take();
+        let ends = parted
+            .filter(|parted| parted.rest.cells == next.cells)
+            .map_or_else(Vec::new, |parted| parted.ends);
+        if let Some(row) = self.rows.back_mut()
+            && row.ends != ends
+        {
+            Arc::make_mut(row).ends = ends;
+        }
+    }
+
     /// Removes the newest `n` lines and yields them oldest first, each
     /// `cols` cells long, padding each only as it is taken. The view stays
     /// where it is.
     pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> impl Iterator<Item = Row> {
         let from = self.rows.len().saturating_sub(n);
         self.settled = self.settled.min(from);
+        self.parted = None;
         self.rows
             .drain(from..)
             .map(move |row| Arc::unwrap_or_clone(row).padded(cols))
@@ -544,7 +586,7 @@ mod tests {
     use flummux_protocol::{Cell, CellWidth, Color};
 
     use crate::cell::blank_with_bg;
-    use crate::testing::{cell, rows, text};
+    use crate::testing::{cell, rows, term, text};
     use crate::{Config, Size, Terminal};
 
     fn grid_with_rows(labels: &str) -> Grid {
@@ -714,20 +756,64 @@ mod tests {
     }
 
     /// X5: the oracle moves the view by the lines a region scrolls once its
-    /// history is full, though a region with a top margin makes no history.
+    /// history is full, though DL in a region makes no history.
     #[test]
     fn a_full_history_with_a_top_margin_region_keeps_the_view() {
         let mut t = with_history(4, TEN);
         t.scroll(2);
         let before = rows(&t);
-        t.feed(b"\x1b[2;3r\x1b[3;1H\n\n");
+        t.feed(b"\x1b[2;3r\x1b[2;1H\x1b[2M");
         assert_eq!(t.scroll_position(), (2, 4));
         assert_eq!(rows(&t), before);
     }
 
+    /// X49: alacritty drops the lines that leave a region below the top row.
     #[test]
-    fn a_region_with_a_top_margin_makes_no_history() {
-        let t = with_history(100, b"a\r\nb\r\nc\x1b[2;3r\x1b[3;1H\n\n\x1b[2S");
+    fn x49_lines_scrolled_out_of_a_region_below_the_top_row_make_history() {
+        for scroll in [
+            "2S",
+            "S\x1b[S",
+            "3;1H\n\n",
+            "3;1H\x1bD\x1bD",
+            "3;1H\x1bE\x1bE",
+        ] {
+            let bytes = format!("a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[{scroll}");
+            let mut t = term(10, 4, bytes.as_bytes());
+            assert_eq!(t.scroll_position(), (0, 2), "{scroll:?}");
+            assert_eq!(rows(&t), ["a", "", "", "d"], "{scroll:?}");
+            t.scroll(2);
+            assert_eq!(rows(&t), ["b", "c", "a", ""], "{scroll:?}");
+        }
+    }
+
+    #[test]
+    fn x49_a_region_on_the_alternate_screen_makes_no_history() {
+        let t = with_history(100, b"a\r\nb\x1b[?1049h\x1b[2;3r\x1b[2S\x1b[?1049l");
+        assert_eq!(t.scroll_position(), (0, 0));
+    }
+
+    #[test]
+    fn x49_blank_lines_that_left_a_region_share_one_row() {
+        let t = with_history(100, b"\x1b[2;3r\x1b[S\x1b[S");
+        let history = t.emulator().history.rows();
+        assert!(Arc::ptr_eq(&history[0], &history[1]));
+    }
+
+    #[test]
+    fn x49_a_region_below_the_top_row_leaves_a_scrolled_view_on_its_lines() {
+        let mut t = with_history(100, TEN);
+        t.scroll(3);
+        let before = rows(&t);
+        t.feed(b"\x1b[2;3r\x1b[S");
+        assert_eq!(t.scroll_position(), (4, 8));
+        assert_eq!(rows(&t), before);
+    }
+
+    #[test]
+    fn x49_lines_that_left_a_region_come_back_above_it_when_the_pane_grows() {
+        let mut t = with_history(100, b"a\r\nb\r\nc\x1b[2;3r\x1b[S");
+        t.resize(Size::new(10, 4));
+        assert_eq!(rows(&t), ["b", "a", "c", ""]);
         assert_eq!(t.scroll_position(), (0, 0));
     }
 
@@ -741,12 +827,13 @@ mod tests {
 
     /// X44: alacritty moves the deleted lines into history.
     #[test]
-    fn x44_deleting_lines_from_the_top_row_makes_no_history() {
+    fn x44_deleting_lines_makes_no_history() {
         for (delete, left) in [
             ("\x1b[H\x1b[M", ["b", "c", ""]),
             ("\x1b[H\x1b[2M", ["c", "", ""]),
             ("\x1b[H\x1b[99M", ["", "", ""]),
             ("\x1b[1;2r\x1b[H\x1b[M", ["b", "", "c"]),
+            ("\x1b[2;3r\x1b[2;1H\x1b[M", ["a", "c", ""]),
         ] {
             let t = with_history(100, format!("a\r\nb\r\nc{delete}").as_bytes());
             assert_eq!(t.scroll_position(), (0, 0), "{delete:?}");
