@@ -120,7 +120,8 @@ By default:
   session or window holding one, or set an option of a session holding one,
   they did not create, show messages on a person's screen, ask a person a
   question (`client.prompt`), or stop the server. A pane can show secrets, so
-  reading one is refused like changing it.
+  reading one is refused like changing it. Nor may they read what agents did
+  (`agent.activity`), and no agent tool offers it.
 - Agents may write paste buffers they name, paste, change and delete the
   buffers they wrote, and list the buffers when they wrote every one. They
   may not read, list, paste, change or delete a buffer they did not write
@@ -203,6 +204,25 @@ By default:
 The kinds and their defaults are listed in
 [docs/configuration.md](docs/configuration.md#agent-policy).
 
+The server keeps a record of what agents did, which
+[`flummux list-agent-activity`](docs/configuration.md#what-agents-did) prints:
+each command by its kind, what it acted on and how it went, how a question
+ended, each command line refused, and agents coming and going. Only the state
+reports (`agent.state`) that were allowed without asking you are left out; the
+log has them. It holds ids, the agents' labels and the server's own words, never
+what was typed, written, read, asked or answered. A label is the agent's own
+claim, with hidden characters shown as U+FFFD; the number before it is flummux's
+and cannot be imitated. The record is in the server's memory only, and nothing
+clears or changes it but the end of the server. It is bounded: at most 200
+entries for one agent and 2,000 for all. A busy agent loses its own older
+entries first, so it can push out what it did before, and when the record is
+full the entries of agents that have left go first. The first line of the
+listing then says that older entries were dropped. In `choose-tree -A`, the key
+`a` shows you the part of the record that is about the agents of one pane. No
+agent tool opens that view on your screen, types into it or returns what it
+shows. A process that gets through to the command line can attach a client of
+its own and read the view there ([below](#what-it-does-not-promise)).
+
 ## What a question from an agent shows
 
 An agent you allow `client.prompt` can ask you a question in a box
@@ -261,6 +281,12 @@ agent that may create panes, which the defaults allow, can run any program as
 you without typing a key. That program has the server's socket in its
 environment, like every pane's.
 
+It does not record what an agent does outside flummux's tools, apart from the
+`flummux` command lines it was refused. What else the agent's own shell does, and
+what the programs in its panes do, is not in what `flummux list-agent-activity`
+prints. That is a record of what agents did through flummux, not a security
+boundary.
+
 It does not filter what an agent types into a pane. The `send-keys` tool types
 text exactly as given, control characters and escape sequences included, so
 typed text can do anything keys can. A pane runs a shell as you, so typing into
@@ -310,7 +336,8 @@ pane it is in (each knows only its own panes and agents), what an agent
 types into your own shell where `input` allows that, and a program it starts in
 a pane of yours where `pane.respawn` allows that.
 Such a process runs any command as you: `flummux kill-pane`,
-`flummux send-keys`, `flummux list-buffers`, which reads what you copied, or
+`flummux send-keys`, `flummux list-buffers`, which reads what you copied,
+`flummux list-agent-activity`, which reads what other agents did, or
 `flummux source-file`, so one that can write your config file can change the
 policy. The full list is in
 [docs/configuration.md](docs/configuration.md#what-the-policy-does-not-cover).

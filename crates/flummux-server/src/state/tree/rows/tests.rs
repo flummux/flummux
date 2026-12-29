@@ -14,6 +14,7 @@ use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::testing::config_from;
 
+mod activity;
 mod agents;
 mod preview;
 

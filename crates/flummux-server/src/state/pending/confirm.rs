@@ -19,6 +19,7 @@ use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{ClientId, PaneId};
 use crate::policy::Denied;
 use crate::state::State;
+use crate::state::agent_history::{AgentEvent, EntryResult};
 use crate::state::authorize::Confirmed;
 use crate::state::reload::SERVER_EXITED;
 
@@ -101,12 +102,24 @@ impl fmt::Debug for Confirmation {
 }
 
 impl Confirmation {
-    /// Takes its prompt down, if it is up, and logs that it ended as `how`.
+    /// Notes in the history that it went as `result`, in place of the entry
+    /// that waits for its prompt; with no `result` that entry only goes. The
+    /// entry names the first of its commands.
+    fn note(&self, state: &mut State, result: Option<EntryResult>) {
+        state.agent_history.settle(self.prompt);
+        if let (Some(first), Some(result)) = (self.commands.first(), result) {
+            state.note_agent(self.actor.agent(), AgentEvent::of(first, result));
+        }
+    }
+
+    /// Takes its prompt down, if it is up, and logs and notes that it ended
+    /// as `how`.
     fn take_down(&self, state: &mut State, how: &dyn fmt::Display) {
         if let Some(client) = self.asked {
             state.withdraw_float(client, |float| float.opener == Opener::Confirm(self.prompt));
         }
         log_ended(&self.actor, &self.kinds, self.asked, how);
+        self.note(state, Some(EntryResult::Ended(how.to_string())));
     }
 }
 
@@ -133,12 +146,28 @@ fn prompt_content(body: &str) -> Content {
     Content::new(TITLE, body, Some(FOOTER)).wrapped_by_width()
 }
 
-/// The text of a denial of `kinds` for `reason`, naming the first kind.
+/// The denial of `kinds` for `reason`, naming the first kind; `None` with no
+/// kinds.
+fn denied(kinds: &[CommandKind], reason: &'static str) -> Option<Denied> {
+    kinds.first().map(|&kind| Denied { kind, reason })
+}
+
+/// The text of [`denied`].
 fn denial(kinds: &[CommandKind], reason: &'static str) -> String {
-    kinds.first().map_or_else(
+    denied(kinds, reason).map_or_else(
         || reason.to_owned(),
-        |&kind| CommandError::Denied(Denied { kind, reason }).to_string(),
+        |denied| CommandError::Denied(denied).to_string(),
     )
+}
+
+/// What the history keeps and what the agent is told of a confirmation of
+/// `kinds` that the person did not answer, for `reason`.
+fn unanswered<T>(
+    kinds: &[CommandKind],
+    reason: &'static str,
+) -> (Option<EntryResult>, Result<T, String>) {
+    let kept = denied(kinds, reason).map(EntryResult::Denied);
+    (kept, Err(denial(kinds, reason)))
 }
 
 /// `kinds` by name, for the log.
@@ -199,10 +228,6 @@ impl State {
         } else {
             None
         };
-        if let Some(reason) = unasked {
-            self.deny_unasked(&actor, &kinds, then, reason);
-            return;
-        }
         let prompt = self.next_prompt;
         self.next_prompt += 1;
         let confirmation = Confirmation {
@@ -214,6 +239,11 @@ impl State {
             asked: None,
             then,
         };
+        if let Some(reason) = unasked {
+            self.deny_unasked(confirmation, reason);
+            return;
+        }
+        confirmation.note(self, Some(EntryResult::Waiting { prompt }));
         self.pending.hold(ticket, Box::new(confirmation));
         self.ask_next_confirmation();
     }
@@ -253,8 +283,9 @@ impl State {
     /// Settles the confirmation whose prompt `prompt`, asked of `client`,
     /// ended as `ending`: `y` grants it, `n` or Escape refuses it, and any
     /// other ending denies it, saying why, or answers `server exited` while
-    /// the server stops. Nothing for a prompt whose confirmation has already
-    /// ended.
+    /// the server stops. The history keeps how it ended, except for `y`: the
+    /// commands that run have entries of their own. Nothing for a prompt whose
+    /// confirmation has already ended.
     pub(crate) fn prompt_ended(&mut self, prompt: u64, client: ClientId, ending: &Ending) {
         let Some((_, confirmation)) = self
             .pending
@@ -262,6 +293,20 @@ impl State {
         else {
             return;
         };
+        let kinds = &confirmation.kinds;
+        log_ended(&confirmation.actor, kinds, Some(client), ending);
+        let (kept, answer) = match ending {
+            Ending::Answered(key) if *key == ALLOW => (None, Ok(())),
+            Ending::Answered(_) => (Some(EntryResult::Refused), Err(denial(kinds, REFUSED))),
+            _ if self.stopping => {
+                let (kept, _) = unanswered::<()>(kinds, UNANSWERED);
+                (kept, Err(SERVER_EXITED.to_owned()))
+            }
+            Ending::TimedOut => unanswered(kinds, TIMED_OUT),
+            Ending::CannotShow => unanswered(kinds, NO_ROOM),
+            _ => unanswered(kinds, UNANSWERED),
+        };
+        confirmation.note(self, kept);
         let Confirmation {
             actor,
             commands,
@@ -269,18 +314,8 @@ impl State {
             then,
             ..
         } = *confirmation;
-        log_ended(&actor, &kinds, Some(client), ending);
-        let result = match ending {
-            Ending::Answered(key) if *key == ALLOW => {
-                Ok(Confirmed::new(actor, commands, kinds, client))
-            }
-            Ending::Answered(_) => Err(denial(&kinds, REFUSED)),
-            _ if self.stopping => Err(SERVER_EXITED.to_owned()),
-            Ending::TimedOut => Err(denial(&kinds, TIMED_OUT)),
-            Ending::CannotShow => Err(denial(&kinds, NO_ROOM)),
-            _ => Err(denial(&kinds, UNANSWERED)),
-        };
-        then(self, result);
+        let grant = |()| Confirmed::new(actor, commands, kinds, client);
+        then(self, answer.map(grant));
     }
 
     /// Puts the oldest waiting confirmation's prompt on `client`, timed from
@@ -329,24 +364,18 @@ impl State {
         else {
             return false;
         };
-        let Confirmation {
-            actor, kinds, then, ..
-        } = *waiting;
-        self.deny_unasked(&actor, &kinds, then, reason);
+        self.deny_unasked(*waiting, reason);
         true
     }
 
-    /// Denies the confirmation of `kinds` for `actor` for `reason`, without
-    /// asking: `then` answers its request.
-    fn deny_unasked(
-        &mut self,
-        actor: &Actor,
-        kinds: &[CommandKind],
-        then: Then,
-        reason: &'static str,
-    ) {
-        log_ended(actor, kinds, None, &reason);
-        then(self, Err(denial(kinds, reason)));
+    /// Denies `confirmation` for `reason`, without asking, and answers its
+    /// request.
+    fn deny_unasked(&mut self, confirmation: Confirmation, reason: &'static str) {
+        let kinds = &confirmation.kinds;
+        log_ended(&confirmation.actor, kinds, None, &reason);
+        let (kept, answer) = unanswered(kinds, reason);
+        confirmation.note(self, kept);
+        (confirmation.then)(self, answer);
     }
 
     /// The prompt's body: one line per distinct description of `commands`,
@@ -396,7 +425,9 @@ mod tests {
     use super::{TOO_LONG, Then};
     use crate::command::{Command, CommandKind, MessageOverrides};
     use crate::floating::{Content, Ending, MAX_BODY_CHARS, Opener};
-    use crate::model::{ClientId, PaneId};
+    use crate::model::{AgentId, ClientId, PaneId};
+    use crate::policy::Denied;
+    use crate::state::agent_history::{AgentEvent, EntryResult};
     use crate::state::buffers::tests::{paste, set, writing};
     use crate::state::harness::{Harness, INPUT_BACKLOG, P0, agent, asked};
     use crate::state::pending::Ticket;
@@ -485,9 +516,16 @@ mod tests {
         h.run(agent(7), set(Some("n"), &text)).unwrap();
         let ask = asked(h.run(agent(7), cmd));
         let answers = Answers::default();
-        confirm(&mut h, &answers, 1, ask.command, kind);
+        let command = ask.command;
+        confirm(&mut h, &answers, 1, command.clone(), kind);
         let denied = Err(format!("{kind} denied: {TOO_LONG}"));
         assert_eq!(*answers.lock().unwrap(), [denied]);
+        let kept = h.state.agent_history.events_of(Some(AgentId(7)));
+        let too_long = EntryResult::Denied(Denied {
+            kind,
+            reason: TOO_LONG,
+        });
+        assert_eq!(kept.last(), Some(&(AgentEvent::of(&command, too_long), 1)));
     }
 
     #[test]

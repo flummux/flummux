@@ -594,7 +594,9 @@ A = "choose-tree -A"
 ```
 
 Agents that wait for you come first, then those that have finished. `-F` changes
-the text of a line: see [Formats](configuration.md#formats).
+the text of a line: see [Formats](configuration.md#formats). Press `a` on a line
+to read what the agents of that pane did, newest first. There, `d` shows only
+what was denied or refused, and `q` goes back to the list.
 
 ## Coming from tmux.conf
 
@@ -800,7 +802,8 @@ is accepted. `flummux source-file` is refused where every other command is (see
 `flummux <command line>` runs one command in the server, so a shell script
 can drive it. `flummux help COMMAND` prints how to use a command.
 The reads, `list-sessions`, `list-windows`, `list-panes`,
-`has-session`, `capture-pane` and `display-message -p`, print to stdout, and
+`has-session`, `capture-pane`, `display-message -p` and `list-agent-activity`
+([What agents did](configuration.md#what-agents-did)), print to stdout, and
 each command exits 1 with its error on stderr when it fails. This script starts a detached session
 `build` unless there is one (two scripts running it at once get one session),
 shows its panes and saves what its active pane

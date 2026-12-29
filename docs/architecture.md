@@ -183,7 +183,8 @@ Consequences:
     whether a window is highlighted (`window_highlight_flag`), when a
     session was last used (`session_activity`) and which agent runs in a pane
     and in what state (`pane_agent`, `pane_agent_state`, `pane_agent_since`,
-    `window_agent_state`): an agent's listing does not say.
+    `window_agent_state`): an agent's listing does not say;
+  - read what agents did (`list-agent-activity`).
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
   into pulses for 3 s, and every agent command is logged with the agent,
@@ -195,6 +196,32 @@ Consequences:
   request (the later pane wins), and of two requests the later pane wins. So
   a request never hides typing or another pane's mark, and may itself
   be partly hidden next to a marked pane.
+- **History.** The server also keeps what agents did in memory
+  (`state/agent_history.rs`): each command and how it went, a command that needs
+  a confirmation as one entry that is updated, how a question ended, a command
+  line refused to an agent or to a process that may be one, and agents coming
+  and going. A state report that was simply allowed is left out: agents send
+  them all the time, and they would push out the rest. The log stays the lasting
+  record. An entry holds the agent's id, label and origin pane, kinds, ids and
+  the server's own words, never what an agent typed, wrote or asked, nor what a
+  person answered: a failure is kept without its error, since errors quote. The
+  same event in a row is one entry with a count. A refusal the server can match
+  to no agent is kept under none. An agent has at most 200 entries, those of no
+  known agent have 200 between them, and all have 2,000. When those are full,
+  the oldest entry of an agent that has left or of no known agent goes, else the
+  oldest of the agent with the most, so a busy agent does not push out a quiet
+  one.
+  `list-agent-activity` shows it, oldest first, by agent or only what was
+  refused, after a line that counts what was dropped. The state makes a row of
+  each entry, a time and a finished text, so the history's own types stay in the
+  state. `choose-tree -A` shows it too, for the agents of one pane and newest
+  first. For that view the history counts its changes, which tells the view when
+  it is stale, and each entry has a serial number, the count when it was last
+  recorded, by which the view keeps its place. The listing's local times are
+  written off the state task (a time zone lookup can read files), and the reply
+  waits in the pending registry until the text is back. The
+  command's kind is `agent.activity`. No agent tool has it, and nothing clears or
+  changes the history.
 
 A client's key table is state too. Which table its next key is looked up in (the
 prefix table after the prefix, a table declared under `[key-tables]`, or the
@@ -300,7 +327,7 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in eight blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
-| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. It lays out the help of every command. |
+| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment, and the erase character of the terminal it attaches. It lays out the help of every command. |
 
 Dependency direction:
 
@@ -618,7 +645,8 @@ its program was last told, because the program wrote it for that size.
 A session's size follows its attached clients by `window-size`, per
 dimension: the smallest of them (the default), the largest, the one typed
 into or attached last, or none (`manual`). With no client attached it keeps
-its size. A session created detached starts at `default-size`, as does every
+its size. A session created detached, whose client sends no size, starts at
+`default-size`, as does every
 new session under `manual`. A reload that changes `window-size` refits every
 session at once.
 
@@ -730,6 +758,16 @@ other's. The erase character equals what the server's Backspace key sends
 A pane's control characters are fixed: they do not follow the terminal a
 client is attached from. On macOS the visible change is that after `^S` only
 `^Q` resumes output, where the system default let any key resume it.
+
+Instead, the erase character of the client's terminal is read as the Backspace
+key. The client sends it with its size as it attaches (`HostTerminal`, since
+protocol 27), and only then, so a later `stty erase` there counts from the next
+attach. The decoder makes the change on a finished key (`PrefixDecoder::emit`)
+and where it looks for the prefix, not on the bytes as they arrive, so pastes,
+escape sequences and multi-byte characters keep theirs, as in tmux. The key is
+then `BSpace`, whose byte, DEL, is the pane's erase character. DEL is Backspace
+on every terminal, where tmux only passes it to the pane if the erase character
+is another byte.
 
 ### Rendering: the server composes, the client paints
 
@@ -1158,6 +1196,28 @@ list does nothing with keys for the 0.5 s a tree also makes after a prompt over
 it goes (`Boxes::pause_tree`). It does not open without an agent, but stays when
 the last one leaves: closing would send the next key to the pane under it.
 
+`a` in that list shows what the agents of the selected line's pane did. The view
+is a state of the tree (`Tree::activity`), not a box of its own: it has the
+tree's layer, pause, size and mouse, and the list under it keeps its selection.
+While it is up, keys, the wheel and the drawing are its own, and the list's rows
+are not built. Opening it is no `Command`, so no policy check: like folding, it
+changes only what one client's box shows, and no agent tool presses a key in a
+client's box or returns what it shows. (A process that gets through to the
+command line can attach a client of its own, and read the view there as it can
+run `list-agent-activity`.) `ActivityView` is pure and knows only wrapped lines,
+each with the serial number of its entry. At the newest entry it follows new
+ones. Once scrolled, its place is the serial of the entry on the first row and
+which of its rows that is, so new entries move nothing; when that entry is
+counted again (it gets a new serial) or dropped, the next older one takes its
+row. `d` keeps the place too, unless the newest denial is then on the first row:
+the view follows, and the place is set aside for a second `d`, which brings back
+what was there unless the person has scrolled. A resize that brings the newest
+entry to the first row has the view follow as well. The view is drawn again when
+the history has changed or something else redraws the client, not when a pane
+under it prints, a command runs or time passes. The time zone is read off the
+state task when the view opens (`Effect::ReadZone`), and the view is empty until
+it arrives.
+
 The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's
 windows. The server composes it into the box's cells, so the client and the
@@ -1369,8 +1429,9 @@ task, like a message's timer, and neither it nor what it reports is a
 `Command`, since they change nothing a front end asked for and only redraw.
 Agents see nothing of the bar. Each tick also reads the local time for the
 bar's `%` conversions, off the state task (a time zone lookup can read files),
-with `jiff` named only in `local_time.rs`; until the first reading arrives the
-conversions expand to nothing.
+with `jiff` named only in `local_time.rs`, which also writes the times of
+`list-agent-activity` and of an agent's activity in `choose-tree -A`; until the
+first reading arrives the conversions expand to nothing.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
@@ -1702,8 +1763,9 @@ or audit line an agent gets holds search text it did not supply.
   has started (the line `new -P` shows on the client it attached is held the
   same way, and several clients can wait for one
   start), an agent's `source-file` once its file has been applied or has
-  failed (a newer `source-file` answers it as superseded), and an agent's
-  wait, question or confirmation. One registry in the state
+  failed (a newer `source-file` answers it as superseded), an agent's
+  wait, question or confirmation, and a `list-agent-activity` once its text
+  has been written. One registry in the state
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
@@ -2383,8 +2445,8 @@ killing a session.
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
-  `window.focus`, `client.message`, `client.prompt`, `server.kill` and
-  `client.clipboard`. A
+  `window.focus`, `client.message`, `client.prompt`, `server.kill`,
+  `client.clipboard` and `agent.activity`. A
   `break-pane` that moves focus also needs `window.focus`. Moving the window on
   show, after which the session may show another, does not need `window.focus`
   by itself: closing that window with `pane.kill` does the same. A `join-pane` that
@@ -2393,7 +2455,9 @@ killing a session.
   safe. `rotate-window`, a `swap-pane` that makes its target active and a zoom
   that names its pane also need `pane.focus`. Text on a human's
   screen could pass for flummux's own, so `client.message` is dangerous, and a
-  question takes their keys as well, so `client.prompt` is.
+  question takes their keys as well, so `client.prompt` is. What agents did
+  tells one agent what others did, and in which panes, so `agent.activity` is
+  too.
   `if-pane-command` has no kind: the branch that runs is checked.
 - **Paste buffers are owned like panes.** A buffer carries the agent that
   wrote it, or none for a person or a pane's program. A new automatic buffer

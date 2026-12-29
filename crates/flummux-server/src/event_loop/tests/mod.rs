@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use flummux_protocol::{
-    CellRun, DetachReason, FrameUpdate, MouseReport, NewSession, ServerMessage,
+    CellRun, DetachReason, FrameUpdate, HostTerminal, MouseReport, NewSession, ServerMessage, Size,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -414,8 +414,8 @@ pub(super) fn process_exit(pane: PaneId) -> StateMsg {
 fn new_session(attach: bool) -> ClientMessage {
     ClientMessage::NewSession(NewSession {
         name: Some("w".into()),
-        attach,
-        ..NewSession::new(SIZE)
+        attach: attach.then(|| terminal(SIZE)),
+        ..NewSession::default()
     })
 }
 
@@ -423,7 +423,7 @@ fn new_session(attach: bool) -> ClientMessage {
 fn new_detached(name: &str) -> ClientMessage {
     ClientMessage::NewSession(NewSession {
         name: Some(name.into()),
-        ..NewSession::new(SIZE)
+        ..NewSession::default()
     })
 }
 
@@ -489,7 +489,15 @@ async fn border_drawn(viewer: &mut OutboxReceiver) {
 fn attach_session(target: &str, size: Size) -> ClientMessage {
     ClientMessage::AttachSession {
         target: Some(target.into()),
+        terminal: terminal(size),
+    }
+}
+
+/// A client's terminal of `size`, whose erase character is DEL.
+fn terminal(size: Size) -> HostTerminal {
+    HostTerminal {
         size,
+        erase: flummux_pty::ERASE,
     }
 }
 
@@ -768,6 +776,7 @@ fn a_batch_of_turns_stops_when_a_frame_is_due() {
 mod activity;
 mod agent;
 mod agent_actions;
+mod agent_activity;
 mod agent_buffers;
 mod agent_input;
 mod agent_read;

@@ -412,6 +412,14 @@ async fn every_reply_to_a_command_settles_it() {
         2,
         "a result owed until the pane starts"
     );
+    rig.request(2, command(&["list-agent-activity"], None))
+        .await;
+    assert_eq!(result(&mut cli).await, None);
+    assert_eq!(
+        cli.answers_settled(),
+        3,
+        "a listing written off the state task"
+    );
     let mut agent = rig.connect_real(3, OUTBOX).await;
     rig.request(3, agent::hello(None, None)).await;
     assert!(matches!(

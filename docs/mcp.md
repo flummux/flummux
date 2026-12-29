@@ -64,6 +64,13 @@ command that needs your confirmation logs "needs confirmation" when it asks, a
 "confirmation ended" line saying how it was answered and, if you allowed it,
 "allowed" when it runs.
 
+`flummux list-agent-activity` prints the latest of what agents did, a line each,
+with the time, the agent and how it went; `-a 3` prints only agent 3, and `-d`
+only what was denied or refused. Inside flummux, `a` in `choose-tree -A` shows it
+for one pane. No agent tool offers it. It leaves out the state reports that were
+allowed, and what the agent's own shell and the programs in its panes do. See
+[What agents did](configuration.md#what-agents-did).
+
 ## Targets and FLUMMUX_PANE
 
 Tools name what they act on by id, in the form the listings show: `%3` for a
@@ -715,7 +722,8 @@ The server's log has each change at debug level, as `agent state changed`.
 
 [`next-agent`](configuration.md#bindings) takes you to the next pane whose agent
 is waiting. [`choose-tree -A`](configuration.md#bindings) lists every pane with
-an agent, the most urgent first, to go to one. There is no tool for either.
+an agent, the most urgent first, to go to one, or with `a` to read what the
+agents of a pane did. There is no tool for either.
 
 To refuse reports, put `agent.state` in `deny`. Under
 `request` each report asks you first, and the pane is waiting until you answer.
@@ -825,6 +833,7 @@ have exited (and which, in a pane the agent created or whose own program it is,
 has left the pane's session too), or that was started from elsewhere, passes for
 yours, and so do the processes of an agent whose host runs outside flummux, and
 one that asks another flummux server than the one whose pane it is in.
+`flummux list-agent-activity` does not show what the policy does not cover.
 Deny `flummux` in the agent's own permission system too, and know that only a
 sandbox keeps a shell off the socket. See
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).

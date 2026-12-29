@@ -24,9 +24,9 @@ fn beside(name: &str) -> Wire {
 fn reusing(name: Option<&str>, attach: bool) -> NewSession {
     NewSession {
         name: name.map(Into::into),
-        attach,
+        attach: attach.then(|| terminal(SIZE)),
         reuse: true,
-        ..NewSession::new(SIZE)
+        ..NewSession::default()
     }
 }
 
@@ -45,7 +45,7 @@ fn printing(name: &str, format: &str) -> NewSession {
     NewSession {
         name: Some(name.into()),
         print: Some(format.into()),
-        ..NewSession::new(SIZE)
+        ..NewSession::default()
     }
 }
 
@@ -247,7 +247,7 @@ fn a_format_that_does_not_parse_creates_and_attaches_nothing() {
     let mut wire = beside("work");
     for (name, attach) in [("x", false), ("x", true), ("work", true)] {
         let asked = NewSession {
-            attach,
+            attach: attach.then(|| terminal(SIZE)),
             reuse: true,
             ..printing(name, "#{nope}")
         };
@@ -289,7 +289,7 @@ fn a_line_that_passes_a_bound_is_an_error_and_the_session_stays() {
 /// What the bottom row of client 1 says once `asked`, attaching, is answered.
 fn bottom_row_after(wire: &mut Wire, asked: NewSession) -> Option<String> {
     let attach = NewSession {
-        attach: true,
+        attach: Some(terminal(SIZE)),
         ..asked
     };
     ask(wire, 1, attach);
@@ -335,8 +335,7 @@ fn a_line_that_passes_a_bound_still_attaches() {
     let name = "n".repeat(64);
     let mut wire = Wire::connect(long_config(), INPUT_BACKLOG, CLI);
     let asked = NewSession {
-        attach: true,
-        size: Size::new(80, 24),
+        attach: Some(terminal(Size::new(80, 24))),
         ..printing(&name, TOO_LONG)
     };
     ask(&mut wire, 1, asked);
@@ -364,7 +363,7 @@ fn a_first_pane_moved_away_before_its_start_is_not_printed_as_another_session() 
 /// `new -s NAME -P -F FORMAT`, attaching.
 fn attaching(name: &str, format: &str) -> NewSession {
     NewSession {
-        attach: true,
+        attach: Some(terminal(SIZE)),
         ..printing(name, format)
     }
 }
@@ -484,7 +483,7 @@ fn move_first_pane_out(wire: &mut Wire) {
 fn a_first_pane_moved_away_before_its_start_is_said_on_the_client() {
     let mut wire = beside("work");
     let asked = NewSession {
-        size: Size::new(80, 24),
+        attach: Some(terminal(Size::new(80, 24))),
         ..attaching("x", "made #S")
     };
     ask(&mut wire, 1, asked);
@@ -622,8 +621,8 @@ fn a_session_an_attached_client_created_is_waited_for_too() {
     let mut wire = beside("work");
     let creating = NewSession {
         name: Some("x".into()),
-        attach: true,
-        ..NewSession::new(SIZE)
+        attach: Some(terminal(SIZE)),
+        ..NewSession::default()
     };
     ask(&mut wire, 1, creating);
     ask(&mut wire, 2, reusing(Some("x"), false));
@@ -671,7 +670,7 @@ fn a_clients_directory_is_remembered_and_an_agents_is_named() {
     let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 2);
     let asked = NewSession {
         cwd: work(),
-        ..NewSession::new(SIZE)
+        ..NewSession::default()
     };
     ask(&mut wire, 1, asked);
     wire.state.start_queued_panes();

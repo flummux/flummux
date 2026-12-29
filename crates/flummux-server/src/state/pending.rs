@@ -11,6 +11,7 @@
 //! and its deadline and has it answer for itself, so it never matches on
 //! kinds and a new kind changes nothing here.
 
+mod activity;
 mod confirm;
 mod question;
 mod reload;

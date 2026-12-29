@@ -44,7 +44,7 @@ impl Fixture {
         let mut cli = rig.connect(2, OUTBOX).await;
         let create = ClientMessage::NewSession(NewSession {
             name: Some("b".into()),
-            ..NewSession::new(SIZE)
+            ..NewSession::default()
         });
         rig.request(2, create).await;
         assert_eq!(recv(&mut cli).await, created("b"));

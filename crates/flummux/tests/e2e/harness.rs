@@ -158,6 +158,13 @@ impl Harness {
         self.run_under_shell(&format!("\"$@\" {redirect}; status=$?"), args, &[])
     }
 
+    /// Like [`Harness::run_held`], on a terminal whose erase character is
+    /// `erase`, written as `stty` takes it.
+    pub(crate) fn run_held_erasing(&self, erase: &str, args: &[&str]) -> Terminal {
+        let start = format!("stty erase '{erase}'; \"$@\"; status=$?");
+        self.run_under_shell(&start, args, &[])
+    }
+
     /// Like [`Harness::run_held`], but `flummux` runs beside the shell, not
     /// in its place in the foreground, and the shell first prints its
     /// process id, then [`BESIDE`]: [`Terminal::beside_pid`] reads it, so a
@@ -281,6 +288,15 @@ impl Harness {
     /// nothing to stderr, and returns what it printed.
     pub(crate) async fn script_ok(&self, args: &[&str]) -> String {
         self.quiet_output(&self.command_line(args)).await
+    }
+
+    /// Like [`Harness::script`], but checks the command exited 1 and printed
+    /// nothing, and returns what it wrote to stderr.
+    pub(crate) async fn script_err(&self, args: &[&str]) -> String {
+        let out = self.script(args).await;
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
     }
 
     /// Like [`Harness::script_ok`], but `flummux` is run in `dir`.

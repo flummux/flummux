@@ -187,3 +187,30 @@ pub struct BufferRow {
     /// Its first 50 characters, as they are.
     pub sample: String,
 }
+
+/// One thing an agent did, as a listing describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityRow {
+    /// When it last happened, in whole seconds since the Unix epoch.
+    pub time: u64,
+    /// Who did it, what it was, how it went and how many times in a row.
+    pub text: String,
+}
+
+/// The line that says how many entries of what agents did were `dropped`;
+/// `None` when none was.
+pub(crate) fn dropped_line(dropped: u64) -> Option<String> {
+    (dropped > 0).then(|| format!("older entries dropped: {dropped} (all agents)"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_about_dropped_entries_is_there_only_when_some_were() {
+        assert_eq!(dropped_line(0), None);
+        let said = "older entries dropped: 301 (all agents)";
+        assert_eq!(dropped_line(301).as_deref(), Some(said));
+    }
+}

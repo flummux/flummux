@@ -33,3 +33,14 @@ pub(in crate::bindings) const KILL_SERVER: HelpText = HelpText {
     arguments: &[],
     details: "",
 };
+
+pub(in crate::bindings) const LIST_AGENT_ACTIVITY: HelpText = HelpText {
+    group: CommandGroup::Server,
+    summary: "List what agents did, oldest first",
+    usage: &["[-d] [-a AGENT]"],
+    arguments: &[
+        ("-a AGENT", "Only this agent, by its id, such as 3"),
+        ("-d", "Only what was denied or refused"),
+    ],
+    details: "It does not show what an agent's own shell or the programs in its panes do.",
+};

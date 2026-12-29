@@ -1,7 +1,7 @@
 //! What a command prints on the command line's stdout.
 
 use super::listing::{Listed, print};
-use crate::command::{BufferRow, CommandError, Outcome};
+use crate::command::{ActivityRow, BufferRow, CommandError, Outcome, dropped_line};
 use crate::format::{Format, UserValues, push_escaped};
 use crate::model::SessionId;
 
@@ -59,6 +59,7 @@ pub(super) fn output<'u>(
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
+        | Outcome::AgentActivityListed { .. }
         | Outcome::PanesArranged
         | Outcome::WaitStarted { .. }
         | Outcome::QuestionAllowed
@@ -114,10 +115,24 @@ fn buffer_listing(rows: &[BufferRow], limit: usize) -> Result<String, CommandErr
     Ok(text)
 }
 
+/// A line for each of `rows`, its time written by `at`, after a line that
+/// says how many entries were `dropped`, if any were.
+pub(in crate::event_loop) fn activity_listing(
+    rows: &[ActivityRow],
+    dropped: u64,
+    at: impl Fn(u64) -> String,
+) -> String {
+    let mut text = dropped_line(dropped).map_or_else(String::new, |line| line + "\n");
+    for row in rows {
+        text.extend([&at(row.time), " ", &row.text, "\n"]);
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{BufferRow, MAX_OUTPUT_BYTES};
+    use crate::command::MAX_OUTPUT_BYTES;
     use crate::format::UserOptions;
 
     /// What `outcome` prints with its default line, no user options and a
@@ -163,6 +178,24 @@ mod tests {
             too_large,
             "listing too large: more than 20 bytes of text; delete buffers with delete-buffer"
         );
+    }
+
+    #[test]
+    fn an_activity_listing_starts_with_what_was_dropped() {
+        let row = |time, text: &str| ActivityRow {
+            time,
+            text: text.into(),
+        };
+        let rows = [row(1, "a"), row(2, "b")];
+        let at = |time: u64| format!("<{time}>");
+        assert_eq!(activity_listing(&rows, 0, at), "<1> a\n<2> b\n");
+        let dropped = "older entries dropped: 301 (all agents)\n";
+        assert_eq!(
+            activity_listing(&rows, 301, at),
+            format!("{dropped}<1> a\n<2> b\n")
+        );
+        assert_eq!(activity_listing(&[], 301, at), dropped);
+        assert_eq!(activity_listing(&[], 0, at), "");
     }
 
     #[test]

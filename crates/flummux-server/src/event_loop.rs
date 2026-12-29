@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use flummux_protocol::{ClientMessage, Size};
+use flummux_protocol::ClientMessage;
 use tokio::sync::mpsc::{
     self,
     error::{TryRecvError, TrySendError},
@@ -13,13 +13,14 @@ use tokio::sync::mpsc::{
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
+use crate::local_time::Zone;
 use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::peer::Lineage;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
 use crate::render::TICK_MS;
 use crate::settings::{LoadError, LoadedConfig};
-use crate::state::{State, StatusReport, WaitReport};
+use crate::state::{State, StatusReport, Ticket, WaitReport};
 
 /// How many messages may queue for the state task. Pane output takes at most
 /// one slot per pane, because a pane's reader has one read in flight (see
@@ -36,8 +37,6 @@ pub(crate) const OUTBOX: usize = 64;
 /// holds here: the forwarder holds at most one `Output` per pane (and its
 /// `Exited`), so it waits only when the inbox is full.
 const PANE_EVENTS: usize = 64;
-/// The size a client is registered with until it attaches with its real one.
-const UNATTACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 /// How often the state is sent a [`StateMsg::Tick`] while something pulses.
 const TICK: Duration = Duration::from_millis(TICK_MS);
 
@@ -119,6 +118,20 @@ pub(crate) enum StateMsg {
     /// A wait's matcher found its pattern, or caught up after falling
     /// behind.
     WaitSearched(WaitReport),
+    /// A listing of what agents did was written, or could not be.
+    ActivityWritten {
+        /// The request it answers.
+        ticket: Ticket,
+        /// The whole text, or why there is none.
+        result: Result<String, String>,
+    },
+    /// The system's time zone was read for a view of what agents did.
+    ZoneRead {
+        /// The client whose screen shows the view.
+        client: ClientId,
+        /// The zone.
+        zone: Zone,
+    },
     /// Status bar work ended.
     Status(StatusReport),
     /// The server is stopping.

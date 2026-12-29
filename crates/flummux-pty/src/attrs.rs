@@ -12,10 +12,10 @@ use crate::ERASE;
 
 /// `_POSIX_VDISABLE`: the value that turns a control character off.
 #[cfg(target_os = "macos")]
-const DISABLED: u8 = 0xff;
+pub const DISABLED: u8 = 0xff;
 /// `_POSIX_VDISABLE`: the value that turns a control character off.
 #[cfg(target_os = "linux")]
-const DISABLED: u8 = 0;
+pub const DISABLED: u8 = 0;
 
 /// The control character typed as Ctrl plus `letter`.
 const fn ctrl(letter: u8) -> u8 {

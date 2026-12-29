@@ -30,6 +30,7 @@ use rustix::io::Errno;
 use rustix::termios::Winsize;
 use tokio::process::Child;
 
+pub use attrs::DISABLED;
 pub use foreground::{ForegroundProbe, process_group_exists, process_parent};
 pub use io::{PtyReader, PtyWriter};
 

@@ -6,7 +6,10 @@ use super::agent::{hello, split};
 use super::reload::loaded;
 use super::wire::Wire;
 use super::*;
+use crate::model::AgentId;
 use crate::peer::Lineage;
+use crate::policy::CommandLineRefused;
+use crate::state::AgentEvent;
 use crate::testing::{capture_info, config_from, fixed_pid, outsider};
 
 /// The person's client.
@@ -374,4 +377,81 @@ fn a_refusal_is_logged_without_arguments() {
     let (_, logged) = capture_info(|| scene.run(Some(tool()), &["kill-server"]));
     let expected = format!("{LOGGED} agent=agent 0 label=test agent request=kill-server");
     assert_eq!(logged, [expected]);
+}
+
+/// The command lines the history says were refused to `agent`, each with its
+/// count.
+fn refusals(scene: &Scene, agent: Option<AgentId>) -> Vec<(AgentEvent, u64)> {
+    let mut events = scene.wire.state.agent_history.events_of(agent);
+    events.retain(|(event, _)| matches!(event, AgentEvent::CommandLineRefused { .. }));
+    events
+}
+
+/// A command line that named `command` and was refused for `reason`, `times`
+/// times.
+fn kept(
+    command: Option<&'static str>,
+    reason: CommandLineRefused,
+    times: u64,
+) -> (AgentEvent, u64) {
+    (AgentEvent::CommandLineRefused { command, reason }, times)
+}
+
+#[test]
+fn a_refused_command_line_is_kept_for_the_agent_it_belongs_to() {
+    let agent = AgentId(0);
+    let in_its_pane = CommandLineRefused::OwnedPane(PaneId(1));
+    let mut scene = Scene::new("");
+    scene.run(Some(child_of(P1)), &["kill-pane", "-t", "%0"]);
+    for _ in 0..2 {
+        scene.run(Some(tool()), &["lsp"]);
+    }
+    let mut expected = vec![
+        kept(Some("kill-pane"), in_its_pane, 1),
+        kept(Some("list-panes"), CommandLineRefused::Agent(agent), 2),
+    ];
+    assert_eq!(refusals(&scene, Some(agent)), expected);
+
+    let client = ClientId(scene.agent);
+    scene.wire.state.handle(StateMsg::ClientGone { client });
+    scene.assert_refused(Some(child_of(P1)), &in_pane(1));
+    expected.push(kept(Some("list-sessions"), in_its_pane, 1));
+    assert_eq!(refusals(&scene, Some(agent)), expected);
+    let newest = scene.wire.state.agent_history.entries().next_back();
+    let by = &newest.expect("the refusal").by;
+    assert_eq!(by.agent, Some(agent));
+    assert_eq!(
+        (by.label.as_str(), by.origin),
+        ("test agent", Some(PaneId(0)))
+    );
+}
+
+#[test]
+fn a_refusal_that_names_no_agent_is_kept_under_none() {
+    let mut scene = Scene::new("");
+    scene.assert_refused(None, UNKNOWN);
+    let unknown = kept(Some("list-sessions"), CommandLineRefused::Unknown, 1);
+    assert_eq!(refusals(&scene, None), [unknown]);
+}
+
+#[test]
+fn only_the_name_of_a_command_is_kept() {
+    let mut scene = Scene::new("");
+    for msg in [
+        new_detached("hunter2"),
+        attach_session("hunter2", SIZE),
+        command(&["hunter2"], None),
+        command(&[], None),
+    ] {
+        scene.ask(Some(child_of(P1)), msg);
+    }
+    let reason = CommandLineRefused::OwnedPane(PaneId(1));
+    let expected = [
+        kept(Some("new-session"), reason, 1),
+        kept(Some("attach-session"), reason, 1),
+        kept(None, reason, 2),
+    ];
+    assert_eq!(refusals(&scene, Some(AgentId(0))), expected);
+    let history = format!("{:?}", scene.wire.state.agent_history);
+    assert!(!history.contains("hunter2"), "{history}");
 }

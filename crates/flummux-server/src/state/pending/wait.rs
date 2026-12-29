@@ -462,14 +462,13 @@ impl State {
     /// other effect queued in order.
     #[cfg(test)]
     pub(crate) fn take_matchers(&mut self) -> Vec<Matcher> {
-        let mut taken = Vec::new();
-        for effect in std::mem::take(&mut self.effects) {
-            match effect {
-                Effect::Match(matcher) => taken.push(matcher),
-                other => self.effects.push(other),
-            }
-        }
-        taken
+        self.take_queued(|effect| matches!(effect, Effect::Match(_)))
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Match(matcher) => Some(matcher),
+                _ => None,
+            })
+            .collect()
     }
 }
 

@@ -1,12 +1,15 @@
 //! The commands that read the state: listing sessions, windows and panes,
 //! and testing for a session. They change nothing, and return rows as data.
+//! `State::execute_read` also sends on captures, waits and the listing of
+//! what agents did, which are carried out elsewhere; a wait is held as a
+//! pending reply.
 
 use std::collections::HashMap;
 
 use super::State;
 use crate::command::{
-    AgentRow, CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
-    WindowScope,
+    AgentRow, Command, CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow,
+    WindowRow, WindowScope,
 };
 use crate::format::{Budget, Context, Format, MAX_STEPS};
 use crate::model::{PaneAgent, PaneId, Session, SessionId, Window, WindowId};
@@ -31,6 +34,28 @@ pub(crate) const MAX_LISTING_ROWS: usize = 4096;
 const NARROW: Option<&str> = Some("list less with -t");
 
 impl State {
+    /// Carries out `cmd`, one of the commands that read.
+    ///
+    /// # Errors
+    ///
+    /// As the read `cmd` stands for. [`CommandError::NoSessions`] for any
+    /// other command, which [`State::execute`] never passes.
+    pub(super) fn execute_read(&mut self, cmd: Command) -> Result<Outcome, CommandError> {
+        match cmd {
+            Command::ListSessions => self.list_sessions(),
+            Command::ListWindows { scope } => self.list_windows(scope),
+            Command::ListPanes { scope, fields } => self.list_panes(scope, fields),
+            Command::HasSession { session } => self.has_session(session),
+            Command::ListAgentActivity { agent, refused } => {
+                Ok(self.list_agent_activity(agent, refused))
+            }
+            Command::CapturePane { pane, .. } | Command::WaitPane { pane, .. } => {
+                self.read_pane(pane, cmd)
+            }
+            _ => Err(CommandError::NoSessions),
+        }
+    }
+
     /// Every session, by name.
     ///
     /// # Errors

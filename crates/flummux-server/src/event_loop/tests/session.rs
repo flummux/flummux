@@ -10,7 +10,7 @@ async fn new_session_attach_replies_and_sends_full_frame() {
     let (_rx, first) = rig.join(1, new_session(true)).await;
     assert_eq!(first.size, SIZE);
     assert_eq!(first.runs.len(), usize::from(SIZE.rows));
-    // The pane starts at the client's size, not `UNATTACHED_SIZE`.
+    // The pane starts at the client's size, not `default-size`.
     assert_eq!(rig.spawns(1).await[0].2, SIZE);
 }
 
@@ -77,8 +77,8 @@ async fn absurd_wire_sizes_are_bounded_and_the_loop_survives() {
     let cap = Size::new(u16::MAX, u16::MAX);
     let join = ClientMessage::NewSession(NewSession {
         name: Some("w".into()),
-        attach: true,
-        ..NewSession::new(huge)
+        attach: Some(terminal(huge)),
+        ..NewSession::default()
     });
     let (mut rx, first) = rig.join(1, join).await;
     assert_eq!(first.size, cap);
@@ -134,8 +134,8 @@ async fn new_session_named_like_an_id_attaches_to_itself() {
     let mut rx = rig.connect(2, OUTBOX).await;
     let join = ClientMessage::NewSession(NewSession {
         name: Some("$0".into()),
-        attach: true,
-        ..NewSession::new(SIZE)
+        attach: Some(terminal(SIZE)),
+        ..NewSession::default()
     });
     rig.request(2, join).await;
     // Attaching by name would read `$0` as the id of `w`.

@@ -15,8 +15,10 @@ use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::render::Glyphs;
 
+pub(crate) mod activity;
 pub(crate) mod preview;
 
+use activity::ActivityView;
 use preview::{Preview, Split, Strip};
 
 /// One thing the tree lists.
@@ -147,6 +149,8 @@ pub(crate) enum Press {
     Ignored,
     /// The person chose this item.
     Choose(Item),
+    /// The person asked what the agents of this item, the selected one, did.
+    Activity(Item),
     /// The person closed the tree without choosing.
     Quit,
 }
@@ -164,6 +168,7 @@ enum Action {
     Preview,
     ShiftLeft,
     ShiftRight,
+    Activity,
     Quit,
 }
 
@@ -176,6 +181,21 @@ enum Move {
     PageDown,
     First,
     Last,
+}
+
+impl Move {
+    /// The line it goes to from line `at`, stopping at the first line and at
+    /// line `last`, where a page is `rows` lines.
+    fn stopping(self, at: usize, last: usize, rows: usize) -> usize {
+        match self {
+            Move::Up => at.saturating_sub(1),
+            Move::Down => (at + 1).min(last),
+            Move::PageUp => at.saturating_sub(rows),
+            Move::PageDown => (at + rows).min(last),
+            Move::First => 0,
+            Move::Last => last,
+        }
+    }
 }
 
 /// How many lines have a shortcut key.
@@ -232,6 +252,7 @@ fn action(key: Key) -> Option<Action> {
         KeyCode::Char('v') => Action::Preview,
         KeyCode::Char('<') => Action::ShiftLeft,
         KeyCode::Char('>') => Action::ShiftRight,
+        KeyCode::Char('a') => Action::Activity,
         KeyCode::Escape | KeyCode::Char('q' | '\x07') => Action::Quit,
         _ => return shortcut_index(key).map(Action::Shortcut),
     })
@@ -424,6 +445,7 @@ impl TreeView {
         match action {
             Action::Move(to) => self.select(self.line_at(to, last, rows), &lines),
             Action::Choose => return Press::Choose(self.selected),
+            Action::Activity => return Press::Activity(self.selected),
             Action::Shortcut(index) => {
                 return lines
                     .get(index)
@@ -449,13 +471,9 @@ impl TreeView {
     /// `last` and whose list has `rows` rows.
     fn line_at(&self, to: Move, last: usize, rows: usize) -> usize {
         match to {
-            Move::Up => self.at.checked_sub(1).unwrap_or(last),
+            Move::Up if self.at == 0 => last,
             Move::Down if self.at == last => 0,
-            Move::Down => self.at + 1,
-            Move::PageUp => self.at.saturating_sub(rows),
-            Move::PageDown => (self.at + rows).min(last),
-            Move::First => 0,
-            Move::Last => last,
+            _ => to.stopping(self.at, last, rows),
         }
     }
 
@@ -553,6 +571,9 @@ pub(crate) struct Tree {
     /// The nodes a list of agents was last drawn from, or opened with; none
     /// for a tree.
     pub(crate) drawn: Vec<Node>,
+    /// The view of what the agents of a pane did, while it shows in place of
+    /// the list. The list below it keeps its selection.
+    pub(crate) activity: Option<ActivityView>,
 }
 
 impl Tree {
@@ -564,6 +585,7 @@ impl Tree {
             actor,
             previewed: Vec::new(),
             drawn: Vec::new(),
+            activity: None,
         }
     }
 }
