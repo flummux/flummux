@@ -20,7 +20,7 @@ pub(in crate::bindings) const CHOOSE_TREE: HelpText = HelpText {
         ),
         (
             "-F FORMAT",
-            "The text after each line's name, or with -A the whole line, as a format",
+            "The text after a line's name, as a format; the whole line with -A",
         ),
         (
             "TEMPLATE",

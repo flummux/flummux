@@ -41,6 +41,16 @@ fn two_agents_swapped(toml: &str) -> (Harness, OutboxReceiver, [OutboxReceiver; 
     (h, rx, agents)
 }
 
+/// [`two_agents`] under a list drawn with `%2` selected, whose choice kills
+/// the pane, after the agent in `%2` has left.
+fn selected_agent_left() -> (Harness, OutboxReceiver, [OutboxReceiver; 2]) {
+    let (mut h, rx, agents) = two_agents("");
+    open(&mut h, 1, &["-A", "kill-pane -t '%%'"]);
+    h.state.render_dirty();
+    h.state.remove_client(ClientId(12));
+    (h, rx, agents)
+}
+
 /// The pane client 1 is looking at.
 fn active_pane(h: &Harness) -> PaneId {
     h.state.focus(ClientId(1)).unwrap().pane
@@ -202,10 +212,7 @@ fn a_click_selects_the_line_that_was_drawn() {
 
 #[test]
 fn enter_acts_on_the_drawn_line_when_its_agent_has_left() {
-    let (mut h, _rx, _agents) = two_agents("");
-    open(&mut h, 1, &["-A", "kill-pane -t '%%'"]);
-    h.state.render_dirty();
-    h.state.remove_client(ClientId(12));
+    let (mut h, _rx, _agents) = selected_agent_left();
     h.input(1, b"\r");
     assert_eq!(h.state.locate(PaneId(2)), None);
     assert!(h.state.locate(PaneId(3)).is_some());
@@ -262,10 +269,7 @@ fn a_state_redraws_the_list_and_no_other_tree() {
 
 #[test]
 fn enter_just_after_the_selected_agent_left_chooses_no_other_pane() {
-    let (mut h, _rx, _agents) = two_agents("");
-    open(&mut h, 1, &["-A", "kill-pane -t '%%'"]);
-    h.state.render_dirty();
-    h.state.remove_client(ClientId(12));
+    let (mut h, _rx, _agents) = selected_agent_left();
     h.state.render_dirty();
     h.input(1, b"\r");
     for pane in [2, 3] {
