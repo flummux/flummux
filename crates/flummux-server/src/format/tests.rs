@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use flummux_protocol::{Attrs, Color, Size, Style};
 
 use super::*;
+use crate::clock::MANUAL_START;
 use crate::command::{AgentRow, PaneRow, SessionRow, WindowRow};
 use crate::model::{AgentState, PaneExit, PaneId, SessionId, WindowId};
 use crate::render::MESSAGE_STYLE;
@@ -88,7 +89,15 @@ pub(super) fn expand_parsed(
 ) -> Result<String, String> {
     let mut out = String::new();
     format
-        .expand_text(&Context { row, user }, &mut out, &mut one())
+        .expand_text(
+            &Context {
+                row,
+                user,
+                now: MANUAL_START,
+            },
+            &mut out,
+            &mut one(),
+        )
         .map_err(|error| error.to_string())?;
     Ok(out)
 }
@@ -150,6 +159,7 @@ pub(super) fn thrice(
     let ctx = Context {
         row: &row,
         user: UserValues::new(user, None),
+        now: 0,
     };
     let mut out = String::new();
     let results = (0..3)
@@ -383,6 +393,7 @@ fn no_short_string_panics_the_parser_or_the_expander() {
                     &Context {
                         row: &row,
                         user: UserValues::new(&user, None),
+                        now: 0,
                     },
                     &mut String::new(),
                     &mut one(),
@@ -439,6 +450,7 @@ fn an_expansion_past_its_bytes_fails_whole() {
             &Context {
                 row: &row,
                 user: UserValues::new(&user, None),
+                now: 0,
             },
             &mut out,
             &mut one(),
@@ -598,6 +610,7 @@ fn a_style_never_reads_a_text_value() {
         &Context {
             row: &row,
             user: UserValues::new(&user, None),
+            now: 0,
         },
         MESSAGE_STYLE,
     );
@@ -763,6 +776,7 @@ fn expansions_share_a_budget_and_each_keeps_its_own_bound() {
     let ctx = Context {
         row: &row,
         user: UserValues::new(&user, None),
+        now: 0,
     };
     let (mut out, results) = thrice("#S#S", &user, &mut Budget::new(5));
     assert_eq!(results, [Ok(()), Ok(()), Err(ExpandError::BudgetSpent)]);
@@ -849,6 +863,7 @@ fn styled_expansion_gives_spans() {
             &Context {
                 row,
                 user: UserValues::new(&user, None),
+                now: 0,
             },
             base,
         )
@@ -891,6 +906,7 @@ fn styled_expansion_within_a_budget_takes_its_steps() {
     let ctx = Context {
         row: &row,
         user: UserValues::new(&user, None),
+        now: 0,
     };
     let mut budget = one();
     let spans = format.expand_styled_within(&ctx, Style::DEFAULT, &mut budget);
@@ -909,6 +925,7 @@ pub(super) fn expand_plainly(format: &Format, row: &PaneRow) -> Result<String, E
     format.expand_plain(&Context {
         row,
         user: UserValues::new(&user, None),
+        now: 0,
     })
 }
 

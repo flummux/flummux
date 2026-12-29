@@ -45,6 +45,14 @@ fn a_pane_shows_its_agent_until_it_has_left() {
 }
 
 #[test]
+fn a_listing_shows_how_long_a_state_has_lasted() {
+    let mut s = Scene::working("");
+    s.after(SECOND * 61);
+    let age = ["list-panes", "-a", "-F", "#{t/r:pane_agent_since}"];
+    assert_eq!(s.wire.command_line(OTHER, &age), "1m1s\n");
+}
+
+#[test]
 fn the_label_is_that_of_the_agent_connected_longest() {
     let mut s = Scene::working("");
     s.after(SECOND);

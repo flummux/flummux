@@ -121,6 +121,7 @@ impl State {
         let ctx = Context {
             row: &row,
             user: self.user_values(row.window.session.id),
+            now: self.unix_seconds(),
         };
         let mut line = String::new();
         format.expand_text(&ctx, &mut line, &mut Budget::new(MAX_STEPS))?;

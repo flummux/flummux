@@ -27,6 +27,7 @@ impl State {
         let ctx = Context {
             row: &row,
             user: self.user_values(focus.session),
+            now: self.unix_seconds(),
         };
         let mut title = String::new();
         if let Err(err) = format.expand_text(&ctx, &mut title, &mut Budget::new(MAX_STEPS)) {

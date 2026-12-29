@@ -73,6 +73,7 @@ impl State {
         let expanded = format.expand_plain(&Context {
             row: &row,
             user: self.user_values(row.window.session.id),
+            now: self.unix_seconds(),
         })?;
         if expanded.is_empty() {
             return Ok(None);

@@ -66,7 +66,8 @@ impl State {
             }
             Ok(Some((outcome, format))) => {
                 let user = |session| self.user_values(session);
-                match output(&outcome, format.as_ref(), &user, self.output_bytes()) {
+                let (now, limit) = (self.unix_seconds(), self.output_bytes());
+                match output(&outcome, format.as_ref(), &user, now, limit) {
                     Ok(text) => (None, text),
                     Err(err) => (Some(err.to_string()), String::new()),
                 }

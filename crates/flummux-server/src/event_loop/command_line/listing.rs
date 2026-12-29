@@ -95,7 +95,8 @@ impl Listed {
 
 /// The text of `rows`, listed as `listed`: each row's expansion of `format`,
 /// or of the default line when there is none, with the user options `user`
-/// gives for the row's session, each followed by a newline.
+/// gives for the row's session, each followed by a newline. `now` is the
+/// current time for all of them, in Unix seconds.
 ///
 /// # Errors
 ///
@@ -109,6 +110,7 @@ pub(super) fn print<'u, R: Fields + InSession>(
     listed: Listed,
     format: Option<&Format>,
     user: &dyn Fn(SessionId) -> UserValues<'u>,
+    now: u64,
     limit: usize,
 ) -> Result<String, CommandError> {
     let format = format.map_or_else(|| Cow::Owned(listed.default_format()), Cow::Borrowed);
@@ -118,7 +120,7 @@ pub(super) fn print<'u, R: Fields + InSession>(
     for row in rows {
         let user = user(row.session_id());
         format
-            .expand_text(&Context { row, user }, &mut text, &mut budget)
+            .expand_text(&Context { row, user, now }, &mut text, &mut budget)
             .map_err(|error| match error {
                 ExpandError::BudgetSpent => CommandError::ListingTooCostly {
                     limit: MAX_LISTING_STEPS,
@@ -212,7 +214,8 @@ mod tests {
         limit: usize,
     ) -> Result<String, CommandError> {
         let config = UserOptions::default();
-        super::super::output::output(outcome, format, &|_| UserValues::new(&config, None), limit)
+        let user = |_| UserValues::new(&config, None);
+        super::super::output::output(outcome, format, &user, 0, limit)
     }
 
     /// What `outcome` prints with its default line and no bound to speak of.
@@ -303,6 +306,7 @@ mod tests {
             listed,
             Some(&format),
             &user,
+            0,
             MAX_OUTPUT_BYTES,
         );
         assert_eq!(text.unwrap(), "[]\n[1]\n");

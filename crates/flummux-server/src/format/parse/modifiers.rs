@@ -1,5 +1,5 @@
 //! The modifiers of a `#{…:NAME}`: `s/PATTERN/REPLACEMENT/FLAGS`, `=N`,
-//! `=-N`, `pN` and `p-N`, alone or in a chain joined by `;`.
+//! `=-N`, `pN`, `p-N` and `t/r`, alone or in a chain joined by `;`.
 
 use super::super::FormatError;
 use super::super::fit::Fit;
@@ -8,11 +8,14 @@ use super::{
     Node, Rules, TopLevel, closing, push_literal, push_text, user_option_named, variable_named,
 };
 
-/// What the modifiers of one `#{…}` do to its value: the substitutions
-/// first, then the cut, then the padding, whatever the order they are
+/// What the modifiers of one `#{…}` do to its value: the age first, then the
+/// substitutions, then the cut, then the padding, whatever the order they are
 /// written in, as in tmux.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::format) struct Modifiers {
+    /// Whether the value, a time, becomes how long ago it was, before all
+    /// else.
+    pub(in crate::format) age: bool,
     /// Each `s`, in the order they run.
     pub(in crate::format) substitutions: Vec<Substitution>,
     /// The last `=N` or `=-N`.
@@ -30,6 +33,8 @@ enum Start {
     Pad,
     /// `s` and this delimiter.
     Substitute(u8),
+    /// `t/r`, before a `:` or a `;`.
+    Age,
 }
 
 impl Start {
@@ -42,6 +47,7 @@ impl Start {
             &[b's', delimiter, ..] if is_delimiter(delimiter, rules) => {
                 Some((Start::Substitute(delimiter), &text[2..]))
             }
+            [b't', b'/', b'r', b':' | b';', ..] => Some((Start::Age, &text[3..])),
             _ => None,
         }
     }
@@ -103,6 +109,7 @@ impl Chain<'_, '_> {
                     let substitution = self.substitution(delimiter)?;
                     self.modifiers.substitutions.push(substitution);
                 }
+                Start::Age => self.modifiers.age = true,
             }
             let next = self.rest.strip_prefix(';');
             if let Some(name) = next.unwrap_or(self.rest).strip_prefix(':') {

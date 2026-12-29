@@ -135,6 +135,12 @@ impl State {
         self.clock.now()
     }
 
+    /// The current time by the state's clock, in whole seconds since the Unix
+    /// epoch.
+    pub(crate) fn unix_seconds(&self) -> u64 {
+        self.clock.unix_seconds()
+    }
+
     /// Whether a frame is owed for changes that began at `started`: true once
     /// [`MAX_FRAME_GAP`] has passed since then by the state's clock.
     pub(crate) fn frame_due(&self, started: Instant) -> bool {

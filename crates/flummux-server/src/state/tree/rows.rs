@@ -334,6 +334,7 @@ impl State {
         let ctx = Context {
             row: fields,
             user: self.user_values(row.session_id()),
+            now: self.unix_seconds(),
         };
         let spans = draw
             .format

@@ -3,6 +3,7 @@
 
 use flummux_protocol::Style;
 
+use super::age;
 use super::fit;
 use super::parse::modifiers::Modifiers;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
@@ -20,6 +21,8 @@ pub(crate) struct Context<'a> {
     pub(crate) row: &'a dyn Fields,
     /// The user options `#{@name}` and `#{E:@name}` read.
     pub(crate) user: UserValues<'a>,
+    /// The current time, in whole seconds since the Unix epoch.
+    pub(crate) now: u64,
 }
 
 /// Text of one style, from a styled expansion.
@@ -247,6 +250,9 @@ impl Evaluator<'_> {
         sink: &mut dyn Sink,
     ) -> Result<(), ExpandError> {
         let mut text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
+        if modifiers.age {
+            text = age::relative(&text, self.ctx.now);
+        }
         for substitution in &modifiers.substitutions {
             self.step()?;
             text = substitution.apply(&text, &mut self.left)?;
@@ -549,6 +555,7 @@ mod tests {
         let ctx = Context {
             row: &row,
             user: UserValues::new(&user, None),
+            now: 0,
         };
         expand(&nodes, &ctx, limits, sink)?;
         Ok(out)
