@@ -139,18 +139,6 @@ impl Width {
         }
     }
 
-    /// `point` moved back `cells` cells across row ends. Its row can go
-    /// above the screen, onto the newest line of history (X27).
-    fn back(&self, point: Point, cells: usize) -> Point {
-        let cols = self.cols;
-        let rows_up = (cells + cols - 1).saturating_sub(point.col) / cols;
-        Point {
-            row: point.row - to_i64(rows_up),
-            col: (cols + point.col - cells % cols) % cols,
-            ..point
-        }
-    }
-
     /// `point` kept on screen: above it goes to the top left, below it to
     /// the bottom right.
     fn clamp(&self, point: Point) -> Point {
@@ -368,7 +356,7 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
         };
         let (start, moved) = join(state, prev, &mut line);
         let keep = if state.reflow && state.is_cursor_line(below) {
-            match cursor_joined(state, moved, &line) {
+            match cursor_joined(state, start, moved, &line) {
                 Some(up) => {
                     cursor_rows_up += up;
                     true
@@ -441,22 +429,22 @@ fn join(state: &Width, prev: &mut Vec<Slot>, line: &mut Vec<Slot>) -> (usize, us
     (start, room)
 }
 
-/// Moves the cursor back by the `moved` cells its line gave to the line
-/// above, which can be the newest line of history: the cursor follows its
-/// character there (X27). Returns how many rows up that took it, or `None`
-/// when its line is now empty and goes.
-fn cursor_joined(state: &mut Width, moved: usize, line: &[Slot]) -> Option<usize> {
-    let mut target = state.back(state.cursor, moved);
-    if target.col == 0 && is_clear(line) {
-        state.cursor.pending_wrap = true;
-        target = state.back(target, 1);
+/// Moves the cursor with the start of its line, which joined the line above:
+/// that had room for `room` cells from column `start` on, and `line` is what is
+/// left. A cursor on a cell that moved follows it, also onto the newest line of
+/// history (X27), and one just after the room follows when nothing is left of
+/// its line. Returns how many rows up that took it, or `None` when its line is
+/// now empty and goes.
+fn cursor_joined(state: &mut Width, start: usize, room: usize, line: &[Slot]) -> Option<usize> {
+    let emptied = is_clear(line);
+    let col = state.cursor.col;
+    if col > room || (col == room && !emptied) {
+        state.cursor.col = col - room;
+        return Some(0);
     }
-    state.cursor.col = target.col;
-    let up = state.cursor.row - target.row;
-    if up != 0 && is_clear(line) {
-        return None;
-    }
-    Some(usize::try_from(up).unwrap_or(0))
+    state.cursor.pending_wrap |= col == room;
+    state.cursor.col = start + col.min(room - 1);
+    (!emptied).then_some(1)
 }
 
 /// A line emptied by a join goes: a cursor under it moves with the lines

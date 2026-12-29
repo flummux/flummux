@@ -101,6 +101,19 @@ fn widening_drops_blank_rows_below_the_cursor_to_pull_history_down() {
     assert_eq!(at(&t), (1, 13));
 }
 
+/// Issue #456: the padding that a wide character leaves on the joined row is
+/// no column the cursor moved over.
+#[test]
+fn widening_keeps_the_cursor_on_its_character_beside_new_padding() {
+    for (goto, printed) in [("2;1", ["abcX", "中"]), ("2;2", ["abcd", "X"])] {
+        let mut t = term(3, 3, format!("abcd中\x1b[{goto}H").as_bytes());
+        t.resize(Size::new(5, 3));
+        assert_eq!(rows(&t), ["abcd", "中", ""]);
+        t.feed(b"X");
+        assert_eq!(rows(&t)[..2], printed, "{goto}");
+    }
+}
+
 #[test]
 fn resize_while_scrolled_keeps_the_view_in_history() {
     let mut out = Vec::new();
