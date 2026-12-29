@@ -961,6 +961,7 @@ These are deliberately not built yet.
 - `split-window` has only `-c`, `-d`, `-h`, `-t` and `-v` (no `-b`, `-e`, `-F`,
   `-f`, `-I`, `-l`, `-P`, `-p`, `-Z`), and `new-window` only `-c`, `-d` and `-t`
   (no `-a`, `-b`, `-e`, `-E`, `-F`, `-k`, `-n`, `-P`, `-S`).
+- `detach-client` has only `-s` (no `-a`, `-E`, `-P`, `-t`).
 - `new-session` has only `-A`, `-d`, `-F`, `-P` and `-s` (no `-c`, `-D`, `-E`,
   `-e`, `-f`, `-n`, `-t`, `-X`, `-x`, `-y`), and cannot be bound to a key.
 - Hyperlinks (`OSC 8`) are shown as plain text, and a program cannot save and

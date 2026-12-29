@@ -2628,7 +2628,7 @@ If the server accepts the connection but does not greet the client within 5
 seconds, the command is not run and fails with `the server on PATH did not
 answer within 5 seconds` (see [The basics](config-guide.md#the-basics) for what
 to do). Once greeted, the client waits for the command, however long it takes.
-`detach-client`, `send-prefix` and `switch-client -T` are refused. A command
+`send-prefix` and `switch-client -T` are refused. A command
 that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and
 the wheel are uses, and so is attaching, being moved to the session or being
@@ -2642,7 +2642,15 @@ has one). `switch-client -t` looks in the session the command runs in (the
 session of `$FLUMMUX_PANE`, else the one you created or attached to last),
 whichever session `-t` names. These four, `display-message` with `-p`
 excepted, fail with `no client attached` if the session they look in has no
-client. A key always acts on the client that pressed it. `flummux kill-server` stops the server even
+client. `detach-client` without `-s` looks in the session the command runs in
+too, but if that has no client it takes the one used most recently in any
+session, as tmux does. `detach-client -s` detaches every client of the session
+it names, and does nothing if that has none while another session has one. With
+or without `-s`, `detach-client` fails with `no client attached` when the
+server has no client at all. `-s` with a session that does not exist fails with
+`can't find session: NAME`, where tmux says nothing and succeeds. A key always
+acts on the client that pressed it, except `detach-client -s`. `flummux
+kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and

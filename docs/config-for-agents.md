@@ -348,7 +348,8 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 
 | Command line | Notes |
 |---|---|
-| `detach-client`, `send-prefix` | |
+| `send-prefix` | |
+| `detach-client [-s SESSION]` (`detach`) | Detaches the client that pressed the key, or with `-s` every client of `SESSION`. From the command line without `-s`, the client used most recently of those attached to the session the command runs in, else of all. Kind `client.detach`, denied to agents unless `[agents]` allows it |
 | `new-window [-d] [-c DIR] [-t WINDOW] [COMMAND...]` (`neww`) | Opens a window and selects it, unless `-d`. `WINDOW` is where it goes: `SESSION` or `SESSION:` for the lowest free index there, `INDEX`, `:INDEX` or `SESSION:INDEX` for that index, which must be free. A bare number is always an index of the current session. `COMMAND` as in `split-window`. `DIR` as in `respawn-pane`, a format of the active pane, with `-t` that of the session the window opens in |
 | `next-window`, `previous-window`, `last-window`, `last-pane` | |
 | `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` (`splitw`) | Splits `PANE` or the active pane. `-v` is the default. `-h` is side by side. `-d` leaves the focus where it is. No word runs `default-command`, one word runs through `default-shell -c`, several run as they are. `DIR` as in `respawn-pane`, a format of the pane split |
