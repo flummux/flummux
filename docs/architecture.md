@@ -149,8 +149,6 @@ Consequences:
   Only an agent can:
   - open a window in a session it names, with a command, without selecting it
     (#314): a person's `new-window` takes only `-c`;
-  - scroll a pane it names by a number of lines (#315): a person's wheel
-    scrolls the pane under the pointer, and `send-keys -X` the current one;
   - get back the id of the pane or window that `split-window`, `new-window` or
     `break-pane` creates: a person's commands print nothing;
   - detach every client of a session: a person's `detach-client` is for keys
