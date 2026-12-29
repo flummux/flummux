@@ -3,6 +3,7 @@
 use flummux_protocol::ReportedState::{Idle, Waiting, Working};
 
 use super::*;
+use crate::floating::ANSWER_GUARD;
 use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, report};
 
 /// Binds `prefix A` to the list.
@@ -257,4 +258,71 @@ fn a_state_redraws_the_list_and_no_other_tree() {
             agent.settle(false, false, 0);
         },
     );
+}
+
+#[test]
+fn enter_just_after_the_selected_agent_left_chooses_no_other_pane() {
+    let (mut h, _rx, _agents) = two_agents("");
+    open(&mut h, 1, &["-A", "kill-pane -t '%%'"]);
+    h.state.render_dirty();
+    h.state.remove_client(ClientId(12));
+    h.state.render_dirty();
+    h.input(1, b"\r");
+    for pane in [2, 3] {
+        assert!(h.state.locate(PaneId(pane)).is_some(), "%{pane}");
+    }
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"\r");
+    assert!(h.state.locate(PaneId(2)).is_some());
+    assert_eq!(h.state.locate(PaneId(3)), None, "the line now selected");
+}
+
+#[test]
+fn a_line_that_only_moves_does_not_pause_the_list() {
+    let (mut h, _rx, _agents) = two_agents("");
+    open(&mut h, 1, &IDS);
+    h.input(1, b"j");
+    h.report(13, Waiting);
+    h.report(12, Working);
+    h.state.render_dirty();
+    assert_eq!(selected_at(&mut h), 0);
+    h.input(1, b"\r");
+    assert_eq!(active_pane(&h), PaneId(3));
+}
+
+#[test]
+fn a_list_that_empties_stays_and_says_so() {
+    for open_list in [open, open_showing] {
+        let (mut h, mut rx, _agents) = two_agents("");
+        open_list(&mut h, 1, &IDS);
+        let mut screen = paint(&mut h, &mut rx);
+        for agent in [12, 13] {
+            h.state.remove_client(ClientId(agent));
+        }
+        screen.take(&mut rx, &mut h);
+        assert_eq!(listed(&screen, 1), ["no agent is running in a pane"]);
+        h.input(1, b"j\r");
+        assert!(is_open(&h));
+        assert_eq!(active_pane(&h), PaneId(0));
+        let _new = joins(&mut h, 14, 1, "codex");
+        screen.take(&mut rx, &mut h);
+        assert_eq!(body(&screen)[0], "(0) %1");
+        h.clock.advance(ANSWER_GUARD);
+        h.input(1, b"\r");
+        assert_eq!(active_pane(&h), PaneId(1));
+    }
+}
+
+#[test]
+fn q_closes_an_empty_list() {
+    let (mut h, _rx, agents) = two_agents("");
+    open(&mut h, 1, &["-A"]);
+    for agent in [12, 13] {
+        h.state.remove_client(ClientId(agent));
+    }
+    drop(agents);
+    h.state.render_dirty();
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"q");
+    assert!(!is_open(&h));
 }

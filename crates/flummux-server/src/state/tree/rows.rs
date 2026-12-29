@@ -7,7 +7,9 @@ use flummux_protocol::{Cell, Size, Style};
 
 use super::preview::previewed;
 
-use crate::command::{InSession, PaneFields, PaneRow, SessionRow, TreeOptions, WindowRow};
+use crate::command::{
+    CommandError, InSession, PaneFields, PaneRow, SessionRow, TreeOptions, WindowRow,
+};
 use crate::floating::tree::preview::Split;
 use crate::floating::tree::{Item, Line, Node, Tree, nodes, shortcut_label};
 use crate::format::{Budget, Context, Fields, Format, Span, Variable};
@@ -275,7 +277,8 @@ impl State {
     /// The tree on `client`'s screen laid out for this frame, if it shows
     /// one: its view settled on `rows`, the state's rows as they are now,
     /// the lines on screen drawn in its body, and under them the preview, if
-    /// one is on show.
+    /// one is on show. A list of agents without a row says only that there is
+    /// no agent.
     pub(in crate::state) fn refresh_tree(
         &mut self,
         client: ClientId,
@@ -284,6 +287,10 @@ impl State {
         let panel = self.clients.get(&client)?.boxes.shown_tree()?.panel.clone();
         let nodes = tree_nodes(rows);
         let settled = self.settle_tree(client, &nodes, panel.body_size())?;
+        if rows.is_empty() {
+            let line = no_agent_line(panel.body_size().cols);
+            return Some(panel.with_body(vec![line]));
+        }
         let tree = self.tree_on(client)?;
         let mut body = self.tree_lines(tree, rows, &settled, panel.body_size().cols);
         let Some(size) = settled.split.preview else {
@@ -309,17 +316,24 @@ impl State {
 
     /// Settles the view of the tree on `client`'s screen on `nodes` in a
     /// panel body of size `body`, with no pane previewed yet. A list of agents
-    /// keeps `nodes` as the ones it is drawn from. `None` if it shows no tree.
+    /// keeps `nodes` as the ones it is drawn from, and does nothing with keys
+    /// for a moment if its selected line has gone, since a key may have been
+    /// meant for that one. `None` if it shows no tree.
     fn settle_tree(&mut self, client: ClientId, nodes: &[Node], body: Size) -> Option<Settled> {
         let boxes = &mut self.clients.get_mut(&client)?.boxes;
         let tree = boxes.shown_tree_mut()?;
         tree.previewed.clear();
-        if tree.options.agents {
+        let agents = tree.options.agents;
+        if agents {
             tree.drawn = nodes.to_vec();
         }
         let view = &mut tree.view;
+        let before = view.selected();
         let lines = view.settle(nodes, body);
         let split = view.split(lines.len(), body);
+        if agents && view.selected() != before {
+            boxes.pause_tree(self.clock.now());
+        }
         Some(Settled { lines, split })
     }
 
@@ -416,6 +430,15 @@ impl State {
         fill_costly(&mut filled, self.probe(pane.id), fields);
         filled
     }
+}
+
+/// The one line, `cols` columns wide, of a list of agents that has none.
+fn no_agent_line(cols: u16) -> Vec<Cell> {
+    let said = Span {
+        style: Style::DEFAULT,
+        text: CommandError::NoAgentRunning.to_string(),
+    };
+    line_cells("", vec![said], cols, false)
 }
 
 /// The columns of the widest shortcut label a tree of `lines` lines shows.
