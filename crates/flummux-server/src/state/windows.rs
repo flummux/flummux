@@ -998,6 +998,23 @@ mod tests {
     }
 
     #[test]
+    fn a_shown_window_that_moves_gives_way_to_the_nearest_lower_index() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, false);
+        h.new_window(0, false);
+        h.run(human(1), break_into(0, 0, true)).unwrap();
+        h.new_window(0, false);
+        h.new_window(0, false);
+        assert_eq!(
+            indices(&h),
+            [(W3, 0), (W1, 1), (W2, 2), (W0, 3), (WindowId(4), 4)]
+        );
+        assert_eq!(h.window_focus(0), (W0, None));
+        h.run(human(1), break_into(0, 0, false)).unwrap();
+        assert_eq!(h.window_focus(0), (W2, None));
+    }
+
+    #[test]
     fn breaking_out_a_sessions_last_pane_ends_that_session() {
         let (h, outcome) = emptied_a_session(break_into(1, 0, false));
         assert_eq!(

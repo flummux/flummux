@@ -307,6 +307,7 @@ mod tests {
         h.state.render_dirty();
         for _ in 0..2 {
             assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(false)));
+            assert_eq!(zoom_on(&mut h, P0).ok(), Some(zoomed(false)));
             assert!(!h.window_of(0).zoomed);
         }
         assert!(!h.session(0).dirty);
