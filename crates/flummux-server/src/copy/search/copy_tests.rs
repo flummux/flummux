@@ -6,7 +6,7 @@ use flummux_config::ModeKeys;
 use super::SearchDirection::{self, Down, Up};
 use super::SearchEnd;
 use super::tests::{WRAP, drawn, run, vi_at_top, wide_dense_copy};
-use crate::copy::tests::{PERSON, copy_of, ctx};
+use crate::copy::tests::{PERSON, copy_of, ctx, rect_of};
 use crate::copy::{Acted, CopyAction, CopyLimits, CopyMode, Ctx, Motion, Pos};
 use crate::model::AgentId;
 
@@ -204,5 +204,18 @@ fn a_match_is_copied_for_whoever_may_repeat_its_search() {
             want,
             "typed by {typed_by:?}, asked by {asked_by:?}"
         );
+    }
+}
+
+#[test]
+fn a_search_from_the_right_half_of_a_wide_character_finds_it_only_going_up() {
+    let output = "abcdefgh\r\n漢字\r\n字".as_bytes();
+    for keys in [ModeKeys::Vi, ModeKeys::Emacs] {
+        for (direction, found) in [(Up, at(1, 2)), (Down, at(2, 0))] {
+            let k = ctx(3, keys);
+            let mut c = rect_of(12, output, keys, (0, 0), (1, 3));
+            assert_eq!(c.search(&run("字", direction), &k, WRAP), SearchEnd::Found);
+            assert_eq!(c.cursor(), found, "{direction:?}, {keys:?}");
+        }
     }
 }

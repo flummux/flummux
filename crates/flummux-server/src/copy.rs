@@ -297,9 +297,11 @@ impl CopyMode {
     }
 
     /// Moves a cursor past its line's text back to where the text lets it
-    /// rest.
+    /// rest, and one on the right half of a wide character to its left.
     fn return_to_text(&mut self, ctx: &Ctx<'_>) {
-        self.move_to(self.within_text(self.cursor, ctx.keys), ctx);
+        let Pos { line, col } = self.within_text(self.cursor, ctx.keys);
+        let col = self.off_spacer(line, col);
+        self.move_to(Pos { line, col }, ctx);
     }
 
     /// `col` moved off the right half of a wide character onto its left.
@@ -315,17 +317,22 @@ impl CopyMode {
         }
     }
 
-    /// `pos` kept within the copy, off the right half of a wide character,
-    /// and, given the keys, no further right than the cursor may rest.
+    /// `pos` kept within the copy and, given the keys, no further right than
+    /// the cursor may rest. It is moved off the right half of a wide
+    /// character, except while a rectangle is selected: a line of wide
+    /// characters must not narrow the rectangle.
     fn clamped(&self, pos: Pos, keys: Option<ModeKeys>) -> Pos {
         let line = pos.line.min(self.last_line());
         let last = keys.map_or(self.lines.cols().saturating_sub(1), |keys| {
             self.col_limit(line, keys)
         });
-        Pos {
-            line,
-            col: self.off_spacer(line, pos.col.min(last)),
-        }
+        let col = pos.col.min(last);
+        let col = if self.selects_rect() {
+            col
+        } else {
+            self.off_spacer(line, col)
+        };
+        Pos { line, col }
     }
 
     /// The lines of the logical line `line` is on: the run of lines joined

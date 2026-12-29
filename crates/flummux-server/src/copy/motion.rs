@@ -6,10 +6,10 @@ use super::{CopyMode, Ctx, Pos, is_blank};
 /// One movement of the cursor or the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Motion {
-    /// One column left; from column 0, the end of the line above.
+    /// One character left; from a line's first, the end of the line above.
     CursorLeft,
-    /// One column right; from the end of a line, or in a rectangle the edge of
-    /// the screen, the start of the next.
+    /// One character right; from the end of a line, or in a rectangle the edge
+    /// of the screen, the start of the next.
     CursorRight,
     /// One line up, keeping the column.
     CursorUp,
@@ -124,18 +124,22 @@ impl CopyMode {
         );
     }
 
-    /// One column left (`forward` false) or right, crossing to the end of
-    /// the line above or the start of the line below at a line's ends.
+    /// One character left (`forward` false) or right, crossing to the end of
+    /// the line above or the start of the line below at a line's ends. A step
+    /// from either half of a wide character leaves the whole character.
     fn step_col(&mut self, forward: bool, ctx: &Ctx<'_>) {
         let Pos { line, col } = self.cursor;
+        let col = self.off_spacer(line, col);
         let last = self.col_limit(line, ctx.keys);
         let to = match (forward, col) {
             (false, 0) if line > 0 => Pos {
                 line: line - 1,
                 col: self.text_len(line - 1),
             },
-            (false, 0) => return,
-            (false, col) => Pos { line, col: col - 1 },
+            (false, col) => Pos {
+                line,
+                col: col.saturating_sub(1),
+            },
             (true, col) => match self.past_spacer(line, col.saturating_add(1)) {
                 next if next <= last => Pos { line, col: next },
                 _ if line < self.last_line() => Pos {
@@ -208,7 +212,7 @@ impl CopyMode {
     fn history_bottom(&mut self, ctx: &Ctx<'_>) {
         self.top = self.max_top(ctx.rows);
         let line = (self.top + usize::from(ctx.rows.saturating_sub(1))).min(self.last_line());
-        let col = self.last_col(line, ctx.keys);
+        let col = self.off_spacer(line, self.last_col(line, ctx.keys));
         self.move_to(Pos { line, col }, ctx);
     }
 }

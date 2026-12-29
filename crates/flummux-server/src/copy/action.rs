@@ -285,7 +285,8 @@ impl CopyMode {
     /// moves; any other action runs once. Copies copy nothing themselves:
     /// they give the text, built only until it is longer than `limits`
     /// allow. With `-e`, scrolling down to the bottom ends copy mode. An
-    /// action that ends a rectangle brings a cursor past the text back to it.
+    /// action that ends a rectangle brings a cursor past the text back to it,
+    /// and one on the right half of a wide character to its left.
     pub(crate) fn act(
         &mut self,
         action: CopyAction,
@@ -358,8 +359,13 @@ impl CopyMode {
     }
 
     /// Moves the cursor to `pos`, as [`Self::move_to`] does, then runs
-    /// what `then` asks for there.
+    /// what `then` asks for there. A selection to begin there also begins
+    /// before the move, so that with the rectangle setting on its anchor may
+    /// be past the text.
     pub(crate) fn act_at(&mut self, pos: Pos, then: AtCell, ctx: &Ctx<'_>) {
+        if then == AtCell::BeginSelection {
+            self.begin_selection();
+        }
         self.move_to(pos, ctx);
         if let Some(action) = then.action() {
             let no_copy = CopyLimits {
