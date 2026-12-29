@@ -33,8 +33,10 @@ impl fmt::Display for CommandTarget {
 impl Command {
     /// The object this command acts on; `None` for a command that makes a
     /// new session, reloads the configuration, stops the server, lists
-    /// everything or acts on paste buffers alone. A listing names the session
-    /// or window whose contents it lists, and a paste the pane it types into.
+    /// everything, acts on paste buffers alone, asks a person a question or
+    /// reports the state of the agent that runs it. A listing names the
+    /// session or window whose contents it lists, and a paste the pane it
+    /// types into.
     /// The policy does not go by it: `Command::checks` says what a command is
     /// judged on.
     #[must_use]
