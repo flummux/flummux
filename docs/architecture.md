@@ -212,10 +212,14 @@ Consequences:
   `list-agent-activity` shows it, oldest first, by agent or only what was
   refused, after a line that counts what was dropped. The state makes a row of
   each entry, a time and a finished text, so the history's own types stay in the
-  state. The local time is written off the state task (a time zone lookup can
-  read files), and the reply waits in the pending registry until the text is
-  back. Its kind is `agent.activity`. No agent tool has it, and nothing clears
-  or changes the history.
+  state. `choose-tree -A` shows it too, for the agents of one pane and newest
+  first. For that view the history counts its changes, which tells the view when
+  it is stale, and each entry has a serial number, the count when it was last
+  recorded, by which the view keeps its place. The listing's local times are
+  written off the state task (a time zone lookup can read files), and the reply
+  waits in the pending registry until the text is back. The
+  command's kind is `agent.activity`. No agent tool has it, and nothing clears or
+  changes the history.
 
 A client's key table is state too. Which table its next key is looked up in (the
 prefix table after the prefix, a table declared under `[key-tables]`, or the
@@ -1173,6 +1177,23 @@ list does nothing with keys for the 0.5 s a tree also makes after a prompt over
 it goes (`Boxes::pause_tree`). It does not open without an agent, but stays when
 the last one leaves: closing would send the next key to the pane under it.
 
+`a` in that list shows what the agents of the selected line's pane did. The view
+is a state of the tree (`Tree::activity`), not a box of its own: it has the
+tree's layer, pause, size and mouse, and the list under it keeps its selection.
+While it is up, keys, the wheel and the drawing are its own, and the list's rows
+are not built. Opening it is no `Command`, so no policy check: like folding, it
+changes only what one person's box shows, an agent has no way to press a key in
+that box, and nothing in the view reaches one. `ActivityView` is pure and knows
+only wrapped lines, each with the serial number of its entry. At the newest entry
+it follows new ones. Once scrolled, its place is the serial of the entry on the
+first row and which of its rows that is, so new entries move nothing; when that
+entry is counted again (it gets a new serial) or dropped, the next older one
+takes its row. `d` leaves the place alone, so a second `d` brings back what was
+there. The view is drawn again when the history has changed, a command ran or
+something else redraws the client, not when a pane under it prints or time
+passes. The time zone is read off the state task when the view opens
+(`Effect::ReadZone`), and the view is empty until it arrives.
+
 The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's
 windows. The server composes it into the box's cells, so the client and the
@@ -1385,8 +1406,8 @@ task, like a message's timer, and neither it nor what it reports is a
 Agents see nothing of the bar. Each tick also reads the local time for the
 bar's `%` conversions, off the state task (a time zone lookup can read files),
 with `jiff` named only in `local_time.rs`, which also writes the times of
-`list-agent-activity`; until the first reading arrives the
-conversions expand to nothing.
+`list-agent-activity` and of an agent's activity in `choose-tree -A`; until the
+first reading arrives the conversions expand to nothing.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`

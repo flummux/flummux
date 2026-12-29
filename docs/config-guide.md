@@ -594,7 +594,9 @@ A = "choose-tree -A"
 ```
 
 Agents that wait for you come first, then those that have finished. `-F` changes
-the text of a line: see [Formats](configuration.md#formats).
+the text of a line: see [Formats](configuration.md#formats). Press `a` on a line
+to read what the agents of that pane did, newest first. There, `d` shows only
+what was denied or refused, and `q` goes back to the list.
 
 ## Coming from tmux.conf
 

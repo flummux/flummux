@@ -31,7 +31,8 @@ pub(in crate::bindings) const CHOOSE_TREE: HelpText = HelpText {
         attached client. Under its list is a preview of the selected item.\n\
         Keys v, < and > change and scroll the preview, which needs a tree of at least\n\
         40 columns and 21 rows. With -A it opens only while an agent runs in\n\
-        some pane.",
+        some pane. There, a shows what the agents of the selected pane did,\n\
+        newest first; d then switches to only what was denied, and q goes back.",
 };
 
 pub(in crate::bindings) const DETACH_CLIENT: HelpText = HelpText {

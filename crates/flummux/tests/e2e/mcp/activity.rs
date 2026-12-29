@@ -98,6 +98,31 @@ async fn the_time_of_an_entry_is_in_the_servers_zone() {
 }
 
 #[tokio::test]
+async fn the_view_shows_the_lines_of_the_listing() {
+    let h = Harness::new("mcp-activity-view");
+    let (status, stderr) = h.run_to_end_with(NEW_DETACHED, &[("TZ", "FLX-3")]).await;
+    assert!(status.success(), "{stderr}");
+    let mut term = h.run(&["attach"], &[]);
+    term.read_until("READY").await;
+    let mut bridge = h.bridge_in_pane("%0");
+    bridge.initialize().await;
+    assert_made(&bridge.split(SPLIT_FIRST).await, "%1");
+    h.script_ok(&["choose-tree", "-A"]).await;
+    let list = |rows: &[String]| rows.iter().any(|row| row.contains("a activity"));
+    term.read_until_screen(list).await;
+    term.write(b"a").await;
+
+    let listed = h.script_ok(&["list-agent-activity"]).await;
+    let newest_first: Vec<&str> = listed.lines().rev().collect();
+    assert_eq!(newest_first.len(), 2, "{listed:?}");
+    term.read_until_screen(|rows| {
+        let mut lines = newest_first.iter().enumerate();
+        lines.all(|(at, line)| rows[at + 1].contains(line))
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn with_no_agent_there_is_nothing_to_list() {
     let h = Harness::new("mcp-activity-none");
     start_session(&h).await;

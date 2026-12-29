@@ -216,6 +216,9 @@ end of the server. It is bounded: at most 200 entries for one agent and 2,000 fo
 all. A busy agent loses its own older entries first, so it can push out what it
 did before, and when the record is full the entries of agents that have left go
 first. The first line of the listing then says that older entries were dropped.
+In `choose-tree -A`, the key `a` shows you the part of the record that is about
+the agents of one pane. No agent can open that view, on your screen or any
+other, or read what it shows.
 
 ## What a question from an agent shows
 
