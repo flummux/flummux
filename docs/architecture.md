@@ -826,16 +826,15 @@ grab means its release was lost, and starts a new gesture. A mouse step
 ends them itself: a press that a grab does not ignore replaces it, a press
 anywhere but in a pane
 with the left button (on a border, on nothing or on the status bar) ends the
-run of clicks, and so do a press a program takes and a drag that starts a
-selection. Every event
-that ends the gesture without a mouse step noticing calls `end_gesture`,
+run of clicks, and so do a press a program takes and a drag that selects.
+Every event that ends the gesture without a mouse step noticing calls `end_gesture`,
 which ends all three: a `choose-tree` opening, which takes the
 client's mouse; a respawn of the pane; a detach; a reload that turns the
 mouse off; and any command after which the pane the grab or the run of
 clicks is on is no longer on show to the client, so a pane hidden and shown
 again between two steps does not carry the gesture on. A selecting drag,
-once it has started its selection, and a double or triple click's waiting
-copy are bound to that selection (`SelectionRun`): the pane's stay in copy
+once it has started its selection or taken hold of one, and a double or
+triple click's waiting copy are bound to that selection (`SelectionRun`): the pane's stay in copy
 mode, numbered by how many times the pane has entered it (`CopyRun`), and
 the selection within that stay, numbered by how many times a selection was
 started or dropped in it. They
@@ -868,7 +867,12 @@ drag and its selection as they are. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
 output that scrolls the pane in between moves the anchor with it, in sight
-of the person before anything is copied. `CopyModeAt`, the step that
+of the person before anything is copied.
+A drag pressed on a selection that is already there starts none.
+`CopyMode::take_hold` makes the end nearer the pressed cell the cursor and the
+other the anchor, by tmux's rule, and it stays the same selection: another
+viewer's drag or waiting copy bound to it goes on.
+`CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
 

@@ -638,7 +638,11 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   written once, as itself even where a pane one column wide shows `?`.
   As in tmux, a line selection ends with a newline under vi keys
   and without one under emacs keys, so a command copied by a triple click does
-  not run when it is pasted; a blank line alone then copies nothing. A
+  not run when it is pasted; a blank line alone then copies nothing.
+  Under vi keys a selection by character that ends past its line's text, such
+  as one that ends on a blank line, or selected lines whose start was dragged,
+  ends with a newline too, as in tmux, unless that newline is all it would
+  copy. A
   rectangle's rows are joined by newlines, with none at the end. With no
   selection, the copies named for one (`copy-selection`, `append-selection`
   and their variants) take the search match at the cursor, as in tmux: the one
@@ -1565,6 +1569,14 @@ show asks for it (mode 1003)) and the server acts on it:
   cursor does: under vi keys it is included, under emacs keys the selection
   stops before it. A drag outside the pane it began in (over a border, another
   pane or beyond the window) selects to the nearest cell of that pane.
+- In copy mode, a drag that begins on a selection adjusts it instead, as in
+  tmux: the end nearer the cell pressed, in reading order, follows the pointer
+  and the other end stays. From a cell midway, the end the selection began at
+  moves. The cells of both ends count, also the one emacs keys do not copy, and
+  in a rectangle every column from one side to the other. A selected word or
+  line is adjusted by character. The blanks after the last selected line's text
+  do not count, nor does the right half of the selection's last wide character
+  with no rectangle. A drag that begins anywhere else starts a new selection.
 - Releasing the button copies the selection as `copy-selection-and-cancel`
   does: into a new buffer and to your terminal's clipboard unless
   `set-clipboard = "off"`, and copy mode ends. A click with no drag copies

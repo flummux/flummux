@@ -457,7 +457,8 @@ Copy mode fills them from what a pane shows and has shown:
 5. `prefix ]` pastes it.
 
 With `mouse = true`, drag over text to select it; releasing copies it and
-leaves copy mode. Double-click selects a word, triple-click a line.
+leaves copy mode. Double-click selects a word, triple-click a line. In copy
+mode, a drag that begins on a selection moves its nearer end.
 
 For vi keys, set `mode-keys`. Then `Space` starts a selection, `v` makes it a
 rectangle, `V` selects whole lines, `Enter` copies, and `/`, `?`, `n` and `N`
