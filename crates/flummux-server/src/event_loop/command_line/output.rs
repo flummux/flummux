@@ -1,7 +1,7 @@
 //! What a command prints on the command line's stdout.
 
 use super::listing::{Listed, print};
-use crate::command::{ActivityRow, BufferRow, CommandError, Outcome};
+use crate::command::{ActivityRow, BufferRow, CommandError, Outcome, dropped_line};
 use crate::format::{Format, UserValues, push_escaped};
 use crate::model::SessionId;
 
@@ -122,10 +122,7 @@ pub(in crate::event_loop) fn activity_listing(
     dropped: u64,
     at: impl Fn(u64) -> String,
 ) -> String {
-    let mut text = match dropped {
-        0 => String::new(),
-        dropped => format!("older entries dropped: {dropped} (all agents)\n"),
-    };
+    let mut text = dropped_line(dropped).map_or_else(String::new, |line| line + "\n");
     for row in rows {
         text.extend([&at(row.time), " ", &row.text, "\n"]);
     }

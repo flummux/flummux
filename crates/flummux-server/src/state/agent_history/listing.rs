@@ -1,7 +1,7 @@
 //! What agents did, as text: a row for each entry of the history, and the
 //! rows a listing asks for.
 
-use super::{AgentEvent, Doer, Entry, EntryResult};
+use super::{AgentEvent, AgentHistory, Doer, Entry, EntryResult};
 use crate::command::{ActivityRow, CommandKind, CommandTarget, Outcome};
 use crate::model::AgentId;
 use crate::state::State;
@@ -17,18 +17,29 @@ impl State {
     ) -> Outcome {
         let history = &self.agent_history;
         let rows = history
-            .entries()
-            .filter(|entry| agent.is_none() || entry.by.agent == agent)
-            .filter(|entry| !refused || entry.event.is_refusal())
-            .map(|entry| ActivityRow {
-                time: entry.time,
-                text: entry_text(entry),
-            })
+            .rows(refused, |entry| agent.is_none() || entry.by.agent == agent)
             .collect();
         Outcome::AgentActivityListed {
             rows,
             dropped: history.dropped(),
         }
+    }
+}
+
+impl AgentHistory {
+    /// A row for each entry that is `wanted`, oldest first, and with `refused`
+    /// only for what was denied or refused.
+    fn rows(
+        &self,
+        refused: bool,
+        wanted: impl Fn(&Entry) -> bool,
+    ) -> impl DoubleEndedIterator<Item = ActivityRow> {
+        self.entries()
+            .filter(move |entry| wanted(entry) && (!refused || entry.event.is_refusal()))
+            .map(|entry| ActivityRow {
+                time: entry.time,
+                text: entry_text(entry),
+            })
     }
 }
 

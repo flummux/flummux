@@ -87,29 +87,38 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
                 let write = move || activity_listing(&rows, dropped, local_time::date_and_time);
                 tokio::spawn(off_the_state_task(write, report, inbox));
             }
-            Effect::Status(StatusWork::ReadClock(read)) => {
-                let report = move |done: Result<_, JoinError>| match done {
-                    Ok(time) => Some(StateMsg::Status(StatusReport::Clock { read, time })),
-                    Err(err) => {
-                        tracing::warn!(%err, "reading the local time did not finish");
-                        None
-                    }
+            Effect::Status(work) => do_status_work(work, outlet),
+        }
+    }
+}
+
+/// Starts `work` for the status line: the clock is read on a blocking thread,
+/// and a command runs as a task. Each posts its result to the outlet's inbox.
+fn do_status_work(work: StatusWork, outlet: &Outlet) {
+    let inbox = outlet.inbox.clone();
+    match work {
+        StatusWork::ReadClock(read) => {
+            let report = move |done: Result<_, JoinError>| match done {
+                Ok(time) => Some(StateMsg::Status(StatusReport::Clock { read, time })),
+                Err(err) => {
+                    tracing::warn!(%err, "reading the local time did not finish");
+                    None
+                }
+            };
+            tokio::spawn(off_the_state_task(local_time::now, report, inbox));
+        }
+        StatusWork::Run(run, start) => {
+            let runs = outlet.runs.clone();
+            tokio::spawn(async move {
+                let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
+                    tracing::debug!("a status command was stopped with the server");
+                    return;
                 };
-                tokio::spawn(off_the_state_task(local_time::now, report, inbox));
-            }
-            Effect::Status(StatusWork::Run(run, start)) => {
-                let runs = outlet.runs.clone();
-                tokio::spawn(async move {
-                    let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
-                        tracing::debug!("a status command was stopped with the server");
-                        return;
-                    };
-                    let report = StatusReport::Job { run, output };
-                    if !post(&inbox, StateMsg::Status(report)).await {
-                        tracing::debug!("the server stopped before a status command ended");
-                    }
-                });
-            }
+                let report = StatusReport::Job { run, output };
+                if !post(&inbox, StateMsg::Status(report)).await {
+                    tracing::debug!("the server stopped before a status command ended");
+                }
+            });
         }
     }
 }

@@ -40,24 +40,36 @@ pub(crate) fn now() -> LocalTime {
     }
 }
 
-/// `unix`, in seconds since the Unix epoch, as `2026-12-29 14:02:11`, in the
-/// system's time zone as [`now`] takes it; as the number itself when it is
-/// past what a date can show.
+/// [`Zone::date_and_time`] in the system's time zone.
 pub(crate) fn date_and_time(unix: u64) -> String {
-    date_and_time_in(unix, TimeZone::system())
+    Zone::system().date_and_time(unix)
 }
 
-/// [`date_and_time`] in `zone`.
-fn date_and_time_in(unix: u64, zone: TimeZone) -> String {
-    let second = i64::try_from(unix).ok();
-    let time = second.and_then(|second| Timestamp::from_second(second).ok());
-    time.map_or_else(
-        || unix.to_string(),
-        |time| {
-            let local = time.to_zoned_datetime(zone);
-            local.strftime("%Y-%m-%d %H:%M:%S").to_string()
-        },
-    )
+/// A time zone, to write times in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Zone(TimeZone);
+
+impl Zone {
+    /// The system's time zone, as [`now`] takes it. This may read files, so
+    /// it never runs on the state task.
+    pub(crate) fn system() -> Zone {
+        Zone(TimeZone::system())
+    }
+
+    /// `unix`, in seconds since the Unix epoch, as `2026-12-29 14:02:11`, in
+    /// this zone; as the number itself when it is past what a date can show.
+    /// Reads no file.
+    pub(crate) fn date_and_time(&self, unix: u64) -> String {
+        let second = i64::try_from(unix).ok();
+        let time = second.and_then(|second| Timestamp::from_second(second).ok());
+        time.map_or_else(
+            || unix.to_string(),
+            |time| {
+                let local = time.to_zoned_datetime(self.0.clone());
+                local.strftime("%Y-%m-%d %H:%M:%S").to_string()
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -69,7 +81,7 @@ mod tests {
     #[test]
     fn a_time_is_written_as_the_zones_date_and_time() {
         let eastern = || TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
-        let written = |unix, zone| date_and_time_in(unix, zone);
+        let written = |unix, zone| Zone(zone).date_and_time(unix);
         assert_eq!(written(1_700_000_000, TimeZone::UTC), "2023-11-14 22:13:20");
         assert_eq!(written(1_700_000_000, eastern()), "2023-11-14 17:13:20");
         assert_eq!(written(1_689_000_000, eastern()), "2023-07-10 10:40:00");

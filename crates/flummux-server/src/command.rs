@@ -21,8 +21,8 @@ pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
 pub use question::{Choice, QuestionText};
 pub(crate) use question::{QuestionError, check_question_id, question_lasts, question_wait};
-pub(crate) use rows::InSession;
 pub use rows::{ActivityRow, AgentRow, BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
+pub(crate) use rows::{InSession, dropped_line};
 pub use target::CommandTarget;
 pub use tree::TreeOptions;
 #[cfg(test)]
