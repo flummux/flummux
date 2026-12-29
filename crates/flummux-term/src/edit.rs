@@ -816,11 +816,15 @@ mod tests {
         }
     }
 
-    /// X49: the row that `abcd` went on on is another by the time it follows.
+    /// X49: the row that `abcd` went on on is another by the time it follows,
+    /// even when only its colours have changed.
     #[test]
     fn x49_a_line_does_not_join_a_row_drawn_over_its_rest() {
-        let bytes = b"hd\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[2;1H\x1b[2Kxy\x1b[S";
-        assert_eq!(lines(&term(4, 4, bytes)), ["abcd", "xy", "hd", "g", "", ""]);
+        for (drawn, rest) in [("\x1b[2Kxy", "xy"), ("\x1b[31mef\x1b[m", "ef")] {
+            let bytes = format!("hd\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[2;1H{drawn}\x1b[S");
+            let t = term(4, 4, bytes.as_bytes());
+            assert_eq!(lines(&t), ["abcd", rest, "hd", "g", "", ""], "{bytes:?}");
+        }
     }
 
     /// X49: tmux joins `abcd` to `i`, which comes between it and `efgh`.
