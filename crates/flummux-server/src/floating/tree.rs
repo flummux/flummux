@@ -1,7 +1,9 @@
 //! `choose-tree`'s tree: the items it lists, which of them show, and the
 //! selection the person moves with keys and the mouse. Pure: the state gives
-//! it the items in tree order on every frame, key and mouse event, so it
-//! never holds a stale one.
+//! it the items in tree order on every frame, key and mouse event, so none of
+//! a tree's is ever stale. A list of agents, whose lines move by themselves,
+//! instead keeps the items as they were last drawn, for keys and the mouse to
+//! act on what the person saw.
 
 use std::collections::{HashMap, HashSet};
 
@@ -54,7 +56,8 @@ impl Item {
 pub(crate) struct Node {
     /// The item.
     pub(crate) item: Item,
-    /// The item it hangs off, `None` for a session.
+    /// The item it hangs off, `None` for a session and for a pane in a list of
+    /// agents.
     pub(crate) parent: Option<Item>,
     /// Whether no later item hangs off the same parent.
     pub(crate) last: bool,
@@ -547,6 +550,9 @@ pub(crate) struct Tree {
     /// [`Pane::revision`](crate::model::Pane::revision) then; none while no
     /// preview is on show.
     pub(crate) previewed: Vec<(PaneId, u64)>,
+    /// The nodes a list of agents was last drawn from, or opened with; none
+    /// for a tree.
+    pub(crate) drawn: Vec<Node>,
 }
 
 impl Tree {
@@ -557,6 +563,7 @@ impl Tree {
             options,
             actor,
             previewed: Vec::new(),
+            drawn: Vec::new(),
         }
     }
 }

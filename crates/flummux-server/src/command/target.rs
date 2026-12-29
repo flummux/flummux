@@ -33,7 +33,8 @@ impl fmt::Display for CommandTarget {
 impl Command {
     /// The object this command acts on; `None` for a command that makes a
     /// new session, reloads the configuration, stops the server, lists
-    /// everything or what agents did, or acts on paste buffers alone. A
+    /// everything or what agents did, acts on paste buffers alone, asks a
+    /// person a question or reports the state of the agent that runs it. A
     /// listing names the session or window whose contents it lists, and a
     /// paste the pane it types into.
     /// The policy does not go by it: `Command::checks` says what a command is
@@ -88,7 +89,8 @@ impl Command {
             | Self::RenameBuffer { .. }
             | Self::DeleteBuffer { .. }
             | Self::ListBuffers
-            | Self::PromptUser(_) => None,
+            | Self::PromptUser(_)
+            | Self::ReportState { .. } => None,
         }
     }
 }
@@ -119,7 +121,7 @@ impl PaneScope {
 #[cfg(test)]
 mod tests {
     use crate::floating::question::tests::asks;
-    use flummux_protocol::Size;
+    use flummux_protocol::{ReportedState, Size};
 
     use super::*;
     use crate::command::{
@@ -152,6 +154,16 @@ mod tests {
             (
                 Command::DetachClient { client, from: None },
                 Some("client 3"),
+            ),
+            (
+                Command::NewWindow {
+                    session: SessionId(1),
+                    index: None,
+                    command: None,
+                    cwd: None,
+                    focus: false,
+                },
+                Some("$1"),
             ),
             (
                 Command::DisplayMessage {
@@ -248,15 +260,6 @@ mod tests {
                 Some("%2"),
             ),
             (
-                Command::NewWindow {
-                    session,
-                    command: None,
-                    cwd: None,
-                    focus: false,
-                },
-                Some("$1"),
-            ),
-            (
                 Command::SelectWindow {
                     session,
                     target: WindowTarget::Next,
@@ -351,6 +354,12 @@ mod tests {
             ),
             (Command::KillServer, None),
             (Command::PromptUser(asks(&["a"])), None),
+            (
+                Command::ReportState {
+                    state: ReportedState::Working,
+                },
+                None,
+            ),
             (
                 Command::SetOption {
                     session,
@@ -482,7 +491,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 51, "one case per command and scope");
+        assert_eq!(cases.len(), 52, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

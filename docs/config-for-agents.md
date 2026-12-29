@@ -86,7 +86,7 @@ TOML. Names are exact.
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
 | `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane (after the prefix, after `switch-client -T` and in copy mode it is swallowed); either is held at least 1, even at `0`; at most 10000 |
-| `mouse` | boolean | `false` | click focuses a pane, clicking a window in the status bar selects it and the wheel over one steps windows, left-drag on a border resizes, apps that ask get mouse events (the sideways wheel and buttons 8 to 11 included, which do nothing else), otherwise the wheel scrolls history (arrow keys on the alternate screen unless the app turns mode 1007 off), drag selects and copies on release (entering copy mode), double/triple click copy a word/line, and in `choose-tree` the wheel moves the selection and a click selects a line; with `false` flummux itself does nothing with the mouse, and while the active pane's program asks for it, events go to the program under the pointer, if that one asked too |
+| `mouse` | boolean | `false` | click focuses a pane, clicking a window in the status bar selects it and the wheel over one steps windows, left-drag on a border resizes, apps that ask get mouse events (the sideways wheel and buttons 8 to 11 included, which do nothing else), otherwise the wheel scrolls history (arrow keys on the alternate screen unless the app turns mode 1007 off), drag selects, or in copy mode adjusts the selection it begins on, and copies on release (entering copy mode), double/triple click copy a word/line, and in `choose-tree` the wheel moves the selection and a click selects a line; with `false` flummux itself does nothing with the mouse, and while the active pane's program asks for it, events go to the program under the pointer, if that one asked too |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs; each line costs about 90 bytes plus 24 per column up to its last non-blank cell, and a cell with combining marks or the further characters of an emoji another 16 bytes plus 4 per mark (1000000 full lines at 200 columns without marks: about 4.9 GB per pane) |
 | `message.type` | string | `"box"` | `type` under `[options.message]`: `box` (a box over the panes; keys and pastes pass it to the pane), `line` (tmux's: one row, cut at the terminal's width, that any key takes down); a box that does not fit shows as a line |
@@ -154,6 +154,7 @@ Every format also takes `#{=N:NAME}`/`#{=-N:NAME}` (first/last `N` cells) and
 variable's full name or a `@name`. `#{s/PATTERN/REPLACEMENT/:NAME}` (`/i:` to
 ignore case; most other ASCII punctuation can take the place of `/`)
 replaces every match of a `regex-lite` pattern, with `\1` to `\9` for its groups,
+`#{t/r:NAME}` is how long ago the Unix time in the value was (`4m`, `1h1m`),
 and `;` joins modifiers: `#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path}`. The two
 texts are fixed, with `#}` for a `}`, `##` for a `#`, `#:` for a `:` in the
 replacement and, in a status format, `%%` for a `%`; write the format in a TOML
@@ -348,8 +349,9 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 
 | Command line | Notes |
 |---|---|
-| `detach-client`, `send-prefix` | |
-| `new-window [-c DIR]` (`neww`) | Opens a window. `DIR` as in `respawn-pane`, a format of the active pane |
+| `send-prefix` | |
+| `detach-client [-s SESSION]` (`detach`) | Detaches the client that pressed the key, or with `-s` every client of `SESSION`. From the command line without `-s`, the client used most recently of those attached to the session the command runs in, else of all. Kind `client.detach`, denied to agents unless `[agents]` allows it |
+| `new-window [-d] [-c DIR] [-t WINDOW] [COMMAND...]` (`neww`) | Opens a window and selects it, unless `-d`. `WINDOW` is where it goes: `SESSION` or `SESSION:` for the lowest free index there, `INDEX`, `:INDEX` or `SESSION:INDEX` for that index, which must be free. A bare number is always an index of the current session. `COMMAND` as in `split-window`. `DIR` as in `respawn-pane`, a format of the active pane, with `-t` that of the session the window opens in |
 | `next-window`, `previous-window`, `last-window`, `last-pane` | |
 | `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` (`splitw`) | Splits `PANE` or the active pane. `-v` is the default. `-h` is side by side. `-d` leaves the focus where it is. No word runs `default-command`, one word runs through `default-shell -c`, several run as they are. `DIR` as in `respawn-pane`, a format of the pane split |
 | `select-window -t WINDOW` | `WINDOW` is a window target: see Targets in `docs/configuration.md`. `:=N` is window `N` of the current session |
@@ -372,6 +374,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Starts a new program in a pane, on a fresh screen; one word runs through `default-shell -c`; `DIR` is a format that gives an absolute path that exists, or nothing (else an error, and nothing is stopped); a running pane needs `-k`, and then also `pane.kill`. Kind `pane.respawn` |
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulses the border of a pane and ripples from its edge, inward across its cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so, for `DURATION` milliseconds (100 to 10000, default 3000) to draw the person's eye to it, in `highlight-pane-colour`. A pane in a window other than its session's active one also flags that window in the status bar (`^`) until a client shows it. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Kind `pane.highlight` |
 | `display-panes` (`displayp`) | Shows each pane's number until a key; a digit typed then selects that pane. Kind `client.message` |
+| `next-agent` | Shows the next pane whose agent waits for the person, longest wait first, in any window or session. No default key. Kinds `client.attach`, `window.focus` and `pane.focus`, for the moves it makes |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name or, when that cannot be read, the name of the program the pane started, usually its shell; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
 | `kill-session [-t SESSION]` | Closes `SESSION` or the current session; unbound by default |
@@ -391,7 +394,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `list-buffers` (`lsb`) | Prints to the command line; cannot be bound; no `-F`. Kind `buffer.read` |
 | `list-agent-activity [-d] [-a AGENT]` | Prints to the command line; cannot be bound. Kind `agent.activity` |
 | `paste-buffer [-dprS] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). Other C0 control characters and DEL are typed as visible text (`^[`), but for tab, carriage return, bell and backspace; `-S` types them as they are. `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Opens a full-screen tree of sessions, windows and panes on the client, which takes the keys typed without the prefix until it closes. `-s` and `-w` start with sessions or windows folded; `-Z` does nothing. Under the list is a preview of the selected item: a pane's screen, a window's panes or a session's windows. `-N` starts without it and `-N` twice with a larger one; in the tree, `v` changes it and `<` and `>` scroll it. There is no preview while the tree is smaller than 40 columns or 21 rows, not counting the status bar's row. `FORMAT` is the text after each line's name, a format of that line's session, window or pane. `TEMPLATE` is one quoted command line: on Enter, its first `%%` and every `%1` become the chosen id (`$N`, `@N` or `%N`) and it runs; without it, the client goes to the chosen item. A template that does not parse, is a read, renames without a name, or opens `choose-tree` with a template of its own is a config error. In a key binding, a template whose command is a relative `source-file`, switches to an undeclared key table or sends `prefix2` with none set is a config error too. From the command line it shows on the client used most recently of those attached to the session. Kind `client.message`, denied to agents unless `[agents]` allows it |
+| `choose-tree [-s\|-w\|-A] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Opens a full-screen tree of sessions, windows and panes on the client, which takes the keys typed without the prefix until it closes. `-s` and `-w` start with sessions or windows folded; `-Z` does nothing. Under the list is a preview of the selected item: a pane's screen, a window's panes or a session's windows. `-N` starts without it and `-N` twice with a larger one; in the tree, `v` changes it and `<` and `>` scroll it. There is no preview while the tree is smaller than 40 columns or 21 rows, not counting the status bar's row. `FORMAT` is the text after each line's name, a format of that line's session, window or pane. `-A`, which excludes `-s` and `-w`, instead lists only the panes with an agent, flat, by state (`waiting`, `finished`, `working`, `idle`, `unknown`) and then the longest in it first; `FORMAT` is then the whole line after its shortcut label. With no agent in a pane it fails with `no agent is running in a pane`. `TEMPLATE` is one quoted command line: on Enter, its first `%%` and every `%1` become the chosen id (`$N`, `@N` or `%N`) and it runs; without it, the client goes to the chosen item. A template that does not parse, is a read, renames without a name, or opens `choose-tree` with a template of its own is a config error. In a key binding, a template whose command is a relative `source-file`, switches to an undeclared key table or sends `prefix2` with none set is a config error too. From the command line it shows on the client used most recently of those attached to the session. Kind `client.message`, denied to agents unless `[agents]` allows it |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
@@ -436,7 +439,7 @@ else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
+| `session.new`, `pane.split`, `window.new`, `server.list`, `agent.state` | allowed anywhere (`agent.state` only for the pane you run in) |
 | `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.respawn`, `pane.highlight` | allowed on panes you created, denied on others (`pane.highlight` is also limited to at most 5 highlights a minute; `pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename`, `session.option` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
@@ -449,7 +452,7 @@ else its default.
 
 Each of your tools is named after its command, plus `zoom-pane`,
 `scroll-pane`, `wait-for-output` (a `pane.read`), `prompt-user` (a
-`client.prompt`), and `await-prompt` and `withdraw-prompt` (always allowed).
+`client.prompt`), `report-state` (an `agent.state`), and `await-prompt` and `withdraw-prompt` (always allowed).
 While the user can see your pane, `prompt-user` shows nothing and returns
 `unanswered` with the reason `pane-visible`: ask in your own session then.
 `source-file` always needs the user's confirmation.

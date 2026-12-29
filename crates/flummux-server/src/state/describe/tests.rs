@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{BoxPosition, ConfigSource, MessageType};
-use flummux_protocol::Size;
+use flummux_protocol::{ReportedState, Size};
 
 use super::*;
 use crate::command::{
@@ -129,6 +129,7 @@ fn rows_typing_and_splitting() -> Vec<Row> {
         (
             Command::NewWindow {
                 session,
+                index: None,
                 command: None,
                 cwd: None,
                 focus: true,
@@ -511,6 +512,13 @@ fn rows_acting() -> Vec<Row> {
             },
             vec![],
             "set-option $0 \"a\": unsets \"@x\"",
+        ),
+        (
+            Command::ReportState {
+                state: ReportedState::Working,
+            },
+            vec![],
+            "report-state: working",
         ),
     ]
 }
@@ -1273,13 +1281,14 @@ fn each_argument_and_the_working_directory_are_shown_apart() {
     );
     let window = Command::NewWindow {
         session: SessionId(0),
+        index: Some(3),
         command: Some(argv(&["top"])),
         cwd: Some("/srv".into()),
         focus: false,
     };
     assert_eq!(
         described(&h, &window, &[]),
-        "new-window $0 \"a\": runs \"top\" in \"/srv\""
+        "new-window $0 \"a\" at index 3: runs \"top\" in \"/srv\""
     );
 }
 

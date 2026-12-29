@@ -62,6 +62,7 @@ impl Fields for WindowRow {
             Variable::WindowHeight => Some(number(self.size.rows)),
             Variable::WindowZoomedFlag => Some(flag(self.zoomed)),
             Variable::WindowHighlightFlag => Some(flag(self.highlighted)),
+            Variable::WindowAgentState => self.agent_state.map(|state| text(state.name())),
             var if is_row_kind(var) => Some(flag(var == Variable::WindowFormat)),
             _ => self.session.value(var),
         }
@@ -107,6 +108,9 @@ impl Fields for PaneRow {
                 Some(PaneExit::Signal(signal)) => Some(number(signal)),
                 _ => None,
             },
+            Variable::PaneAgent => self.agent.as_ref().map(|agent| text(&agent.label)),
+            Variable::PaneAgentState => self.agent.as_ref().map(|agent| text(agent.state.name())),
+            Variable::PaneAgentSince => self.agent.as_ref().map(|agent| number(agent.since)),
             var if is_row_kind(var) => Some(flag(var == Variable::PaneFormat)),
             _ => self.window.value(var),
         }

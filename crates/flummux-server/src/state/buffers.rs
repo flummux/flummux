@@ -231,7 +231,7 @@ pub(super) mod tests {
         viewing_remaining,
     };
     use crate::buffers::BufferError;
-    use crate::command::{BufferRow, Command, CommandError, CommandKind, Outcome};
+    use crate::command::{Axis, BufferRow, Command, CommandError, CommandKind, Outcome};
     use crate::model::ClientId;
     use crate::testing::config_from;
 
@@ -591,6 +591,7 @@ pub(super) mod tests {
         let policy = Policy::with_dangerous([CommandKind::BufferRead], InputMode::Any);
         let mut h = Harness::new(policy, INPUT_BACKLOG);
         h.create(None);
+        h.split(0, Axis::LeftRight, false);
         h.run(human(1), set(None, "x")).unwrap();
         assert!(!h.state.is_animating());
         h.run(agent(1), paste(0, None, false)).unwrap();

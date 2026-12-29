@@ -5,6 +5,8 @@
 //! character whatever the pane's program writes meanwhile.
 
 mod action;
+#[cfg(test)]
+mod hold_tests;
 mod motion;
 #[cfg(test)]
 mod rect_tests;

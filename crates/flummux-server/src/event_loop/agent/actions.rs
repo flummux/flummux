@@ -2,9 +2,9 @@
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
 //! renaming panes, windows and sessions, respawning and highlighting a pane,
 //! setting an option of a session, showing a message, asking a person a
-//! question, detaching clients, stopping the server and sourcing a file. Each
-//! maps to the [`Command`] it stands for, and its outcome to the reply the
-//! agent gets.
+//! question, saying what it is doing, detaching clients, stopping the server
+//! and sourcing a file. Each maps to the [`Command`] it stands for, and its
+//! outcome to the reply the agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
@@ -118,7 +118,6 @@ fn command(
             ScrollPane => pane_id(pane), lines;
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
-            NewWindow => session_id(session), command, cwd, focus;
             HighlightPane => pane_id(pane), duration_ms;
             SetOption => session_id(session), name, value;
             KillSession => session_id(session);
@@ -136,6 +135,12 @@ fn command(
                 cwd,
                 focus,
             } => pane_id(pane).map(|pane| create::split(pane, axis, command, cwd, focus)),
+            AgentRequest::NewWindow {
+                session,
+                command,
+                cwd,
+                focus,
+            } => session_id(session).map(|session| create::window(session, command, cwd, focus)),
             AgentRequest::NewSession { name, command, cwd } => {
                 Ok(create::new_session(name, command, cwd, state.default_size()))
             }
@@ -170,6 +175,7 @@ fn command(
                 path,
                 requester: None,
             }),
+            AgentRequest::ReportState { state } => Ok(Command::ReportState { state }),
             request @ (AgentRequest::DisplayMessage { .. }
             | AgentRequest::DetachClient { .. }
             | AgentRequest::PromptUser { .. }) => {
@@ -319,7 +325,8 @@ fn reply(outcome: &Outcome) -> Reply {
         | Outcome::PaneJoined
         | Outcome::PanesArranged
         | Outcome::PaneHighlighted
-        | Outcome::OptionSet => return Reply::Now(Ok(AgentReply::Done)),
+        | Outcome::OptionSet
+        | Outcome::StateReported => return Reply::Now(Ok(AgentReply::Done)),
         _ => return Reply::Internal,
     };
     Reply::Later(Start::agent(pane, started))

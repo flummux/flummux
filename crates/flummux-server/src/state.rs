@@ -55,6 +55,7 @@ impl Default for Limits {
 
 mod activity;
 mod agent_history;
+mod agent_state;
 mod agents;
 mod aim;
 mod arrange;
@@ -355,6 +356,24 @@ impl State {
         self.dispatch_granted(actor, cmd, None)
     }
 
+    /// [`Self::dispatch`]es `commands` in order on behalf of `actor`, and
+    /// gives the outcome of the last, or `None` when there are none.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of the first that fails, after which none runs.
+    pub(crate) fn dispatch_all(
+        &mut self,
+        actor: &Actor,
+        commands: Vec<Command>,
+    ) -> Result<Option<Outcome>, CommandError> {
+        let mut last = None;
+        for cmd in commands {
+            last = Some(self.dispatch(actor, cmd)?);
+        }
+        Ok(last)
+    }
+
     /// [`Self::dispatch`], with the asks `grant` covers let through. An
     /// agent's command is noted in the history before what it closed is
     /// settled, so what that ends comes after it.
@@ -406,12 +425,7 @@ impl State {
             Command::HighlightPane { pane, duration_ms } => {
                 self.highlight_pane(actor, pane, duration_ms)
             }
-            Command::NewWindow {
-                session,
-                command,
-                cwd,
-                focus,
-            } => self.new_window(actor, session, spawn::Launch { command, cwd }, focus),
+            Command::NewWindow { session, .. } => self.new_window(actor, session, cmd),
             Command::SelectWindow { session, target } => self.select_window(session, target),
             Command::SelectPane {
                 window,
@@ -451,7 +465,7 @@ impl State {
             } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
-            Command::PromptUser(_) => Ok(Outcome::QuestionAllowed),
+            Command::PromptUser(_) | Command::ReportState { .. } => self.agent_only(actor, &cmd),
 
             Command::ListSessions
             | Command::ListWindows { .. }
@@ -517,8 +531,9 @@ impl State {
     /// Forgets a client, detaching it first so its session's size is
     /// recomputed without it, then ends every reply still pending for it,
     /// which can no longer be sent. Panes it is owed a reply for carry on,
-    /// and the panes an agent created stay its own. That an agent left is
-    /// noted last, after whatever its leaving ended.
+    /// and the panes an agent created stay its own. The pane it ran in has an
+    /// agent no longer, unless another connection of one is there. That an
+    /// agent left is noted last, after whatever its leaving ended.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(
@@ -536,8 +551,12 @@ impl State {
             self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
             self.drop_questions(seat.id);
+            if let Some(pane) = seat.origin_pane {
+                self.seats_changed(pane);
+            }
         }
         self.settle_gone(id);
+        self.settle_agent_states();
         if let Some(seat) = seat {
             let time = self.clock.unix_seconds();
             self.agent_history.leave(time, seat.id);

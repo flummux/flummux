@@ -80,6 +80,18 @@ impl Harness {
         self.dir.path().join("flummux").join(&self.socket)
     }
 
+    /// A listener on the socket `flummux -L <socket>` connects to, standing
+    /// in for a server.
+    pub(crate) fn fake_server(&self) -> tokio::net::UnixListener {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = self.dir.path().join("flummux");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .expect("create the socket directory");
+        tokio::net::UnixListener::bind(self.socket_path()).expect("bind the fake server")
+    }
+
     /// The file a server locks while it has its name, in a directory that
     /// this makes sure exists.
     pub(crate) fn lock_path(&self) -> PathBuf {
@@ -408,18 +420,14 @@ impl Harness {
             .expect("wait for flummux")
     }
 
-    /// Runs the server as a client starts it, when that client is already gone.
-    pub(crate) async fn run_unneeded_server(&self) -> ExitStatus {
-        let (stdin, held) = std::io::pipe().expect("create a pipe");
-        drop(held);
-        let mut child = self
-            .process(&self.command_line(&["server", "--starter-on-stdin"]), &[])
+    /// Starts the server with `args`, and `stdin` as its stdin: for one a
+    /// client starts, the pipe that client holds the other end of.
+    pub(crate) fn start_server(&self, args: &[&str], stdin: impl Into<Stdio>) -> Child {
+        self.process(&self.command_line(args), &[])
             .stdin(stdin)
             .kill_on_drop(true)
             .spawn()
-            .expect("start flummux");
-        let ended = timeout(GUARD, child.wait()).await;
-        ended.expect("exits in time").expect("wait for flummux")
+            .expect("start flummux")
     }
 
     /// Waits until the server has exited and removed its socket.

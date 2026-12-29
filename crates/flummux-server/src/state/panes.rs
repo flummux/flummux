@@ -681,7 +681,7 @@ mod tests {
             *h.foreground.lock().unwrap() = Some(process.to_owned());
             let requester = Requester::Attached(ClientId(1));
             let action = h.state.action_for(&binding, requester, focus).unwrap();
-            h.run(agent(7), action.without_asking().unwrap().unwrap())
+            h.run(agent(7), action.without_asking().unwrap().remove(0))
         };
         let denied = run_as_agent(&mut h, "zsh");
         assert_eq!(

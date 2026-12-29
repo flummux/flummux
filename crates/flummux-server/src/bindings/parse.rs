@@ -13,8 +13,8 @@ use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::{TargetError, decimal};
 use super::{
-    Arrange, Binding, BufferBinding, PanePattern, PaneRef, ReadBinding, SendKey, ServerBinding,
-    Template, lex,
+    Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
+    lex,
 };
 use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
@@ -343,12 +343,17 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 36] = [
+const SPECS: [Spec; 37] = [
     aliased(
         "detach",
-        fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
-            Binding::Detach
-        }),
+        Spec {
+            valued: &["-s"],
+            ..plain(
+                "detach-client",
+                &help::sessions::DETACH_CLIENT,
+                Build::Fallible(|_, scanned| Ok(Binding::Detach(source(scanned)?))),
+            )
+        },
     ),
     Spec {
         switches: &["-2"],
@@ -651,8 +656,11 @@ const SPECS: [Spec; 36] = [
             Binding::DisplayPanes
         }),
     ),
+    fixed("next-agent", &help::panes::NEXT_AGENT, |_| {
+        Binding::NextAgent
+    }),
     Spec {
-        switches: &["-s", "-w", "-Z", "-N"],
+        switches: &["-s", "-w", "-A", "-Z", "-N"],
         valued: &["-F"],
         repeats: &["-N"],
         positionals: 1,
@@ -871,16 +879,27 @@ fn build_switch_client(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
 /// a window's name and flags, a pane's command, `*` if active, and title.
 pub(super) const DEFAULT_TREE_FORMAT: &str = "#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, \"#{pane_title}\",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}";
 
-/// `choose-tree [-s|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-Z` is
-/// accepted and changes nothing; `-N` starts without the preview, and given
-/// twice or more with the big one.
+/// The line format of `choose-tree -A` without `-F`: the state of the pane's
+/// agent, how long it has lasted, the agent's name and where the pane is.
+pub(super) const DEFAULT_AGENTS_FORMAT: &str = "#{p8:pane_agent_state} #{p-6;t/r:pane_agent_since}  #{p12:pane_agent}  #{session_name}:#{window_index}.#{pane_index}";
+
+/// `choose-tree [-s|-w|-A] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-A`
+/// lists only the panes with an agent; `-Z` is accepted and changes nothing;
+/// `-N` starts without the preview, and given twice or more with the big one.
 fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let collapsed = match scanned.one_of(spec.name, &["-s", "-w"])? {
+    let listing = scanned.one_of(spec.name, &["-s", "-w", "-A"])?;
+    let collapsed = match listing {
         Some("-s") => Collapsed::Sessions,
-        Some(_) => Collapsed::Windows,
-        None => Collapsed::Nothing,
+        Some("-w") => Collapsed::Windows,
+        _ => Collapsed::Nothing,
     };
-    let text = scanned.value("-F").unwrap_or(DEFAULT_TREE_FORMAT);
+    let agents = listing == Some("-A");
+    let default = if agents {
+        DEFAULT_AGENTS_FORMAT
+    } else {
+        DEFAULT_TREE_FORMAT
+    };
+    let text = scanned.value("-F").unwrap_or(default);
     let environment = scanned.environment.as_ref();
     let format = Format::parse_in(text, Scope::Pane, spec.name, environment)?;
     let template = scanned
@@ -895,6 +914,7 @@ fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
     };
     Ok(Binding::ChooseTree(TreeOptions {
         collapsed,
+        agents,
         format,
         template,
         preview,
@@ -926,8 +946,8 @@ fn format_at(
         .transpose()
 }
 
-/// The pane the `-s` value given to a command names.
-fn source(scanned: &Scanned) -> Result<Option<PaneRef>, TargetError> {
+/// The `-s` value given to a command, parsed as the target `T`.
+fn source<T: FromStr<Err = TargetError>>(scanned: &Scanned) -> Result<Option<T>, TargetError> {
     scanned.value("-s").map(str::parse).transpose()
 }
 
@@ -1088,7 +1108,7 @@ pub(super) fn words(line: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::super::target::{PaneRef, SessionRef, WindowRef};
-    use super::super::{CopyBinding, LaunchBinding, SearchBinding, display};
+    use super::super::{CopyBinding, SearchBinding, display};
     use super::*;
     use crate::copy::{CopyAction, SearchDirection, SearchText};
     use crate::model::{PaneId, SessionId, WindowId};
@@ -1151,10 +1171,7 @@ mod tests {
                 Binding::resizing(Direction::Down, 1000),
             ),
             ("resize-pane -Z", Binding::ZoomPane(None)),
-            (
-                "new-window",
-                Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
-            ),
+            ("new-window", Binding::opening_a_window()),
             ("kill-pane", Binding::KillPane(None)),
             (
                 "kill-pane -t %3",
@@ -1169,7 +1186,11 @@ mod tests {
             ),
             ("source-file '/a b.toml'", source(Some("/a b.toml"))),
             ("source-file \"/c d.toml\"", source(Some("/c d.toml"))),
-            ("  detach-client  ", Detach),
+            ("  detach-client  ", Detach(None)),
+            (
+                "detach-client -s work",
+                Detach(Some(SessionRef::Name("work".into()))),
+            ),
             ("kill-server", Binding::Server(ServerBinding::KillServer)),
             ("display-panes", Binding::DisplayPanes),
             ("list-agent-activity", activity(None, false)),
@@ -1177,6 +1198,7 @@ mod tests {
                 "list-agent-activity -d -a 3",
                 activity(Some(AgentId(3)), true),
             ),
+            ("next-agent", Binding::NextAgent),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");

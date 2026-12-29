@@ -4,7 +4,8 @@ use crate::outbox::{self, OutboxReceiver};
 use std::time::Duration;
 
 use flummux_protocol::{
-    AgentReply, Attrs, Cell, Color, DetachReason, ServerMessage, Size, Style, WaitEnd,
+    AgentReply, Attrs, Cell, Color, DetachReason, ReportedState, ServerMessage, Size, Style,
+    WaitEnd,
 };
 
 use super::{Limits, StartReply, State, Ticket};
@@ -396,6 +397,25 @@ impl Harness {
             self.state.start_queued_panes();
         }
         result
+    }
+
+    /// Has client `n`, an agent, report `state`, then works out what is
+    /// shown, as after every message.
+    pub(super) fn report(&mut self, n: u64, state: ReportedState) {
+        let reporter = self.state.agent_actor(ClientId(n)).unwrap();
+        self.run(reporter, Command::ReportState { state }).unwrap();
+        self.state.settle_agent_states();
+    }
+
+    /// Connects client `n`, 80x24, as an agent started in `%pane`, and has
+    /// it report `state`. The receiver is client `n`'s outbox.
+    pub(super) fn agent_in(&mut self, n: u64, pane: u32, state: ReportedState) -> OutboxReceiver {
+        let rx = self.client(n, 80, 24);
+        self.state
+            .register_agent(ClientId(n), Some(pane), None)
+            .unwrap();
+        self.report(n, state);
+        rx
     }
 
     pub(super) fn create(&mut self, name: Option<&str>) -> Outcome {
@@ -1161,6 +1181,7 @@ pub(super) fn split(pane: u32, axis: Axis, focus: bool) -> Command {
 pub(super) fn new_window(session: u32, focus: bool) -> Command {
     Command::NewWindow {
         session: SessionId(session),
+        index: None,
         command: None,
         cwd: None,
         focus,

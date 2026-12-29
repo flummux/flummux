@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use flummux_protocol::Size;
+use flummux_protocol::{ReportedState, Size};
 
 use crate::copy::{AtCell, CopyAction, CopySearch};
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
@@ -22,7 +22,7 @@ pub use outcome::{Ask, CommandError, Outcome};
 pub use question::{Choice, QuestionText};
 pub(crate) use question::{QuestionError, check_question_id, question_lasts, question_wait};
 pub(crate) use rows::InSession;
-pub use rows::{ActivityRow, BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
+pub use rows::{ActivityRow, AgentRow, BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use tree::TreeOptions;
 #[cfg(test)]
@@ -190,6 +190,15 @@ impl Actor {
             Actor::Human { .. } => None,
         }
     }
+
+    /// The pane this actor was started in, if it is an agent started inside
+    /// one. The pane may have closed since.
+    pub(crate) fn origin_pane(&self) -> Option<PaneId> {
+        match self {
+            Actor::Agent { origin_pane, .. } => *origin_pane,
+            Actor::Human { .. } => None,
+        }
+    }
 }
 
 /// Who is waiting to hear how a command went, for commands whose result
@@ -238,9 +247,10 @@ pub enum Command {
     DetachClient {
         /// The client to detach.
         client: ClientId,
-        /// For a detach from a session a person is asked to confirm, that
-        /// session: it is refused if the client shows another one by the
-        /// time it runs. `None` for a detach from whatever the client shows.
+        /// The session it is detached from, when the command names one. If a
+        /// person was asked to confirm it, it is refused when the client shows
+        /// another session by then. `None` for a detach from whatever the
+        /// client shows.
         from: Option<SessionId>,
     },
     /// Tell the server a client's terminal changed size.
@@ -278,6 +288,9 @@ pub enum Command {
     NewWindow {
         /// The session to open it in.
         session: SessionId,
+        /// Its index, which no window of the session may have; the lowest
+        /// free one when `None`.
+        index: Option<u32>,
         /// The program and arguments; the default command when `None`.
         command: Option<Vec<String>>,
         /// The working directory; the session's when `None`.
@@ -500,6 +513,11 @@ pub enum Command {
     /// Ask a person a question in a box on the attached client used most
     /// recently.
     PromptUser(QuestionText),
+    /// Say what the agent that runs this is doing, for its origin pane.
+    ReportState {
+        /// What it is doing.
+        state: ReportedState,
+    },
 
     /// List every session, by name.
     ListSessions,

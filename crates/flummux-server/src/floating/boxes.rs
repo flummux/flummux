@@ -450,9 +450,18 @@ impl Boxes {
             })
     }
 
+    /// Has the tree on screen, if there is one, do nothing with keys for
+    /// [`ANSWER_GUARD`] from `now`.
+    pub(crate) fn pause_tree(&mut self, now: Instant) {
+        if let Some(up) = self.shown.iter_mut().find(|up| up.float.tree().is_some()) {
+            up.paused_until = Some(now + ANSWER_GUARD);
+        }
+    }
+
     /// Whether the tree on screen does nothing with a key typed `at`: one
-    /// typed less than [`ANSWER_GUARD`] after a prompt or a question over the
-    /// tree went.
+    /// typed less than [`ANSWER_GUARD`] after [`Boxes::pause_tree`], so after a
+    /// prompt or a question over the tree went, or the selected line of a list
+    /// of agents.
     pub(crate) fn tree_is_paused(&self, at: Instant) -> bool {
         self.shown_tree()
             .and_then(|up| up.paused_until)
@@ -467,10 +476,8 @@ impl Boxes {
     /// not answered is, [`Boxes::questions_from`] says when the next may show.
     fn leave(&mut self, gone: Vec<(Shown, Ending)>, now: Instant) -> Ended {
         let asks = |up: &Shown| matches!(up.float.layer, Layer::Prompt | Layer::Question);
-        if gone.iter().any(|(up, _)| asks(up))
-            && let Some(up) = self.shown.iter_mut().find(|up| up.float.tree().is_some())
-        {
-            up.paused_until = Some(now + ANSWER_GUARD);
+        if gone.iter().any(|(up, _)| asks(up)) {
+            self.pause_tree(now);
         }
         let went_by_itself = |(up, ending): &(Shown, Ending)| {
             up.float.layer == Layer::Question

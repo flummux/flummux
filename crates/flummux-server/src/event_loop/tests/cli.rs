@@ -139,8 +139,7 @@ async fn highlight_pane_from_the_command_line_prints_nothing() {
 async fn cli_refuses_what_only_a_key_can_do() {
     let mut f = Fixture::new().await;
     for (line, named) in [
-        (&["detach-client"][..], "detach-client"),
-        (&["send-prefix"], "send-prefix"),
+        (&["send-prefix"][..], "send-prefix"),
         (&["switch-client", "-T", "t"], "switch-client -T"),
     ] {
         let error = f.run(line, None).await.expect("refused");
@@ -255,6 +254,7 @@ async fn cli_commands_on_a_client_fail_without_an_attached_one() {
     for line in [
         &["display-message", "hello"][..],
         &["display-panes"],
+        &["next-agent"],
         &["choose-tree"],
     ] {
         let (rig, _viewer, _pane, mut cli) = solo().await;

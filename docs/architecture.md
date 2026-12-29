@@ -46,7 +46,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket, and is refused to an agent's processes unless `[agents] command-line` allows them. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question, waiting for it again and taking it back, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, asking the person a question, waiting for it again and taking it back, saying what it is doing, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -62,8 +62,9 @@ client fails. Attaching is refused when the chosen server is the one `$FLUMMUX`
 names, as it could draw a session inside itself. The server exits
 once its last session has ended and no client is connected, or when
 `kill-server` or a SIGTERM stops it, and a client that connected just as it
-decided to exit, whose `Hello` is dropped unanswered, connects again once,
-starting a new server if it may.
+decided to exit, whose `Hello` is dropped unanswered, connects again, starting
+a new server if it may. It tries five connections at most, as the next server
+may be exiting too.
 A server has 5 s to answer the `Hello`, the same time it gives a client to send
 one. After that the client gives up with an error that names the socket. It has
 sent no request by then, and it neither connects again nor starts a server: the
@@ -78,8 +79,12 @@ A client that starts a server holds the other end of a pipe that is that
 server's stdin, and closes it once it is connected to any server, or by ending.
 A server started so checks the pipe when it has the lock, before it listens, and
 exits with success if it is closed. So one that lost a race and gets the lock
-only once the winner has gone does not serve: nobody would come, and a server
-that starts empty never exits. A server started by hand checks nothing.
+only once the winner has gone does not serve: nobody would come. While it serves
+it watches the pipe. Once that closes, the server accepts every connection made
+until then, one of which may be the starter's with its `Hello` still to come,
+and exits if it has no session and no client and none of those connections
+becomes one. So a client killed while it starts a server leaves none behind. A
+server started by hand watches nothing, and runs on while it is empty.
 
 Before it starts a server, the client loads the configuration as the server
 will, so that an error in the file, or what the file warns about, reaches the
@@ -142,28 +147,28 @@ Consequences:
   should be able to do if policy allows, and the reverse. What `[agents]`
   denies or asks about is policy, not a gap. Two kinds of command are not gaps
   either: one that serves a person's own keys or screen (`attach`,
-  `send-prefix`, `switch-client -T`, `display-panes`, `choose-tree`), and one
-  whose answer an agent gets from a listing (`has-session`,
-  `if-pane-command`). These differences remain.
+  `send-prefix`, `switch-client -T`, `display-panes`, `next-agent`,
+  `choose-tree`), and one whose answer an agent gets from a listing
+  (`has-session`, `if-pane-command`). These differences remain.
 
   Only an agent can:
-  - open a window in a session it names, with a command, without selecting it
-    (#314): a person's `new-window` takes only `-c`;
   - get back the id of the pane or window that `split-window`, `new-window` or
     `break-pane` creates: a person's commands print nothing;
-  - detach every client of a session: a person's `detach-client` is for keys
-    only and detaches the client that pressed the key;
   - show a message on every client of a session: a person's `display-message`
     reaches one client;
   - wait for a pane's output (`wait-for-output`);
+  - report what it is doing (`report-state`), for the pane it runs in;
   - list which agent created a pane or wrote a paste buffer, and whether the
     server named the buffer.
 
   Only a person can:
   - use copy mode (`copy-mode`, `send-keys -X`);
   - move a client to another session (`switch-client -t`);
+  - detach one client (`detach-client`): an agent's `detach-client` detaches
+    every client of a session;
   - move a pane into a new window of another session (`break-pane -s`): an
     agent's `break-pane` keeps the pane's session;
+  - choose the index a new window gets (`new-window -t SESSION:INDEX`);
   - use a session if it exists and create it if not, in one step (`new -A`);
   - go back to the window used before (`last-window`): an agent's listing does
     not say which it was;
@@ -175,9 +180,10 @@ Consequences:
     (`paste-buffer -S`): an agent's paste always makes them visible, and
     `send-keys` types them;
   - read a session's user options, which an agent can set but not read,
-    whether a window is highlighted (`window_highlight_flag`) and when a
-    session was last used (`session_activity`): an agent's listing does not
-    say;
+    whether a window is highlighted (`window_highlight_flag`), when a
+    session was last used (`session_activity`) and which agent runs in a pane
+    and in what state (`pane_agent`, `pane_agent_state`, `pane_agent_since`,
+    `window_agent_state`): an agent's listing does not say;
   - read what agents did (`list-agent-activity`).
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
@@ -218,13 +224,14 @@ root table between keys) is switched by `switch-client -T`, a `Command` of kind
 as a key can. A client's read is therefore decoded one action at a time, in
 `state/events/input.rs`, which holds the path from the bytes read to the command
 run; `state/aim.rs` turns a binding into what it does, for a key, a command line
-and a `choose-tree` template alike: a command to run, a question to ask the
-person, or nothing. That conversion names every binding, so one that is left out
-does not compile, and a caller that cannot ask reports an error. The `-t` target
-of a binding, what it prints and the client a command line runs it for are
-decided the same way, since a binding left out of those would act on the wrong
-thing or show nothing, without an error. The target is decided for each variant
-of a group with a type of its own too, such as the paste buffer commands.
+and a `choose-tree` template alike: a command to run, several to run in order, a
+question to ask the person, or nothing. That conversion names every binding, so
+one that is left out does not compile, and a caller that cannot ask reports an
+error. The target of a binding (its `-t`, or the `-s` of `detach-client`), what
+it prints and the client a command line runs it for are decided the same way,
+since a binding left out of those would act on the wrong thing or show nothing,
+without an error. The target is decided for each variant of a group with a type
+of its own too, such as the paste buffer commands.
 The server asks
 `State::taker` what takes the client's keys now (`Taker`: the pane, a dead pane
 a key closes, the pane numbers, a box, or nobody in the pause after a question
@@ -282,13 +289,14 @@ client of.
 
 A command line has no client of its own, so one that acts on a client takes the
 client used most recently of those attached to the session it looks in:
-`State::latest_client_of`, the one rule for every such command. It reads the
-stamp (`ClientEntry::touched`) that `window-size = "latest"` and the
-confirmation prompt read, so the three agree on which client was used last. A
-client may have moved, and its session may have been renamed, since it
-attached, so the server sends the session's name with a requested detach
-(`DetachReason::Requested`, protocol 16) for the client to print as it exits.
-The client keeps no session name.
+`State::latest_client_of`, the one rule for every such command, except that
+`detach-client` without `-s` falls back to the client used last in any session,
+as in tmux. It reads the stamp (`ClientEntry::touched`) that
+`window-size = "latest"` and the confirmation prompt read, so the three agree on
+which client was used last. A client may have moved, and its session may have
+been renamed, since it attached, so the server sends the session's name with a
+requested detach (`DetachReason::Requested`, protocol 16) for the client to
+print as it exits. The client keeps no session name.
 
 Each session keeps the wall-clock second it was last used in
 (`Session::activity`), which the format variable `session_activity` shows. It
@@ -843,16 +851,15 @@ grab means its release was lost, and starts a new gesture. A mouse step
 ends them itself: a press that a grab does not ignore replaces it, a press
 anywhere but in a pane
 with the left button (on a border, on nothing or on the status bar) ends the
-run of clicks, and so do a press a program takes and a drag that starts a
-selection. Every event
-that ends the gesture without a mouse step noticing calls `end_gesture`,
+run of clicks, and so do a press a program takes and a drag that selects.
+Every event that ends the gesture without a mouse step noticing calls `end_gesture`,
 which ends all three: a `choose-tree` opening, which takes the
 client's mouse; a respawn of the pane; a detach; a reload that turns the
 mouse off; and any command after which the pane the grab or the run of
 clicks is on is no longer on show to the client, so a pane hidden and shown
 again between two steps does not carry the gesture on. A selecting drag,
-once it has started its selection, and a double or triple click's waiting
-copy are bound to that selection (`SelectionRun`): the pane's stay in copy
+once it has started its selection or taken hold of one, and a double or
+triple click's waiting copy are bound to that selection (`SelectionRun`): the pane's stay in copy
 mode, numbered by how many times the pane has entered it (`CopyRun`), and
 the selection within that stay, numbered by how many times a selection was
 started or dropped in it. They
@@ -885,7 +892,12 @@ drag and its selection as they are. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
 output that scrolls the pane in between moves the anchor with it, in sight
-of the person before anything is copied. `CopyModeAt`, the step that
+of the person before anything is copied.
+A drag pressed on a selection that is already there starts none.
+`CopyMode::take_hold` makes the end nearer the pressed cell the cursor and the
+other the anchor, by tmux's rule, and it stays the same selection: another
+viewer's drag or waiting copy bound to it goes on.
+`CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
 
@@ -1134,11 +1146,12 @@ with the rows that tree was last drawn from: a tree is drawn again when they
 differ, whatever changed them (a command, pane output setting a title, a pane
 exiting, a client leaving), or when a command ran, since a command can change
 what a tree draws beyond its rows (a user option its format reads). History
-sizes count only for a tree whose format reads `history_size`, and the time a
-session was last used only for one that reads `session_activity`, so output
-scrolling in a pane not on show or input in a session redraws no tree that shows
-neither that value nor, in its preview, that pane, whatever another client's
-tree shows.
+sizes count only for a tree whose format reads `history_size`, the time a
+session was last used only for one that reads `session_activity`, and the agents
+in panes only for one that reads a variable of theirs
+(`Variable::OF_AN_AGENT`), so output scrolling in a pane not on show, input in a
+session or a change of an agent's state redraws no tree that shows neither that
+value nor, in its preview, that pane, whatever another client's tree shows.
 `pane_current_command` and `pane_current_path` are probed, not pushed, so they
 are read afresh only when the tree is drawn again for another reason, which
 includes output of a pane it previews. A tree
@@ -1146,6 +1159,19 @@ expands its line format only for the lines on screen. A choice runs as whoever
 opened the tree: the person on that client, or the agent, through the policy, so
 a tree never lends an agent a person's authority. Keys after the key that closes
 the tree act on what is there then.
+
+`choose-tree -A` is the same box, view, keys and drawing over other rows: only
+the panes with an agent (`TreeRow::Agent`), each a root, sorted by `agent_rows`.
+It always reads the agents, since its order depends on them, so a change of
+state draws it again whatever its format names. The age of a state is as of the
+last frame, with no timer, so an idle list costs nothing. Its lines move by
+themselves, so a key could meet another line than the one the person saw: the
+list keeps the nodes it was last drawn from (`Tree::drawn`), and keys and clicks
+act on those. A tree without `-A` still acts on the nodes of the moment. When
+the selected line goes, the one that takes its place is drawn selected, and the
+list does nothing with keys for the 0.5 s a tree also makes after a prompt over
+it goes (`Boxes::pause_tree`). It does not open without an agent, but stays when
+the last one leaves: closing would send the next key to the pane under it.
 
 The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's
@@ -1271,6 +1297,41 @@ answer can be lost: when the host cancels an `await-prompt` while its answer is
 on the way, the bridge drops the answer, and the server, which cannot see that,
 counts it as given.
 
+**An agent's state.** `report-state` is `Command::ReportState`, which names no
+pane: a report is about the actor's own origin pane, so no front end can report
+for another agent's, and the policy has no owner to check. The state is kept on
+the pane (`Pane::agent`), not on the connection, because some hosts open a
+connection for each report. A pane has an agent while a connection of an agent
+started in it is there, and moving or closing the pane takes the state along.
+`State::settle_agent_states` works out what is shown after every message, last,
+whenever a client is removed, which can happen while a frame is drawn, and when
+a key ends a box, so that a `next-agent` later in the same read passes over the
+agent just answered. What it depends on (reports, questions, confirmations, what
+clients show) changes in too many places for each to keep it up to date, and
+working it out only when asked could not tell since when it holds, nor whether
+the person saw the pane in between. An open question or confirmation is waiting,
+whatever was reported. An agent that went idle is finished until the person has
+seen its pane: until `State::has_on_show` holds for the client used most
+recently, the rule questions use, so another attached client that shows the pane
+does not count. The moment the shown state last changed is kept in whole Unix
+seconds, as a session's activity is. A state is only what the agent claims.
+
+The pane also keeps the label of the agent in it: with several, that of the one
+connected longest, which has the lowest id, so a connection opened for one
+report does not change it (`State::seats_changed`). The listing rows carry the
+label, the state and its moment (`PaneRow::agent`) and the most urgent state of
+a window's panes (`WindowRow::agent_state`, by the order of `AgentState`'s
+variants: waiting, finished, working, idle, unknown), and formats read them
+there. Agents do not get them: their `list-panes` would tell each agent what
+every other one is doing, which nothing needs. `choose-tree -A` sorts its lines
+by the same order of states.
+
+`next-agent` has no `Command` of its own. `State::steps_to_next_agent` picks the
+pane, by the moment its agent began to wait and then by pane id, and
+`State::steps_to` gives the commands a choice in `choose-tree` would run, each
+judged by its own kind. Nothing is remembered between two presses: the client's
+active pane is the position.
+
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
 text (a pane's title, a `#()` command's output), but it is only shown, never
@@ -1294,7 +1355,9 @@ ran, a status reading arrived, the config was reloaded, a window's name
 changed outside a command (an automatic rename, a program's `ESC k`), a program
 in a window not on show changed a title that the window list shows (looked for
 only when `window-status-format` reaches `pane_title`, since programs set
-titles often), a pane on
+titles often), an agent came to a pane, left it or changed its state (looked for
+only when one of the five formats reaches a variable of `Variable::OF_AN_AGENT`,
+`StatusOptions::agents`), a pane on
 show printed, or the session was going to be redrawn anyway. A changed line
 marks its session for redrawing. The window is fitted to the client's
 *window area*, its terminal less
@@ -1968,7 +2031,8 @@ feature](#the-mcp-feature)).
 - `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when the
   bridge makes its first tool call (it registers as an agent then), so "split
   the pane I'm in" needs no setup. A bridge started outside any pane that asks
-  for it gets `no target pane: this agent was not started inside a pane`.
+  for it gets `no target pane: this agent was not started inside a pane`. The
+  origin pane has an agent, whose state it keeps, while such a connection lasts.
 - Requests name panes, windows and sessions by id, never by name or by a tmux
   target string. A request that names none means the agent's origin pane, or the
   window or session that holds it. An agent finds ids with the listing tools.
@@ -2033,9 +2097,9 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   a scope (session, window or pane) and builds a tree, when the format is read:
   a bad format in a binding is a config error, not a failure at each key
   press. The tree is expanded as often as needed against a `Context`: a row
-  that answers variables (anything that implements `Fields`) and the user
+  that answers variables (anything that implements `Fields`), the user
   options of the row's session, its own before those of `[user-options]` (see
-  [Session options](#session-options)). A new consumer implements `Fields` for its row.
+  [Session options](#session-options)), and the current time. A new consumer implements `Fields` for its row.
 - **Two sinks.** `expand_text` writes text for a terminal or a script: values
   are escaped (control characters and `\` as `\ooo`) and a style run is
   written back as `#[STYLE]`. `expand_styled` gives runs of text, each in its
@@ -2071,6 +2135,10 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   environment can hold secrets, so a format from a command line or an agent
   never reaches it, and the `Debug` output of the snapshot (`Environment`)
   shows only how many variables it holds.
+- **An age is worked out in the expansion.** `t/r` makes a time how long ago it
+  was, by the current time in the `Context` (`Context::now`). No row holds an
+  age: rows are compared to tell whether a tree is drawn again, and one with an
+  age would differ every second.
 - **Bounds by count, not time.** A format is at most 1024 bytes and nests at
   most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
   16,384 steps (each piece of the format it visits, each condition it tests
@@ -2213,7 +2281,8 @@ Examples are splitting a pane, opening a window, resizing, killing a pane or
 killing a session.
 
 - **Safe by default:** actions that only add (a session, a window, a split) are
-  allowed to agents.
+  allowed to agents. So is `agent.state`: a report changes no pane, takes neither
+  focus nor keys, and is only about the agent's own pane.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
   `pane.join`, `pane.swap`, `pane.kill`, `pane.read`, `pane.respawn` and
   `pane.highlight` are allowed on a pane the agent created (`pane.swap` on
@@ -2290,10 +2359,10 @@ killing a session.
   The duration is 100 ms to 10 s (long enough to find a pane), and every
   request runs at least two ticks, because a tick already queued when it
   arrives can use one up before the first frame. Every pulse, an agent's
-  typing pulse included, also ends by the clock, because ticks stop while no
-  pulsing pane is on show (its window is hidden, or another pane is zoomed
-  over it) and can be dropped: without that it would appear long after its
-  time, when the pane is next shown.
+  typing pulse included, also ends by the clock, because ticks can be dropped
+  and stop while every pulse is in a hidden window, behind a zoomed pane, or a
+  typing pulse in a window that shows no border: without that it would appear
+  long after its time, when the pane is next shown or gets a border.
   With the bound of 5 per 60 s, one agent can never keep a border pulsing, as
   5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second
@@ -2318,8 +2387,8 @@ killing a session.
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
-  `session.new`, `pane.split`, `window.new` and `server.list` (the lists and
-  `has-session`). Safe on panes the agent created, dangerous on others:
+  `session.new`, `pane.split`, `window.new`, `server.list` (the lists and
+  `has-session`) and `agent.state` (only for the pane the agent runs in). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
   `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn`, `pane.highlight` and `pane.zoom`, and

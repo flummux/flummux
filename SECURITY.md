@@ -73,6 +73,14 @@ By default:
   panes still starting, waits, confirmations). Past that its requests are
   refused until it cancels one or one is answered, so one agent cannot make
   the server hold replies without bound.
+- Agents may say what they are doing (`agent.state`): `working`, `waiting` or
+  `idle`, for the pane they run in and no other. It is only what the agent
+  claims, and flummux does not check it: an agent can say it is done when it is
+  not. The bridge takes the pane from `$FLUMMUX_PANE`, so a program running as
+  you can report for another pane by starting the bridge with that one. What the
+  format variables `pane_agent`, `pane_agent_state`, `pane_agent_since` and
+  `window_agent_state` show you is that claim, the agent's name included. It is
+  inserted as text, so it can neither restyle the status bar nor run as a format.
 - Agents may wait on what their own panes print (the `wait-for-output` tool),
   and with `allow = ["pane.read"]` on any pane. With `request = ["pane.read"]`
   each wait asks you first, and it starts only after your `y`. A wait reads the

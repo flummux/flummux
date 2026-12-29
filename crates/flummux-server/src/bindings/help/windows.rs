@@ -44,10 +44,19 @@ pub(in crate::bindings) const LIST_WINDOWS: HelpText = HelpText {
 
 pub(in crate::bindings) const NEW_WINDOW: HelpText = HelpText {
     group: CommandGroup::Windows,
-    summary: "Open a window in the current session",
-    usage: &["[-c DIR]"],
-    arguments: &[START_DIRECTORY],
-    details: "",
+    summary: "Open a window",
+    usage: &["[-d] [-c DIR] [-t WINDOW] [COMMAND...]"],
+    arguments: &[
+        ("-d", "Do not select the new window"),
+        START_DIRECTORY,
+        (
+            "-t WINDOW",
+            "Where to open it: SESSION, SESSION:INDEX or INDEX",
+        ),
+        ("COMMAND...", "What to run (default: default-command)"),
+    ],
+    details: "Without -t it opens in the current session. Without INDEX it gets the lowest\n\
+              free one. An INDEX that a window has is an error.",
 };
 
 pub(in crate::bindings) const NEXT_LAYOUT: HelpText = HelpText {

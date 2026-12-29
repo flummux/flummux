@@ -25,9 +25,12 @@ use crate::session_options::SessionOptions;
 use crate::start_dir::StartDir;
 
 mod history;
+mod pane_agent;
 mod recent;
 
 pub(crate) use history::History;
+pub use pane_agent::AgentState;
+pub(crate) use pane_agent::PaneAgent;
 pub(crate) use recent::{RecentOutput, Since};
 
 /// The most characters [`visible_label`] keeps.
@@ -175,6 +178,9 @@ pub(crate) struct Pane {
     /// other agent may zoom in while the zoom would hide it or it is the
     /// window's only pane, nor zoom out while it is the zoomed pane.
     pub(crate) owner: Option<AgentId>,
+    /// The agent that runs in it, while a connection of an agent started in
+    /// it is there.
+    pub(crate) agent: Option<PaneAgent>,
     /// The way to talk to the running process, with nothing behind it once
     /// the process is let go ([`Pane::let_go`]).
     pub(crate) handle: PaneHandle,
@@ -403,14 +409,6 @@ impl Pane {
             .or(steady.map(|mark| (Cause::Activity, mark)))
     }
 
-    /// Whether either highlight timer still runs at state tick `tick`.
-    pub(crate) fn pulsing(&self, tick: u64) -> bool {
-        [self.highlight, self.asked]
-            .into_iter()
-            .flatten()
-            .any(|mark| mark.running(tick))
-    }
-
     /// Ends each of its highlights whose time is up at `now`, and returns
     /// whether one of them still pulsed at state tick `tick`. Its activity
     /// mark stays, no longer pulsing: an agent's own pane keeps it.
@@ -443,9 +441,9 @@ pub(crate) struct Highlight {
     pub(crate) started: u64,
     /// How many ticks it pulses.
     pub(crate) ticks: u64,
-    /// When it ends even if fewer ticks have passed, as ticks stop while no
-    /// pulsing pane is on show and can be dropped; `None` once that has ended
-    /// it.
+    /// When it ends even if fewer ticks have passed, as ticks can be dropped
+    /// and stop while no window on show pulses (see [`Window::pulses`]);
+    /// `None` once that has ended it.
     pub(crate) expires: Option<Instant>,
 }
 
@@ -564,6 +562,21 @@ impl Window {
         } else {
             self.layout.separators()
         }
+    }
+
+    /// Whether ticks move a highlight on show at state tick `tick`: activity
+    /// pulses only on a border, while a requested highlight can ripple on a
+    /// pane without one.
+    pub(crate) fn pulses(&self, tick: u64) -> bool {
+        let runs = |mark: fn(&Pane) -> Option<Highlight>| {
+            self.panes
+                .values()
+                .filter(|pane| self.shows(pane.id))
+                .filter_map(mark)
+                .any(|mark| mark.running(tick))
+        };
+        runs(|pane| pane.asked)
+            || (runs(|pane| pane.highlight) && !self.visible_separators().is_empty())
     }
 
     /// Each pane in layout order with its number: its position in that
@@ -778,13 +791,13 @@ pub(crate) struct Selecting {
     /// The pane.
     pub(crate) pane: PaneId,
     /// The cell pressed, column then row from the pane's top-left corner:
-    /// the selection's anchor.
+    /// where the selection begins or is taken hold of.
     pub(crate) from: (u16, u16),
     /// The cell of the client's terminal the pointer was last on, column
     /// then row: at first the one pressed.
     pub(crate) pointer: (u16, u16),
-    /// The selection, once a drag has started it: the rest of the drag
-    /// acts only while it lasts.
+    /// The selection, once a drag has started it or taken hold of it: the
+    /// rest of the drag acts only while it lasts.
     pub(crate) run: Option<SelectionRun>,
     /// The scrolling at the top or bottom row of the part of the pane the
     /// client shows, or beyond it, while the drag scrolls there.

@@ -165,6 +165,8 @@ command_kinds! {
     PromptUser => "client.prompt", Dangerous;
     /// Reading what agents did: [`Command::ListAgentActivity`].
     AgentActivity(ListAgentActivity) => "agent.activity", Dangerous;
+    /// [`Command::ReportState`].
+    ReportState => "agent.state", Safe;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -238,6 +240,7 @@ impl Command {
             | Command::RenameSession { .. }
             | Command::SetOption { .. }
             | Command::PromptUser(_)
+            | Command::ReportState { .. }
             | Command::SelectWindow { .. }
             | Command::ZoomPane { pane: None, .. }
             | Command::SelectLayout { .. }
@@ -600,6 +603,7 @@ mod tests {
     fn new_window(focus: bool) -> Command {
         Command::NewWindow {
             session: SessionId(0),
+            index: None,
             command: None,
             cwd: None,
             focus,

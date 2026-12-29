@@ -1,4 +1,4 @@
-//! Connecting to the server and greeting it, once more if it dropped us.
+//! Connecting to the server and greeting it, again if it dropped us.
 //!
 //! A server that decides to exit drops the connections still waiting in its
 //! accept backlog without answering them. Nothing but the `Hello` has been
@@ -22,14 +22,20 @@ use tokio::net::UnixStream;
 /// a client to send it.
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
+/// How many connections to try, the first included, before the drop of one is
+/// reported. Each drop comes from another server that is exiting.
+const MAX_ATTEMPTS: usize = 5;
+
 /// Connects with `connect` and runs the client handshake, and when the server
-/// dropped the connection before replying, does both once more. `socket` is
-/// the path `connect` connects to; it is only named in the error.
+/// dropped the connection before replying, does both again, for
+/// [`MAX_ATTEMPTS`] connections at most. `socket` is the path `connect`
+/// connects to; it is only named in the error.
 ///
 /// Only a connection closed before any reply byte is retried:
 /// [`HandshakeError::Closed`], or an I/O error of kind `ConnectionReset`,
-/// `ConnectionAborted` or `BrokenPipe`. A failure of `connect` itself and every
-/// other handshake failure is returned at once. The result of the second
+/// `ConnectionAborted`, `BrokenPipe` or `NotConnected`. macOS gives the last for
+/// some writes to a peer that has just closed. A failure of `connect` itself and
+/// every other handshake failure is returned at once. The result of the last
 /// attempt is returned as it is.
 ///
 /// Each handshake has [`ANSWER_LIMIT`] to itself; the time `connect` takes
@@ -47,16 +53,19 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = anyhow::Result<UnixStream>>,
 {
-    let mut stream = connect().await?;
-    match greet(&mut stream, socket).await {
-        Ok(()) => Ok(stream),
-        Err(err) if err.downcast_ref().is_some_and(dropped_unanswered) => {
-            tracing::debug!(%err, "the server dropped the connection unanswered; connecting again");
-            let mut stream = connect().await?;
-            greet(&mut stream, socket).await?;
-            Ok(stream)
+    let mut attempt = 1;
+    loop {
+        let mut stream = connect().await?;
+        match greet(&mut stream, socket).await {
+            Ok(()) => return Ok(stream),
+            Err(err)
+                if attempt < MAX_ATTEMPTS && err.downcast_ref().is_some_and(dropped_unanswered) =>
+            {
+                tracing::debug!(%err, attempt, "the server dropped the connection unanswered; connecting again");
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
         }
-        Err(err) => Err(err),
     }
 }
 
@@ -86,6 +95,7 @@ fn dropped_unanswered(err: &HandshakeError) -> bool {
             io::ErrorKind::ConnectionReset
                 | io::ErrorKind::ConnectionAborted
                 | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::NotConnected
         ),
         _ => false,
     }
@@ -300,14 +310,20 @@ mod tests {
         assert_eq!(start.elapsed(), Duration::from_secs(8));
     }
 
-    async fn retried_once(first: Close) {
-        let (_dir, paths) = sockets(2);
-        let _first = dropping_server(&paths[0], first);
-        let second = live_server(&paths[1]);
+    /// Greets servers that drop the connection as `drops` says, one each, and
+    /// then one that answers: that one is reached.
+    async fn retried_after(drops: &[Close]) {
+        let (_dir, paths) = sockets(drops.len() + 1);
+        let _dropping: Vec<_> = paths
+            .iter()
+            .zip(drops)
+            .map(|(path, how)| dropping_server(path, *how))
+            .collect();
+        let last = live_server(&paths[drops.len()]);
         let calls = Cell::new(0);
         greet_paths(&paths, &calls).await.unwrap();
-        assert_eq!(calls.get(), 2);
-        second.await.unwrap();
+        assert_eq!(calls.get(), paths.len());
+        last.await.unwrap();
     }
 
     #[tokio::test]
@@ -333,20 +349,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_connection_closed_after_the_hello_is_retried_once() {
-        retried_once(Close::AfterReading).await;
+    async fn a_client_dropped_unanswered_reaches_the_next_server() {
+        let drops: [&[Close]; 4] = [
+            &[Close::AfterReading],
+            &[Close::Unread],
+            &[Close::AfterReading, Close::Unread],
+            &[Close::AfterReading; MAX_ATTEMPTS - 1],
+        ];
+        for drops in drops {
+            retried_after(drops).await;
+        }
     }
 
     #[tokio::test]
-    async fn a_connection_reset_unanswered_is_retried_once() {
-        retried_once(Close::Unread).await;
-    }
-
-    #[tokio::test]
-    async fn a_second_drop_is_reported_after_one_retry() {
-        let (_dir, paths) = sockets(2);
-        let _a = dropping_server(&paths[0], Close::AfterReading);
-        let _b = dropping_server(&paths[1], Close::AfterReading);
+    async fn a_drop_of_the_last_attempt_is_reported() {
+        let (_dir, paths) = sockets(MAX_ATTEMPTS);
+        let _dropping: Vec<_> = paths
+            .iter()
+            .map(|path| dropping_server(path, Close::AfterReading))
+            .collect();
         let calls = Cell::new(0);
         let err = greet_paths(&paths, &calls).await.unwrap_err();
         assert!(matches!(
@@ -354,7 +375,34 @@ mod tests {
             Some(HandshakeError::Closed)
         ));
         assert_eq!(err.to_string(), "connection closed during handshake");
+        assert_eq!(calls.get(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_connect_that_fails_after_a_drop_is_not_retried() {
+        let (_dir, paths) = sockets(2);
+        let _first = dropping_server(&paths[0], Close::AfterReading);
+        let calls = Cell::new(0);
+        let err = greet_paths(&paths, &calls).await.unwrap_err();
+        let kind = err.downcast_ref::<io::Error>().unwrap().kind();
+        assert_eq!(kind, io::ErrorKind::NotFound);
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn every_error_of_a_dropped_connection_is_known() {
+        let failed = |kind: io::ErrorKind| HandshakeError::Codec(CodecError::Io(kind.into()));
+        for kind in [
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::NotConnected,
+        ] {
+            assert!(dropped_unanswered(&failed(kind)), "{kind}");
+        }
+        assert!(!dropped_unanswered(&failed(
+            io::ErrorKind::PermissionDenied
+        )));
     }
 
     async fn encoded(message: &ServerMessage) -> Vec<u8> {

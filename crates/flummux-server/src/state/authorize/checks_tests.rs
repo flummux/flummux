@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use flummux_protocol::Size;
+use flummux_protocol::{ReportedState, Size};
 
 use super::super::harness::{
     Harness, INPUT_BACKLOG, P0, P1, Policy, agent, human, new_session, new_window, select_window,
@@ -160,6 +160,12 @@ fn client_and_session_cases() -> Cases {
     let unattached = |value| set_option(0, "destroy-unattached", value);
     vec![
         (Command::PromptUser(question(&["a"])), &[Kind::PromptUser]),
+        (
+            Command::ReportState {
+                state: ReportedState::Working,
+            },
+            &[Kind::ReportState],
+        ),
         (new_session(None), &[Kind::NewSession]),
         (attach(1), &[Kind::AttachClient, Kind::KillSession]),
         (attach(9), &[Kind::AttachClient, Kind::KillSession]),
@@ -426,7 +432,7 @@ fn the_policy_is_asked_every_check_of_every_command_in_order() {
         .iter()
         .map(|(cmd, _)| std::mem::discriminant(cmd))
         .collect();
-    assert_eq!(variants.len(), 48, "a case for every command");
+    assert_eq!(variants.len(), 49, "a case for every command");
     for (cmd, kinds) in cases {
         assert_eq!(asks(&h, &cmd), kinds, "{cmd:?}");
         assert_eq!(h.state.authorize(&human(1), &cmd).unwrap(), [], "{cmd:?}");

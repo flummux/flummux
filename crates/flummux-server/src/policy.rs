@@ -491,11 +491,12 @@ mod tests {
         CommandKind::AgentActivity,
     ];
 
-    const SAFE: [CommandKind; 4] = [
+    const SAFE: [CommandKind; 5] = [
         CommandKind::NewSession,
         CommandKind::SplitPane,
         CommandKind::NewWindow,
         CommandKind::ServerList,
+        CommandKind::ReportState,
     ];
 
     const OWN_PANES: [CommandKind; 16] = [
@@ -625,6 +626,7 @@ mod tests {
             CommandKind::SplitPane,
             CommandKind::NewWindow,
             CommandKind::ServerList,
+            CommandKind::ReportState,
         ] {
             assert_eq!(
                 check(&Policy::safe(), &agent(1), kind, None),
@@ -964,6 +966,7 @@ mod tests {
                 "session.option",
                 "client.prompt",
                 "agent.activity",
+                "agent.state",
                 "client.clipboard",
             ]
         );
@@ -971,7 +974,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: agent.activity, buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.prompt, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.option, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: agent.activity, agent.state, buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.prompt, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.option, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

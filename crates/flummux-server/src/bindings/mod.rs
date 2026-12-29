@@ -62,8 +62,8 @@ pub(crate) use template::Template;
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Binding {
-    /// Detach the client.
-    Detach,
+    /// Detach the client, or every client of the session a `-s` target names.
+    Detach(Option<SessionRef>),
     /// Start a program in a pane: a new window's, a split's or one that
     /// exists.
     Launch(LaunchBinding),
@@ -137,6 +137,8 @@ pub(crate) enum Binding {
     },
     /// Show each pane's number over it on the client's screen.
     DisplayPanes,
+    /// Show the next pane whose agent waits on the client.
+    NextAgent,
     /// Type keys and text into a pane.
     SendKeys {
         /// The pane; the current pane when `None`.
@@ -193,7 +195,7 @@ impl Binding {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(&options.format),
             Binding::Launch(
-                LaunchBinding::NewWindow { cwd }
+                LaunchBinding::NewWindow { cwd, .. }
                 | LaunchBinding::RespawnPane { cwd, .. }
                 | LaunchBinding::SplitPane { cwd, .. },
             ) => cwd.as_ref(),
@@ -201,8 +203,11 @@ impl Binding {
         }
     }
 
-    /// The `-t` target the binding names, if it names one, but not that of an
-    /// [`Arrange`], which `State::arrange_command` resolves itself.
+    /// The target the binding names, if it names one: its `-t`, or the `-s` of
+    /// a `detach-client`. It leaves out those of an [`Arrange`], which
+    /// `State::arrange_command` resolves itself, and that of a `new-window`, a
+    /// place rather than a window that exists, which `State::launch_command`
+    /// resolves.
     ///
     /// Every binding is named here, and so is every field of a variant
     /// without a target, so that a new binding, or a field added to such a
@@ -230,7 +235,9 @@ impl Binding {
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
             Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
             Binding::RenameWindow { target, .. } => target.as_ref().map(BindingTarget::Window),
-            Binding::KillSession(session) => session.as_ref().map(BindingTarget::Session),
+            Binding::Detach(session) | Binding::KillSession(session) => {
+                session.as_ref().map(BindingTarget::Session)
+            }
             Binding::RenameSession { target, .. }
             | Binding::SetOption(SetOptionBinding { target, .. }) => {
                 target.as_ref().map(BindingTarget::Session)
@@ -239,12 +246,12 @@ impl Binding {
             Binding::Server(server) => server.target(),
             Binding::Read(read) => read.target(),
             Binding::Buffer(buffer) => buffer.target(),
-            Binding::Detach
-            | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
+            Binding::Launch(LaunchBinding::NewWindow { .. })
             | Binding::SelectWindow(_)
             | Binding::Arrange(_)
             | Binding::SendPrefix { second: _ }
             | Binding::DisplayPanes
+            | Binding::NextAgent
             | Binding::IfPaneCommand {
                 pattern: _,
                 then: _,
@@ -271,7 +278,7 @@ impl Binding {
             Binding::Server(server) => server.prints().map(|name| (name, server.format())),
             Binding::Read(read) => Some((read.name(), read.format())),
             Binding::Buffer(BufferBinding::List) => Some(("list-buffers", None)),
-            Binding::Detach
+            Binding::Detach(_)
             | Binding::Launch(_)
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)
@@ -289,6 +296,7 @@ impl Binding {
             | Binding::SendPrefix { .. }
             | Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
+            | Binding::NextAgent
             | Binding::SendKeys { .. }
             | Binding::IfPaneCommand { .. }
             | Binding::SwitchClient(_)

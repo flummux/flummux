@@ -6,23 +6,41 @@ use std::collections::BTreeSet;
 use super::join::take_out;
 use super::spawn::Launch;
 use super::{PaneLoc, State, leave_focus, move_focus};
-use crate::command::{Actor, CommandError, Outcome, WindowTarget};
+use crate::command::{Actor, Command, CommandError, Outcome, WindowTarget};
 use crate::layout::cycle;
 use crate::model::{PaneId, Session, SessionId, Window, WindowId};
 
 impl State {
+    /// Runs a [`Command::NewWindow`] of `session`, which `State::execute`
+    /// sends here. Its index is checked before anything is started. Any other
+    /// command opens nothing and fails as [`CommandError::UnknownSession`].
     pub(super) fn new_window(
         &mut self,
         actor: &Actor,
         session: SessionId,
-        launch: Launch,
-        focus: bool,
+        cmd: Command,
     ) -> Result<Outcome, CommandError> {
+        let Command::NewWindow {
+            index,
+            command,
+            cwd,
+            focus,
+            ..
+        } = cmd
+        else {
+            return Err(CommandError::UnknownSession(session));
+        };
         let target = self.session(session)?;
-        let index = lowest_free_index(target, self.config.windows.base_index)
-            .ok_or(CommandError::NoFreeWindowIndex)?;
+        let index = match index {
+            Some(index) if target.windows.values().any(|w| w.index == index) => {
+                return Err(CommandError::WindowIndexInUse(index));
+            }
+            Some(index) => index,
+            None => lowest_free_index(target, self.config.windows.base_index)
+                .ok_or(CommandError::NoFreeWindowIndex)?,
+        };
         let size = target.size;
-        let pane = self.spawn_in(actor, session, launch, size)?;
+        let pane = self.spawn_in(actor, session, Launch { command, cwd }, size)?;
         let pane_id = pane.id;
         let window = self.take_window_id();
         let target = self.session_mut(session)?;
@@ -401,6 +419,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let cmd = Command::NewWindow {
             session: SessionId(0),
+            index: None,
             command: Some(Vec::new()),
             cwd: Some("/elsewhere".into()),
             focus: true,
@@ -419,6 +438,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let cmd = Command::NewWindow {
             session: SessionId(0),
+            index: None,
             command: None,
             cwd: Some("/elsewhere".into()),
             focus: false,
@@ -426,6 +446,30 @@ mod tests {
         h.run(human(1), cmd).unwrap();
         let (_, spec, _) = h.last_spawn();
         assert_eq!(spec.cwd, StartDir::Named("/elsewhere".into()));
+    }
+
+    #[test]
+    fn a_window_asked_for_at_an_index_gets_it_unless_it_is_taken() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let mut open_at = |index| {
+            let cmd = Command::NewWindow {
+                session: SessionId(0),
+                index,
+                command: None,
+                cwd: None,
+                focus: false,
+            };
+            let opened = h.run(human(1), cmd);
+            opened.err().map(|error| error.to_string())
+        };
+        let in_use = |index| Some(format!("create window failed: index {index} in use"));
+        assert_eq!(open_at(Some(5)), None);
+        assert_eq!(open_at(Some(5)), in_use(5));
+        assert_eq!(open_at(Some(0)), in_use(0));
+        assert_eq!(open_at(None), None);
+        let mut taken: Vec<u32> = h.session(0).windows.values().map(|w| w.index).collect();
+        taken.sort_unstable();
+        assert_eq!(taken, [0, 1, 5]);
     }
 
     #[test]
@@ -759,6 +803,7 @@ mod tests {
     fn open_running(h: &mut Harness, argv: &[&str]) -> PaneId {
         let cmd = Command::NewWindow {
             session: SessionId(0),
+            index: None,
             command: Some(argv.iter().map(|&word| word.to_owned()).collect()),
             cwd: None,
             focus: false,
