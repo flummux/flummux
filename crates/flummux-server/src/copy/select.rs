@@ -136,12 +136,14 @@ impl CopyMode {
     /// Takes hold of the selection if `pos` is on it, so that a drag from
     /// there adjusts it: the end nearer `pos` in reading order becomes the
     /// cursor, moved to `pos` as [`Self::move_to`] does, and the other the
-    /// anchor. From midway the end the selection began at moves. Both ends'
-    /// own cells are on the selection, and so is every column between the
-    /// sides of a rectangle. Selected lines run from the start of the first
-    /// to just past the text of the last, and are selected by character
-    /// from then on. It stays the same selection. Returns whether it took
-    /// hold; if not, nothing changed.
+    /// anchor. From midway the end the selection began at moves, or the
+    /// first end of selected lines, whichever way they were extended. Both
+    /// ends' own cells are on the selection, and so is every column between
+    /// the sides of a rectangle. Selected lines run from the start of the
+    /// first to just past the text of the last. From then on they are
+    /// selected by character, or as a rectangle if that setting is on. It
+    /// stays the same selection. Returns whether it took hold; if not,
+    /// nothing changed.
     pub(super) fn take_hold(&mut self, pos: Pos, ctx: &Ctx<'_>) -> bool {
         let (Some(selection), Some(mut span)) = (self.selection, self.span(ctx.keys)) else {
             return false;

@@ -151,6 +151,7 @@ fn a_drag_on_selected_lines_goes_on_by_character_from_the_lines_ends() {
         &["select-line", "cursor-down"][..],
         &["select-line", "cursor-up"][..],
     );
+    let up_from_below = &["cursor-down", "select-line", "cursor-up", "cursor-up"][..];
     for keys in KEYS {
         for (output, steps, press, stays) in [
             (TEXT, line, at(1, 0), at(1, 10)),
@@ -164,6 +165,8 @@ fn a_drag_on_selected_lines_goes_on_by_character_from_the_lines_ends() {
             (TEXT, down, at(2, 7), past_text(keys, 2, 6)),
             (TEXT, up, at(0, 15), at(1, 10)),
             (TEXT, up, at(1, 0), at(0, 0)),
+            (TEXT, up_from_below, at(1, 3), at(2, 6)),
+            (TEXT, up_from_below, at(1, 4), at(0, 0)),
             (wrapped, line, at(0, 0), at(1, 9)),
             (wrapped, line, at(0, 19), at(0, 0)),
         ] {

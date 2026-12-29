@@ -1573,10 +1573,11 @@ show asks for it (mode 1003)) and the server acts on it:
 - In copy mode, a drag that begins on a selection adjusts it instead, as in
   tmux: the end nearer the cell pressed, in reading order, follows the pointer
   and the other end stays. From a cell midway, the end the selection began at
-  moves. The cells of both ends count, also the one emacs keys do not copy, and
-  in a rectangle every column from one side to the other. A selected word or
-  line is adjusted by character. Selected lines end at the cell just after the
-  last one's text: the blanks beyond it do not count. Nor does the right half
+  moves, or the top end of selected lines. The cells of both ends count, also
+  the one emacs keys do not copy, and in a rectangle every column from one side
+  to the other. A selected word or line is adjusted by character, or as a
+  rectangle after `rectangle-toggle`. Selected lines end at the cell just after
+  the last one's text: the blanks beyond it do not count. Nor does the right half
   of a wide character whose left half is the selection's last column. A drag
   that begins anywhere else starts a new selection.
 - Releasing the button copies the selection as `copy-selection-and-cancel`
