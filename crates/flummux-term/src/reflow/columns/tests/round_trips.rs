@@ -127,9 +127,9 @@ fn x52_widening_part_of_the_way_leaves_no_blank_row_under_lines_pushed_out() {
     assert_eq!(seen(&t), start);
 }
 
-/// Blank rows are given up only for the first cell of a wider screen. As in
-/// tmux, they stay in a pane that was never narrowed, and where the program
-/// freed them.
+/// The first cell of a wider screen takes no blank row in a pane that was never
+/// narrowed, and lines that narrowing pushed out take none that the program has
+/// freed since, as in tmux.
 #[test]
 fn x52_widening_keeps_blank_rows_that_narrowing_did_not_leave() {
     let mut t = term(4, 3, b"abcdefghijkl\r\n$ \n\x1b[A");
