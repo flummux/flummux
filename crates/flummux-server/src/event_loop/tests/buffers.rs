@@ -9,7 +9,7 @@ use crate::testing::config_from;
 
 /// Command-line client 1 and the detached sessions `names`, each with its
 /// pane started, `%0` first.
-fn detached(config: ServerConfig, names: &[&str]) -> Wire {
+pub(super) fn detached(config: ServerConfig, names: &[&str]) -> Wire {
     let mut wire = Wire::connect(config, INPUT_BACKLOG, 1);
     for name in names {
         wire.request(1, new_detached(name));
@@ -71,14 +71,31 @@ fn set_buffer_w_from_the_cli_goes_to_the_sessions_latest_client() {
     assert_only_the_latest_got(&mut wire, "x");
 }
 
+/// Has client 1 copy the `hello` that the pane `target` names shows, or with
+/// no `target` the current pane, with command lines run in `pane`.
+fn copies_hello(wire: &mut Wire, target: &[&str], pane: Option<u32>) {
+    wire.state.pane_output(PaneId(0), b"hello");
+    let enter = [&["copy-mode"], target].concat();
+    assert_eq!(wire.run(1, &enter, pane), None);
+    for name in ["begin-selection", "start-of-line", "copy-selection"] {
+        let line = [&["send-keys"], target, &["-X", name]].concat();
+        assert_eq!(wire.run(1, &line, pane), None, "{line:?}");
+    }
+}
+
 #[test]
 fn a_copy_from_the_cli_goes_to_the_sessions_latest_client() {
     let mut wire = attached_twice();
-    wire.state.pane_output(PaneId(0), b"hello");
-    assert_eq!(wire.command_line(1, &["copy-mode"]), "");
-    for name in ["begin-selection", "start-of-line", "copy-selection"] {
-        assert_eq!(wire.command_line(1, &["send-keys", "-X", name]), "");
-    }
+    copies_hello(&mut wire, &[], None);
+    assert_only_the_latest_got(&mut wire, "hello");
+}
+
+#[test]
+fn a_copy_in_a_named_pane_goes_to_the_client_of_its_session() {
+    let mut wire = detached(test_config(), &["w", "b"]);
+    wire.attach(2, "w");
+    wire.attach(3, "b");
+    copies_hello(&mut wire, &["-t", "%0"], Some(1));
     assert_only_the_latest_got(&mut wire, "hello");
 }
 
@@ -86,15 +103,7 @@ fn a_copy_from_the_cli_goes_to_the_sessions_latest_client() {
 fn a_copy_from_the_cli_in_a_detached_session_only_sets_the_buffer() {
     let mut wire = detached(test_config(), &["w", "b"]);
     wire.attach(2, "b");
-    wire.state.pane_output(PaneId(0), b"hello");
-    for line in [
-        &["copy-mode"][..],
-        &["send-keys", "-X", "begin-selection"],
-        &["send-keys", "-X", "start-of-line"],
-        &["send-keys", "-X", "copy-selection"],
-    ] {
-        assert_eq!(wire.run(1, line, Some(0)), None, "{line:?}");
-    }
+    copies_hello(&mut wire, &[], Some(0));
     let listed = wire.command_line(1, &["list-buffers"]);
     assert_eq!(listed, "buffer0: 5 bytes: \"hello\"\n");
     assert_eq!(wire.clipboards(2), [] as [&str; 0]);

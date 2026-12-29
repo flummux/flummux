@@ -58,7 +58,7 @@ impl Command {
             | Self::WaitPane { pane, .. }
             | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
             Self::SelectPane { window, .. }
-            | Self::ZoomPane { window }
+            | Self::ZoomPane { window, .. }
             | Self::SelectLayout { window, .. }
             | Self::RotateWindow { window, .. }
             | Self::KillWindow { window }
@@ -277,9 +277,16 @@ mod tests {
                 },
                 Some("%2"),
             ),
-            (Command::ZoomPane { window }, Some("@0")),
+            (Command::ZoomPane { window, pane: None }, Some("@0")),
             (Command::KillPane { pane }, Some("%2")),
-            (Command::BreakPane { pane, focus: false }, Some("%2")),
+            (
+                Command::BreakPane {
+                    pane,
+                    to: None,
+                    focus: false,
+                },
+                Some("%2"),
+            ),
             (
                 Command::JoinPane {
                     pane,

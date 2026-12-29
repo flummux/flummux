@@ -782,6 +782,18 @@ the 100 lines of history above it. When you are done, `flummux kill-session
 -t build` closes the session, and `flummux kill-server` closes every session
 and stops the server.
 
+A script can act on a pane without selecting it, by the id a listing prints.
+This scrolls the pane `%3` back 50 lines, types into it once it is out of copy
+mode, and moves its border 10 cells to the right:
+
+```sh
+flummux copy-mode -t %3
+flummux send-keys -t %3 -N 50 -X scroll-up
+flummux send-keys -t %3 -X cancel
+flummux send-keys -t %3 'make test' Enter
+flummux resize-pane -t %3 -R 10
+```
+
 `flummux attach`, and `flummux` or `new` without `-d`, need a terminal. With
 their input or output redirected (in a pipe, in a `while read` loop fed from a
 file, under `xargs`) they exit 1 with `open terminal failed: not a terminal`,

@@ -18,9 +18,9 @@ use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, Size};
 /// The buffer a paste buffer command that names none uses.
 const NEWEST_BUFFER: &str = "the newest automatic buffer";
 
-/// What a zoom is said to do. It names no direction: the window may be
-/// zoomed or unzoomed by someone else before the person answers, and the
-/// command toggles whatever it finds.
+/// What a zoom that names no pane is said to do. It names no direction: the
+/// window may be zoomed or unzoomed by someone else before the person
+/// answers, and the command toggles whatever it finds.
 const TOGGLES_ZOOM: &str = ": zooms its active pane, or unzooms it if it is zoomed";
 
 impl State {
@@ -154,7 +154,7 @@ impl State {
             Command::SelectPane { origin, target, .. } => {
                 format!(" to {}", self.pane_choice(*origin, *target))
             }
-            Command::ZoomPane { .. } => TOGGLES_ZOOM.to_owned(),
+            Command::ZoomPane { pane, .. } => self.zoom_detail(*pane),
             Command::PasteBuffer {
                 name,
                 delete,
@@ -191,6 +191,19 @@ impl State {
             Command::SwapPane { with, .. } => format!(" with {}", self.pane_text(*with)),
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
+    }
+
+    /// What a zoom on `pane`, or else the active pane, is said to do.
+    fn zoom_detail(&self, pane: Option<PaneId>) -> String {
+        pane.map_or_else(
+            || TOGGLES_ZOOM.to_owned(),
+            |pane| {
+                format!(
+                    ": zooms {}, or unzooms the window if it is zoomed",
+                    self.pane_text(pane)
+                )
+            },
+        )
     }
 
     /// What a rename (of a session, a window or a buffer), a message, a
@@ -341,6 +354,9 @@ fn arguments(cmd: &Command) -> Option<String> {
             count(u64::from(*cells), "cell"),
             way(*direction).0
         ),
+        Command::BreakPane {
+            to: Some(session), ..
+        } => format!(" into a new window of {}", CommandTarget::Session(*session)),
         Command::ScrollPane { lines, .. } => {
             let way = if *lines < 0 { "down" } else { "up" };
             format!(": {} {way}", count(u64::from(lines.unsigned_abs()), "line"))
@@ -498,7 +514,8 @@ fn effects(cmd: &Command) -> Vec<String> {
 
 /// What `cmd` ends besides when the pane it takes out of its window is the
 /// last there, or the window it closes is its session's last; `None` for a
-/// command that empties neither. It is said as a condition, not as what the
+/// command that empties neither. A window whose only pane `break-pane -s`
+/// names moves rather than closes. It is said as a condition, not as what the
 /// layout shows now: a pane may close, or be moved, before the person
 /// answers.
 fn empties(cmd: &Command) -> Option<String> {
@@ -506,6 +523,14 @@ fn empties(cmd: &Command) -> Option<String> {
         Command::JoinPane { pane, .. } | Command::KillPane { pane } => Some(format!(
             "; if {} is its window's only pane, that window closes, and if that was \
              its session's last window, the session ends and its clients are detached",
+            CommandTarget::Pane(*pane)
+        )),
+        Command::BreakPane {
+            pane, to: Some(_), ..
+        } => Some(format!(
+            "; if {} is its window's only pane, that window moves instead, and if \
+             its session is left with no window, the session ends and its clients \
+             are detached",
             CommandTarget::Pane(*pane)
         )),
         Command::KillWindow { window } => Some(format!(

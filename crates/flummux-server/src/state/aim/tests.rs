@@ -171,7 +171,7 @@ fn a_binding_without_a_target_keeps_its_focus() {
     let (h, current, _) = targets();
     for binding in [
         Binding::KillPane(None),
-        Binding::ZoomPane,
+        Binding::ZoomPane(None),
         Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
         respawn(None),
     ] {
@@ -529,7 +529,7 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             },
         ),
         (
-            Binding::SelectPane(PaneTarget::Next),
+            Binding::stepping(PaneTarget::Next),
             Command::SelectPane {
                 window,
                 origin: Some(pane),
@@ -537,22 +537,32 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             },
         ),
         (
-            Binding::ResizePane(Direction::Left, 5),
+            Binding::resizing(Direction::Left, 5),
             Command::ResizePane {
                 pane,
                 direction: Direction::Left,
                 cells: 5,
             },
         ),
-        (Binding::ZoomPane, Command::ZoomPane { window }),
+        (
+            Binding::ZoomPane(None),
+            Command::ZoomPane { window, pane: None },
+        ),
         (Binding::KillPane(None), Command::KillPane { pane }),
         (
             Binding::KillPane(Some(PaneRef::Id(PaneId(99)))),
             Command::KillPane { pane },
         ),
         (
-            Binding::BreakPane { focus: false },
-            Command::BreakPane { pane, focus: false },
+            Binding::Arrange(Arrange::Break {
+                source: None,
+                focus: false,
+            }),
+            Command::BreakPane {
+                pane,
+                to: None,
+                focus: false,
+            },
         ),
         (
             Binding::Server(ServerBinding::KillServer),
@@ -608,6 +618,19 @@ fn a_binding_without_its_argument_asks_where_it_is_aimed() {
         let refused = action.without_asking().unwrap_err().to_string();
         assert_eq!(refused, "needs an argument that only a key can ask for");
     }
+}
+
+#[test]
+fn send_keys_search_without_a_pattern_asks_about_the_pane_it_names() {
+    let (h, current, _) = targets();
+    let search = parse_command("send-keys -t %2 -X search-forward").unwrap();
+    let asking = BindingAction::Search(Searching {
+        pane: P2,
+        direction: SearchDirection::Down,
+        count: 1,
+    });
+    let action = h.state.action_for(&search, ATTACHED, current);
+    assert_eq!(action.unwrap(), asking);
 }
 
 #[test]

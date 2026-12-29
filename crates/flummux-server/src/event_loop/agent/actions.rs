@@ -115,9 +115,7 @@ fn command(
     let session_id = |id| state.target(id, origin, SessionId, |f| f.session);
     Ok(same_named! {
         match request {
-            ZoomPane => window_id(window);
             ScrollPane => pane_id(pane), lines;
-            BreakPane => pane_id(pane), focus;
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
             NewWindow => session_id(session), command, cwd, focus;
@@ -130,6 +128,7 @@ fn command(
             RotateWindow => window_id(window), down;
         }
         and {
+            AgentRequest::ZoomPane { window } => window_id(window).map(zoom),
             AgentRequest::SplitPane {
                 pane,
                 axis,
@@ -151,6 +150,9 @@ fn command(
                 direction,
                 cells,
             } => pane_id(pane).map(|pane| resize(pane, direction, cells)),
+            AgentRequest::BreakPane { pane, focus } => {
+                pane_id(pane).map(|pane| break_out(pane, focus))
+            }
             AgentRequest::JoinPane {
                 pane,
                 beside,
@@ -204,6 +206,20 @@ fn resize(pane: PaneId, direction: PaneDirection, cells: u16) -> Command {
         pane,
         direction: towards(direction),
         cells,
+    }
+}
+
+/// The command that zooms `window` on its active pane, or unzooms it.
+fn zoom(window: WindowId) -> Command {
+    Command::ZoomPane { window, pane: None }
+}
+
+/// The command that moves `pane` into a new window of its own session.
+fn break_out(pane: PaneId, focus: bool) -> Command {
+    Command::BreakPane {
+        pane,
+        to: None,
+        focus,
     }
 }
 

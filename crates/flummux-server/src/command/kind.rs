@@ -97,7 +97,8 @@ command_kinds! {
     NewWindow => "window.new", Safe;
     /// Moving a window's focus to another pane: [`Command::SelectPane`], a
     /// focusing [`Command::SplitPane`], [`Command::JoinPane`] or
-    /// [`Command::SwapPane`], or [`Command::RotateWindow`].
+    /// [`Command::SwapPane`], [`Command::RotateWindow`], or a
+    /// [`Command::ZoomPane`] that names its pane.
     SelectPane => "pane.focus", Dangerous;
     /// Moving a session's focus to another window: [`Command::SelectWindow`],
     /// or a focusing [`Command::NewWindow`], [`Command::BreakPane`] or
@@ -207,9 +208,9 @@ impl Command {
             Command::SwapPane { pane, with, focus } if *focus && pane != with => {
                 &[CommandKind::SelectPane]
             }
-            Command::SplitPane { focus: true, .. } | Command::RotateWindow { .. } => {
-                &[CommandKind::SelectPane]
-            }
+            Command::SplitPane { focus: true, .. }
+            | Command::RotateWindow { .. }
+            | Command::ZoomPane { pane: Some(_), .. } => &[CommandKind::SelectPane],
             Command::NewWindow { focus: true, .. } | Command::BreakPane { focus: true, .. } => {
                 &[CommandKind::SelectWindow]
             }
@@ -236,7 +237,7 @@ impl Command {
             | Command::SetOption { .. }
             | Command::PromptUser(_)
             | Command::SelectWindow { .. }
-            | Command::ZoomPane { .. }
+            | Command::ZoomPane { pane: None, .. }
             | Command::SelectLayout { .. }
             | Command::KillWindow { .. }
             | Command::RenameWindow { .. }
@@ -572,6 +573,7 @@ mod tests {
     fn break_pane(focus: bool) -> Command {
         Command::BreakPane {
             pane: PaneId(0),
+            to: None,
             focus,
         }
     }

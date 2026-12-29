@@ -287,6 +287,7 @@ mod tests {
             human(0),
             Command::ZoomPane {
                 window: WindowId(0),
+                pane: None,
             },
         )
         .unwrap();

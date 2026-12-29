@@ -776,6 +776,7 @@ mod message;
 mod naming;
 mod new_session;
 mod options;
+mod pane_targets;
 mod paste;
 mod pending;
 mod pulse;

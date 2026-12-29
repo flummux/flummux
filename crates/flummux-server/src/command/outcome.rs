@@ -89,7 +89,8 @@ pub enum Outcome {
     PaneKilled,
     /// A pane was moved into a window of its own.
     PaneBroken {
-        /// The new window.
+        /// The window it is in now: a new one, or its own if it was the only
+        /// pane there and that window moved.
         window: WindowId,
         /// The pane.
         pane: PaneId,
@@ -313,7 +314,7 @@ pub enum CommandError {
     /// were.
     #[error("{0} and {1} are not in the same window")]
     SeparateWindows(PaneId, PaneId),
-    /// `break-pane` on a window's only pane.
+    /// `break-pane` without `-s` on a window's only pane.
     #[error("can't break with only one pane")]
     OnlyPane,
     /// `join-pane` naming one pane as both source and target.
