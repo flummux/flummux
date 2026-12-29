@@ -5,12 +5,12 @@
 //! [`Modes`](crate::Modes). The rest are here, whether or not they change
 //! anything the emulator does, because a program can ask after any of them.
 
-use flummux_protocol::CursorStyle;
+use flummux_protocol::{CursorStyle, MouseReport};
 use vte::Params;
 
 use crate::alt::{self, Switch};
 use crate::reply;
-use crate::terminal::{Emulator, MouseMode};
+use crate::terminal::Emulator;
 use crate::{cursor, edit, sync};
 
 /// Insert mode (IRM).
@@ -149,9 +149,9 @@ fn private(emu: &mut Emulator, mode: u16, on: bool) {
         ALT_SCREEN => switch_screen(emu, on, Switch::Plain),
         ALT_SCREEN_CLEARING => switch_screen(emu, on, Switch::ClearOnLeave),
         ALT_SCREEN_SAVING => switch_screen(emu, on, Switch::SaveCursor),
-        MOUSE_CLICK => mouse(emu, MouseMode::Click, on),
-        MOUSE_DRAG => mouse(emu, MouseMode::Drag, on),
-        MOUSE_MOTION => mouse(emu, MouseMode::Motion, on),
+        MOUSE_CLICK => mouse(emu, MouseReport::Click, on),
+        MOUSE_DRAG => mouse(emu, MouseReport::Drag, on),
+        MOUSE_MOTION => mouse(emu, MouseReport::Motion, on),
         FOCUS_EVENTS => emu.modes.focus_events = on,
         UTF8_MOUSE => {
             emu.modes.utf8_mouse = on;
@@ -180,11 +180,11 @@ fn switch_screen(emu: &mut Emulator, on: bool, switch: Switch) {
 
 /// Setting a mouse mode replaces the one before. Resetting one that is not
 /// the current mode changes nothing.
-fn mouse(emu: &mut Emulator, mode: MouseMode, on: bool) {
+fn mouse(emu: &mut Emulator, mode: MouseReport, on: bool) {
     if on {
         emu.modes.mouse = mode;
     } else if emu.modes.mouse == mode {
-        emu.modes.mouse = MouseMode::Off;
+        emu.modes.mouse = MouseReport::Off;
     }
 }
 
@@ -222,9 +222,9 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
         BLINK => emu.cursor_style.is_blinking().into(),
         SHOW_CURSOR => emu.show_cursor.into(),
         ALT_SCREEN | ALT_SCREEN_CLEARING | ALT_SCREEN_SAVING => modes.alt_screen.into(),
-        MOUSE_CLICK => (modes.mouse == MouseMode::Click).into(),
-        MOUSE_DRAG => (modes.mouse == MouseMode::Drag).into(),
-        MOUSE_MOTION => (modes.mouse == MouseMode::Motion).into(),
+        MOUSE_CLICK => (modes.mouse == MouseReport::Click).into(),
+        MOUSE_DRAG => (modes.mouse == MouseReport::Drag).into(),
+        MOUSE_MOTION => (modes.mouse == MouseReport::Motion).into(),
         FOCUS_EVENTS => modes.focus_events.into(),
         UTF8_MOUSE => emu.modes.utf8_mouse.into(),
         SGR_MOUSE => modes.sgr_mouse.into(),
@@ -238,10 +238,10 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{CellWidth, CursorShape, CursorStyle};
+    use flummux_protocol::{CellWidth, Cursor, CursorShape, CursorStyle, MouseReport};
 
+    use crate::Size;
     use crate::testing::{CONFIG, at, cell, rows, term, text};
-    use crate::{Cursor, MouseMode, Size};
 
     #[test]
     fn with_wrap_off_the_last_column_is_overwritten() {
@@ -348,11 +348,11 @@ mod tests {
     #[test]
     fn setting_a_mouse_mode_replaces_the_one_before() {
         let mouse = |bytes: &[u8]| term(10, 3, bytes).modes().mouse;
-        assert_eq!(mouse(b"\x1b[?1000h"), MouseMode::Click);
-        assert_eq!(mouse(b"\x1b[?1000h\x1b[?1002h"), MouseMode::Drag);
-        assert_eq!(mouse(b"\x1b[?1002h\x1b[?1003h"), MouseMode::Motion);
-        assert_eq!(mouse(b"\x1b[?1003h\x1b[?1000h"), MouseMode::Click);
-        assert_eq!(mouse(b"\x1b[?1000;1003h"), MouseMode::Motion);
+        assert_eq!(mouse(b"\x1b[?1000h"), MouseReport::Click);
+        assert_eq!(mouse(b"\x1b[?1000h\x1b[?1002h"), MouseReport::Drag);
+        assert_eq!(mouse(b"\x1b[?1002h\x1b[?1003h"), MouseReport::Motion);
+        assert_eq!(mouse(b"\x1b[?1003h\x1b[?1000h"), MouseReport::Click);
+        assert_eq!(mouse(b"\x1b[?1000;1003h"), MouseReport::Motion);
     }
 
     #[test]
@@ -360,9 +360,9 @@ mod tests {
         let mouse = |bytes: &[u8]| term(10, 3, bytes).modes().mouse;
         assert_eq!(
             mouse(b"\x1b[?1003h\x1b[?1000l\x1b[?1002l"),
-            MouseMode::Motion
+            MouseReport::Motion
         );
-        assert_eq!(mouse(b"\x1b[?1003h\x1b[?1003l"), MouseMode::Off);
+        assert_eq!(mouse(b"\x1b[?1003h\x1b[?1003l"), MouseReport::Off);
     }
 
     #[test]

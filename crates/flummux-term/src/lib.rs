@@ -2,9 +2,9 @@
 //!
 //! [`Terminal`] parses the bytes a program writes to its pseudoterminal and
 //! keeps the screen they draw: a grid of [`flummux_protocol::Cell`]s, a
-//! [`Cursor`] and the [`Modes`] the program asked for. It owns the meaning of
-//! every sequence it understands; `vte` only splits the byte stream into
-//! them.
+//! [`flummux_protocol::Cursor`] and the [`Modes`] the program asked for. It
+//! owns the meaning of every sequence it understands; `vte` only splits the
+//! byte stream into them.
 #![forbid(unsafe_code)]
 
 mod alt;
@@ -33,6 +33,6 @@ mod utf8;
 mod width;
 
 pub use scrollback::Scrollback;
-pub use terminal::{Config, Cursor, Fed, Modes, MouseMode, Size, Terminal};
+pub use terminal::{Config, Fed, Modes, Size, Terminal};
 pub use title::MAX_TITLE_BYTES;
 pub use width::{char_width, joined_width};
