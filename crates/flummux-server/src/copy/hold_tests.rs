@@ -182,29 +182,24 @@ fn a_drag_on_a_word_goes_on_by_character() {
 #[test]
 fn a_drag_on_selected_lines_goes_on_by_character_from_the_lines_ends() {
     let to = at(3, 1);
-    let (line, down, up) = (
-        &["select-line"][..],
-        &["select-line", "cursor-down"][..],
-        &["select-line", "cursor-up"][..],
-    );
     let up_from_below = &["cursor-down", "select-line", "cursor-up", "cursor-up"][..];
     for keys in KEYS {
         for (output, steps, press, stays) in [
-            (TEXT, line, at(1, 0), at(1, 10)),
-            (TEXT, line, at(1, 5), at(1, 10)),
-            (TEXT, line, at(1, 6), at(1, 0)),
-            (TEXT, line, at(1, 10), at(1, 0)),
-            (TEXT, line, at(1, 11), past_text(keys, 1, 10)),
-            (TEXT, line, at(2, 0), at(2, 0)),
-            (TEXT, down, at(1, 15), at(1, 0)),
-            (TEXT, down, at(2, 6), at(1, 0)),
-            (TEXT, down, at(2, 7), past_text(keys, 2, 6)),
-            (TEXT, up, at(0, 15), at(1, 10)),
-            (TEXT, up, at(1, 0), at(0, 0)),
+            (TEXT, LINE, at(1, 0), at(1, 10)),
+            (TEXT, LINE, at(1, 5), at(1, 10)),
+            (TEXT, LINE, at(1, 6), at(1, 0)),
+            (TEXT, LINE, at(1, 10), at(1, 0)),
+            (TEXT, LINE, at(1, 11), past_text(keys, 1, 10)),
+            (TEXT, LINE, at(2, 0), at(2, 0)),
+            (TEXT, DOWN, at(1, 15), at(1, 0)),
+            (TEXT, DOWN, at(2, 6), at(1, 0)),
+            (TEXT, DOWN, at(2, 7), past_text(keys, 2, 6)),
+            (TEXT, UP, at(0, 15), at(1, 10)),
+            (TEXT, UP, at(1, 0), at(0, 0)),
             (TEXT, up_from_below, at(1, 3), at(2, 6)),
             (TEXT, up_from_below, at(1, 4), at(0, 0)),
-            (WRAPPED, line, at(0, 0), at(1, 9)),
-            (WRAPPED, line, at(0, 19), at(0, 0)),
+            (WRAPPED, LINE, at(0, 0), at(1, 9)),
+            (WRAPPED, LINE, at(0, 19), at(0, 0)),
         ] {
             let mut c = copy_after(output, keys, at(1, 4), steps);
             let ends = dragged(&mut c, keys, press, to);
@@ -225,8 +220,7 @@ fn a_drag_on_selected_lines_with_the_rectangle_setting_on_makes_a_rectangle() {
             (at(1, 9), at(1, 9)),
             (at(2, 9), at(2, 9)),
         ] {
-            let steps = ["select-line", "rectangle-toggle", "cursor-down"];
-            let mut c = copy_after(TEXT, keys, at(1, 4), &steps);
+            let mut c = copy_after(TEXT, keys, at(1, 4), RECT_DOWN);
             let ends = dragged(&mut c, keys, press, to);
             assert_eq!(ends, (stays, to), "{keys:?}, {press:?}");
             assert!(c.selects_rect(), "{keys:?}, {press:?}");
@@ -265,7 +259,7 @@ fn the_end_a_selection_began_at_is_remembered_through_a_drag() {
 #[test]
 fn selected_lines_keep_their_newline_when_their_start_is_dragged() {
     for (keys, end) in [(Vi, "\n"), (Emacs, "")] {
-        let mut c = copy_after(TEXT, keys, at(1, 4), &["select-line"]);
+        let mut c = copy_after(TEXT, keys, at(1, 4), LINE);
         for (press, to, text) in [
             (at(1, 0), at(1, 4), "opqrst"),
             (at(1, 4), at(0, 8), "ij\nklmnopqrst"),
@@ -307,8 +301,7 @@ fn a_rectangle_turned_off_at_the_edge_of_a_wrapped_row_copies_no_newline() {
 #[test]
 fn the_newline_of_a_blank_last_line_stays_too() {
     for (keys, text) in [(Vi, "wo\n\n"), (Emacs, "wo\n")] {
-        let steps = ["select-line", "cursor-down"];
-        let mut c = copy_after(b"one\r\ntwo\r\n\r\nend", keys, at(1, 0), &steps);
+        let mut c = copy_after(b"one\r\ntwo\r\n\r\nend", keys, at(1, 0), DOWN);
         dragged(&mut c, keys, at(1, 0), at(1, 1));
         assert_eq!(c.selection_text(keys, usize::MAX), text, "{keys:?}");
     }
