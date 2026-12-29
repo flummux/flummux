@@ -621,9 +621,11 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   rectangle leaves out the cursor's column only when the cursor is to the right
   of the anchor, as in tmux, so one made leftward keeps the column it began in.
   While a rectangle is selected the cursor can go past the end of a line's
-  text, as far as the right edge, so a short line does not narrow it, and
+  text, as far as the right edge, and can be on the right half of a wide
+  character, so neither a short line nor a wide character narrows it, and
   `end-of-line` goes to that edge; when the rectangle ends the cursor goes back
-  to the text.
+  to the text, and to the character's left half. As in tmux, a wide character is
+  in a rectangle when its left half is.
   `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the
@@ -1549,7 +1551,11 @@ show asks for it (mode 1003)) and the server acts on it:
   active pane.
 - Pressing the left button in any other pane and dragging puts the pane in
   [copy mode](#copy-mode) and selects from the cell pressed to the cell under
-  the pointer. The cell under the pointer follows `mode-keys` as the keys'
+  the pointer.
+  In copy mode with the rectangle setting on, the rectangle begins at the cell
+  pressed also past the end of a line's text; otherwise the selection begins in
+  the text.
+  The cell under the pointer follows `mode-keys` as the keys'
   cursor does: under vi keys it is included, under emacs keys the selection
   stops before it. A drag outside the pane it began in (over a border, another
   pane or beyond the window) selects to the nearest cell of that pane.
