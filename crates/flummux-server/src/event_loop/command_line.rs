@@ -108,9 +108,10 @@ impl State {
     /// at `focus`, `aimed` at what its `-t` target names: an attached client,
     /// for a command that acts on one, or `client` itself.
     ///
-    /// A message, the pane numbers and a tree go to a client of the session
-    /// they are aimed at. `switch-client -t` moves a client of the session
-    /// the command runs in, as the one it names is where that client goes.
+    /// A message, the pane numbers, a tree and `next-agent` go to a client of
+    /// the session they are aimed at. `switch-client -t` moves a client of
+    /// the session the command runs in, as the one it names is where that
+    /// client goes.
     ///
     /// Every binding is named here, so that a new one does not compile until
     /// it says whom it acts on: left out, one that acts on a client would act
@@ -120,8 +121,9 @@ impl State {
     ///
     /// [`CommandLineFailure::Refused`] for a binding that only makes sense
     /// for the client that typed it, and [`CommandLineFailure::NoClient`] for
-    /// a message, the pane numbers, a tree or a `switch-client -t` when that
-    /// session has no attached client. A copy to the clipboard needs none.
+    /// a message, the pane numbers, a tree, `next-agent` or a
+    /// `switch-client -t` when that session has no attached client. A copy to
+    /// the clipboard needs none.
     fn command_line_requester(
         &self,
         binding: &Binding,
@@ -137,6 +139,7 @@ impl State {
             }
             Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
+            | Binding::NextAgent
             | Binding::ChooseTree(_)
             | Binding::SwitchSession(_) => {
                 let session = match binding {

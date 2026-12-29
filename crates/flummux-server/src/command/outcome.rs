@@ -305,6 +305,9 @@ pub enum CommandError {
     /// The window has no pane that was active before the current one.
     #[error("no last pane")]
     NoLastPane,
+    /// No agent waits for the person.
+    #[error("no agent is waiting")]
+    NoAgentWaiting,
     /// Every window index of the session is taken.
     #[error("no free window index")]
     NoFreeWindowIndex,
@@ -520,5 +523,9 @@ mod tests {
         );
         assert_eq!(CommandError::NoLastWindow.to_string(), "no last window");
         assert_eq!(CommandError::NoLastPane.to_string(), "no last pane");
+        assert_eq!(
+            CommandError::NoAgentWaiting.to_string(),
+            "no agent is waiting"
+        );
     }
 }

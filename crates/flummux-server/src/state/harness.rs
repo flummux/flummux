@@ -407,6 +407,17 @@ impl Harness {
         self.state.settle_agent_states();
     }
 
+    /// Connects client `n`, 80x24, as an agent started in `%pane`, and has
+    /// it report `state`. The receiver is client `n`'s outbox.
+    pub(super) fn agent_in(&mut self, n: u64, pane: u32, state: ReportedState) -> OutboxReceiver {
+        let rx = self.client(n, 80, 24);
+        self.state
+            .register_agent(ClientId(n), Some(pane), None)
+            .unwrap();
+        self.report(n, state);
+        rx
+    }
+
     pub(super) fn create(&mut self, name: Option<&str>) -> Outcome {
         self.run(human(0), new_session(name)).unwrap()
     }

@@ -301,7 +301,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 35] = [
+const SPECS: [Spec; 36] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
@@ -591,6 +591,9 @@ const SPECS: [Spec; 35] = [
             Binding::DisplayPanes
         }),
     ),
+    fixed("next-agent", &help::panes::NEXT_AGENT, |_| {
+        Binding::NextAgent
+    }),
     Spec {
         switches: &["-s", "-w", "-Z", "-N"],
         valued: &["-F"],
@@ -1070,6 +1073,7 @@ mod tests {
             ("  detach-client  ", Detach),
             ("kill-server", Binding::Server(ServerBinding::KillServer)),
             ("display-panes", Binding::DisplayPanes),
+            ("next-agent", Binding::NextAgent),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");

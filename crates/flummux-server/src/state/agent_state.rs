@@ -3,9 +3,9 @@
 
 use super::State;
 use crate::command::{Actor, Command, CommandError, Outcome};
-#[cfg(test)]
-use crate::model::AgentState;
-use crate::model::{PaneAgent, PaneId};
+use crate::floating::tree::Item;
+use crate::layout::cycle;
+use crate::model::{AgentState, ClientId, PaneAgent, PaneId};
 
 impl State {
     /// Carries out `cmd`, a command only an agent has a use for: the question
@@ -80,6 +80,38 @@ impl State {
                 tracing::debug!(pane = %origin, ?before, ?state, lasted, "agent state changed");
             }
         }
+    }
+
+    /// The commands that take `client` to the next pane whose agent waits for
+    /// the person, as a choice of that pane in a `choose-tree` tree would.
+    /// The agent that has waited longest comes first, then the lower pane id.
+    /// From a pane in that order it is the one after it, wrapping, and from
+    /// any other the first.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NoAgentWaiting`] if no agent waits and
+    /// [`CommandError::ClientNotFound`] if `client` shows no pane.
+    pub(super) fn steps_to_next_agent(
+        &self,
+        client: ClientId,
+    ) -> Result<Vec<Command>, CommandError> {
+        let focus = self
+            .focus(client)
+            .ok_or(CommandError::ClientNotFound(client))?;
+        let mut waiting: Vec<(u64, PaneId)> = self
+            .panes()
+            .filter_map(|pane| {
+                let agent = pane.agent.as_ref()?;
+                (agent.shown() == AgentState::Waiting).then(|| (agent.since(), pane.id))
+            })
+            .collect();
+        waiting.sort_unstable();
+        let order: Vec<PaneId> = waiting.into_iter().map(|(_, pane)| pane).collect();
+        let next = cycle(&order, focus.pane, true)
+            .or_else(|| order.first().copied())
+            .ok_or(CommandError::NoAgentWaiting)?;
+        self.steps_to(client, Item::Pane(next))
     }
 
     /// The state shown of the agent in `pane` and when it last changed, in

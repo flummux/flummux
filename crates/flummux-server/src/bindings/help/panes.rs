@@ -126,6 +126,15 @@ pub(in crate::bindings) const LIST_PANES: HelpText = HelpText {
     details: "",
 };
 
+pub(in crate::bindings) const NEXT_AGENT: HelpText = HelpText {
+    group: CommandGroup::Panes,
+    summary: "Go to the next pane whose agent waits for you",
+    usage: &[""],
+    arguments: &[],
+    details: "The agent that has waited longest comes first, in any window or session. From a\n\
+        pane whose agent waits, it goes to the one after it.",
+};
+
 pub(in crate::bindings) const RESIZE_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
     summary: "Resize or zoom the active pane",

@@ -1,8 +1,9 @@
-//! From a binding to what it does, which is a command to run, a question to
-//! ask or nothing: the branch of an `if-pane-command`, the focus a `-t`
-//! target names, and the one conversion that names every binding. All of it
-//! is read from the state on the human's behalf. Key presses, command lines
-//! and `choose-tree` templates all come through here.
+//! From a binding to what it does, which is a command to run, several to run
+//! in order, a question to ask or nothing: the branch of an
+//! `if-pane-command`, the focus a `-t` target names, and the one conversion
+//! that names every binding. All of it is read from the state on the human's
+//! behalf. Key presses, command lines and `choose-tree` templates all come
+//! through here.
 
 use super::State;
 use super::prompt::rename_command;
@@ -98,7 +99,8 @@ impl State {
     /// The [`CommandError`] of a target of an `Arrange` binding, or of the
     /// branch an `if-pane-command` takes, that names nothing, of a `-c`
     /// directory that cannot be told or is relative
-    /// ([`State::launch_command`]), or of a pane typed into that is gone.
+    /// ([`State::launch_command`]), of a pane typed into that is gone, or
+    /// of a `next-agent` when no agent waits.
     pub(crate) fn aimed_action(
         &self,
         binding: &Binding,
@@ -158,6 +160,9 @@ impl State {
                 overrides: *overrides,
             },
             Binding::DisplayPanes => Command::DisplayPanes { client },
+            Binding::NextAgent => {
+                return self.steps_to_next_agent(client).map(BindingAction::Steps);
+            }
             Binding::SendKeys(keys) => return self.typing_action(keys, pane),
             Binding::IfPaneCommand { .. } => return self.action_for(binding, requester, focus),
             Binding::SwitchClient(table) => Command::SwitchClient {
