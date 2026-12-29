@@ -560,6 +560,9 @@ pub enum SwapWith {
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
 /// server refuses a value outside this range; it never clamps one.
 pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
+/// The `timeout_ms` of a wait whose caller names none. The wire carries a
+/// timeout with every wait, so the front end fills this in.
+pub const DEFAULT_WAIT_TIMEOUT_MS: u32 = 30_000;
 /// The milliseconds a highlight's `duration_ms` may be. The server refuses a
 /// value outside this range; it never clamps one.
 pub const HIGHLIGHT_MS_RANGE: RangeInclusive<u32> = 100..=10_000;
@@ -1417,6 +1420,7 @@ mod tests {
     #[test]
     fn wait_bounds_are_pinned() {
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);
+        assert_eq!(DEFAULT_WAIT_TIMEOUT_MS, 30_000);
         assert_eq!(MAX_WAIT_TEXT, 65_536);
         assert_eq!(MAX_WAIT_PATTERN, 1_024);
     }
