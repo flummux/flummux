@@ -521,8 +521,11 @@ do not hold back text that was in history at the wider width: it can go back
 there when the pane gets narrower still, even with some left. Older lines come
 down only for rows that are free after that, as in tmux. A line that
 scrolls off in between uses up one of the blank rows, since the wider pane would
-have had room for it. Rows that the program frees while the pane is narrow stay
-blank when it gets wider again.
+have had room for it. Rows that the program frees while the pane is narrow are
+not used for the lines that narrowing moved into history. Widening takes a blank
+row only to keep the cursor's line on the screen or, while the pane is still
+narrower than it was, to bring down the text that was at the top left of the
+wider screen.
 
 When there are no blank rows left to take, the rows above the cursor's line go
 into history. If that is still not enough, rows are cut from the bottom of the
