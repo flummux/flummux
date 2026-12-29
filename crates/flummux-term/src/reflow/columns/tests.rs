@@ -70,7 +70,8 @@ fn to_u16(n: usize) -> u16 {
 
 /// A generated terminal, and a narrower width to change it to. Half have
 /// lost rows and got them back, which pushes rows into history and clears
-/// wraps and their padding (X17, X31); a third have their view scrolled
+/// wraps and their padding (X17, X31); half have printed at other widths
+/// since, which can leave rows lent (X52); a third have their view scrolled
 /// back.
 fn generated(rng: &mut Rng) -> (Terminal, u16) {
     let cols = rng.range(2, 41);
@@ -83,10 +84,18 @@ fn generated(rng: &mut Rng) -> (Terminal, u16) {
         t.resize(Size::new(size.cols, to_u16(rng.range(1, 12))));
         t.resize(size);
     }
+    let mut width = cols;
+    if rng.below(2) == 0 {
+        for _ in 0..rng.range(1, 3) {
+            width = rng.range(2, 41);
+            t.resize(Size::new(to_u16(width), size.rows));
+            t.feed(&output(rng, width, rows));
+        }
+    }
     if rng.below(3) == 0 {
         t.scroll(i32::try_from(rng.below(20)).unwrap());
     }
-    (t, to_u16(rng.range(1, cols - 1)))
+    (t, to_u16(rng.range(1, width - 1)))
 }
 
 /// What narrowing a copy of `t`'s primary screen to `to` columns works
@@ -123,12 +132,13 @@ fn narrowed_both_ways(state: Width, lines: Vec<Vec<Slot>>) -> (Width, Width) {
 fn skipping_lines_the_limit_drops_changes_nothing() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let cases = 5000;
-    let mut skipped = 0;
+    let (mut skipped, mut skipped_lent) = (0, 0);
     for case in 0..cases {
         let (t, to) = generated(&mut rng);
         let (state, lines) = prepared(&t, to);
         if first_kept(&state, &lines) > 0 {
             skipped += 1;
+            skipped_lent += usize::from(state.lent.lines > 0);
         }
         let (mut bounded, mut reference) = (state, state);
         let a = shrink(&mut bounded, lines.clone());
@@ -137,10 +147,28 @@ fn skipping_lines_the_limit_drops_changes_nothing() {
         assert_eq!(bounded.cursor, reference.cursor, "cursor, case {case}");
         assert_eq!(bounded.offset, reference.offset, "offset, case {case}");
         assert_eq!(bounded.restored, reference.restored, "saved, case {case}");
+        let history = a.len() - bounded.rows;
+        let lent = |state: &Width| {
+            let Lent {
+                blank,
+                lines,
+                col,
+                cols,
+            } = state.lent;
+            // With all of history lent no line comes before that text, and
+            // the column does not count.
+            (blank, lines, (lines < history).then_some(col), cols)
+        };
+        assert_eq!(lent(&bounded), lent(&reference), "lent, case {case}");
+        assert_eq!(bounded.floor, reference.floor, "floor, case {case}");
     }
     assert!(
         skipped * 5 >= cases,
         "only {skipped} of {cases} cases skipped any line"
+    );
+    assert!(
+        skipped_lent * 20 >= cases,
+        "only {skipped_lent} of them had lines lent"
     );
 }
 
