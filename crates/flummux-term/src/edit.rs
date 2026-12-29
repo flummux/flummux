@@ -299,6 +299,7 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
             clear_line(emu, 0);
             reset_rows(emu, row + 1, rows);
         }
+        1 if col + 1 >= usize::from(emu.grid.cols()) => reset_rows(emu, 0, row + 1),
         1 => {
             reset_rows(emu, 0, row);
             erase_cells(emu, row, 0, col + 1);
@@ -901,9 +902,9 @@ mod tests {
         term(4, 4, bytes.as_bytes())
     }
 
-    /// X49: a clear that keeps no row in history, of the whole screen or from
-    /// its top row down to the cursor, ends the line too. The `ef` drawn after
-    /// it is not the rest of `abcd`.
+    /// X49: a clear that keeps no row in history, of the whole screen or by
+    /// ED 1 of at least the whole top row, ends the line too. The `ef` drawn
+    /// after it is not the rest of `abcd`.
     #[test]
     fn x49_a_clear_from_the_top_row_ends_a_half_scrolled_line() {
         for clear in [
@@ -913,6 +914,8 @@ mod tests {
             "\x1b[3;1H\x1b[1J",
             "\x1b[3;1H\x1b[1J\x1b[J",
             "\x1b[3;1H\x1b[J\x1b[1J",
+            "\x1b[1;4H\x1b[1J",
+            "\x1b[1;4H\x1b[1J\x1b[J",
         ] {
             let mut t = redrawn_after(clear);
             for cols in [4, 8] {
@@ -923,13 +926,15 @@ mod tests {
         }
     }
 
-    /// X49: a row above the region drawn again leaves the line whole, where
-    /// tmux splits it, and so does a clear of the alternate screen.
+    /// X49: clearing the row above the region leaves the line whole, where
+    /// tmux splits it. So does a clear of part of that row, of the rows below
+    /// it or of the alternate screen.
     #[test]
     fn x49_other_clears_leave_a_half_scrolled_line_to_be_joined() {
         for clear in [
             "\x1b[H\x1b[2K",
             "\x1b[2;1H\x1b[J",
+            "\x1b[1;2H\x1b[1J",
             "\x1b[?1049h\x1b[2J\x1b[4;4H\x1b[1J\x1b[?3h\x1b[?1049l",
         ] {
             let t = redrawn_after(clear);
