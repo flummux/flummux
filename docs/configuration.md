@@ -1963,8 +1963,8 @@ others.
 - **How long it lasts.** The options belong to the session: they stay when it is
   renamed and when the config is reloaded, and go when it ends. A new session
   starts with none, also under the name of one that had some. A pane moved to
-  another session with `join-pane` shows that session's. Nothing is written to
-  disk.
+  another session with `join-pane` or `break-pane -s` shows that session's.
+  Nothing is written to disk.
 - **In a style.** A value used in a `#[…]`, as in `#[fg=#{@accent}]`, must make
   a valid style there. It may hold more style words: `red,bold,bg=blue` also
   sets the attribute and the background. A value that makes no valid style (here
