@@ -1,6 +1,6 @@
 //! The paste buffer bindings, and the commands they stand for.
 
-use super::PaneRef;
+use super::{BindingTarget, PaneRef};
 use crate::buffers::PASTE_SEPARATOR;
 use crate::command::{Command, Requester};
 use crate::model::PaneId;
@@ -65,6 +65,26 @@ impl BufferBinding {
                 pin: None,
             },
             BufferBinding::List => Command::ListBuffers,
+        }
+    }
+
+    /// The `-t` target it names: none has one. Every variant and field is
+    /// named, so that a new one does not compile until someone decides its
+    /// target.
+    pub(super) fn target(&self) -> Option<BindingTarget<'_>> {
+        match self {
+            BufferBinding::Set {
+                name: _,
+                text: _,
+                append: _,
+                clipboard: _,
+            }
+            | BufferBinding::Rename {
+                name: _,
+                new_name: _,
+            }
+            | BufferBinding::Delete(_)
+            | BufferBinding::List => None,
         }
     }
 

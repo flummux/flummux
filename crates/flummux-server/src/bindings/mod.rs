@@ -193,7 +193,8 @@ impl Binding {
     ///
     /// Every binding is named here, and so is every field of a variant
     /// without a target, so that a new binding, or a field added to such a
-    /// variant, does not compile until someone decides what its target is.
+    /// variant, does not compile until someone decides what its target is. A
+    /// type with a `target` of its own does the same for its variants.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
@@ -215,7 +216,9 @@ impl Binding {
                 target.as_ref().map(BindingTarget::Session)
             }
             Binding::SwitchSession(session) => Some(BindingTarget::Session(session)),
+            Binding::Server(server) => server.target(),
             Binding::Read(read) => read.target(),
+            Binding::Buffer(buffer) => buffer.target(),
             Binding::Detach
             | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
             | Binding::SelectWindow(_)
@@ -234,8 +237,6 @@ impl Binding {
             }
             | Binding::SwitchClient(_)
             | Binding::ChooseTree(_)
-            | Binding::Server(_)
-            | Binding::Buffer(_)
             | Binding::Copy(
                 CopyBinding::Action {
                     action: _,
