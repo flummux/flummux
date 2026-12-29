@@ -318,6 +318,18 @@ fn an_open_confirmation_is_waiting() {
 }
 
 #[test]
+fn next_agent_in_the_read_of_an_answer_passes_over_the_agent_answered() {
+    let mut s = Scene::working("request = [\"pane.kill\"]\n[bindings]\na = \"next-agent\"");
+    s.person_leaves();
+    s.send(AGENT, 1, kill(0));
+    s.assert_shown(AgentState::Waiting);
+    let looked_at = s.wire.state.focus(ClientId(PERSON));
+    s.answer(PERSON, b"n\x02a");
+    assert_eq!(s.wire.state.focus(ClientId(PERSON)), looked_at);
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
 fn a_report_that_needs_a_yes_counts_after_it() {
     let mut s = Scene::new("request = [\"agent.state\"]");
     s.send(AGENT, 1, report(Working));

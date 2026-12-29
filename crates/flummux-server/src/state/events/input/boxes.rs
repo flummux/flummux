@@ -74,7 +74,8 @@ impl State {
     /// follows with part of a key do not answer one either: they were not
     /// typed alone. A key that ends a box does nothing else; the keys after
     /// it act on what is there then, a prefix the decoder holds after it
-    /// among them.
+    /// among them, and on the states of the agents then: the one it answered
+    /// may wait no longer.
     fn float_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> bool {
         let modes = self
             .focus(client)
@@ -90,6 +91,7 @@ impl State {
             Take::End(ending) => {
                 self.end_shown_float(client, ending);
                 self.hand_on(client, read.at);
+                self.settle_agent_states();
                 true
             }
         }

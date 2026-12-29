@@ -1265,16 +1265,17 @@ the pane (`Pane::agent`), not on the connection, because some hosts open a
 connection for each report. A pane has an agent while a connection of an agent
 started in it is there, and moving or closing the pane takes the state along.
 `State::settle_agent_states` works out what is shown after every message, last,
-and whenever a client is removed, which can happen while a frame is drawn. What
-it depends on (reports, questions, confirmations, what clients show) changes in
-too many places for each to keep it up to date, and working it out only when
-asked could not tell since when it holds, nor whether the person saw the pane in
-between. An open question or confirmation is waiting, whatever was reported. An
-agent that went idle is finished until the person has seen its pane: until
-`State::has_on_show` holds for the client used most recently, the rule questions
-use, so another attached client that shows the pane does not count. The moment
-the shown state last changed is kept in whole Unix seconds, as a session's
-activity is. A state is only what the agent claims.
+whenever a client is removed, which can happen while a frame is drawn, and when
+a key ends a box, so that a `next-agent` later in the same read passes over the
+agent just answered. What it depends on (reports, questions, confirmations, what
+clients show) changes in too many places for each to keep it up to date, and
+working it out only when asked could not tell since when it holds, nor whether
+the person saw the pane in between. An open question or confirmation is waiting,
+whatever was reported. An agent that went idle is finished until the person has
+seen its pane: until `State::has_on_show` holds for the client used most
+recently, the rule questions use, so another attached client that shows the pane
+does not count. The moment the shown state last changed is kept in whole Unix
+seconds, as a session's activity is. A state is only what the agent claims.
 
 The pane also keeps the label of the agent in it: with several, that of the one
 connected longest, which has the lowest id, so a connection opened for one
