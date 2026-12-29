@@ -238,9 +238,10 @@ pub enum Command {
     DetachClient {
         /// The client to detach.
         client: ClientId,
-        /// For a detach from a session a person is asked to confirm, that
-        /// session: it is refused if the client shows another one by the
-        /// time it runs. `None` for a detach from whatever the client shows.
+        /// The session it is detached from, when the command names one. If a
+        /// person was asked to confirm it, it is refused when the client shows
+        /// another session by then. `None` for a detach from whatever the
+        /// client shows.
         from: Option<SessionId>,
     },
     /// Tell the server a client's terminal changed size.
