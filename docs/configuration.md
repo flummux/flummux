@@ -430,11 +430,14 @@ have yet. An unquoted `;` is an error. Write `\;` or `';'` for the character.
 
 **Flags.** A command may take several flags, in any order, each once. `-hd` is
 `-h -d`. A flag that takes a value takes the rest of its word or else the next
-word: `-t :.+` and `-t:.+` are the same. Flags end at the first argument or at
-`--`, so `send-keys -l -- -n` types `-n`, and in `send-keys ls -la Enter` the
-`-la` is text. A `--` after the first argument is an argument like any other
-word, in every command. Which flags a command allows together is up to the
-command.
+word: `-t :.+` and `-t:.+` are the same. The value of a direction flag of
+`resize-pane` may be left out: the next word is its value unless that word
+starts with `-` and a letter or another `-`, so `-R 5 -t %3` and `-R -t %3`
+both work, but `-Rt %3` gives `-R` the value `t`. Flags end at the first
+argument or at `--`, so `send-keys -l -- -n` types `-n`, and in
+`send-keys ls -la Enter` the `-la` is text. A `--` after the first argument is
+an argument like any other word, in every command. Which flags a command allows
+together is up to the command.
 
 **Nesting.** An argument that is a command line (a branch of `if-pane-command`)
 is one quoted word, parsed by the same rules, to any depth. Quote it with
@@ -496,7 +499,7 @@ a command line:
 | `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` (`selectp`) | Select the pane above, below, left or right of `PANE` (see [Targets](#targets)), or of the active pane, or the last pane of its window |
 | `select-pane -t PANE` | Make `PANE` the active pane of its window. The window shown stays the same |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
-| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` (`resizep`) | Resize `PANE` (see [Targets](#targets)), or the active pane, by `N` cells (1 to 1000, default 1). `-t` goes before `N` |
+| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` (`resizep`) | Resize `PANE` (see [Targets](#targets)), or the active pane, by `N` cells (default 1). `N` follows its flag (`-R 5`, `-R5`) or all the flags (`-R -t %3 5`); after a flag that has one, a second is ignored. The border goes as far as it can when `N` is larger, a negative `N` moves it the other way, and `0` only unzooms the window |
 | `resize-pane [-t PANE] -Z` | Toggle zoom. `PANE` becomes its window's active pane when this zooms it; a window that is already zoomed is unzoomed, whichever pane `PANE` is |
 | `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | Arrange the window of `PANE`, or the current window, as the preset `LAYOUT`; `-n` and `-p` pick the one after or before the window's last one. With none of them it applies the window's last layout again: see [Layouts](#layouts). `-t` takes any [target](#targets) that names a pane |
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `select-layout -p` |
