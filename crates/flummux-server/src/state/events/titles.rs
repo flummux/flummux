@@ -164,12 +164,7 @@ mod tests {
             .unwrap();
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), ["unknown"]);
-        let reporter = h.state.agent_actor(ClientId(2)).unwrap();
-        let report = Command::ReportState {
-            state: ReportedState::Working,
-        };
-        h.run(reporter, report).unwrap();
-        h.state.settle_agent_states();
+        h.report(2, ReportedState::Working);
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), ["working"]);
     }

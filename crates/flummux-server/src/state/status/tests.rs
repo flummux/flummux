@@ -418,12 +418,7 @@ fn a_change_of_state_draws_nothing_for_a_bar_that_names_no_variable() {
     assert!(!expands_when(&mut h, |h| {
         the_agent_turns(h, pane, ReportedState::Working);
     }));
-    let reporter = h.state.agent_actor(ClientId(2)).unwrap();
-    let report = Command::ReportState {
-        state: ReportedState::Waiting,
-    };
-    h.run(reporter, report).unwrap();
-    h.state.settle_agent_states();
+    h.report(2, ReportedState::Waiting);
     h.state.render_dirty();
     assert!(!sent_a_frame(&mut rx));
 }
