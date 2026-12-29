@@ -196,14 +196,17 @@ Consequences:
 - **History.** The server also keeps what agents did in memory
   (`state/agent_history.rs`): each command and how it went, a command that needs
   a confirmation as one entry that is updated, how a question ended, a command
-  line refused to an agent, and agents coming and going. The log stays the
-  lasting record. An entry holds the agent's id, label and origin pane, kinds,
-  ids and the server's own words, never what an agent typed, wrote or asked, nor
-  what a person answered: a failure is kept without its error, since errors
-  quote. The same event in a row is one entry with a count. An agent has at most
-  200 entries, and all have 2,000. When those are full, the oldest entry of an
-  agent that has left goes, else the oldest of the agent with the most, so a busy
-  agent does not push out a quiet one. Nothing shows the history yet (#445).
+  line refused to an agent or to a process that may be one, and agents coming
+  and going. The log stays the lasting record. An entry holds the agent's id,
+  label and origin pane, kinds, ids and the server's own words, never what an
+  agent typed, wrote or asked, nor what a person answered: a failure is kept
+  without its error, since errors quote. The same event in a row is one entry
+  with a count. A refusal the server can match to no agent is kept under none.
+  An agent has at most 200 entries, those of no known agent have 200 between
+  them, and all have 2,000. When those are full, the oldest entry of an agent
+  that has left or of no known agent goes, else the oldest of the agent with the
+  most, so a busy agent does not push out a quiet one. Nothing shows the history
+  yet (#445).
 
 A client's key table is state too. Which table its next key is looked up in (the
 prefix table after the prefix, a table declared under `[key-tables]`, or the
