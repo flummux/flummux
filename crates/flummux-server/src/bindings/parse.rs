@@ -1407,10 +1407,18 @@ mod tests {
         assert_aliases(&pairs);
     }
 
+    /// The key `name` as an argument of `send-keys`.
+    fn key(name: &str) -> SendKey {
+        SendKey::Key(name.parse().expect("a valid key name"))
+    }
+
+    /// `text` as an argument of `send-keys` that names no key.
+    fn text(text: &str) -> SendKey {
+        SendKey::Text(text.to_owned())
+    }
+
     #[test]
     fn send_keys_parses_names_and_text() {
-        let key = |name: &str| SendKey::Key(name.parse().expect("a valid key name"));
-        let text = |text: &str| SendKey::Text(text.to_owned());
         let table = [
             ("send-keys C-w s", vec![key("C-w"), key("s")]),
             ("send C-w", vec![key("C-w")]),
@@ -1442,8 +1450,6 @@ mod tests {
 
     #[test]
     fn parses_send_keys_targets() {
-        let key = |name: &str| SendKey::Key(name.parse().expect("a valid key name"));
-        let text = |text: &str| SendKey::Text(text.to_owned());
         let typing = |keys| Binding::SendKeys {
             target: Some(by_id(3)),
             keys,
@@ -1508,17 +1514,13 @@ mod tests {
 
     #[test]
     fn double_dash_ends_the_flags() {
-        let text = |text: &str| SendKey::Text(text.to_owned());
         assert_eq!(
             parse_command("send-keys -l -- -n"),
             Ok(Binding::typing(vec![text("-n")]))
         );
         assert_eq!(
             parse_command("send-keys -- -- Up"),
-            Ok(Binding::typing(vec![
-                text("--"),
-                SendKey::Key("Up".parse().expect("a valid key name"))
-            ]))
+            Ok(Binding::typing(vec![text("--"), key("Up")]))
         );
         assert_eq!(parse_command("display-message -- -n"), Ok(display("-n")));
         assert_eq!(
@@ -1539,12 +1541,11 @@ mod tests {
         let line = r#"if-pane-command '^vim$' 'send-keys C-h' 'if-pane-command fzf "select-pane -L" "select-pane -R"'"#;
         let left = Binding::stepping(PaneTarget::Towards(Direction::Left));
         let right = Binding::stepping(PaneTarget::Towards(Direction::Right));
-        let key = SendKey::Key("C-h".parse().expect("a valid key name"));
         assert_eq!(
             parse_command(line),
             Ok(Binding::IfPaneCommand {
                 pattern: pattern("^vim$"),
-                then: Box::new(Binding::typing(vec![key])),
+                then: Box::new(Binding::typing(vec![key("C-h")])),
                 otherwise: Some(Box::new(Binding::IfPaneCommand {
                     pattern: pattern("fzf"),
                     then: Box::new(left.clone()),
