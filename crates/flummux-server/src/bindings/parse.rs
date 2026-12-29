@@ -98,7 +98,7 @@ pub(crate) enum CommandLineError {
     /// A flag or a named argument is given a value it does not take.
     #[error("invalid argument {argument:?} for {command} {flag}: expected {expected}")]
     BadValue {
-        /// The command that was given the flag.
+        /// The command that was given the value.
         command: &'static str,
         /// The flag, or the argument's name in the command's usage.
         flag: &'static str,
