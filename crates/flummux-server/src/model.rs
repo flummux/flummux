@@ -403,14 +403,6 @@ impl Pane {
             .or(steady.map(|mark| (Cause::Activity, mark)))
     }
 
-    /// Whether either highlight timer still runs at state tick `tick`.
-    pub(crate) fn pulsing(&self, tick: u64) -> bool {
-        [self.highlight, self.asked]
-            .into_iter()
-            .flatten()
-            .any(|mark| mark.running(tick))
-    }
-
     /// Ends each of its highlights whose time is up at `now`, and returns
     /// whether one of them still pulsed at state tick `tick`. Its activity
     /// mark stays, no longer pulsing: an agent's own pane keeps it.
@@ -443,9 +435,9 @@ pub(crate) struct Highlight {
     pub(crate) started: u64,
     /// How many ticks it pulses.
     pub(crate) ticks: u64,
-    /// When it ends even if fewer ticks have passed, as ticks stop while no
-    /// pulsing pane is on show and can be dropped; `None` once that has ended
-    /// it.
+    /// When it ends even if fewer ticks have passed, as ticks can be dropped
+    /// and stop while no window on show pulses (see [`Window::pulses`]);
+    /// `None` once that has ended it.
     pub(crate) expires: Option<Instant>,
 }
 
@@ -564,6 +556,21 @@ impl Window {
         } else {
             self.layout.separators()
         }
+    }
+
+    /// Whether ticks move a highlight on show at state tick `tick`: activity
+    /// pulses only on a border, while a requested highlight can ripple on a
+    /// pane without one.
+    pub(crate) fn pulses(&self, tick: u64) -> bool {
+        let runs = |mark: fn(&Pane) -> Option<Highlight>| {
+            self.panes
+                .values()
+                .filter(|pane| self.shows(pane.id))
+                .filter_map(mark)
+                .any(|mark| mark.running(tick))
+        };
+        runs(|pane| pane.asked)
+            || (runs(|pane| pane.highlight) && !self.visible_separators().is_empty())
     }
 
     /// Each pane in layout order with its number: its position in that

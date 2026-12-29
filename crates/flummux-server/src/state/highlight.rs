@@ -146,7 +146,7 @@ mod tests {
 
     use super::*;
     use crate::clock::Clock;
-    use crate::command::{CommandError, CommandKind, Outcome, PaneFields, WindowTarget};
+    use crate::command::{Axis, CommandError, CommandKind, Outcome, PaneFields, WindowTarget};
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::{Cue, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
@@ -390,21 +390,27 @@ mod tests {
     /// Client 1 viewing session `$0` with a second window shown over `%0`'s
     /// and nothing waiting to be drawn.
     fn hidden_window() -> (Harness, OutboxReceiver) {
-        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        let (mut h, rx) = Harness::viewing_pair();
         h.new_window(0, true);
         h.take_dirty(0);
         (h, rx)
     }
 
-    #[test]
-    fn a_typing_pulse_in_a_hidden_window_does_not_play_once_its_time_is_up() {
-        let (mut h, _rx) = hidden_window();
+    /// Starts a typing pulse on `%0` and lets its whole time pass with no
+    /// animation tick, asserting that the clock ends it.
+    fn run_out_a_typing_pulse(h: &mut Harness) {
         let due = h.clock.now() + Duration::from_secs(3);
         h.state.restart_pulse(P0);
         assert_eq!(h.state.next_deadline(), Some(due));
-        pass(&mut h, 3_000);
-        assert!(!h.take_dirty(0), "ending a hidden pulse draws nothing");
+        pass(h, 3_000);
         assert_eq!(h.state.next_deadline(), None);
+    }
+
+    #[test]
+    fn a_typing_pulse_in_a_hidden_window_does_not_play_once_its_time_is_up() {
+        let (mut h, _rx) = hidden_window();
+        run_out_a_typing_pulse(&mut h);
+        assert!(!h.take_dirty(0), "ending a hidden pulse draws nothing");
         h.run(human(1), select_window(WindowId(0))).unwrap();
         h.assert_unmarked(P0);
     }
@@ -471,6 +477,25 @@ mod tests {
         h.zoom();
         h.state.restart_pulse(P0);
         assert_ends_drawn(&mut h, P0, 3_000);
+    }
+
+    #[test]
+    fn a_typing_pulse_without_a_border_shows_on_one_until_its_time_is_up() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.restart_pulse(P0);
+        pass(&mut h, 2_000);
+        h.split(0, Axis::LeftRight, false);
+        assert!(h.state.is_animating());
+        assert_eq!(h.border(P0).map(|pulse| pulse.cue), Some(Cue::Mark));
+        assert_ends_drawn(&mut h, P0, 1_000);
+    }
+
+    #[test]
+    fn a_typing_pulse_without_a_border_ends_by_the_clock() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        run_out_a_typing_pulse(&mut h);
+        h.split(0, Axis::LeftRight, false);
+        h.assert_unmarked(P0);
     }
 
     /// Whether window `window` of session `$0` carries the highlight flag.
