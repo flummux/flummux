@@ -81,10 +81,17 @@ impl CopyMode {
     /// selection by character that ends past its line's text ends with a
     /// newline, unless that newline is all there is.
     pub(crate) fn selection_text(&self, keys: ModeKeys, limit: usize) -> String {
-        let Some(span) = self.span(keys) else {
+        let (Some(selection), Some(span)) = (self.selection, self.span(keys)) else {
             return String::new();
         };
         let mut text = Text::new(limit);
+        if selection.lines {
+            self.push_lines(&mut text, span.start.line, span.end.line);
+            if keys == ModeKeys::Vi {
+                text.push('\n');
+            }
+            return text.out;
+        }
         match span.shape {
             Shape::Chars => {
                 let end = Pos {
@@ -95,12 +102,6 @@ impl CopyMode {
                 let past_text = !self.lines.wraps(span.end.line)
                     && span.end.col >= self.text_len(span.end.line);
                 if keys == ModeKeys::Vi && past_text && !text.out.is_empty() {
-                    text.push('\n');
-                }
-            }
-            Shape::Lines => {
-                self.push_lines(&mut text, span.start.line, span.end.line);
-                if keys == ModeKeys::Vi {
                     text.push('\n');
                 }
             }
