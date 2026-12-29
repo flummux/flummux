@@ -2540,8 +2540,8 @@ What an agent did is one of these:
 | `failed` | It was let through but could not be carried out |
 
 `-a 3` prints only agent 3, by its number. `-d` prints only what was denied,
-refused by you, or refused the command line. With both, both hold. When nothing
-matches, nothing is printed and the exit status is 0.
+refused by you, or refused the command line. With both, both hold. When no entry
+matches, none is printed and the exit status is 0.
 
 The server keeps at most 200 entries for one agent and 2,000 for all. When older
 ones were dropped, the first line says how many, over all agents, whatever the
