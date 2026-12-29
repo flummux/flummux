@@ -133,6 +133,11 @@ Consequences:
   request, which the server turns into a `Command`. The tool layer depends only
   on those request types, never on the transport. This keeps a future
   non-stdio transport possible without designing for it now.
+  The time range of a highlight and of a wait, and the default time beside
+  each, are constants of `flummux-protocol`. The server checks the ranges. A
+  front end checks them earlier for a better error: a tool names its own
+  argument, in seconds, and a key binding with a bad value fails when the
+  configuration is loaded.
 - **Parity is a goal, not yet a fact.** Anything a human can do, an agent
   should be able to do if policy allows, and the reverse. What `[agents]`
   denies or asks about is policy, not a gap. Two kinds of command are not gaps
@@ -2258,8 +2263,8 @@ killing a session.
   `pane-highlight-pulse = []` is the person's protection against flashing and
   must hold for every pulse, the ripple included. A highlight never moves
   focus, otherwise it would be a way round `pane.focus` and `window.focus`.
-  The default duration and the range check live in the state, so every front
-  end gets the same.
+  The state applies the default duration and checks the range, both constants
+  of `flummux-protocol`, so every front end gets the same.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each
