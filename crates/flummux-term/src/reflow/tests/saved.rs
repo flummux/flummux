@@ -34,6 +34,7 @@ fn x50_a_wrap_saved_at_a_full_row_is_taken_back_by_widening() {
             (3, 4, "abc", "abcX"),
             // With wrap mode off the cursor is on the last character.
             (5, 10, "\x1b[?7labcde", "abcdX"),
+            (1, 4, "\x1b[?7l中", "X"),
         ] {
             let before = format!("{enter}{text}\x1b7");
             let t = restored(&[(cols, 3), (wider, 3)], &before, "X");

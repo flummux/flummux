@@ -252,13 +252,14 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
 /// input line `start`. A wrap pending with wrap mode on puts it on the column
 /// after its character, so it moves with what it would print next.
 fn saved_mark(screen: &Screen<'_>, shown: &[Vec<Slot>], start: usize, cols: u16) -> Option<Mark> {
-    screen.saved.map(|at| {
+    screen.saved.map(|mut at| {
+        at.pending_wrap &= screen.wrap;
         let row = usize::from(at.row);
         let mut col = character_col(&shown[row], at, cols);
         if !screen.reflow {
             col = col.min(usize::from(cols) - 1);
         }
-        col += usize::from(at.pending_wrap && screen.wrap);
+        col += usize::from(at.pending_wrap);
         let line = start + row;
         Mark::Ahead { line, col }
     })
