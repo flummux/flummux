@@ -112,8 +112,9 @@ impl State {
     /// for a command that acts on one, or `client` itself.
     ///
     /// A message, the pane numbers and a tree go to a client of the session
-    /// they are aimed at, and so does what a copy sends to the clipboard. `switch-client -t` moves a client of the session
-    /// the command runs in, as the one it names is where that client goes.
+    /// they are aimed at, and so does what a copy sends to the clipboard.
+    /// `switch-client -t` moves a client of the session the command runs in, as
+    /// the one it names is where that client goes.
     ///
     /// Every binding is named here, so that a new one does not compile until
     /// it says whom it acts on: left out, one that acts on a client would act
