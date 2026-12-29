@@ -7,7 +7,7 @@ pub(in crate::bindings) const BREAK_PANE: HelpText = HelpText {
     summary: "Move a pane into a new window",
     usage: &["[-d] [-s PANE]"],
     arguments: &[
-        ("-d", "Do not select the new window"),
+        ("-d", "Do not select the window the pane is then in"),
         (
             "-s PANE",
             "The pane to move, from any session (default: the active pane)",

@@ -116,7 +116,7 @@ given), or in your home directory if that is gone.
 | `resize-pane` | `pane.resize` | `target`, `direction`, `cells` | Allowed on panes the agent created |
 | `zoom-pane` | `pane.zoom` | `target` (a window) | Allowed when the agent created every pane the zoom hides, or the zoomed pane when zooming out |
 | `scroll-pane` | `pane.scroll` | `target`, `lines` | Allowed on panes the agent created |
-| `break-pane` | `pane.break` | `target`, `focus` | Allowed on panes the agent created. `focus` also needs `window.focus` |
+| `break-pane` | `pane.break` | `target`, `focus` | Allowed on panes the agent created. `focus` also needs `window.focus`. A window's only pane takes its window along, to a free index |
 | `join-pane` | `pane.join` | `target`, `beside`, `direction`, `focus` | Allowed on panes the agent created, beside any pane. `focus` also needs `pane.focus` and `window.focus` |
 | `select-layout` | `window.layout` | `target` (a window), `layout` (one of the seven layout names, `next` or `previous`) | Allowed when the agent created every pane in the window |
 | `swap-pane` | `pane.swap` | `target`, `with` (a pane id, `next` or `previous`), `focus` | Allowed when the agent created both panes. `focus` also needs `pane.focus`, unless `with` is the target itself, which only unzooms its window |

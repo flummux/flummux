@@ -325,9 +325,6 @@ pub enum CommandError {
     /// were.
     #[error("{0} and {1} are not in the same window")]
     SeparateWindows(PaneId, PaneId),
-    /// `break-pane` without `-s` on a window's only pane.
-    #[error("can't break with only one pane")]
-    OnlyPane,
     /// `join-pane` naming one pane as both source and target.
     #[error("source and target panes must be different")]
     SamePane,
@@ -519,10 +516,6 @@ mod tests {
         assert_eq!(
             CommandError::WindowIndexNotFound(3).to_string(),
             "can't find window: 3"
-        );
-        assert_eq!(
-            CommandError::OnlyPane.to_string(),
-            "can't break with only one pane"
         );
         assert_eq!(
             CommandError::SamePane.to_string(),
