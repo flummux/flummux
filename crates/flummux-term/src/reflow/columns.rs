@@ -224,7 +224,9 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
     screen.grid.set_rows(lines.collect(), cols);
     *screen.cursor = cursor_state(state.cursor);
     let last_col = cols - 1;
-    screen.saved.col = screen.saved.col.min(last_col);
+    if let Some(saved) = screen.saved {
+        saved.col = saved.col.min(last_col);
+    }
 }
 
 /// Takes `screen`'s history and grid as lines of slots, with what changing

@@ -28,8 +28,8 @@ mod columns;
 pub(crate) struct Screen<'a> {
     pub(crate) grid: &'a mut Grid,
     pub(crate) cursor: &'a mut CursorState,
-    /// The cursor a restore brings back.
-    pub(crate) saved: &'a mut CursorState,
+    /// The cursor a restore brings back, or `None` when nothing was saved.
+    pub(crate) saved: &'a mut Option<CursorState>,
     /// The lines above the screen; the alternate screen's is empty and
     /// keeps nothing.
     pub(crate) history: &'a mut History,
@@ -79,7 +79,9 @@ fn grow_rows(screen: &mut Screen<'_>, rows: u16) {
     history.set_offset(history.offset().saturating_sub(pulled));
     let pulled = u16::try_from(pulled).unwrap_or(u16::MAX);
     screen.cursor.row += pulled;
-    screen.saved.row += pulled;
+    if let Some(saved) = screen.saved {
+        saved.row += pulled;
+    }
 }
 
 /// Removes rows. When the cursor would fall off the bottom, the top rows
@@ -109,7 +111,9 @@ fn shrink_rows(screen: &mut Screen<'_>, rows: u16) {
     }
     grid.set_rows(kept, grid.cols());
     cursor.row = cursor.row.min(rows - 1);
-    saved.row = saved.row.saturating_sub(lifted).min(rows - 1);
+    if let Some(saved) = saved {
+        saved.row = saved.row.saturating_sub(lifted).min(rows - 1);
+    }
 }
 
 /// A cell during reflow, with the row ends it carries: the end of a row

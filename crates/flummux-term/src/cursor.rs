@@ -16,7 +16,9 @@ use crate::terminal::{CursorState, Emulator};
 /// origin mode.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Saved {
-    pub(crate) cursor: CursorState,
+    /// `None` when nothing was saved: a restore then goes home, wherever
+    /// lines have moved since (X51).
+    pub(crate) cursor: Option<CursorState>,
     pen: Pen,
     charsets: [Charset; 4],
     shifted_to: usize,
@@ -26,7 +28,7 @@ pub(crate) struct Saved {
 /// DECSC and `CSI s`: saves the cursor.
 pub(crate) fn save(emu: &mut Emulator) {
     emu.saved = Saved {
-        cursor: emu.cursor,
+        cursor: Some(emu.cursor),
         pen: emu.pen,
         charsets: emu.charsets,
         shifted_to: emu.shifted_to,
@@ -38,7 +40,7 @@ pub(crate) fn save(emu: &mut Emulator) {
 /// the cursor and resets the pen and the character sets.
 pub(crate) fn restore(emu: &mut Emulator) {
     let saved = emu.saved.clone();
-    emu.cursor = saved.cursor;
+    emu.cursor = saved.cursor.unwrap_or_default();
     emu.pen = saved.pen;
     emu.charsets = saved.charsets;
     emu.shifted_to = saved.shifted_to;
