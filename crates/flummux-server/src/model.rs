@@ -1,6 +1,6 @@
 //! Identifiers and the session model.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::ops::Range;
 use std::os::unix::process::ExitStatusExt;
@@ -475,10 +475,6 @@ impl Highlight {
 
 /// A window: panes arranged by a layout, one of them active. Its panes
 /// follow the layout's sizes only while it is its session's active window.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "zoom, automatic naming, a stale name and the highlight flag change independently"
-)]
 pub(crate) struct Window {
     /// This window's id.
     pub(crate) id: WindowId,
@@ -510,9 +506,10 @@ pub(crate) struct Window {
     /// When the name is checked next, and the active pane the check was
     /// scheduled for, if a check is scheduled.
     pub(crate) name_due: Option<(Instant, PaneId)>,
-    /// Whether one of its panes was highlighted while the window was not
-    /// on show, and no client has shown the window since.
-    pub(crate) highlighted: bool,
+    /// The panes `highlight-pane` named while they were not on show and no
+    /// client has shown since, which flag the window. One that closed or
+    /// moved away stays until a client shows the window.
+    pub(crate) unseen_highlights: BTreeSet<PaneId>,
 }
 
 impl Window {
@@ -533,7 +530,7 @@ impl Window {
             name_stale: false,
             named_for: Some(active),
             name_due: None,
-            highlighted: false,
+            unseen_highlights: BTreeSet::new(),
         };
         tracing::debug!(window = %id, index, name = %window.name, "window opened");
         window
@@ -553,6 +550,28 @@ impl Window {
     /// the active one when zoomed.
     pub(crate) fn shows(&self, pane: PaneId) -> bool {
         !self.zoomed || pane == self.active
+    }
+
+    /// Whether `pane` is one of the window's own, behind its zoomed one.
+    fn covers(&self, pane: PaneId) -> bool {
+        self.panes.contains_key(&pane) && !self.shows(pane)
+    }
+
+    /// Whether the window is flagged for a highlight not yet seen. While it
+    /// is its session's `active` window, only that of a pane behind its zoomed
+    /// one flags it.
+    pub(crate) fn flagged(&self, active: bool) -> bool {
+        self.unseen_highlights
+            .iter()
+            .any(|&pane| !active || self.covers(pane))
+    }
+
+    /// Notes that a client shows the window: only the highlights of panes
+    /// behind its zoomed one are still unseen.
+    pub(crate) fn seen(&mut self) {
+        let mut unseen = std::mem::take(&mut self.unseen_highlights);
+        unseen.retain(|&pane| self.covers(pane));
+        self.unseen_highlights = unseen;
     }
 
     /// The separators on show: none when zoomed.

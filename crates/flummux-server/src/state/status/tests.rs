@@ -471,6 +471,20 @@ fn a_flagged_window_is_drawn_in_reverse_and_only_it() {
 }
 
 #[test]
+fn a_highlight_behind_the_zoomed_pane_flags_the_current_entry() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let hidden = h.split(0, Axis::LeftRight, false);
+    h.zoom();
+    let highlight = Command::HighlightPane {
+        pane: hidden,
+        duration_ms: None,
+    };
+    h.run(human(1), highlight).unwrap();
+    let name = names(&h).remove(0);
+    assert_eq!(entries(&line_of(&h)), [format!("0:{name}*^Z")]);
+}
+
+#[test]
 fn a_detached_session_keeps_no_line() {
     let (mut h, _rx) = Harness::viewing_options(|_| {});
     h.state.render_dirty();

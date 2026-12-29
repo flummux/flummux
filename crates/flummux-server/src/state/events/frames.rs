@@ -161,11 +161,12 @@ impl State {
     }
 
     /// Alerts the clients of each session a bell rang in since the last
-    /// pass, clears the highlight flag of every window a client shows, fits
-    /// every pane on show to its layout, then sends one round of
-    /// frames to every client that needs one, after the host modes of every
-    /// client that is owed them or that is attached and whose terminal is
-    /// now to report another level of the mouse.
+    /// pass, clears the highlight flag of every window a client shows, but
+    /// for panes behind its zoomed one, fits every pane on show to its
+    /// layout, then sends one round of frames to every client that needs one,
+    /// after the host modes of every client that is owed them or that is
+    /// attached and whose terminal is now to report another level of the
+    /// mouse.
     fn render_pass(&mut self) {
         self.deliver_bells();
         self.clear_shown_flags();
