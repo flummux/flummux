@@ -371,10 +371,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(2, 24));
         h.assert_too_small_to_split();
         assert_eq!(h.spawned.lock().unwrap().len(), 1);
-        assert!(matches!(
-            h.run(human(1), split(9, Axis::LeftRight, true)),
-            Err(CommandError::PaneNotFound(PaneId(9)))
-        ));
+        h.assert_pane_not_found(human(1), split(9, Axis::LeftRight, true), PaneId(9));
     }
 
     #[test]

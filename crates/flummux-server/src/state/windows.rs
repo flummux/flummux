@@ -48,26 +48,23 @@ impl State {
         to: Option<SessionId>,
         focus: bool,
     ) -> Result<Outcome, CommandError> {
-        let (loc, count) = self.laid_out(pane)?;
-        let alone = count < 2;
-        if alone && to.is_none() {
-            return Err(CommandError::OnlyPane);
-        }
-        let to = to.unwrap_or(loc.session);
-        let session = self.session(to)?;
-        let size = session.size;
-        let index = lowest_free_index(session, self.config.windows.base_index)
-            .ok_or(CommandError::NoFreeWindowIndex)?;
-        if alone && to == loc.session {
-            self.reindex(loc, index, focus)?;
-            let window = loc.window;
+        let Breakout {
+            from,
+            alone,
+            to,
+            index,
+        } = self.breakout(pane, to)?;
+        if alone && to == from.session {
+            self.reindex(from, index, focus)?;
+            let window = from.window;
             return Ok(Outcome::PaneBroken { window, pane });
         }
+        let size = self.session(to)?.size;
         let mut broken = if alone {
-            self.window_leaving(loc)?
+            self.window_leaving(from)?
         } else {
             let old = self
-                .window_mut(loc)
+                .window_mut(from)
                 .ok_or(CommandError::PaneNotFound(pane))?;
             let (taken, _) = take_out(old, pane)?;
             Window::new(self.take_window_id(), index, taken)
@@ -80,9 +77,32 @@ impl State {
         if focus {
             select(session, window);
         }
-        self.mark_dirty(loc.session);
+        self.mark_dirty(from.session);
         self.mark_dirty(to);
         Ok(Outcome::PaneBroken { window, pane })
+    }
+
+    /// What breaking `pane` out into the session `to`, or its own, does.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::OnlyPane`] for a window's only pane without `to`, and
+    /// the error of a pane, a session or a free index that does not exist.
+    fn breakout(&self, pane: PaneId, to: Option<SessionId>) -> Result<Breakout, CommandError> {
+        let (from, count) = self.laid_out(pane)?;
+        let alone = count < 2;
+        if alone && to.is_none() {
+            return Err(CommandError::OnlyPane);
+        }
+        let to = to.unwrap_or(from.session);
+        let index = lowest_free_index(self.session(to)?, self.config.windows.base_index)
+            .ok_or(CommandError::NoFreeWindowIndex)?;
+        Ok(Breakout {
+            from,
+            alone,
+            to,
+            index,
+        })
     }
 
     /// Gives the window at `loc` the free index `index` of its session, and
@@ -191,6 +211,18 @@ fn give_way(session: &mut Session, window: WindowId, old: u32) {
         window,
         nearest,
     );
+}
+
+/// What a `break-pane` moves and where, once every check has passed.
+struct Breakout {
+    /// Where the pane is.
+    from: PaneLoc,
+    /// Whether the pane is its window's only one, so that the window moves.
+    alone: bool,
+    /// The session the window ends up in.
+    to: SessionId,
+    /// The index the window takes there.
+    index: u32,
 }
 
 /// Gives the windows of `session` consecutive indices from `base`, keeping
@@ -877,10 +909,7 @@ mod tests {
         let err = h.run(human(1), break_pane(0, true)).unwrap_err();
         assert_eq!(err.to_string(), "can't break with only one pane");
         assert_eq!(h.session(0).windows.len(), 1);
-        assert!(matches!(
-            h.run(human(1), break_pane(9, true)),
-            Err(CommandError::PaneNotFound(PaneId(9)))
-        ));
+        h.assert_pane_not_found(human(1), break_pane(9, true), PaneId(9));
     }
 
     #[test]

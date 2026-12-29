@@ -909,7 +909,6 @@ fn each_kind_is_described_in_one_shape() {
         rows_selecting_windows(),
         rows_selecting_panes(),
         rows_moving(),
-        rows_naming_a_pane(),
         rows_joining(),
         rows_copy_mode(),
         rows_acting(),
@@ -921,6 +920,11 @@ fn each_kind_is_described_in_one_shape() {
     ]
     .concat();
     assert_rows_described(&h, all);
+}
+
+#[test]
+fn a_command_that_names_its_pane_says_what_that_changes() {
+    assert_rows_described(&setup(), rows_naming_a_pane());
 }
 
 #[test]
