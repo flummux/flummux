@@ -1,12 +1,24 @@
-//! Where a drag takes hold of a selection, and which of its ends it moves.
+//! Which cells of selected lines are highlighted, where a drag takes hold of
+//! a selection, and which of its ends it moves.
 
 use flummux_config::ModeKeys::{self, Emacs, Vi};
+use flummux_protocol::Size;
 
-use super::tests::{PERSON, copy_of, ctx};
+use super::tests::{PERSON, copy_of, ctx, painted};
 use super::{AtCell, CopyAction, CopyMode, Pos, RectChange};
 
 const KEYS: [ModeKeys; 2] = [Vi, Emacs];
 const TEXT: &[u8] = b"abcdefghij\r\nklmnopqrst\r\nuvwxyz\r\n0123456789";
+const WRAPPED: &[u8] = b"aaaa bbbbbbbbbbbbbbbbbbbbcccc\r\nsecond\r\nthird";
+const BLANK: &[u8] = b"one two\r\n\r\nthree\r\nfour";
+const LINE: &[&str] = &["select-line"];
+const DOWN: &[&str] = &["select-line", "cursor-down"];
+const TWO_DOWN: &[&str] = &["select-line", "cursor-down", "cursor-down"];
+const UP: &[&str] = &["select-line", "cursor-up"];
+const TWO_UP: &[&str] = &["select-line", "cursor-up", "cursor-up"];
+const RECT: &[&str] = &["select-line", "rectangle-toggle"];
+const RECT_DOWN: &[&str] = &["select-line", "rectangle-toggle", "cursor-down"];
+const RECT_UP: &[&str] = &["select-line", "rectangle-toggle", "cursor-up"];
 
 fn at(line: usize, col: u16) -> Pos {
     Pos { line, col }
@@ -39,6 +51,14 @@ fn selected(output: &[u8], keys: ModeKeys, steps: &[&str], begin: Pos, end: Pos)
     c
 }
 
+/// Checks how many cells from column 0 are highlighted on each row of `c` on
+/// a pane `cols` wide.
+fn assert_widths(c: &CopyMode, cols: u16, keys: ModeKeys, widths: &[usize], case: &str) {
+    let rows = u16::try_from(widths.len()).unwrap();
+    let want: Vec<Vec<usize>> = widths.iter().map(|&width| (0..width).collect()).collect();
+    assert_eq!(painted(c, Size::new(cols, rows), keys), want, "{case}");
+}
+
 /// The selection's anchor and cursor after a drag from `press` to `to`:
 /// `act_at` with `BeginSelection` at `press`, then with `Move` at `to`.
 fn dragged(c: &mut CopyMode, keys: ModeKeys, press: Pos, to: Pos) -> (Pos, Pos) {
@@ -46,6 +66,13 @@ fn dragged(c: &mut CopyMode, keys: ModeKeys, press: Pos, to: Pos) -> (Pos, Pos) 
     c.act_at(press, AtCell::BeginSelection, &k);
     c.act_at(to, AtCell::Move, &k);
     (c.selection().unwrap().anchor, c.cursor())
+}
+
+/// Whether a drag from `press` takes hold of the selection in `c`.
+fn holds_at(c: &CopyMode, keys: ModeKeys, press: Pos) -> bool {
+    let mut pressed = c.clone();
+    pressed.act_at(press, AtCell::BeginSelection, &ctx(4, keys));
+    pressed.selections() == c.selections()
 }
 
 #[test]
@@ -144,7 +171,6 @@ fn a_drag_on_a_word_goes_on_by_character() {
 
 #[test]
 fn a_drag_on_selected_lines_goes_on_by_character_from_the_lines_ends() {
-    let wrapped = b"aaaa bbbbbbbbbbbbbbbbbbbbcccc\r\nsecond\r\nthird";
     let to = at(3, 1);
     let (line, down, up) = (
         &["select-line"][..],
@@ -167,8 +193,8 @@ fn a_drag_on_selected_lines_goes_on_by_character_from_the_lines_ends() {
             (TEXT, up, at(1, 0), at(0, 0)),
             (TEXT, up_from_below, at(1, 3), at(2, 6)),
             (TEXT, up_from_below, at(1, 4), at(0, 0)),
-            (wrapped, line, at(0, 0), at(1, 9)),
-            (wrapped, line, at(0, 19), at(0, 0)),
+            (WRAPPED, line, at(0, 0), at(1, 9)),
+            (WRAPPED, line, at(0, 19), at(0, 0)),
         ] {
             let mut c = copy_after(output, keys, at(1, 4), steps);
             let ends = dragged(&mut c, keys, press, to);
@@ -275,5 +301,101 @@ fn the_newline_of_a_blank_last_line_stays_too() {
         let mut c = copy_after(b"one\r\ntwo\r\n\r\nend", keys, at(1, 0), &steps);
         dragged(&mut c, keys, at(1, 0), at(1, 1));
         assert_eq!(c.selection_text(keys, usize::MAX), text, "{keys:?}");
+    }
+}
+
+#[test]
+fn selected_lines_are_highlighted_to_the_end_of_the_last_rows_text() {
+    let wide = "ab漢字\r\nxy".as_bytes();
+    for (output, from, steps, vi, emacs) in [
+        (TEXT, at(1, 4), LINE, [0, 11, 0, 0], [0, 10, 0, 0]),
+        (TEXT, at(1, 4), DOWN, [0, 20, 7, 0], [0, 20, 6, 0]),
+        (TEXT, at(1, 4), UP, [20, 11, 0, 0], [20, 10, 0, 0]),
+        (TEXT, at(2, 4), TWO_UP, [20, 20, 7, 0], [20, 20, 6, 0]),
+        (WRAPPED, at(1, 4), LINE, [20, 10, 0, 0], [20, 9, 0, 0]),
+        (WRAPPED, at(1, 4), DOWN, [20, 20, 7, 0], [20, 20, 6, 0]),
+        (BLANK, at(1, 0), LINE, [0, 1, 0, 0], [0, 1, 0, 0]),
+        (BLANK, at(0, 2), DOWN, [20, 1, 0, 0], [20, 1, 0, 0]),
+        (BLANK, at(1, 0), UP, [20, 1, 0, 0], [20, 1, 0, 0]),
+        (BLANK, at(0, 2), TWO_DOWN, [20, 20, 6, 0], [20, 20, 5, 0]),
+        (BLANK, at(1, 0), DOWN, [0, 20, 6, 0], [0, 20, 5, 0]),
+        (
+            b"abcdefghijklmnopqrst",
+            at(0, 4),
+            LINE,
+            [20, 0, 0, 0],
+            [20, 0, 0, 0],
+        ),
+        (b"abc   \r\nxy", at(0, 1), LINE, [4, 0, 0, 0], [3, 0, 0, 0]),
+        (wide, at(0, 1), LINE, [7, 0, 0, 0], [6, 0, 0, 0]),
+    ] {
+        for (keys, widths) in [(Vi, vi), (Emacs, emacs)] {
+            let c = copy_after(output, keys, from, steps);
+            let text = String::from_utf8_lossy(output);
+            let case = format!("{keys:?}, {text:?}, {from:?}, {steps:?}");
+            assert_widths(&c, 20, keys, &widths, &case);
+        }
+    }
+}
+
+#[test]
+fn selected_lines_with_the_rectangle_setting_on_are_highlighted_as_a_rectangle() {
+    let right_half = "ab漢字cd\r\nxyz".as_bytes();
+    let left_half = "abc漢字cd\r\nxyz".as_bytes();
+    for (keys, copied) in [(Vi, "klmnopqrst\nuvwxyz\n"), (Emacs, "klmnopqrst\nuvwxyz")] {
+        for (output, from, steps, widths) in [
+            (TEXT, at(1, 4), RECT, [0, 11, 0, 0]),
+            (TEXT, at(1, 4), RECT_DOWN, [0, 7, 7, 0]),
+            (TEXT, at(1, 4), RECT_UP, [11, 11, 0, 0]),
+            (WRAPPED, at(1, 4), RECT, [10, 10, 0, 0]),
+            (WRAPPED, at(1, 4), RECT_DOWN, [7, 7, 7, 0]),
+            (BLANK, at(1, 0), RECT, [0, 1, 0, 0]),
+            (BLANK, at(0, 2), RECT_DOWN, [1, 1, 0, 0]),
+            (right_half, at(0, 0), RECT_DOWN, [4, 4, 0, 0]),
+            (left_half, at(0, 0), RECT_DOWN, [5, 4, 0, 0]),
+        ] {
+            let c = copy_after(output, keys, from, steps);
+            let text = String::from_utf8_lossy(output);
+            let case = format!("{keys:?}, {text:?}, {from:?}, {steps:?}");
+            assert_widths(&c, 20, keys, &widths, &case);
+        }
+        let c = copy_after(TEXT, keys, at(1, 4), RECT_DOWN);
+        assert_eq!(c.selection_text(keys, usize::MAX), copied, "{keys:?}");
+    }
+}
+
+#[test]
+fn the_highlight_of_selected_lines_is_cut_to_the_pane() {
+    for (cols, vi, emacs) in [
+        (5, &[5, 5, 5, 0][..], &[5, 5, 5, 0][..]),
+        (30, &[30, 30, 7, 0], &[30, 30, 6, 0]),
+        (20, &[20, 20], &[20, 20]),
+    ] {
+        for (keys, widths) in [(Vi, vi), (Emacs, emacs)] {
+            let c = copy_after(TEXT, keys, at(0, 4), TWO_DOWN);
+            assert_widths(&c, cols, keys, widths, &format!("{keys:?}, {cols}"));
+        }
+    }
+}
+
+#[test]
+fn a_drag_takes_hold_of_selected_lines_where_they_are_highlighted_and_at_their_end() {
+    for keys in KEYS {
+        for (steps, end) in [(DOWN, at(2, 6)), (UP, at(1, 10)), (RECT_DOWN, at(2, 6))] {
+            let c = copy_after(TEXT, keys, at(1, 4), steps);
+            let rows = painted(&c, Size::new(20, 4), keys);
+            for (line, row) in rows.iter().enumerate() {
+                for col in 0..20 {
+                    let press = at(line, col);
+                    let holds = row.contains(&usize::from(col)) || press == end;
+                    let same = holds_at(&c, keys, press);
+                    assert_eq!(same, holds, "{keys:?}, {steps:?}, {press:?}");
+                }
+            }
+        }
+        let wide = "abc漢字cd\r\nxyz".as_bytes();
+        let c = copy_after(wide, keys, at(0, 0), RECT_DOWN);
+        assert!(holds_at(&c, keys, at(0, 3)), "{keys:?}");
+        assert!(!holds_at(&c, keys, at(0, 4)), "{keys:?}, a right half");
     }
 }

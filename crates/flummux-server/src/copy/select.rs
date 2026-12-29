@@ -23,8 +23,6 @@ pub(crate) struct Selection {
 pub(super) enum Shape {
     /// Every cell from the start to the end, in reading order.
     Chars,
-    /// Every cell of the logical lines from the start's to the end's.
-    Lines,
     /// The columns from the start's to the end's, on every line between.
     Rect,
 }
@@ -37,8 +35,9 @@ pub(super) struct Span {
     pub(super) start: Pos,
     /// The last place; for a rectangle, its bottom line and right column.
     pub(super) end: Pos,
-    /// Whether the end's own cell is selected: under vi keys, and in a
-    /// rectangle whose cursor is not right of its anchor.
+    /// Whether the end's own cell is selected: under vi keys, in a rectangle
+    /// whose cursor is not right of its anchor, and for selected lines also
+    /// in a rectangle or when the last row is blank.
     pub(super) inclusive: bool,
     /// How the cells are chosen.
     pub(super) shape: Shape,
@@ -58,7 +57,7 @@ impl Span {
             Shape::Rect => {
                 lines.contains(&pos.line) && pos.col >= self.start.col && pos.col < self.end_col()
             }
-            Shape::Chars | Shape::Lines => {
+            Shape::Chars => {
                 pos >= self.start
                     && (pos.line < self.end.line
                         || (pos.line == self.end.line && pos.col < self.end_col()))
@@ -150,8 +149,6 @@ impl CopyMode {
         };
         span.inclusive = true;
         let (began, other) = if selection.lines {
-            span.end.col = self.text_len(span.end.line);
-            span.shape = if self.rect { Shape::Rect } else { Shape::Chars };
             (span.start, span.end)
         } else if selection.swapped {
             (self.cursor, selection.anchor)
@@ -184,25 +181,29 @@ impl CopyMode {
         self.selection
     }
 
-    /// The selection put in order under `keys`; `None` with no selection.
-    /// A selection of lines is one whatever the rectangle setting.
+    /// The selection put in order under `keys`, as the cells drawn as
+    /// selected; `None` with no selection. As in tmux, selected lines end
+    /// just past the text of their last row, and are a rectangle if that
+    /// setting is on, although a copy takes them whole.
     pub(super) fn span(&self, keys: ModeKeys) -> Option<Span> {
         let selection = self.selection?;
         let first = selection.anchor.min(self.cursor);
         let last = selection.anchor.max(self.cursor);
         let inclusive = keys == ModeKeys::Vi;
         let span = if selection.lines {
+            let end_line = self.logical(last.line).end - 1;
+            let end_col = self.text_len(end_line);
             Span {
                 start: Pos {
                     line: self.logical(first.line).start,
                     col: 0,
                 },
                 end: Pos {
-                    line: self.logical(last.line).end - 1,
-                    col: u16::MAX,
+                    line: end_line,
+                    col: end_col,
                 },
-                inclusive: false,
-                shape: Shape::Lines,
+                inclusive: inclusive || self.rect || end_col == 0,
+                shape: if self.rect { Shape::Rect } else { Shape::Chars },
             }
         } else if self.rect {
             let cols = (selection.anchor.col, self.cursor.col);
@@ -244,7 +245,7 @@ mod tests {
     use flummux_config::ModeKeys;
     use flummux_protocol::{Cell, Size, TermModes};
 
-    use crate::copy::tests::{copy_of, ctx, rect_of, vi_at_top};
+    use crate::copy::tests::{copy_of, ctx, painted, rect_of, vi_at_top};
     use crate::copy::{AtCell, Motion, Pos};
     use crate::render::Look;
 
@@ -338,17 +339,10 @@ mod tests {
 
     #[test]
     fn snapshot_paints_the_columns_a_rectangle_copies() {
-        let painted = |anchor, cursor| -> [Vec<usize>; 2] {
+        let painted = |anchor, cursor| {
             let output = "abcdefgh\r\na漢defgh".as_bytes();
             let c = rect_of(20, output, ModeKeys::Emacs, anchor, cursor);
-            let look = Look::default();
-            let size = Size::new(20, 3);
-            let snapshot = c.snapshot(size, TermModes::default(), &look, ModeKeys::Emacs);
-            [0, 20].map(|row| {
-                (0..20)
-                    .filter(|col| snapshot.cells[row + col].bg == look.mode.bg)
-                    .collect()
-            })
+            painted(&c, Size::new(20, 2), ModeKeys::Emacs)
         };
         for (anchor, cursor, columns) in [
             ((0, 5), (1, 3), vec![3, 4, 5]),
