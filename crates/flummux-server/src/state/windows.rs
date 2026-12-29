@@ -122,7 +122,8 @@ impl State {
     }
 
     /// Gives the window at `loc` the free index `index` of its session, and
-    /// shows it if `focus`; otherwise it gives way ([`give_way`]).
+    /// shows it if `focus`. Otherwise the window shown gives way
+    /// ([`give_way`]), and any other keeps its place in the history.
     fn reindex(&mut self, loc: PaneLoc, index: u32, focus: bool) -> Result<(), CommandError> {
         let session = self.session_mut(loc.session)?;
         let window = session
@@ -132,7 +133,7 @@ impl State {
         let old = std::mem::replace(&mut window.index, index);
         if focus {
             select(session, loc.window);
-        } else {
+        } else if session.active == loc.window {
             give_way(session, loc.window, old);
         }
         session.dirty = true;
@@ -1046,6 +1047,38 @@ mod tests {
         assert_eq!(h.window_focus(0), (W0, None));
         h.run(human(1), break_into(0, 0, false)).unwrap();
         assert_eq!(h.window_focus(0), (W2, None));
+    }
+
+    #[test]
+    fn a_window_not_shown_that_moves_within_its_session_keeps_its_place_in_the_history() {
+        for (pane, focus) in [
+            (0, (W2, Some(W1))),
+            (1, (W2, Some(W1))),
+            (2, (W1, Some(W0))),
+        ] {
+            let (mut h, _rx) = Harness::viewing_three_windows();
+            h.run(human(1), break_into(pane, 0, false)).unwrap();
+            assert_eq!(h.window_of(pane).index, 3);
+            assert_eq!(h.window_focus(0), focus, "%{pane}");
+        }
+    }
+
+    #[test]
+    fn last_window_finds_the_only_window_used_before_after_it_moved() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, true);
+        h.run(human(1), break_pane(0, false)).unwrap();
+        assert_eq!(indices(&h), [(W1, 1), (W0, 2)]);
+        h.assert_selects(&[to(WindowTarget::Last, W0)]);
+    }
+
+    #[test]
+    fn an_older_window_that_moves_does_not_become_the_last_one() {
+        let (mut h, _rx) = Harness::viewing_three_windows();
+        h.run(human(1), break_pane(0, false)).unwrap();
+        h.assert_selects(&[to(WindowTarget::Last, W1)]);
+        h.run(human(1), Command::KillWindow { window: W2 }).unwrap();
+        assert_eq!(h.window_focus(0), (W1, Some(W0)));
     }
 
     #[test]
