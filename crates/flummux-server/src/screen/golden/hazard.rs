@@ -25,6 +25,10 @@
 //! read; no seed reaches it.
 //! X47 (SGR 5 and 6 setting blink) is not read either: the one stream whose
 //! final answer it changes, 34, already has no golden file (X42).
+//! X48 (rows scrolled up in a region ending the line that wrapped below it)
+//! is not read either: it shows only when the columns change, which composed
+//! resizes never do, or when the oracle's ED 2 on the primary screen counts
+//! the wrap mark, which no feed sends (X17).
 
 use flummux_term::char_width;
 
@@ -193,7 +197,7 @@ impl Csi {
                 "DL, which scrolls a region with a top margin (X5) or deletes the top row (X44)",
             ),
             b'r' if self.first() > 1 => {
-                Some("a top margin below row 1 (X5), or on or past the last row (X23)")
+                Some("a top margin below row 1 (X5, X49), or on or past the last row (X23)")
             }
             _ => None,
         }
@@ -274,7 +278,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 34] = [
+        let cases: [(&[u8], &str); 35] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[2J", "X38"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
@@ -303,6 +307,7 @@ mod tests {
             (b"\x1b[M", "X5"),
             (b"\x1b[M", "X44"),
             (b"\x1b[2:5;4:1r", "X5"),
+            (b"\x1b[2:5;4:1r", "X49"),
             (b"\x1b[9;10r", "X23"),
             ("\u{2764}\u{fe0f}".as_bytes(), "X43"),
             ("e\u{200d}é".as_bytes(), "X43"),

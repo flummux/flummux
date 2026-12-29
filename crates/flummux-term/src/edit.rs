@@ -17,17 +17,27 @@ use crate::terminal::{CursorState, Emulator, Region};
 /// row. Below the region the cursor stops at the bottom of the screen. A
 /// pending wrap stays pending.
 pub(crate) fn linefeed(emu: &mut Emulator) {
+    if emu.cursor.row + 1 == emu.region.bottom {
+        cut_wrap(emu, emu.region.bottom);
+    }
+    wrap_down(emu);
+}
+
+/// The line feed of a line that wraps: moves as [`linefeed`] does, but the
+/// line goes on on the next row, so it is not cut (X48).
+pub(crate) fn wrap_down(emu: &mut Emulator) {
     let next = emu.cursor.row + 1;
     if next == emu.region.bottom {
-        scroll_up(emu, 1);
+        scroll_region(emu, 1, true);
     } else if next < emu.grid.rows() {
         emu.cursor.row = next;
     }
 }
 
-/// SU, and the scroll of a line feed: moves the scroll region's rows up by
-/// `lines`, filling the bottom with blank rows in the pen's background.
+/// SU: moves the scroll region's rows up by `lines`, filling the bottom with
+/// blank rows in the pen's background.
 pub(crate) fn scroll_up(emu: &mut Emulator, lines: u16) {
+    cut_wrap(emu, emu.region.bottom);
     scroll_region(emu, lines, true);
 }
 
@@ -61,17 +71,30 @@ enum Lifted {
 
 /// Moves rows `top..bottom` up by `lines`, filling the bottom with blank
 /// rows in the pen's background. On the primary screen, rows
-/// [`Lifted::Scrolled`] off the top row go to history, whatever the region's
-/// bottom. Any others are dropped, which ends the line that wrapped onto the
-/// first of them.
+/// [`Lifted::Scrolled`] off the top go to history, whatever the region
+/// (X49). Those from below the top row go between the lines there and the
+/// screen, which ends the line of history that went on on the top row, and
+/// ends one whose rest is still in the region until that follows. Any others
+/// are dropped. Unless rows went to history from the top row, the line that
+/// wrapped onto the first row lifted ends.
 fn lift(emu: &mut Emulator, top: u16, bottom: u16, lines: u16, lifted: Lifted) {
     let blank = blank(emu);
-    if lifted == Lifted::Scrolled && top == 0 && !emu.modes.alt_screen {
-        let history = &mut emu.history;
-        emu.grid
-            .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
-    } else {
+    if lifted == Lifted::Deleted || emu.modes.alt_screen {
         emu.grid.scroll_up(top, bottom, lines, &blank, drop);
+        cut_wrap(emu, top);
+        return;
+    }
+    let below_top_row = top > 0;
+    let history = &mut emu.history;
+    if below_top_row && let Some(next) = emu.grid.row(top) {
+        history.rejoin(next);
+    }
+    emu.grid
+        .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
+    if below_top_row {
+        if let Some(rest) = emu.grid.shared_rows().nth(usize::from(top)) {
+            history.part(rest);
+        }
         cut_wrap(emu, top);
     }
 }
@@ -96,7 +119,8 @@ fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
 
 /// X17, X36: the row the line above `row` wrapped onto was scrolled away,
 /// deleted or cleared, so that line no longer wraps, and a later, unrelated
-/// row never joins it on a resize.
+/// row never joins it on a resize. Or the line's own rows are about to
+/// scroll away from `row`, which stays where it is (X48).
 /// Its padding goes too, where alacritty keeps it and narrowing then wraps
 /// the line again (X31).
 fn cut_wrap(emu: &mut Emulator, row: u16) {
@@ -182,6 +206,7 @@ fn shift_lines(emu: &mut Emulator, count: u16, insert: bool) {
     if insert {
         lower(emu, row, region.bottom, lines);
     } else {
+        cut_wrap(emu, region.bottom);
         lift(emu, row, region.bottom, lines, Lifted::Deleted);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
@@ -269,10 +294,12 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     let rows = emu.grid.rows();
     match mode {
         0 if clears_from_home(emu) => retire_screen(emu),
+        0 if (row, cursor::effective_col(emu)) == (0, 0) => reset_rows(emu, 0, rows),
         0 => {
             clear_line(emu, 0);
             reset_rows(emu, row + 1, rows);
         }
+        1 if col + 1 >= usize::from(emu.grid.cols()) => reset_rows(emu, 0, row + 1),
         1 => {
             reset_rows(emu, 0, row);
             erase_cells(emu, row, 0, col + 1);
@@ -335,13 +362,18 @@ fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
 }
 
 /// Replaces rows `from..to` with blank rows, which ends the line that
-/// wrapped onto the first of them (X36).
+/// wrapped onto the first of them (X36). On the primary screen, doing so from
+/// the top row also ends for good a line half scrolled out of a region (X49).
 fn reset_rows(emu: &mut Emulator, from: u16, to: u16) {
     let blank = blank(emu);
     let area = emu.grid.fill_rows(from..to, &blank);
     emu.wrote(area);
-    if area > 0 {
-        cut_wrap(emu, from);
+    if area == 0 {
+        return;
+    }
+    cut_wrap(emu, from);
+    if from == 0 && !emu.modes.alt_screen {
+        emu.history.end_parted();
     }
 }
 
@@ -354,7 +386,8 @@ fn blank(emu: &Emulator) -> Cell {
 mod tests {
     use flummux_protocol::CellWidth;
 
-    use crate::testing::{at, cell, restored_after_widening, rows, term, text};
+    use crate::testing::{at, cell, pads, restored_after_widening, rows, term, text};
+    use crate::{Size, Terminal};
 
     /// Five full rows of ten columns, `a` to `e`, with no wrap pending.
     const FIVE_ROWS: &[u8] = b"\x1b[1;1Haaaaaaaaaa\x1b[2;1Hbbbbbbbbbb\x1b[3;1Hcccccccccc\
@@ -642,6 +675,274 @@ mod tests {
                 let t = restored_after_widening((1, cols), "中\x1b7", seq);
                 assert_eq!(rows(&t), ["中", "", ""], "{cols} {seq:?}");
             }
+        }
+    }
+
+    /// Each scrolls `abcd` up a row and leaves the `e` it wrapped onto, below
+    /// the region, where it is.
+    const X48_SCROLLS: [&str; 8] = [
+        "\x1b[1;3r\x1b[H\x1b[M",
+        "\x1b[1;3r\x1b[S",
+        "\x1b[1;3r\x1b[3;1H\n",
+        "\x1b[1;3r\x1b[3;1H\x1bD",
+        "\x1b[1;3r\x1b[3;1H\x1bE",
+        "\x1b[2;3r\x1b[2;1H\x1b[M",
+        "\x1b[2;3r\x1b[S",
+        "\x1b[2;3r\x1b[3;1H\n",
+    ];
+
+    /// X48: alacritty keeps the wrap, so widening joins the blank row to
+    /// `abcd` and it disappears.
+    #[test]
+    fn x48_scrolling_a_region_up_ends_the_line_that_wrapped_out_of_it() {
+        for scroll in X48_SCROLLS {
+            for (typed, third) in [("", ""), ("\x1b[3;1Hxy", "xy")] {
+                let bytes = format!("\r\n\r\nabcde{scroll}\x1b[r{typed}");
+                let mut t = term(4, 4, bytes.as_bytes());
+                for cols in [4, 8] {
+                    t.resize(Size::new(cols, 4));
+                    assert_eq!(rows(&t), ["", "abcd", third, "e"], "{bytes:?} at {cols}");
+                }
+            }
+        }
+    }
+
+    /// X48 where the whole region scrolls away: `abcd` is then the newest line
+    /// of history, and does not come back to join the blank top row.
+    #[test]
+    fn x48_scrolling_a_whole_region_away_ends_the_line_it_leaves_in_history() {
+        let mut t = term(4, 4, b"\r\n\r\nabcde\x1b[1;3r\x1b[3S\x1b[r");
+        t.resize(Size::new(8, 4));
+        assert_eq!(rows(&t), ["", "", "", "e"]);
+        t.scroll(1);
+        assert_eq!(rows(&t), ["abcd", "", "", ""]);
+    }
+
+    /// X48 with X31: the padding a wide character left goes with the wrap.
+    #[test]
+    fn x48_the_padding_goes_with_the_wrap() {
+        for scroll in X48_SCROLLS {
+            let mut t = term(4, 4, format!("\r\n\r\nabc界{scroll}\x1b[r").as_bytes());
+            assert!(!pads(&t, 1), "{scroll:?}");
+            for cols in [3, 8] {
+                t.resize(Size::new(cols, 4));
+                assert_eq!(rows(&t), ["", "abc", "", "界"], "{scroll:?} at {cols}");
+            }
+        }
+    }
+
+    /// X48 on the alternate screen, which does not reflow, as copy mode sees it.
+    #[test]
+    fn x48_the_alternate_screen_ends_the_line_too() {
+        for scroll in X48_SCROLLS {
+            let bytes = format!("\x1b[?1049h\x1b[H\r\n\r\nabcde{scroll}");
+            let t = term(4, 4, bytes.as_bytes());
+            assert_eq!(rows(&t), ["", "abcd", "", "e"], "{scroll:?}");
+            assert!(!t.scrollback().wraps(1), "{scroll:?}");
+        }
+    }
+
+    /// The line that wraps at the bottom of a region goes on on the row its own
+    /// scroll blanks, so X48 leaves it joined.
+    #[test]
+    fn a_line_that_wraps_at_the_bottom_of_a_region_stays_joined() {
+        for line in ["abcde", "abc界"] {
+            let bytes = format!("\x1b[4;1Hz\x1b[1;3r\x1b[3;1H{line}\x1b[r");
+            let mut t = term(4, 4, bytes.as_bytes());
+            t.resize(Size::new(8, 4));
+            assert_eq!(rows(&t), ["", "", line, "z"], "{line:?}");
+        }
+    }
+
+    /// X48 for a line that wrapped on the last row, below a region: no row was
+    /// there to go on on, and the one a line feed scrolls in is not it.
+    #[test]
+    fn x48_a_line_feed_on_the_last_row_ends_a_line_that_wrapped_there() {
+        let mut t = term(4, 4, b"\x1b[1;2r\x1b[4;1Habcdef\x1b[r\x1b[4;1H\n");
+        for cols in [4, 8] {
+            t.resize(Size::new(cols, 4));
+            assert_eq!(rows(&t), ["", "", "efcd", ""], "at {cols}");
+        }
+    }
+
+    /// The text of every line of `t`, history first, as copy mode reads it:
+    /// rows joined where one wraps onto the next.
+    fn lines(t: &Terminal) -> Vec<String> {
+        let copy = t.scrollback();
+        let mut lines = vec![String::new()];
+        for row in 0..copy.len() {
+            let cells = copy.cells(row).iter();
+            let shown = cells.filter(|cell| cell.width != CellWidth::WideSpacer);
+            let line = lines.last_mut().unwrap();
+            line.extend(shown.map(|cell| cell.ch));
+            if !copy.wraps(row) && row + 1 < copy.len() {
+                lines.push(String::new());
+            }
+        }
+        lines
+            .iter()
+            .map(|line| line.trim_end().to_owned())
+            .collect()
+    }
+
+    /// X49: a line whose rows leave the region one by one is one line in
+    /// history, as in tmux.
+    #[test]
+    fn x49_a_line_scrolled_out_of_a_region_a_row_at_a_time_stays_whole() {
+        for line in ["abcdef", "abc界", "abcdefghijklmnopqr"] {
+            for scroll in ["\x1b[3S", "\x1b[S\x1b[S\x1b[S", "\x1b[4;1H\n\n\n"] {
+                let bytes = format!("hd\x1b[2;4r\x1b[2;1H{line}{scroll}");
+                let t = term(4, 4, bytes.as_bytes());
+                assert_eq!(lines(&t)[0], line, "{bytes:?}");
+                assert!(lines(&t).contains(&"hd".to_owned()), "{bytes:?}");
+            }
+        }
+    }
+
+    /// X49: tmux joins `abcd` to the row above the region.
+    #[test]
+    fn x49_a_line_half_scrolled_out_of_a_region_does_not_join_the_rows_above_it() {
+        for head in ["hd", ""] {
+            let bytes = format!("{head}\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[r");
+            let mut t = term(4, 4, bytes.as_bytes());
+            for cols in [4, 8] {
+                t.resize(Size::new(cols, 4));
+                assert_eq!(
+                    lines(&t),
+                    ["abcd", head, "ef", "g", ""],
+                    "{head:?} at {cols}"
+                );
+            }
+        }
+    }
+
+    /// X49: the row that `abcd` went on on is another by the time it follows,
+    /// even when only its colours have changed.
+    #[test]
+    fn x49_a_line_does_not_join_a_row_drawn_over_its_rest() {
+        for (drawn, rest) in [("\x1b[2Kxy", "xy"), ("\x1b[31mef\x1b[m", "ef")] {
+            let bytes = format!("hd\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[2;1H{drawn}\x1b[S");
+            let t = term(4, 4, bytes.as_bytes());
+            assert_eq!(lines(&t), ["abcd", rest, "hd", "g", "", ""], "{bytes:?}");
+        }
+    }
+
+    /// X49: tmux joins `abcd` to `i`, which comes between it and `efgh`.
+    #[test]
+    fn x49_a_line_that_goes_on_on_the_top_row_ends_when_a_region_puts_a_row_between() {
+        let t = term(4, 3, b"abcdefgh\r\ni\r\nj\x1b[2;3r\x1b[S");
+        assert_eq!(lines(&t), ["abcd", "i", "efgh", "j", ""]);
+    }
+
+    /// X49: an edit of the row below the rest of a line does not split it,
+    /// even one that ends the line there, as clearing `ij` does.
+    #[test]
+    fn x49_an_edit_below_the_rest_of_a_line_leaves_the_line_whole() {
+        for edit in ["\x1b[K", "\x1b[2K", "\x1b[J", "\x1b[M", "\x1b[L"] {
+            for (printed, whole) in [("abcdef\r\ng", "abcdef"), ("abcdefghij", "abcdefgh")] {
+                let bytes = format!("hd\r\n{printed}\x1b[2;4r\x1b[S\x1b[3;1H{edit}z\x1b[S");
+                let t = term(4, 4, bytes.as_bytes());
+                assert_eq!(lines(&t)[..3], [whole, "hd", "z"], "{bytes:?}");
+            }
+        }
+    }
+
+    /// X49: a resize ends a half-scrolled line for good, and its marks go to
+    /// no other line: `x` is the newest line once the taller pane has taken
+    /// `abcd` back.
+    #[test]
+    fn x49_a_resize_ends_a_line_half_scrolled_out_of_a_region() {
+        let half = b"x\r\nhd\r\nabcdef\r\ng\x1b[2;4r\x1b[S";
+        for (size, region, expected) in [
+            (Size::new(5, 4), "2;4", ["x", "abcd", "ef", "hd", "g"]),
+            (Size::new(4, 5), "3;5", ["x", "ef", "abcd", "hd", "g"]),
+        ] {
+            let mut t = term(4, 4, half);
+            t.resize(size);
+            t.feed(format!("\x1b[{region}r\x1b[S").as_bytes());
+            assert_eq!(lines(&t)[..5], expected, "{size:?}");
+        }
+    }
+
+    /// X49: a row from above the region ends a half-scrolled line for good,
+    /// even one that reads like its rest, and does not take its marks.
+    #[test]
+    fn x49_a_half_scrolled_line_ends_when_a_row_from_above_the_region_follows_it() {
+        let bytes = b"ef\r\nhd\r\nabcdef\r\ng\x1b[3;5r\x1b[S\x1b[r\x1b[5;1H\n\x1b[2;4r\x1b[S";
+        let t = term(4, 5, bytes);
+        assert_eq!(lines(&t)[..5], ["abcd", "ef", "ef", "hd", "g"]);
+    }
+
+    /// X49: a clear ends a half-scrolled line for good, even one that moves no
+    /// row into history. The rest of `abcd` is a space, which reads like the
+    /// row printed after the clear.
+    #[test]
+    fn x49_a_clear_ends_a_line_half_scrolled_out_of_a_region() {
+        for clear in [
+            "\x1b[2J",
+            "\x1b[H\x1b[J",
+            "\x1bc",
+            "\x1b[?3h",
+            "\x1b[1;2H\r\x1b[J",
+            "\x1b[4;4H\x1b[1J",
+        ] {
+            let bytes = format!(
+                "\x1b[2;1Habcd \x1b[2;4r\x1b[S{clear}\x1b[2;4r\x1b[2;1H    zz\x1b[2S\x1b[r"
+            );
+            let mut t = term(4, 4, bytes.as_bytes());
+            for cols in [4, 12] {
+                t.resize(Size::new(cols, 4));
+                assert_eq!(lines(&t)[..2], ["abcd", "    zz"], "{clear:?} at {cols}");
+            }
+        }
+    }
+
+    /// What `clear` leaves of `abcdef`, whose first row left a region before
+    /// it, once the same screen is drawn again and its rest follows.
+    fn redrawn_after(clear: &str) -> Terminal {
+        let bytes = format!(
+            "hd\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[r{clear}\x1b[Hhd\r\nef\r\nnew\x1b[2;4r\x1b[S\x1b[r"
+        );
+        term(4, 4, bytes.as_bytes())
+    }
+
+    /// X49: a clear that keeps no row in history, of the whole screen or by
+    /// ED 1 of at least the whole top row, ends the line too. The `ef` drawn
+    /// after it is not the rest of `abcd`.
+    #[test]
+    fn x49_a_clear_from_the_top_row_ends_a_half_scrolled_line() {
+        for clear in [
+            "\x1b[?3h",
+            "\x1b[1;2H\r\x1b[J",
+            "\x1b[4;4H\x1b[1J",
+            "\x1b[3;1H\x1b[1J",
+            "\x1b[3;1H\x1b[1J\x1b[J",
+            "\x1b[3;1H\x1b[J\x1b[1J",
+            "\x1b[1;4H\x1b[1J",
+            "\x1b[1;4H\x1b[1J\x1b[J",
+        ] {
+            let mut t = redrawn_after(clear);
+            for cols in [4, 8] {
+                t.resize(Size::new(cols, 4));
+                let expected = ["abcd", "ef", "hd", "new"];
+                assert_eq!(lines(&t)[..4], expected, "{clear:?} at {cols}");
+            }
+        }
+    }
+
+    /// X49: clearing the row above the region leaves the line whole, where
+    /// tmux splits it. So does a clear of part of that row, of the rows below
+    /// it or of the alternate screen.
+    #[test]
+    fn x49_other_clears_leave_a_half_scrolled_line_to_be_joined() {
+        for clear in [
+            "\x1b[H\x1b[2K",
+            "\x1b[2;1H\x1b[J",
+            "\x1b[1;2H\x1b[1J",
+            "\x1b[?1049h\x1b[2J\x1b[4;4H\x1b[1J\x1b[?3h\x1b[?1049l",
+        ] {
+            let t = redrawn_after(clear);
+            assert_eq!(lines(&t)[..3], ["abcdef", "hd", "new"], "{clear:?}");
         }
     }
 }

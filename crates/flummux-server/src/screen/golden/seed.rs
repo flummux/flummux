@@ -199,6 +199,16 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// stream 34 ends with a blinking cell on screen, and X42 already leaves it
 /// without a golden file (`NO_FILE_COMPOSED`), so X47 costs no stream its file
 /// and no feed is kept out for it.
+///
+/// X48, rows scrolled up in a region ending the line that wrapped below it,
+/// is reached: some feeds leave a bottom margin above the last row and others
+/// scroll there. It shows only when the columns change, and resizes here
+/// change only the rows, or when the oracle's ED 2 on the primary screen
+/// counts the wrap mark, and no feed sends ED 2 there (X17). So it costs no
+/// stream its golden file, and no feed is kept out for it.
+///
+/// X49, lines that leave a region below the top row going into history, is
+/// not reached: no feed sets a top margin below row 1 (X5).
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()

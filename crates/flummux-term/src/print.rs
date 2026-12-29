@@ -223,7 +223,7 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
     if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
         row.set(col, End::Wrap);
     }
-    edit::linefeed(emu);
+    edit::wrap_down(emu);
     emu.cursor.col = 0;
     emu.cursor.pending_wrap = false;
 }
