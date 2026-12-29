@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use flummux_protocol::Size;
+use flummux_protocol::{ReportedState, Size};
 
 use crate::copy::{AtCell, CopyAction, CopySearch};
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
@@ -22,7 +22,7 @@ pub use outcome::{Ask, CommandError, Outcome};
 pub use question::{Choice, QuestionText};
 pub(crate) use question::{QuestionError, check_question_id, question_lasts, question_wait};
 pub(crate) use rows::InSession;
-pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
+pub use rows::{AgentRow, BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use tree::TreeOptions;
 #[cfg(test)]
@@ -187,6 +187,15 @@ impl Actor {
     pub(crate) fn agent(&self) -> Option<AgentId> {
         match self {
             Actor::Agent { id, .. } => Some(*id),
+            Actor::Human { .. } => None,
+        }
+    }
+
+    /// The pane this actor was started in, if it is an agent started inside
+    /// one. The pane may have closed since.
+    pub(crate) fn origin_pane(&self) -> Option<PaneId> {
+        match self {
+            Actor::Agent { origin_pane, .. } => *origin_pane,
             Actor::Human { .. } => None,
         }
     }
@@ -504,6 +513,11 @@ pub enum Command {
     /// Ask a person a question in a box on the attached client used most
     /// recently.
     PromptUser(QuestionText),
+    /// Say what the agent that runs this is doing, for its origin pane.
+    ReportState {
+        /// What it is doing.
+        state: ReportedState,
+    },
 
     /// List every session, by name.
     ListSessions,

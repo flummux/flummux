@@ -11,7 +11,11 @@ use crate::format::Format;
 pub struct TreeOptions {
     /// Which items start folded.
     pub(crate) collapsed: Collapsed,
-    /// The text after each line's name, expanded against the line's row.
+    /// Whether only the panes with an agent are listed, most urgent first,
+    /// instead of a tree.
+    pub(crate) agents: bool,
+    /// The text after each line's name, or the whole line in a list of
+    /// agents, expanded against the line's row.
     pub(crate) format: Format,
     /// The command line a choice runs; `None`: choosing goes to the item.
     pub(crate) template: Option<Template>,
@@ -27,6 +31,7 @@ pub(crate) fn tree_options(template: Option<Template>) -> TreeOptions {
     let format = Format::parse("#{pane_id}", Scope::Pane, "choose-tree");
     TreeOptions {
         collapsed: Collapsed::Nothing,
+        agents: false,
         format: format.unwrap(),
         template,
         preview: Preview::Off,

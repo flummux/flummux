@@ -55,6 +55,10 @@ pub(crate) struct StatusOptions {
     /// ([`Format::reaches`]), so that the bar shows the titles of windows
     /// other than the current one.
     pub(crate) window_titles: bool,
+    /// Whether one of the five formats reaches one of
+    /// [`Variable::OF_AN_AGENT`] ([`Format::reaches`]), so that the bar
+    /// follows the states of agents.
+    pub(crate) agents: bool,
 }
 
 impl StatusOptions {
@@ -102,6 +106,9 @@ impl StatusOptions {
                 .any(|f| f.reaches(Variable::PaneCurrentPath, user)),
         };
         let window_titles = window.reaches(Variable::PaneTitle, user);
+        let agents = Variable::OF_AN_AGENT
+            .iter()
+            .any(|&variable| formats.iter().any(|f| f.reaches(variable, user)));
         Ok(StatusOptions {
             position: (options.status == Status::On).then_some(options.status_position),
             interval: (options.status_interval > 0)
@@ -117,6 +124,7 @@ impl StatusOptions {
             commands,
             fields,
             window_titles,
+            agents,
         })
     }
 }
@@ -164,10 +172,30 @@ mod tests {
     use super::*;
     use crate::format::tests::user_options;
 
+    /// Each of the five formats of the bar.
+    const FORMATS: [fn(&mut Options) -> &mut String; 5] = [
+        |o| &mut o.status_left,
+        |o| &mut o.status_right,
+        |o| &mut o.window_status_format,
+        |o| &mut o.window_status_current_format,
+        |o| &mut o.window_status_separator,
+    ];
+
     fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<StatusOptions, SettingsError> {
         let mut options = Options::default();
         edit(&mut options);
         StatusOptions::resolve(&options, &UserOptions::default(), &mut Reading::default())
+    }
+
+    /// The options with `text` as the one `format` picks, under `user`.
+    fn with_format(
+        format: fn(&mut Options) -> &mut String,
+        text: &str,
+        user: &UserOptions,
+    ) -> StatusOptions {
+        let mut options = Options::default();
+        text.clone_into(format(&mut options));
+        StatusOptions::resolve(&options, user, &mut Reading::default()).unwrap()
     }
 
     fn error_with(edit: impl FnOnce(&mut Options)) -> String {
@@ -282,13 +310,6 @@ mod tests {
 
     #[test]
     fn a_directory_is_read_only_for_a_bar_that_reaches_it() {
-        const FORMATS: [fn(&mut Options) -> &mut String; 5] = [
-            |o| &mut o.status_left,
-            |o| &mut o.status_right,
-            |o| &mut o.window_status_format,
-            |o| &mut o.window_status_current_format,
-            |o| &mut o.window_status_separator,
-        ];
         let user = user_options(&[
             ("clock", "#S"),
             ("path", "#{=-30:pane_current_path}"),
@@ -303,15 +324,32 @@ mod tests {
             ("#{@path}", false),
         ] {
             for format in FORMATS {
-                let mut options = Options::default();
-                text.clone_into(format(&mut options));
-                let fields = StatusOptions::resolve(&options, &user, &mut Reading::default())
-                    .unwrap()
-                    .fields;
+                let fields = with_format(format, text, &user).fields;
                 assert_eq!(fields.current_path, reads, "{text}");
                 assert_eq!(fields.current_command, text.contains("E:"), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_bar_shows_agents_if_any_format_reaches_a_variable_of_one() {
+        let user = user_options(&[("who", "#{pane_agent}"), ("clock", "#S")]);
+        for (text, shows) in [
+            ("#{pane_agent}", true),
+            ("#{pane_agent_state}", true),
+            ("#{pane_agent_since}", true),
+            ("#{window_agent_state}", true),
+            ("#{?#{==:#{window_agent_state},waiting},x,}", true),
+            ("#{E:@who}", true),
+            ("#I:#W", false),
+            ("#{@who}", false),
+            ("#{E:@clock}", false),
+        ] {
+            for format in FORMATS {
+                assert_eq!(with_format(format, text, &user).agents, shows, "{text}");
+            }
+        }
+        assert!(!resolve_with(|_| {}).unwrap().agents);
     }
 
     #[test]

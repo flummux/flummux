@@ -42,7 +42,7 @@ fn typed_into_a_tree(keys: &[u8]) -> (Harness, OutboxReceiver) {
 }
 
 /// What client 1 is attached to and looking at.
-fn looking_at(h: &Harness) -> (SessionId, WindowId, PaneId) {
+pub(super) fn looking_at(h: &Harness) -> (SessionId, WindowId, PaneId) {
     let focus = h.state.focus(ClientId(1)).unwrap();
     (focus.session, focus.window, focus.pane)
 }

@@ -472,6 +472,7 @@ mod tests {
             ("rename-session", Hints::SETS),
             ("rename-window", Hints::SETS),
             ("source-file", Hints::SETS),
+            ("report-state", Hints::SETS),
             ("new-session", Hints::DESTROYS),
             ("set-option", Hints::DESTROYS),
             ("new-window", Hints::DESTROYS),

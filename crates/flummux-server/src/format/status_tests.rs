@@ -314,7 +314,8 @@ fn an_expansion_over_its_own_bytes_is_too_large_while_shared_bytes_remain() {
         format.expand_text(
             &Context {
                 row: &row,
-                user: UserValues::new(&user, None)
+                user: UserValues::new(&user, None),
+                now: 0,
             },
             &mut String::new(),
             &mut budget

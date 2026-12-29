@@ -165,6 +165,15 @@ fn log_ended(
 }
 
 impl State {
+    /// The origin pane of the agent of each confirmation that has not ended,
+    /// asked or waiting its turn.
+    pub(in crate::state) fn confirming_panes(&mut self) -> Vec<PaneId> {
+        let confirmations = self.pending.each_mut::<Confirmation>();
+        confirmations
+            .filter_map(|confirmation| confirmation.actor.origin_pane())
+            .collect()
+    }
+
     /// Holds `commands`, which `actor` asked for as request `ticket` and
     /// the policy asked the person about for `kinds`, until the person
     /// answers; `then` answers the request. `question` is the number of

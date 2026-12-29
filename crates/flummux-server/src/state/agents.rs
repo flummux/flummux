@@ -2,7 +2,8 @@
 //! and the replies their requests get.
 //!
 //! Taking a seat is connection bookkeeping, like registering a client. It
-//! changes nothing in the multiplexer, so it is not a command.
+//! changes nothing in the multiplexer except that the origin pane of a seat
+//! has an agent while the seat is there, so it is not a command.
 
 use std::collections::VecDeque;
 
@@ -70,6 +71,9 @@ impl State {
             root: entry.peer.as_ref().and_then(|peer| peer.root),
             withdrawn: VecDeque::new(),
         });
+        if let Some(pane) = origin_pane {
+            self.seats_changed(pane);
+        }
         Ok(id)
     }
 

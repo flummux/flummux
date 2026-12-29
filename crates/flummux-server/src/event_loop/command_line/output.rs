@@ -11,7 +11,8 @@ const FEWER_BUFFERS: &str = "delete buffers with delete-buffer";
 /// The text `outcome` sends to the stdout of the command line that ran it.
 /// A listing writes each row with `format`, or with its default line when
 /// `format` is `None`, and with the user options `user` gives for the row's
-/// session. A capture writes each line followed by a newline.
+/// session, at `now`, in Unix seconds. A capture writes each line followed by
+/// a newline.
 ///
 /// There is no wildcard arm: a new [`Outcome`] does not compile until it says
 /// what it prints.
@@ -26,6 +27,7 @@ pub(super) fn output<'u>(
     outcome: &Outcome,
     format: Option<&Format>,
     user: &dyn Fn(SessionId) -> UserValues<'u>,
+    now: u64,
     limit: usize,
 ) -> Result<String, CommandError> {
     match outcome {
@@ -60,6 +62,7 @@ pub(super) fn output<'u>(
         | Outcome::PanesArranged
         | Outcome::WaitStarted { .. }
         | Outcome::QuestionAllowed
+        | Outcome::StateReported
         | Outcome::WaitEnded { .. }
         | Outcome::BufferSet { .. }
         | Outcome::BufferRenamed { .. }
@@ -68,12 +71,12 @@ pub(super) fn output<'u>(
         | Outcome::CopyModeEntered
         | Outcome::CopyModeActed { .. } => Ok(String::new()),
 
-        Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, user, limit),
+        Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, user, now, limit),
         Outcome::WindowsListed { scope, rows } => {
-            print(rows, Listed::Windows(*scope), format, user, limit)
+            print(rows, Listed::Windows(*scope), format, user, now, limit)
         }
         Outcome::PanesListed { scope, rows } => {
-            print(rows, Listed::Panes(*scope), format, user, limit)
+            print(rows, Listed::Panes(*scope), format, user, now, limit)
         }
 
         Outcome::BuffersListed { rows } => buffer_listing(rows, limit),
@@ -121,7 +124,7 @@ mod tests {
     /// bound of `limit` bytes.
     fn print_default(outcome: &Outcome, limit: usize) -> Result<String, CommandError> {
         let config = UserOptions::default();
-        output(outcome, None, &|_| UserValues::new(&config, None), limit)
+        output(outcome, None, &|_| UserValues::new(&config, None), 0, limit)
     }
 
     fn row(name: &str, bytes: usize, sample: &str) -> BufferRow {

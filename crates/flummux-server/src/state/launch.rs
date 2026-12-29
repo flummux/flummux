@@ -89,6 +89,7 @@ impl State {
         let expanded = format.expand_plain(&Context {
             row: &row,
             user: self.user_values(row.window.session.id),
+            now: self.unix_seconds(),
         })?;
         if expanded.is_empty() {
             return Ok(None);
@@ -161,8 +162,7 @@ mod tests {
         let binding = parse_command(line).unwrap();
         let requester = Requester::Attached(ClientId(1));
         let action = h.state.action_for(&binding, requester, focus)?;
-        let mut commands = action.without_asking()?;
-        h.run(human(1), commands.remove(0))
+        h.run(human(1), action.without_asking()?.remove(0))
     }
 
     /// What the last process started runs, and where.

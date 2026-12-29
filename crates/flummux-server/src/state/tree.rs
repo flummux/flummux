@@ -53,13 +53,14 @@ const TREE_FOOTER: &str = "Enter chooses, q quits";
 
 impl State {
     /// Opens a tree on `client` with `options`, opened by `actor`, in place
-    /// of any tree it has. It opens on the client's
-    /// active pane.
+    /// of any tree it has. It opens on the client's active pane; a list of
+    /// agents without that pane opens on its first line.
     ///
     /// # Errors
     ///
     /// [`CommandError::ClientNotFound`] if `client` is unknown or attached
-    /// to nothing.
+    /// to nothing, and [`CommandError::NoAgentRunning`] for a list of agents
+    /// while no agent runs in a pane. A tree already open stays then.
     pub(in crate::state) fn choose_tree(
         &mut self,
         actor: &Actor,
@@ -69,8 +70,18 @@ impl State {
         let focus = self
             .focus(client)
             .ok_or(CommandError::ClientNotFound(client))?;
+        let mut selected = Item::Pane(focus.pane);
+        let mut drawn = Vec::new();
+        if options.agents {
+            drawn = tree_nodes(&self.tree_rows(Shown::by(&options)));
+            let first = drawn.first().ok_or(CommandError::NoAgentRunning)?;
+            if drawn.iter().all(|node| node.item != selected) {
+                selected = first.item;
+            }
+        }
         self.withdraw_float(client, |float| float.tree().is_some());
-        let tree = Tree::new(options, *actor, Item::Pane(focus.pane));
+        let mut tree = Tree::new(options, *actor, selected);
+        tree.drawn = drawn;
         let float = Float {
             body: Body::Tree {
                 content: Content::new(TREE_TITLE, "", Some(TREE_FOOTER)),
@@ -97,7 +108,8 @@ impl State {
     /// actions of `read`, when it is the one to take the client's keys
     /// ([`State::tree_has_keys`]). Keys after the prefix, and in a key table,
     /// pass; every other key goes to the tree, unless `read` held a paste or
-    /// the key was typed just after a prompt or a question over the tree went
+    /// the key was typed just after a prompt or a question over the tree went,
+    /// or the selected line of a list of agents
     /// ([`Boxes::tree_is_paused`](crate::floating::Boxes::tree_is_paused)),
     /// when it is swallowed. Bytes for the pane are swallowed. Pastes and
     /// focus reports are not a tree's, and its mouse, which never pauses, is
@@ -157,14 +169,21 @@ impl State {
     }
 
     /// Runs `act` on the view of the tree on `client`'s screen, given the
-    /// tree's nodes as they are now and the size of its panel's body, and has the
-    /// client redrawn if that changed the view. `None` if it shows no tree.
+    /// tree's nodes and the size of its panel's body, and has the client
+    /// redrawn if that changed the view. `None` if it shows no tree. The nodes
+    /// are those of now, but in a list of agents those last drawn: its lines
+    /// move by themselves, and a key acts on the line the person saw.
     fn act_on_tree(
         &mut self,
         client: ClientId,
         act: impl FnOnce(&mut TreeView, &[Node], Size) -> Press,
     ) -> Option<Press> {
-        let nodes = tree_nodes(&self.tree_rows(Shown::default()));
+        let tree = self.tree_on(client)?;
+        let nodes = if tree.options.agents {
+            tree.drawn.clone()
+        } else {
+            tree_nodes(&self.tree_rows(Shown::default()))
+        };
         let boxes = &mut self.clients.get_mut(&client)?.boxes;
         let body = boxes.shown_tree()?.panel.body_size();
         let done = act(&mut boxes.shown_tree_mut()?.view, &nodes, body);

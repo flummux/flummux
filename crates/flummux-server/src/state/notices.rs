@@ -63,6 +63,7 @@ impl State {
                 let ctx = Context {
                     row: &row,
                     user: self.user_values(row.session_id()),
+                    now: self.unix_seconds(),
                 };
                 let boxed = format.expand_styled(&ctx, Style::DEFAULT)?;
                 let line = format.expand_styled(&ctx, MESSAGE_STYLE)?;

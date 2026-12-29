@@ -496,11 +496,16 @@ fn with_history() -> Harness {
 /// `steps`.
 fn copying_history_after(steps: &[&str]) -> Harness {
     let mut h = with_history();
+    copy_after(&mut h, steps);
+    h
+}
+
+/// Puts `%0` in copy mode and runs the copy-mode actions `steps`.
+fn copy_after(h: &mut Harness, steps: &[&str]) {
     h.run(human(1), enter(P0)).unwrap();
     for step in steps {
         h.run(human(1), act(P0, step)).unwrap();
     }
-    h
 }
 
 /// Presses the left button on row 10 of `%0` and drags to its `row`.
@@ -713,6 +718,7 @@ fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
     assert!(h.state.mouse_deadline().is_some());
 }
 
+mod adjust;
 mod buttons;
 mod edge_row;
 mod endings;

@@ -283,7 +283,7 @@ impl Wire {
 
     /// Connects client `n`, which must be the next one, from outside every
     /// pane.
-    fn join(&mut self, n: u64) {
+    pub(super) fn join(&mut self, n: u64) {
         self.join_from(n, Some(outsider()));
     }
 

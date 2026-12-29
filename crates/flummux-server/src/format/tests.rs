@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use flummux_protocol::{Attrs, Color, Size, Style};
 
 use super::*;
-use crate::command::{PaneRow, SessionRow, WindowRow};
-use crate::model::{PaneExit, PaneId, SessionId, WindowId};
+use crate::clock::MANUAL_START;
+use crate::command::{AgentRow, PaneRow, SessionRow, WindowRow};
+use crate::model::{AgentState, PaneExit, PaneId, SessionId, WindowId};
 use crate::render::MESSAGE_STYLE;
 
 pub(super) fn sample() -> PaneRow {
@@ -28,6 +29,7 @@ pub(super) fn sample() -> PaneRow {
             highlighted: false,
             panes: 3,
             size: Size { cols: 80, rows: 24 },
+            agent_state: Some(AgentState::Working),
         },
         id: PaneId(5),
         index: 1,
@@ -39,6 +41,11 @@ pub(super) fn sample() -> PaneRow {
         history: 7,
         title: "t\x1b".into(),
         owner: None,
+        agent: Some(AgentRow {
+            label: "claude".into(),
+            state: AgentState::Waiting,
+            since: 1_700_000_100,
+        }),
         exit: None,
     }
 }
@@ -82,7 +89,15 @@ pub(super) fn expand_parsed(
 ) -> Result<String, String> {
     let mut out = String::new();
     format
-        .expand_text(&Context { row, user }, &mut out, &mut one())
+        .expand_text(
+            &Context {
+                row,
+                user,
+                now: MANUAL_START,
+            },
+            &mut out,
+            &mut one(),
+        )
         .map_err(|error| error.to_string())?;
     Ok(out)
 }
@@ -144,6 +159,7 @@ pub(super) fn thrice(
     let ctx = Context {
         row: &row,
         user: UserValues::new(user, None),
+        now: 0,
     };
     let mut out = String::new();
     let results = (0..3)
@@ -201,6 +217,7 @@ fn every_variable_has_its_value() {
         ("window_height", "24"),
         ("window_zoomed_flag", "1"),
         ("window_highlight_flag", "0"),
+        ("window_agent_state", "working"),
         ("pane_id", "%5"),
         ("pane_index", "1"),
         ("pane_active", "1"),
@@ -214,6 +231,9 @@ fn every_variable_has_its_value() {
         ("pane_dead", "0"),
         ("pane_dead_status", ""),
         ("pane_dead_signal", ""),
+        ("pane_agent", "claude"),
+        ("pane_agent_state", "waiting"),
+        ("pane_agent_since", "1700000100"),
     ];
     let expected: Vec<(&str, &str)> = expected
         .into_iter()
@@ -373,6 +393,7 @@ fn no_short_string_panics_the_parser_or_the_expander() {
                     &Context {
                         row: &row,
                         user: UserValues::new(&user, None),
+                        now: 0,
                     },
                     &mut String::new(),
                     &mut one(),
@@ -429,6 +450,7 @@ fn an_expansion_past_its_bytes_fails_whole() {
             &Context {
                 row: &row,
                 user: UserValues::new(&user, None),
+                now: 0,
             },
             &mut out,
             &mut one(),
@@ -588,6 +610,7 @@ fn a_style_never_reads_a_text_value() {
         &Context {
             row: &row,
             user: UserValues::new(&user, None),
+            now: 0,
         },
         MESSAGE_STYLE,
     );
@@ -753,6 +776,7 @@ fn expansions_share_a_budget_and_each_keeps_its_own_bound() {
     let ctx = Context {
         row: &row,
         user: UserValues::new(&user, None),
+        now: 0,
     };
     let (mut out, results) = thrice("#S#S", &user, &mut Budget::new(5));
     assert_eq!(results, [Ok(()), Ok(()), Err(ExpandError::BudgetSpent)]);
@@ -839,6 +863,7 @@ fn styled_expansion_gives_spans() {
             &Context {
                 row,
                 user: UserValues::new(&user, None),
+                now: 0,
             },
             base,
         )
@@ -881,6 +906,7 @@ fn styled_expansion_within_a_budget_takes_its_steps() {
     let ctx = Context {
         row: &row,
         user: UserValues::new(&user, None),
+        now: 0,
     };
     let mut budget = one();
     let spans = format.expand_styled_within(&ctx, Style::DEFAULT, &mut budget);
@@ -899,6 +925,7 @@ pub(super) fn expand_plainly(format: &Format, row: &PaneRow) -> Result<String, E
     format.expand_plain(&Context {
         row,
         user: UserValues::new(&user, None),
+        now: 0,
     })
 }
 

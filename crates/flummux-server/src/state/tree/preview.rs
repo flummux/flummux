@@ -25,7 +25,7 @@ pub(super) struct Previewed {
 /// of a session.
 pub(super) fn previewed(rows: &[TreeRow], selected: Item) -> Vec<Previewed> {
     let panes = rows.iter().filter_map(|row| match row {
-        TreeRow::Pane(pane) => Some(pane),
+        TreeRow::Pane(pane) | TreeRow::Agent(pane) => Some(pane),
         TreeRow::Session(_) | TreeRow::Window(_) => None,
     });
     panes

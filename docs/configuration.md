@@ -507,6 +507,7 @@ a command line:
 | `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`, while a ripple moves from its edge, inward across the pane's cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so (see `highlight-ripple-depth`). A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or text, and prints nothing from the command line. A pane in a window other than its session's active one also flags that window (`window_highlight_flag`, `^` in `window_flags`) until a client shows it; the flag stays with the window when the highlight ends or the pane moves to another window. The `highlight-pane` agent tool takes its `duration` in seconds, not milliseconds (0.1 to 10, default 3). Unbound by default |
 | `display-message [-p] [-d MS] [-P POSITION] [-T TYPE] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, as a [message](#messages): by default in a box at the top right for 750 ms. `-T` (`box` or `line`), `-P` (a position, such as `bottom-left`) and `-d` (milliseconds, from 0 to 4294967295; `0` keeps it until a key) take the place of `type`, `position` and `display-time` under `[options.message]` for this message; each one left out comes from there. Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to the message's own style. The flags come before `TEXT`. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read, and `-d`, `-P` and `-T` then change nothing. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. While a `choose-tree` tree, a prompt or a warning's box is up, keys go to that instead, and a chord typed under a tree runs its binding; the numbers take a key once it has closed, if they are still up. A bracketed paste begun at them also takes them down, and is swallowed; one begun before they came up goes on to the pane and leaves them up. From the command line it shows on the client used most recently of those attached to the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
+| `next-agent` | Show the next pane whose agent [waits for you](mcp.md#what-an-agent-is-doing), in any window or session, on the client. The agent that has waited longest comes first; from a pane whose agent waits it goes to the one after it, and from the last to the first. It moves the client as choosing the pane in `choose-tree` does. With none waiting it shows `no agent is waiting` and moves nothing. It has no default key |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. When that name cannot be read, as when the first program of a pipeline has ended while the rest runs, `PATTERN` is matched against the name of the program the pane started, usually its shell, as `#{pane_current_command}` shows it. A pane whose process has not started yet, or that is dead, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, PATH being the file that was read, or the error, on the client that pressed it. If no file was found it shows `PATH not found: using the defaults` instead, and that message stays until a key. If the file warns (see [Agent policy](#agent-policy), [The prefix](#the-prefix) and [Environment variables](#environment-variables)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key, as a warning does (see [Messages](#messages)). From the command line each warning, and that no file was found, goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
@@ -526,7 +527,7 @@ a command line:
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor, its selection and whether it ends at the bottom; `-u` then moves a page up. With `-e`, a copy mode it starts ends when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dprS] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. Other C0 control characters and DEL are typed as visible text, such as `^[` for an escape, but for tab, carriage return, bell and backspace; `-S` types them all as they are. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing. A dead pane (see `remain-on-exit`), or one whose `respawn-pane -k` is still waiting for its old program to end, refuses the paste as it refuses typing, and `-d` then keeps the buffer |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. Under the list, below a divider with the name of the selected item, is a preview of that item, which follows the selection: a pane's screen, a window's panes side by side, each labelled `INDEX:TITLE` (`INDEX` alone without a title), or a session's windows side by side, each labelled `INDEX:NAME` and showing its active pane. The labels of the active pane and window are in `display-panes-active-colour`, the others in `display-panes-colour`. A screen is cut to its space, never scaled, around the pane's cursor, which is shown in reverse; a pane in copy mode shows its live screen. Panes and windows that would get fewer than 24 columns each do not all show: `<` or `>` at an edge says that there are more on that side. The preview takes about a third of the rows, or half under a short list. `-N` starts without it, and `-N` twice (`-NN`) with a larger one, about three quarters of the rows. While the tree is smaller than 40 columns or 21 rows, not counting the bar's row, there is no preview and the list has every row; once the tree is large enough again, the preview is back as it was, unless it was off. Looking changes nothing: no pane is resized or selected, and no window's flags are cleared. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command` and `pane_current_path`, which are read only when the tree is drawn again for another reason. Output of a pane in the preview is such a reason, output of any other pane is not. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move by the rows of the list; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled out of the list; `v` changes the preview, from none to the larger one, then the normal one, then none, and does nothing while the tree is too small for one; `<` and `>` scroll the panes or windows in the preview by one when they do not all fit; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. For half a second after a prompt or an agent's question over the tree goes, none of these keys does anything. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. The wheel does so over the preview too, and a click there does nothing. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` is accepted and does nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
+| `choose-tree [-s\|-w\|-A] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. Under the list, below a divider with the name of the selected item, is a preview of that item, which follows the selection: a pane's screen, a window's panes side by side, each labelled `INDEX:TITLE` (`INDEX` alone without a title), or a session's windows side by side, each labelled `INDEX:NAME` and showing its active pane. The labels of the active pane and window are in `display-panes-active-colour`, the others in `display-panes-colour`. A screen is cut to its space, never scaled, around the pane's cursor, which is shown in reverse; a pane in copy mode shows its live screen. Panes and windows that would get fewer than 24 columns each do not all show: `<` or `>` at an edge says that there are more on that side. The preview takes about a third of the rows, or half under a short list. `-N` starts without it, and `-N` twice (`-NN`) with a larger one, about three quarters of the rows. While the tree is smaller than 40 columns or 21 rows, not counting the bar's row, there is no preview and the list has every row; once the tree is large enough again, the preview is back as it was, unless it was off. Looking changes nothing: no pane is resized or selected, and no window's flags are cleared. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command` and `pane_current_path`, which are read only when the tree is drawn again for another reason. Output of a pane in the preview is such a reason, output of any other pane is not. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move by the rows of the list; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled out of the list; `v` changes the preview, from none to the larger one, then the normal one, then none, and does nothing while the tree is too small for one; `<` and `>` scroll the panes or windows in the preview by one when they do not all fit; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste is swallowed. For half a second after a prompt or an agent's question over the tree goes, none of these keys does anything. With [`mouse = true`](#mouse) the wheel moves the selection one line, stopping at the ends, and a left click selects the line under it; neither ever chooses. The wheel does so over the preview too, and a click there does nothing. No other mouse event does anything in the tree, and none reaches a pane. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. In a key binding, its command, with each kind of id in place, is also checked as a binding's command is: a relative `source-file` path, a `switch-client -T` to an undeclared table and `send-prefix -2` without `prefix2` are errors when the config loads. A failure shows as a [message](#messages), drawn over the tree. `-Z` is accepted and does nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree opened while the client already has eight prompts, shown and waiting, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on the client used most recently of those attached to the current session (see "The command line"), and `-F` prints nothing. With `-A` it lists only the panes with an agent, flat, one line each: first those `waiting`, then `finished`, `working`, `idle` and `unknown` (see `pane_agent_state`), and within a state the one that has been in it longest. A line is only its shortcut label and `FORMAT`, which defaults to `#{p8:pane_agent_state} #{p-6;t/r:pane_agent_since}  #{p12:pane_agent}  #{session_name}:#{window_index}.#{pane_index}`, so it reads `(0) waiting      4m  claude        work:2.1`. The list follows the agents while it is open, and the selection stays on its pane when lines move; how long a state has lasted is as of the last time the list was drawn: it has no timer of its own, but is drawn again whenever the status bar changes, as the clock in the default `status-right` does each minute. Keys and clicks act on the list as it was last drawn, so on the line you saw; choosing a pane that has closed since says `can't find pane: %N`. When the selected line goes, the line now in its place is selected, and no key does anything to the list for half a second. The list opens on the client's active pane if an agent runs there, else on the first line. With no agent in any pane it does not open and says `no agent is running in a pane`; a list whose last agent leaves stays open and says the same. An agent that was not started in a pane is not listed. `-A` cannot be combined with `-s` or `-w`; everything else is as in the tree. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -607,9 +608,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   The wheel over a pane in copy mode scrolls the copy, also on
   the alternate screen and when the program asked for the mouse. No mouse
   report reaches the program, and a click still selects the pane. A left drag
-  selects and its release copies and leaves copy mode, and a double or triple
-  click selects a word or a line, as outside copy mode (see [mouse](#mouse)),
-  also when the program asked for the mouse. The one exception: a program
+  selects, or adjusts the selection it begins on, and its release copies and
+  leaves copy mode. A double or triple click selects a word or a line, as
+  outside copy mode. Both work also when the program asked for the mouse (see
+  [mouse](#mouse)). The one exception: a program
   that heard a press before its pane entered copy mode hears that press's
   release, unless the pane was hidden or respawned meanwhile (see
   [mouse](#mouse)).
@@ -639,7 +641,11 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   written once, as itself even where a pane one column wide shows `?`.
   As in tmux, a line selection ends with a newline under vi keys
   and without one under emacs keys, so a command copied by a triple click does
-  not run when it is pasted; a blank line alone then copies nothing. A
+  not run when it is pasted; a blank line alone then copies nothing.
+  Under vi keys a selection by character that ends past its line's text, such
+  as one that ends on a blank line, or selected lines whose start was dragged,
+  ends with a newline too, as in tmux, unless that newline is all it would
+  copy. A
   rectangle's rows are joined by newlines, with none at the end. With no
   selection, the copies named for one (`copy-selection`, `append-selection`
   and their variants) take the search match at the cursor, as in tmux: the one
@@ -829,7 +835,8 @@ is used in these places:
 - `display-message TEXT` shows `TEXT` as a format of a pane, and
   `display-message -p` prints it.
 - `choose-tree -F FORMAT` sets the text after each line's name in the
-  tree, expanded against that line's session, window or pane.
+  tree, expanded against that line's session, window or pane. With `-A` it is
+  the whole text after the line's shortcut label.
 - `-c DIR` of `new-window`, `split-window` and `respawn-pane` names the
   directory to start in.
 - `flummux new -P -F FORMAT` prints the session, as a format of its pane: the
@@ -861,6 +868,7 @@ active pane is, such as `work:1.0`.
 | `window_width`, `window_height` | The window's size in cells |
 | `window_zoomed_flag` | `1` if a pane of the window is zoomed, else `0` |
 | `window_highlight_flag` | `1` if `highlight-pane` highlighted one of the window's panes while the window was not its session's active window, and no client has shown the window since; else `0`, and always `0` for the active window. The default `window-status-format` draws such a window's entry in reverse |
+| `window_agent_state` | The most urgent `pane_agent_state` among the window's panes, in the order `waiting`, `finished`, `working`, `idle`, `unknown`; empty if no agent runs in any of them |
 | `pane_id` | The pane's id, `%N` |
 | `pane_index` | The pane's place in its window's layout order, from `pane-base-index` |
 | `pane_active` | `1` for the window's active pane, else `0` |
@@ -873,6 +881,9 @@ active pane is, such as `work:1.0`.
 | `pane_dead` | `1` for a dead pane (see `remain-on-exit`), else `0` |
 | `pane_dead_status` | The exit status of a dead pane's program; empty otherwise |
 | `pane_dead_signal` | The signal that killed a dead pane's program; empty otherwise |
+| `pane_agent` | The name of the agent that runs in the pane, as its MCP client gives it, made visible and cut to 32 characters; with several there, that of the one connected longest. Empty if no agent runs there, or if it gave no name (`pane_agent_state` tells the two apart). This is not the agent that created the pane, which an agent's `list-panes` names |
+| `pane_agent_state` | What that agent is doing: `waiting`, `working`, `finished`, `idle` or `unknown` (see [What an agent is doing](mcp.md#what-an-agent-is-doing)); empty if no agent runs in the pane. It is only what the agent claims |
+| `pane_agent_since` | When that state began, in whole seconds since the Unix epoch; empty if no agent runs in the pane |
 | `host` | The name of the host the server runs on, as `uname -n` prints it |
 | `host_short` | `host` up to its first `.` |
 
@@ -968,6 +979,13 @@ parts are counted and cut one by one, and each joiner is one cell.
 is 1 to 65535: #{=0:pane_title}`. `#{=21:pane_title}` keeps a long title from
 crowding the status bar.
 
+**How long ago.** `#{t/r:NAME}` is how long ago the time in `NAME` was, a
+variable's full name or a user option's `@name` that holds seconds since the
+Unix epoch, such as `pane_agent_since` or `session_activity`. It is written in
+its two largest units, as tmux does: `4m`, `1h1m`, `2d3h`. A value that is
+empty, `0`, no number or a time to come gives nothing. In the status bar it
+moves on when the bar is expanded, so at each `status-interval`.
+
 **Replacing.** `#{s/PATTERN/REPLACEMENT/:NAME}` is the value of `NAME` with
 every match of the regular expression `PATTERN` replaced, and
 `#{s/PATTERN/REPLACEMENT/i:NAME}` ignores case. In the replacement `\1` to `\9`
@@ -997,9 +1015,9 @@ status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
   they are, as in `[[:alpha:]]`; in the replacement a `:` is written `#:`, and a
   `;` cannot be written. In a status format a `%` is written `%%`.
 - **Chains.** A `;` joins modifiers, `#{s/a/b/;s/c/d/;=20;p20:NAME}`. Whatever the
-  order they are written in, each `s` runs first, from left to right, then the
-  cut, then the padding; of two cuts or two paddings the last counts. Only `s`,
-  `=N`, `=-N`, `pN` and `p-N` can be joined.
+  order they are written in, `t/r` runs first, then each `s`, from left to right,
+  then the cut, then the padding; of two cuts or two paddings the last counts.
+  Only `t/r`, `s`, `=N`, `=-N`, `pN` and `p-N` can be joined.
 - **The result is a value** like the one it was made from: it is escaped in text
   output, and in a `#[STYLE]` it is allowed or refused as that value is, so
   refused for `#{s/a/b/:pane_title}` and allowed for a user option or a number.
@@ -1138,10 +1156,10 @@ not wait.
 - A pattern that does not compile, a flag other than `i`, a missing replacement
   (`#{s/a/:@v}`) and a `\N` without a group are errors when the format is read.
   tmux ignores the first three and writes the digit for the last.
-- The other modifiers (`#{t:…}`, `#{m:…}`, `#{e|…|:…}`,
+- The other modifiers (`#{t:…}` in every form but `t/r`, `#{m:…}`, `#{e|…|:…}`,
   `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`, `q:`, `b:`, `d:`, `n:`, `w:`
-  and `;` chains of anything but `s`, `=N` and `pN`), the marker form
-  `#{=/N/…:…}`, `s`, `=N:` and `pN:` on anything
+  and `;` chains of anything but `t/r`, `s`, `=N` and `pN`), the marker form
+  `#{=/N/…:…}`, `t/r:`, `s`, `=N:` and `pN:` on anything
   but a variable's full name or a user option and commands (`#(…)`) outside
   the [status formats](#status-formats) are not built. Each is an error that
   names it, such as `not supported in a format: #{t:session_name}`.
@@ -1573,6 +1591,16 @@ show asks for it (mode 1003)) and the server acts on it:
   cursor does: under vi keys it is included, under emacs keys the selection
   stops before it. A drag outside the pane it began in (over a border, another
   pane or beyond the window) selects to the nearest cell of that pane.
+- In copy mode, a drag that begins on a selection adjusts it instead, as in
+  tmux: the end nearer the cell pressed, in reading order, follows the pointer
+  and the other end stays. From a cell midway, the end the selection began at
+  moves, or the top end of selected lines. The cells of both ends count, also
+  the one emacs keys do not copy, and in a rectangle every column from one side
+  to the other. A selected word or line is adjusted by character, or as a
+  rectangle after `rectangle-toggle`. Selected lines end at the cell just after
+  the last one's text: the blanks beyond it do not count. Nor does the right half
+  of a wide character whose left half is the selection's last column. A drag
+  that begins anywhere else starts a new selection.
 - Releasing the button copies the selection as `copy-selection-and-cancel`
   does: into a new buffer and to your terminal's clipboard unless
   `set-clipboard = "off"`, and copy mode ends. A click with no drag copies
@@ -2001,8 +2029,8 @@ every session and no `[options]` entry: `new -d` and every agent's session are
 detached when they start, so they would all end at once.
 
 - **When it ends the session.** When its last client detaches, hangs up, is
-  dropped for not reading, or moves to another session (`switch-client -t`
-  or a choice in `choose-tree`), and at once when
+  dropped for not reading, or moves to another session (`switch-client -t`,
+  `next-agent` or a choice in `choose-tree`), and at once when
   `on` is set for a session nobody shows. A last client that detaches prints
   `[detached (from session NAME)]`; one that moves is told nothing. A client that leaves while another still shows the
   session leaves it as it is.
@@ -2080,8 +2108,10 @@ bytes together than their budget`.
 **When it is drawn.** The bar is expanded again, and drawn if it changed,
 whenever a command has run, a `#()` command has finished, the local time has
 been read, the config has been reloaded, the program in another window's active
-pane has changed a title that `window-status-format` shows, or the session is
-redrawn anyway (a shown pane prints, a client resizes). Besides, while the bar
+pane has changed a title that `window-status-format` shows, an agent has come to
+a pane, left it or changed its state there while one of the five formats names
+`pane_agent`, `pane_agent_state`, `pane_agent_since` or `window_agent_state`
+(directly or through an `E:`), or the session is redrawn anyway (a shown pane prints, a client resizes). Besides, while the bar
 is on and a client is attached, the server ticks: at once when the first client
 attaches or the config is reloaded, then every `status-interval` seconds (`0`:
 the first tick only). Each tick reads the local time and starts the
@@ -2259,7 +2289,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,
-  `window`, `pane`, `client`, `config`, `server` and `buffer` (`pane.zoom`,
+  `window`, `pane`, `client`, `config`, `server`, `buffer` and `agent` (`pane.zoom`,
   `pane.focus`, `config.reload`, `server.list`). A kind is not a command
   line. A command, key, mouse action or agent tool exercises one kind, and
   sometimes a second as a side effect;
@@ -2386,14 +2416,14 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
 | `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d`, also to a session `-A` found, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, also to a session `-A` found, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree`, `next-agent` to a pane in another session | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
-| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `resize-pane -Z -t PANE`, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
-| `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar | dangerous: denied | dangerous: denied |
+| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `resize-pane -Z -t PANE`, a `join-pane` that focuses, `next-agent` to another pane | dangerous: denied | dangerous: denied |
+| `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar, `next-agent` to another window | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
@@ -2418,13 +2448,14 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
 | `session.option` | `set-option` (`set`), the `set-option` agent tool | safe: allowed when the agent created every pane in the session | dangerous: denied (an option can steer your scripts and shows in your status bar) |
 | `client.prompt` | the `prompt-user` agent tool | dangerous: denied (a question takes your keys until you answer or dismiss it) | dangerous: denied (same) |
+| `agent.state` | the `report-state` agent tool | safe: allowed (an agent reports only for the pane it runs in, whoever created it) | safe: allowed (same) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and your own command line run as you, and the kinds are never
 checked for them (whether an agent's processes may use the command line, see
 `command-line` above): the "Reached by" column says what an agent's tool would be doing. An agent tool has
 the name of the command, plus `zoom-pane`, `scroll-pane`, `wait-for-output`,
-`prompt-user`, and `await-prompt` and `withdraw-prompt`, which have no kind and
+`prompt-user`, `report-state`, and `await-prompt` and `withdraw-prompt`, which have no kind and
 are always allowed;
 `client.attach`, `client.resize` and `client.switch` have no tool. The
 `display-message` and `detach-client` tools reach every client attached to a
@@ -2483,6 +2514,10 @@ ends the questions already asked, on screen or waiting, with an error that
 starts with `client.prompt denied:`. If the kind is then in `request`, the error
 tells the agent to call again. A question that no call of the agent's has waited
 for in 30 seconds [is taken down](mcp.md#a-question-that-outlives-its-call).
+
+`agent.state` lets an agent say [what it is doing](mcp.md#what-an-agent-is-doing)
+in the pane it runs in. That is only what the agent claims: flummux does not
+check it.
 
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
 writer is the agent that wrote it, or nobody when you or a pane's program
@@ -2640,17 +2675,17 @@ already. `display-message`, `display-panes` and `choose-tree`
 look in the target session (the session of `display-message`'s `-t` pane, if it
 has one). `switch-client -t` looks in the session the command runs in (the
 session of `$FLUMMUX_PANE`, else the one you created or attached to last),
-whichever session `-t` names. These four, `display-message` with `-p`
-excepted, fail with `no client attached` if the session they look in has no
-client. `detach-client` without `-s` looks in the session the command runs in
-too, but if that has no client it takes the one used most recently in any
-session, as tmux does. `detach-client -s` detaches every client of the session
-it names, and does nothing if that has none while another session has one. With
-or without `-s`, `detach-client` fails with `no client attached` when the
-server has no client at all. `-s` with a session that does not exist fails with
-`can't find session: NAME`, where tmux says nothing and succeeds. A key always
-acts on the client that pressed it, except `detach-client -s`. `flummux
-kill-server` stops the server even
+whichever session `-t` names, and so does `next-agent`. These five,
+`display-message` with `-p` excepted, fail with `no client attached` if the
+session they look in has no client. `detach-client` without `-s` looks in the
+session the command runs in too, but if that has no client it takes the one used
+most recently in any session, as tmux does. `detach-client -s` detaches every
+client of the session it names, and does nothing if that has none while another
+session has one. With or without `-s`, `detach-client` fails with `no client
+attached` when the server has no client at all. `-s` with a session that does
+not exist fails with `can't find session: NAME`, where tmux says nothing and
+succeeds. A key always acts on the client that pressed it, except
+`detach-client -s`. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and

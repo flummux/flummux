@@ -163,6 +163,8 @@ command_kinds! {
     SetOption => "session.option", OwnPanes;
     /// [`Command::PromptUser`].
     PromptUser => "client.prompt", Dangerous;
+    /// [`Command::ReportState`].
+    ReportState => "agent.state", Safe;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -236,6 +238,7 @@ impl Command {
             | Command::RenameSession { .. }
             | Command::SetOption { .. }
             | Command::PromptUser(_)
+            | Command::ReportState { .. }
             | Command::SelectWindow { .. }
             | Command::ZoomPane { pane: None, .. }
             | Command::SelectLayout { .. }

@@ -64,8 +64,7 @@ impl State {
         }
     }
 
-    /// Does `action` for `client`: runs the command, or each of several up to
-    /// the first that fails, or opens the prompt.
+    /// Does `action` for `client`: runs its commands or opens the prompt.
     ///
     /// # Errors
     ///
@@ -77,11 +76,9 @@ impl State {
         action: BindingAction,
     ) -> Result<(), CommandError> {
         match action {
-            BindingAction::Nothing => Ok(()),
-            BindingAction::Run(cmd) => self.dispatch(&Actor::Human { client }, cmd).map(|_| ()),
-            BindingAction::RunEach(cmds) => cmds
-                .into_iter()
-                .try_for_each(|cmd| self.dispatch(&Actor::Human { client }, cmd).map(drop)),
+            BindingAction::Nothing | BindingAction::Run(_) | BindingAction::Steps(_) => self
+                .dispatch_all(&Actor::Human { client }, action.without_asking()?)
+                .map(drop),
             BindingAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
             BindingAction::Search(searching) => self.open_search_prompt(client, searching),
         }
@@ -91,8 +88,7 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a bound key whose `-t` or `-s` target names
-    /// nothing, or whose `-c` directory cannot be told or is relative.
+    /// The [`CommandError`] of a bound key, as [`State::action_for`] gives it.
     fn command_for_action(
         &self,
         client: ClientId,

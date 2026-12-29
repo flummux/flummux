@@ -130,6 +130,13 @@ impl State {
         self.questions.each().any(|q| q.is(agent, id)) || self.questions.kept(agent, id).is_some()
     }
 
+    /// The origin pane of the agent of each question that has not ended, one
+    /// the person is still asked to allow included.
+    pub(in crate::state) fn questioning_panes(&self) -> impl Iterator<Item = PaneId> {
+        let questions = self.questions.each();
+        questions.filter_map(|question| question.asking.actor.origin_pane())
+    }
+
     /// How `actor`'s question `id`, which asks `asks`, is over before it can
     /// wait, if it is: it was withdrawn beforehand, which is then forgotten,
     /// the client it would go to [shows `actor`'s pane](State::sees_asker), a
@@ -162,12 +169,9 @@ impl State {
     /// was started in, where that is now. Not for an agent started outside
     /// any pane, nor once its pane has closed.
     fn sees_asker(&self, client: ClientId, actor: &Actor) -> bool {
-        match *actor {
-            Actor::Agent { origin_pane, .. } => {
-                origin_pane.is_some_and(|pane| self.has_on_show(client, pane))
-            }
-            Actor::Human { .. } => false,
-        }
+        actor
+            .origin_pane()
+            .is_some_and(|pane| self.has_on_show(client, pane))
     }
 
     /// How the question `asking`, which is allowed, is over before it can
