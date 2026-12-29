@@ -2340,9 +2340,10 @@ killing a session.
   request runs at least two ticks, because a tick already queued when it
   arrives can use one up before the first frame. Every pulse, an agent's
   typing pulse included, also ends by the clock, because ticks can be dropped
-  and stop while every pulse is in a hidden window, behind a zoomed pane, or a
-  typing pulse in a window that shows no border: without that it would appear
-  long after its time, when the pane is next shown or gets a border.
+  and stop while every pulse is in a hidden window, behind a zoomed pane, or
+  in a window that shows no border and not a request that ripples inward:
+  without that it would appear long after its time, when the pane is next
+  shown or gets a border.
   With the bound of 5 per 60 s, one agent can never keep a border pulsing, as
   5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second
