@@ -481,8 +481,14 @@ impl History {
     /// Settles the oldest `lines` lines, at most all of them, and no others.
     /// A line that [`History::part`] ended has then ended for good (X49).
     pub(crate) fn settle(&mut self, lines: usize) {
-        self.parted = None;
+        self.end_parted();
         self.settled = lines.min(self.rows.len());
+    }
+
+    /// Makes the end that [`History::part`] gave a line final: no row is its
+    /// rest any more (X49).
+    pub(crate) fn end_parted(&mut self) {
+        self.parted = None;
     }
 
     /// Puts the view `offset` lines back, but no further than the oldest

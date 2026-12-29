@@ -294,6 +294,7 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     let rows = emu.grid.rows();
     match mode {
         0 if clears_from_home(emu) => retire_screen(emu),
+        0 if (row, cursor::effective_col(emu)) == (0, 0) => reset_rows(emu, 0, rows),
         0 => {
             clear_line(emu, 0);
             reset_rows(emu, row + 1, rows);
@@ -360,13 +361,18 @@ fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
 }
 
 /// Replaces rows `from..to` with blank rows, which ends the line that
-/// wrapped onto the first of them (X36).
+/// wrapped onto the first of them (X36). On the primary screen, doing so from
+/// the top row also ends for good a line half scrolled out of a region (X49).
 fn reset_rows(emu: &mut Emulator, from: u16, to: u16) {
     let blank = blank(emu);
     let area = emu.grid.fill_rows(from..to, &blank);
     emu.wrote(area);
-    if area > 0 {
-        cut_wrap(emu, from);
+    if area == 0 {
+        return;
+    }
+    cut_wrap(emu, from);
+    if from == 0 && !emu.modes.alt_screen {
+        emu.history.end_parted();
     }
 }
 
@@ -867,7 +873,14 @@ mod tests {
     /// row printed after the clear.
     #[test]
     fn x49_a_clear_ends_a_line_half_scrolled_out_of_a_region() {
-        for clear in ["\x1b[2J", "\x1b[H\x1b[J", "\x1bc"] {
+        for clear in [
+            "\x1b[2J",
+            "\x1b[H\x1b[J",
+            "\x1bc",
+            "\x1b[?3h",
+            "\x1b[1;2H\r\x1b[J",
+            "\x1b[4;4H\x1b[1J",
+        ] {
             let bytes = format!(
                 "\x1b[2;1Habcd \x1b[2;4r\x1b[S{clear}\x1b[2;4r\x1b[2;1H    zz\x1b[2S\x1b[r"
             );
@@ -876,6 +889,51 @@ mod tests {
                 t.resize(Size::new(cols, 4));
                 assert_eq!(lines(&t)[..2], ["abcd", "    zz"], "{clear:?} at {cols}");
             }
+        }
+    }
+
+    /// What `clear` leaves of `abcdef`, whose first row left a region before
+    /// it, once the same screen is drawn again and its rest follows.
+    fn redrawn_after(clear: &str) -> Terminal {
+        let bytes = format!(
+            "hd\r\nabcdef\r\ng\x1b[2;4r\x1b[S\x1b[r{clear}\x1b[Hhd\r\nef\r\nnew\x1b[2;4r\x1b[S\x1b[r"
+        );
+        term(4, 4, bytes.as_bytes())
+    }
+
+    /// X49: a clear that keeps no row in history, of the whole screen or from
+    /// its top row down to the cursor, ends the line too. The `ef` drawn after
+    /// it is not the rest of `abcd`.
+    #[test]
+    fn x49_a_clear_from_the_top_row_ends_a_half_scrolled_line() {
+        for clear in [
+            "\x1b[?3h",
+            "\x1b[1;2H\r\x1b[J",
+            "\x1b[4;4H\x1b[1J",
+            "\x1b[3;1H\x1b[1J",
+            "\x1b[3;1H\x1b[1J\x1b[J",
+            "\x1b[3;1H\x1b[J\x1b[1J",
+        ] {
+            let mut t = redrawn_after(clear);
+            for cols in [4, 8] {
+                t.resize(Size::new(cols, 4));
+                let expected = ["abcd", "ef", "hd", "new"];
+                assert_eq!(lines(&t)[..4], expected, "{clear:?} at {cols}");
+            }
+        }
+    }
+
+    /// X49: a row above the region drawn again leaves the line whole, where
+    /// tmux splits it, and so does a clear of the alternate screen.
+    #[test]
+    fn x49_other_clears_leave_a_half_scrolled_line_to_be_joined() {
+        for clear in [
+            "\x1b[H\x1b[2K",
+            "\x1b[2;1H\x1b[J",
+            "\x1b[?1049h\x1b[2J\x1b[4;4H\x1b[1J\x1b[?3h\x1b[?1049l",
+        ] {
+            let t = redrawn_after(clear);
+            assert_eq!(lines(&t)[..3], ["abcdef", "hd", "new"], "{clear:?}");
         }
     }
 }
