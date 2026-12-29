@@ -71,6 +71,27 @@ fn a_window_shows_the_most_urgent_state_of_its_panes() {
 }
 
 #[test]
+fn a_finished_agent_is_more_urgent_than_a_working_one() {
+    let mut s = Scene::working("");
+    s.splits();
+    s.joins(1, "codex");
+    s.reports(SECOND_AGENT, Working);
+    s.person_leaves();
+    s.reports(AGENT, Idle);
+    let states = [
+        "list-panes",
+        "-a",
+        "-F",
+        "#{pane_agent_state} #{window_agent_state}",
+    ];
+    let listed = s.wire.command_line(OTHER, &states);
+    assert!(
+        listed.starts_with("finished finished\nworking finished\n"),
+        "{listed}"
+    );
+}
+
+#[test]
 fn an_agents_name_is_listed_as_text() {
     let mut s = Scene::outside("");
     s.joins(0, "a\\b\x1b#[fg=red]#{pane_id}");

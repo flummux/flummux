@@ -854,7 +854,7 @@ active pane is, such as `work:1.0`.
 | `window_width`, `window_height` | The window's size in cells |
 | `window_zoomed_flag` | `1` if a pane of the window is zoomed, else `0` |
 | `window_highlight_flag` | `1` if `highlight-pane` highlighted one of the window's panes while the window was not its session's active window, and no client has shown the window since; else `0`, and always `0` for the active window. The default `window-status-format` draws such a window's entry in reverse |
-| `window_agent_state` | The most urgent `pane_agent_state` among the window's panes, in the order `waiting`, `working`, `finished`, `idle`, `unknown`; empty if no agent runs in any of them |
+| `window_agent_state` | The most urgent `pane_agent_state` among the window's panes, in the order `waiting`, `finished`, `working`, `idle`, `unknown`; empty if no agent runs in any of them |
 | `pane_id` | The pane's id, `%N` |
 | `pane_index` | The pane's place in its window's layout order, from `pane-base-index` |
 | `pane_active` | `1` for the window's active pane, else `0` |

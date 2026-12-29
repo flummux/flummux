@@ -8,11 +8,11 @@ pub enum AgentState {
     /// It said that it cannot go on without the person, or it asked them
     /// something that is still open.
     Waiting,
-    /// It is busy with a task.
-    Working,
     /// It has nothing to do any more, and the person has not seen the pane
     /// since it said so.
     Finished,
+    /// It is busy with a task.
+    Working,
     /// It has nothing to do.
     Idle,
     /// It has reported nothing.
@@ -119,7 +119,7 @@ mod tests {
         states.sort();
         assert_eq!(
             states.map(AgentState::name),
-            ["waiting", "working", "finished", "idle", "unknown"]
+            ["waiting", "finished", "working", "idle", "unknown"]
         );
     }
 
