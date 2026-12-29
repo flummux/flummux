@@ -1,7 +1,7 @@
 //! What agents did, kept in memory within fixed bounds: each command and how
 //! it went, one that needs a confirmation as one entry that is replaced when
-//! the confirmation is over, how a question ended, and agents coming and
-//! going. An entry holds ids, kinds, the
+//! the confirmation is over, how a question ended, the command lines agents
+//! were refused, and agents coming and going. An entry holds ids, kinds, the
 //! agent's label and the server's own words, never what an agent sent: a
 //! failure is kept without its error, since errors quote.
 
@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use super::State;
 use crate::command::{Command, CommandKind, CommandTarget};
 use crate::model::{AgentId, PaneId};
-use crate::policy::Denied;
+use crate::policy::{CommandLineRefused, Denied};
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +41,14 @@ pub(crate) enum AgentEvent {
     QuestionEnded {
         /// How, in the server's own words, never the answer.
         how: String,
+    },
+    /// A process of its, or one that may be an agent's, was refused the
+    /// command line.
+    CommandLineRefused {
+        /// The full name of the command, if the word it sent names one.
+        command: Option<&'static str>,
+        /// Why it was refused.
+        reason: CommandLineRefused,
     },
 }
 
