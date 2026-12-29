@@ -59,13 +59,10 @@ async fn a_person_lists_what_two_agents_did() {
     assert_eq!(activity(&h, &["-a", "1"]).await, all[3..]);
     assert_eq!(activity(&h, &["-d"]).await, [KILL_DENIED, READ_DENIED]);
     assert_eq!(activity(&h, &["-d", "-a", "0"]).await, [KILL_DENIED]);
-    assert!(activity(&h, &["-a", "7"]).await.is_empty());
+    assert_eq!(activity(&h, &["-a", "7"]).await, [""; 0]);
 
-    let out = h.script(&["list-agent-activity", "-a", "x"]).await;
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(out.stdout.is_empty(), "{out:?}");
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
+        h.script_err(&["list-agent-activity", "-a", "x"]).await,
         "flummux: invalid argument \"x\" for list-agent-activity -a: expected an agent's id, such as 3\n"
     );
 }
