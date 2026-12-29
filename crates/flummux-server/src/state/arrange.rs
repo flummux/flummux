@@ -509,6 +509,7 @@ mod tests {
             Command::KillPane { pane: P1 },
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: false,
             },
         ];

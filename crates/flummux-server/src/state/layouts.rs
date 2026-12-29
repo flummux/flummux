@@ -1,5 +1,5 @@
 //! Arranging the panes of a window: preset layouts, swapping and rotating;
-//! and resolving the panes that a join names.
+//! and resolving the panes that a break or a join names.
 
 use super::State;
 use super::panes::{layout_error, set_active};
@@ -10,9 +10,9 @@ use crate::model::{Focus, PaneId, Window, WindowId};
 
 impl State {
     /// The command `arrange` stands for when it is run from `current`, with
-    /// the windows and panes it names, and the pane to swap with or to join,
-    /// resolved now, so that policy judges and a prompt names the panes that
-    /// move.
+    /// the windows and panes it names, and the pane to swap with, to break
+    /// out or to join, resolved now, so that policy judges and a prompt names
+    /// the panes that move.
     ///
     /// # Errors
     ///
@@ -60,6 +60,11 @@ impl State {
                     focus: *focus,
                 })
             }
+            Arrange::Break { source, focus } => Ok(Command::BreakPane {
+                pane: pane_at(source)?.pane,
+                to: source.as_ref().map(|_| session),
+                focus: *focus,
+            }),
             Arrange::Join {
                 source,
                 target,

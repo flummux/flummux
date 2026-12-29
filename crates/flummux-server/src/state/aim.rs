@@ -150,10 +150,6 @@ impl State {
             Binding::RenameWindow { name, .. } => {
                 return Ok(rename_action(Renaming::Window(window), name.as_ref()));
             }
-            Binding::BreakPane { focus } => Command::BreakPane {
-                pane,
-                focus: *focus,
-            },
             Binding::SendPrefix { second } => return Ok(self.prefix_action(*second, pane)),
             Binding::DisplayMessage {
                 message, overrides, ..

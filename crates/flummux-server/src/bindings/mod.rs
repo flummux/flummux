@@ -91,7 +91,7 @@ pub(crate) enum Binding {
     /// Zoom the pane a `-t` target names, or the active pane, or unzoom its
     /// window.
     ZoomPane(Option<PaneRef>),
-    /// Arrange panes: a layout, a swap, a rotation or a join.
+    /// Arrange panes: a layout, a swap, a rotation, a break or a join.
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
@@ -120,12 +120,6 @@ pub(crate) enum Binding {
         /// Its new name; `None`: ask the client for it, which only a key can
         /// do.
         name: Option<String>,
-    },
-    /// Move the active pane into a window of its own, selecting it unless
-    /// `focus` is false.
-    BreakPane {
-        /// Whether the new window becomes the active one.
-        focus: bool,
     },
     /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
     SendPrefix {
@@ -241,7 +235,6 @@ impl Binding {
             | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
             | Binding::SelectWindow(_)
             | Binding::Arrange(_)
-            | Binding::BreakPane { focus: _ }
             | Binding::SendPrefix { second: _ }
             | Binding::DisplayPanes
             | Binding::SendKeys(_)
@@ -296,7 +289,6 @@ impl Binding {
             | Binding::KillWindow(_)
             | Binding::RenameSession { .. }
             | Binding::RenameWindow { .. }
-            | Binding::BreakPane { .. }
             | Binding::SendPrefix { .. }
             | Binding::DisplayMessage { .. }
             | Binding::DisplayPanes

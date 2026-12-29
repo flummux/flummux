@@ -563,6 +563,7 @@ mod tests {
             human(1),
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: false,
             },
         );

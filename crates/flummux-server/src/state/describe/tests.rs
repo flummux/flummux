@@ -240,6 +240,7 @@ fn rows_moving() -> Vec<Row> {
         (
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: false,
             },
             vec![],
@@ -248,6 +249,7 @@ fn rows_moving() -> Vec<Row> {
         (
             Command::BreakPane {
                 pane: P1,
+                to: None,
                 focus: true,
             },
             vec![CommandKind::BreakPane, CommandKind::SelectWindow],
@@ -290,15 +292,25 @@ fn rows_moving() -> Vec<Row> {
 }
 
 fn rows_naming_a_pane() -> Vec<Row> {
-    let window = WindowId(0);
-    vec![(
-        Command::ZoomPane {
-            window,
-            pane: Some(P1),
-        },
-        vec![],
-        "zoom-pane @0 \"w\": zooms %1 (zsh), or unzooms the window if it is zoomed, and moves your focus",
-    )]
+    vec![
+        (
+            Command::ZoomPane {
+                window: WindowId(0),
+                pane: Some(P1),
+            },
+            vec![],
+            "zoom-pane @0 \"w\": zooms %1 (zsh), or unzooms the window if it is zoomed, and moves your focus",
+        ),
+        (
+            Command::BreakPane {
+                pane: P1,
+                to: Some(SessionId(0)),
+                focus: false,
+            },
+            vec![],
+            "break-pane %1 (vim) into a new window of $0; if %1 is its window's only pane, that window moves instead, and if its session is left with no window, the session ends and its clients are detached",
+        ),
+    ]
 }
 
 fn rows_killing() -> Vec<Row> {

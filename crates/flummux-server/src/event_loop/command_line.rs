@@ -171,7 +171,6 @@ impl State {
             | Binding::KillWindow(_)
             | Binding::RenameSession { .. }
             | Binding::RenameWindow { .. }
-            | Binding::BreakPane { .. }
             | Binding::SendKeys(_)
             | Binding::IfPaneCommand { .. }
             | Binding::Server(_)

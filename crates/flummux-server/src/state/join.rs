@@ -135,10 +135,11 @@ fn vanished(pane: PaneId) -> CommandError {
 #[cfg(test)]
 mod tests {
     use flummux_config::InputMode;
-    use flummux_protocol::{DetachReason, ServerMessage, Size};
+    use flummux_protocol::Size;
 
     use super::super::harness::{
-        Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, Policy, agent, denied_kind, drain, human,
+        Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, Policy, agent, denied_kind,
+        emptied_a_session, human,
     };
     use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, WindowTarget};
     use crate::model::{PaneId, SessionId, WindowId};
@@ -232,17 +233,8 @@ mod tests {
 
     #[test]
     fn join_pane_of_a_sessions_last_pane_ends_that_session() {
-        let (mut h, mut rx1) = Harness::viewing(INPUT_BACKLOG);
-        h.create(Some("b"));
-        let mut rx2 = h.client(2, 80, 24);
-        h.attach(2, Some("b")).unwrap();
-        joins(&mut h, 1, 0, Axis::LeftRight, false);
-        let detached = ServerMessage::Detached {
-            reason: DetachReason::SessionExited,
-        };
-        assert!(drain(&mut rx2).contains(&detached));
-        assert!(!drain(&mut rx1).contains(&detached));
-        assert_eq!(h.state.sessions.len(), 1);
+        let (h, outcome) = emptied_a_session(join(1, 0, Axis::LeftRight, false));
+        assert_eq!(outcome, Outcome::PaneJoined);
         assert_panes(&h, 0, [P0, P1]);
     }
 

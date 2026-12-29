@@ -1,5 +1,5 @@
-//! Opening windows, and closing them when their last pane exits or they
-//! are killed.
+//! Opening windows, breaking panes out into them, and closing them when
+//! their last pane exits or they are killed.
 
 use std::collections::BTreeSet;
 
@@ -39,33 +39,79 @@ impl State {
         })
     }
 
+    /// Moves `pane` into a new window of the session `to`, or of its own.
+    /// With `to`, a window's only pane takes its window along; without, it is
+    /// refused. Every check is made before anything changes.
     pub(super) fn break_pane(
         &mut self,
         pane: PaneId,
+        to: Option<SessionId>,
         focus: bool,
     ) -> Result<Outcome, CommandError> {
         let (loc, count) = self.laid_out(pane)?;
-        if count < 2 {
+        let alone = count < 2;
+        if alone && to.is_none() {
             return Err(CommandError::OnlyPane);
         }
-        let session = self.session(loc.session)?;
-        let session_size = session.size;
+        let to = to.unwrap_or(loc.session);
+        let session = self.session(to)?;
+        let size = session.size;
         let index = lowest_free_index(session, self.config.windows.base_index)
             .ok_or(CommandError::NoFreeWindowIndex)?;
-        let old = self
-            .window_mut(loc)
-            .ok_or(CommandError::PaneNotFound(pane))?;
-        let (taken, _) = take_out(old, pane)?;
-        let window = self.take_window_id();
-        let session = self.session_mut(loc.session)?;
-        let mut broken = Window::new(window, index, taken);
-        broken.layout.set_size(session_size);
+        if alone && to == loc.session {
+            self.reindex(loc, index, focus)?;
+            let window = loc.window;
+            return Ok(Outcome::PaneBroken { window, pane });
+        }
+        let mut broken = if alone {
+            self.window_leaving(loc)?
+        } else {
+            let old = self
+                .window_mut(loc)
+                .ok_or(CommandError::PaneNotFound(pane))?;
+            let (taken, _) = take_out(old, pane)?;
+            Window::new(self.take_window_id(), index, taken)
+        };
+        broken.index = index;
+        broken.layout.set_size(size);
+        let window = broken.id;
+        let session = self.session_mut(to)?;
         session.windows.insert(window, broken);
         if focus {
             select(session, window);
         }
         self.mark_dirty(loc.session);
+        self.mark_dirty(to);
         Ok(Outcome::PaneBroken { window, pane })
+    }
+
+    /// Gives the window at `loc` the free index `index` of its session, and
+    /// shows it if `focus`; otherwise it gives way ([`give_way`]).
+    fn reindex(&mut self, loc: PaneLoc, index: u32, focus: bool) -> Result<(), CommandError> {
+        let session = self.session_mut(loc.session)?;
+        let window = session
+            .windows
+            .get_mut(&loc.window)
+            .ok_or(CommandError::WindowNotFound(loc.window))?;
+        let old = std::mem::replace(&mut window.index, index);
+        if focus {
+            select(session, loc.window);
+        } else {
+            give_way(session, loc.window, old);
+        }
+        session.dirty = true;
+        Ok(())
+    }
+
+    /// Takes the window at `loc` out of its session for another one. If it
+    /// was shown it gives way first ([`give_way`]).
+    fn window_leaving(&mut self, loc: PaneLoc) -> Result<Window, CommandError> {
+        let gone = CommandError::WindowNotFound(loc.window);
+        let session = self.session_mut(loc.session)?;
+        if let Some(index) = session.windows.get(&loc.window).map(|w| w.index) {
+            give_way(session, loc.window, index);
+        }
+        self.take_window(loc).map(|(window, _)| window).ok_or(gone)
     }
 
     pub(super) fn select_window(
@@ -83,24 +129,40 @@ impl State {
     }
 
     /// Removes the window at `loc`, whose last pane exited or which was
-    /// killed, dropping its panes. If it was active, the session falls back
-    /// to the window used most recently that is still open, otherwise the
-    /// nearest lower index, otherwise the nearest higher one; with no windows
-    /// left the session ends. With `renumber-windows` the rest are then
-    /// renumbered from `base-index`. Returns whether it ended.
+    /// killed, dropping its panes, as [`State::take_window`] takes it out.
+    /// With `renumber-windows` the rest are then renumbered from
+    /// `base-index`. Returns whether the session ended.
     pub(super) fn remove_window(&mut self, loc: PaneLoc) -> bool {
+        let Some((_, ended)) = self.take_window(loc) else {
+            return false;
+        };
         let options = self.config.windows;
+        if options.renumber
+            && let Some(session) = self.sessions.get_mut(&loc.session)
+        {
+            renumber(session, options.base_index);
+        }
+        ended
+    }
+
+    /// Takes the window at `loc` out of its session, leaving the indices of
+    /// the rest as they are. If it was active, the session falls back to the
+    /// window used most recently that is still open, otherwise the nearest
+    /// lower index, otherwise the nearest higher one; with no windows left
+    /// the session ends. Returns the window and whether the session ended,
+    /// or `None` if there is no such window.
+    fn take_window(&mut self, loc: PaneLoc) -> Option<(Window, bool)> {
         let Some(session) = self.sessions.get_mut(&loc.session) else {
             tracing::warn!(session = %loc.session, "closing a window of a missing session");
-            return false;
+            return None;
         };
         let Some(removed) = session.windows.remove(&loc.window) else {
             tracing::warn!(window = %loc.window, "closing a missing window");
-            return false;
+            return None;
         };
         if session.windows.is_empty() {
             self.end_session(loc.session);
-            return true;
+            return Some((removed, true));
         }
         let nearest = nearest_index(session, removed.index);
         leave_focus(
@@ -109,12 +171,26 @@ impl State {
             removed.id,
             nearest,
         );
-        if options.renumber {
-            renumber(session, options.base_index);
-        }
         session.dirty = true;
-        false
+        Some((removed, false))
     }
+}
+
+/// Forgets `window`, which leaves the index `old`. If it was shown, the one
+/// used before it is, or with none the nearest below `old`, else the highest,
+/// which may be `window` itself, as in tmux.
+fn give_way(session: &mut Session, window: WindowId, old: u32) {
+    let nearest = session
+        .windows
+        .values()
+        .max_by_key(|w| (w.index < old, w.index))
+        .map(|w| w.id);
+    leave_focus(
+        &mut session.active,
+        &mut session.last_windows,
+        window,
+        nearest,
+    );
 }
 
 /// Gives the windows of `session` consecutive indices from `base`, keeping
@@ -198,7 +274,7 @@ mod tests {
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
-        agent, assert_session_ended, denied_kind, human, new_window,
+        agent, assert_session_ended, denied_kind, emptied_a_session, human, new_window,
     };
     use super::*;
     use crate::command::{Axis, CommandKind};
@@ -632,6 +708,16 @@ mod tests {
     fn break_pane(pane: u32, focus: bool) -> Command {
         Command::BreakPane {
             pane: PaneId(pane),
+            to: None,
+            focus,
+        }
+    }
+
+    /// `break-pane -s` of `%pane`, run in session `$session`.
+    fn break_into(pane: u32, session: u32, focus: bool) -> Command {
+        Command::BreakPane {
+            pane: PaneId(pane),
+            to: Some(SessionId(session)),
             focus,
         }
     }
@@ -795,6 +881,113 @@ mod tests {
             h.run(human(1), break_pane(9, true)),
             Err(CommandError::PaneNotFound(PaneId(9)))
         ));
+    }
+
+    #[test]
+    fn a_pane_breaks_into_a_window_of_another_session() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.create(Some("b"));
+        h.split(1, Axis::LeftRight, false);
+        let Ok(Outcome::PaneBroken { window, pane: P2 }) = h.run(human(1), break_into(2, 0, true))
+        else {
+            panic!("break-pane failed");
+        };
+        assert_eq!(h.session(0).active, window);
+        assert_eq!(h.window_of(1).layout.panes(), [P1]);
+        assert_eq!(h.window_of(2).layout.rect_of(P2).unwrap().cols, 80);
+    }
+
+    #[test]
+    fn a_windows_only_pane_takes_its_window_to_the_other_session() {
+        let mut h = Harness::with_options(|o| o.renumber_windows = true);
+        h.create(Some("a"));
+        h.create(Some("b"));
+        let (moved, pane) = h.new_window(1, true);
+        let (after, _) = h.new_window(1, false);
+        let rename = Command::RenameWindow {
+            window: moved,
+            name: "kept".into(),
+        };
+        h.run(human(1), rename).unwrap();
+        let outcome = h.run(human(1), break_into(pane.0, 0, false));
+        assert_eq!(
+            outcome.ok(),
+            Some(Outcome::PaneBroken {
+                window: moved,
+                pane
+            })
+        );
+        let window = h.window_of(pane.0);
+        assert_eq!((window.id, window.index, &*window.name), (moved, 1, "kept"));
+        assert!(!window.automatic);
+        assert_eq!(h.session(0).active, W0);
+        let left = &h.session(1).windows;
+        assert!(!left.contains_key(&moved));
+        assert_eq!(
+            left[&after].index, 2,
+            "a window that moves away closes nothing"
+        );
+    }
+
+    #[test]
+    fn a_windows_only_pane_takes_its_window_to_a_free_index_of_its_own_session() {
+        let mut h = Harness::with_options(|o| o.renumber_windows = true);
+        h.create(None);
+        h.new_window(0, false);
+        h.new_window(0, false);
+        for (pane, focus, order, shown) in [
+            (1, true, [(W0, 0), (W2, 2), (W1, 3)], (W1, Some(W0))),
+            (1, false, [(W0, 0), (W1, 1), (W2, 2)], (W0, None)),
+            (0, false, [(W1, 1), (W2, 2), (W0, 3)], (W0, None)),
+        ] {
+            let outcome = h.run(human(1), break_into(pane, 0, focus));
+            let (window, pane) = (WindowId(pane), PaneId(pane));
+            assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window, pane }));
+            assert_eq!(indices(&h), order);
+            assert_eq!(h.window_focus(0), shown);
+        }
+    }
+
+    #[test]
+    fn a_sessions_only_window_moves_to_a_free_index() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        for (focus, index) in [(true, 1), (false, 0)] {
+            h.run(human(1), break_into(0, 0, focus)).unwrap();
+            assert_eq!(indices(&h), [(W0, index)]);
+            assert_eq!(h.window_focus(0), (W0, None));
+        }
+    }
+
+    #[test]
+    fn a_session_whose_shown_window_moves_away_shows_the_highest_index_left() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.create(Some("b"));
+        h.new_window(1, false);
+        h.new_window(1, false);
+        h.run(human(1), break_into(1, 0, false)).unwrap();
+        assert_eq!(h.window_focus(1), (W3, None));
+    }
+
+    #[test]
+    fn breaking_out_a_sessions_last_pane_ends_that_session() {
+        let (h, outcome) = emptied_a_session(break_into(1, 0, false));
+        assert_eq!(
+            outcome,
+            Outcome::PaneBroken {
+                window: W1,
+                pane: P1
+            }
+        );
+        assert_eq!(indices(&h), [(W0, 0), (W1, 1)]);
+        assert_eq!(h.session(0).active, W0);
+    }
+
+    #[test]
+    fn an_agents_break_keeps_the_panes_session() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        h.create(Some("b"));
+        h.run(agent(7), break_pane(1, false)).unwrap();
+        assert_eq!(h.state.locate(P1).unwrap().session, SessionId(0));
     }
 
     /// `%0`, active, beside `%1`, both a person's.

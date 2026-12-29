@@ -279,7 +279,14 @@ mod tests {
             ),
             (Command::ZoomPane { window, pane: None }, Some("@0")),
             (Command::KillPane { pane }, Some("%2")),
-            (Command::BreakPane { pane, focus: false }, Some("%2")),
+            (
+                Command::BreakPane {
+                    pane,
+                    to: None,
+                    focus: false,
+                },
+                Some("%2"),
+            ),
             (
                 Command::JoinPane {
                     pane,

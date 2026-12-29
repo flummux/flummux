@@ -33,6 +33,14 @@ pub(crate) enum Arrange {
         /// Whether each pane moves one place on (`-D`) rather than back.
         down: bool,
     },
+    /// `break-pane`: move a pane into a window of its own.
+    Break {
+        /// The pane that moves, to the current session; the active pane, in
+        /// its own session, when `None`.
+        source: Option<PaneRef>,
+        /// Whether the new window becomes the active one (no `-d`).
+        focus: bool,
+    },
     /// `join-pane`: move one pane beside another.
     Join {
         /// The pane that moves; the active pane when `None`.

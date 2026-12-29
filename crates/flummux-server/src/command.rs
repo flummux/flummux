@@ -354,10 +354,15 @@ pub enum Command {
         /// The pane to close.
         pane: PaneId,
     },
-    /// Move a pane out of its window into a new window of the same session.
+    /// Move a pane out of its window into a new window. With `to`, a window's
+    /// only pane takes its window along instead, to a free index of that
+    /// session.
     BreakPane {
         /// The pane to move.
         pane: PaneId,
+        /// The session the new window is made in. `None` is the pane's own,
+        /// and then a window's only pane is refused.
+        to: Option<SessionId>,
         /// Whether the new window becomes the session's active window.
         focus: bool,
     },

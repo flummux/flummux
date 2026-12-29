@@ -116,7 +116,6 @@ fn command(
     Ok(same_named! {
         match request {
             ScrollPane => pane_id(pane), lines;
-            BreakPane => pane_id(pane), focus;
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
             NewWindow => session_id(session), command, cwd, focus;
@@ -151,6 +150,9 @@ fn command(
                 direction,
                 cells,
             } => pane_id(pane).map(|pane| resize(pane, direction, cells)),
+            AgentRequest::BreakPane { pane, focus } => {
+                pane_id(pane).map(|pane| break_out(pane, focus))
+            }
             AgentRequest::JoinPane {
                 pane,
                 beside,
@@ -210,6 +212,15 @@ fn resize(pane: PaneId, direction: PaneDirection, cells: u16) -> Command {
 /// The command that zooms `window` on its active pane, or unzooms it.
 fn zoom(window: WindowId) -> Command {
     Command::ZoomPane { window, pane: None }
+}
+
+/// The command that moves `pane` into a new window of its own session.
+fn break_out(pane: PaneId, focus: bool) -> Command {
+    Command::BreakPane {
+        pane,
+        to: None,
+        focus,
+    }
 }
 
 /// The command that moves `pane` beside the pane with id `beside`, right of

@@ -401,7 +401,7 @@ impl State {
             Command::SwapPane { pane, with, focus } => self.swap_panes(pane, with, focus),
             Command::RotateWindow { window, down } => self.rotate_window(window, down),
             Command::KillPane { pane } => self.kill_pane(pane),
-            Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
+            Command::BreakPane { pane, to, focus } => self.break_pane(pane, to, focus),
             Command::JoinPane {
                 pane,
                 beside,

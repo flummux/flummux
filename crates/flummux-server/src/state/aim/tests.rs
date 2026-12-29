@@ -554,8 +554,15 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             Command::KillPane { pane },
         ),
         (
-            Binding::BreakPane { focus: false },
-            Command::BreakPane { pane, focus: false },
+            Binding::Arrange(Arrange::Break {
+                source: None,
+                focus: false,
+            }),
+            Command::BreakPane {
+                pane,
+                to: None,
+                focus: false,
+            },
         ),
         (
             Binding::Server(ServerBinding::KillServer),

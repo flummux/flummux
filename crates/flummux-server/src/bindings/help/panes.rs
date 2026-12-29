@@ -4,9 +4,15 @@ use super::{CommandGroup, HelpText, START_DIRECTORY};
 
 pub(in crate::bindings) const BREAK_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Move the active pane into a new window",
-    usage: &["[-d]"],
-    arguments: &[("-d", "Do not select the new window")],
+    summary: "Move a pane into a new window",
+    usage: &["[-d] [-s PANE]"],
+    arguments: &[
+        ("-d", "Do not select the new window"),
+        (
+            "-s PANE",
+            "The pane to move, from any session (default: the active pane)",
+        ),
+    ],
     details: "",
 };
 

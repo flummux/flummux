@@ -354,6 +354,9 @@ fn arguments(cmd: &Command) -> Option<String> {
             count(u64::from(*cells), "cell"),
             way(*direction).0
         ),
+        Command::BreakPane {
+            to: Some(session), ..
+        } => format!(" into a new window of {}", CommandTarget::Session(*session)),
         Command::ScrollPane { lines, .. } => {
             let way = if *lines < 0 { "down" } else { "up" };
             format!(": {} {way}", count(u64::from(lines.unsigned_abs()), "line"))
@@ -511,7 +514,8 @@ fn effects(cmd: &Command) -> Vec<String> {
 
 /// What `cmd` ends besides when the pane it takes out of its window is the
 /// last there, or the window it closes is its session's last; `None` for a
-/// command that empties neither. It is said as a condition, not as what the
+/// command that empties neither. A window whose only pane `break-pane -s`
+/// names moves rather than closes. It is said as a condition, not as what the
 /// layout shows now: a pane may close, or be moved, before the person
 /// answers.
 fn empties(cmd: &Command) -> Option<String> {
@@ -519,6 +523,14 @@ fn empties(cmd: &Command) -> Option<String> {
         Command::JoinPane { pane, .. } | Command::KillPane { pane } => Some(format!(
             "; if {} is its window's only pane, that window closes, and if that was \
              its session's last window, the session ends and its clients are detached",
+            CommandTarget::Pane(*pane)
+        )),
+        Command::BreakPane {
+            pane, to: Some(_), ..
+        } => Some(format!(
+            "; if {} is its window's only pane, that window moves instead, and if \
+             its session is left with no window, the session ends and its clients \
+             are detached",
             CommandTarget::Pane(*pane)
         )),
         Command::KillWindow { window } => Some(format!(

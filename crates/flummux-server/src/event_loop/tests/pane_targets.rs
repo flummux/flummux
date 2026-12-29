@@ -82,6 +82,34 @@ fn resize_pane_zooms_the_pane_or_the_windows_active_pane_it_names() {
 }
 
 #[test]
+fn break_pane_moves_the_pane_it_names_to_the_current_session() {
+    let mut wire = scene();
+    assert_eq!(wire.run(1, &["break-pane", "-s", "%2"], Some(1)), None);
+    assert_eq!(
+        listed(&mut wire),
+        "a:0 %0 0\na:0 %3 1\nb:0 %1 1\nb:1 %2 1\n"
+    );
+    assert_eq!(shows(&mut wire, "%2", "#{window_active}"), "1");
+    assert_eq!(wire.run(1, &["breakp", "-d", "-s", "%0"], Some(1)), None);
+    assert_eq!(
+        shows(&mut wire, "%0", "#{session_name} #{window_active}"),
+        "b 0"
+    );
+}
+
+#[test]
+fn only_a_break_that_names_its_pane_moves_a_whole_window() {
+    let mut wire = scene();
+    let refused = wire.run(1, &["break-pane"], Some(1));
+    assert_eq!(refused.as_deref(), Some("can't break with only one pane"));
+    assert_eq!(wire.run(1, &["break-pane", "-s", "%1"], Some(1)), None);
+    assert_eq!(
+        listed(&mut wire),
+        "a:0 %0 0\na:0 %3 1\na:0 %2 0\nb:1 %1 1\n"
+    );
+}
+
+#[test]
 fn a_branch_names_a_pane() {
     let mut wire = scene();
     wire.run_in_every_pane("sh");
@@ -104,6 +132,7 @@ fn a_target_that_names_nothing_changes_nothing() {
         &["select-pane", "-t", "%99", "-L"],
         &["resize-pane", "-t", "%99", "-L"],
         &["resize-pane", "-t", "%99", "-Z"],
+        &["break-pane", "-s", "%99"],
     ] {
         let error = wire.run(1, line, Some(1));
         assert_eq!(error.as_deref(), Some("can't find pane: %99"), "{line:?}");

@@ -229,7 +229,11 @@ fn window_cases() -> Cases {
 }
 
 fn moving_cases() -> Cases {
-    let break_out = |focus| Command::BreakPane { pane: P0, focus };
+    let break_out = |focus| Command::BreakPane {
+        pane: P0,
+        to: None,
+        focus,
+    };
     vec![
         (break_out(false), &[Kind::BreakPane, Kind::ZoomPane]),
         (

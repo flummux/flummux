@@ -11,8 +11,8 @@ use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::TargetError;
 use super::{
-    Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
-    lex,
+    Arrange, Binding, BufferBinding, PanePattern, PaneRef, ReadBinding, SendKey, ServerBinding,
+    Template, lex,
 };
 use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
@@ -432,7 +432,12 @@ const SPECS: [Spec; 35] = [
         "breakp",
         Spec {
             switches: &["-d"],
-            ..fixed("break-pane", &help::panes::BREAK_PANE, build_break)
+            valued: &["-s"],
+            ..plain(
+                "break-pane",
+                &help::panes::BREAK_PANE,
+                Build::Fallible(build_break),
+            )
         },
     ),
     joining("join-pane", "joinp"),
@@ -658,18 +663,19 @@ fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
 /// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
 fn build_join(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     Ok(Binding::Arrange(Arrange::Join {
-        source: scanned.value("-s").map(str::parse).transpose()?,
+        source: source(scanned)?,
         target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
     }))
 }
 
-/// `break-pane [-d]`.
-fn build_break(scanned: &Scanned) -> Binding {
-    Binding::BreakPane {
+/// `break-pane [-d] [-s PANE]`.
+fn build_break(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    Ok(Binding::Arrange(Arrange::Break {
+        source: source(scanned)?,
         focus: !scanned.has("-d"),
-    }
+    }))
 }
 
 /// `select-window -t WINDOW`.
@@ -859,6 +865,11 @@ fn format_at(
         .value(flag)
         .map(|text| Format::parse_in(text, scope, spec.name, scanned.environment.as_ref()))
         .transpose()
+}
+
+/// The pane the `-s` value given to a command names.
+fn source(scanned: &Scanned) -> Result<Option<PaneRef>, TargetError> {
+    scanned.value("-s").map(str::parse).transpose()
 }
 
 /// The `-t` value given to a command, parsed as the target `T`.
@@ -1074,8 +1085,6 @@ mod tests {
                 "kill-pane -t %3",
                 Binding::KillPane(Some(PaneRef::Id(PaneId(3)))),
             ),
-            ("break-pane", Binding::BreakPane { focus: true }),
-            ("break-pane -d", Binding::BreakPane { focus: false }),
             ("send-prefix", Binding::SendPrefix { second: false }),
             ("send-prefix -2", Binding::SendPrefix { second: true }),
             ("source-file", source(None)),
@@ -1136,6 +1145,21 @@ mod tests {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
         }
         assert!(parse_command("resize-pane -R 5 -t %3").is_err());
+    }
+
+    #[test]
+    fn parses_break_pane() {
+        let table = [
+            ("break-pane", None, true),
+            ("break-pane -d", None, false),
+            ("breakp -d -s %3", Some(by_id(3)), false),
+        ];
+        for (line, source, focus) in table {
+            let binding = Binding::Arrange(Arrange::Break { source, focus });
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+        let missing = parse_command("break-pane -s").unwrap_err();
+        assert_eq!(missing.to_string(), "break-pane needs -s");
     }
 
     #[test]

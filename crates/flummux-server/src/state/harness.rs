@@ -976,6 +976,24 @@ pub(super) fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
     assert!(h.state.sessions.is_empty());
 }
 
+/// Client 1 viewing `$0`, which holds `%0`, once a person has run `cmd`,
+/// which takes `%1` out of session `b`, where client 2 was; and what `cmd`
+/// did. Asserts that `b` ended, and client 2 alone was told so.
+pub(super) fn emptied_a_session(cmd: Command) -> (Harness, Outcome) {
+    let (mut h, mut rx1) = Harness::viewing(INPUT_BACKLOG);
+    h.create(Some("b"));
+    let mut rx2 = h.client(2, 80, 24);
+    h.attach(2, Some("b")).unwrap();
+    let outcome = h.run(human(1), cmd).unwrap();
+    let detached = ServerMessage::Detached {
+        reason: DetachReason::SessionExited,
+    };
+    assert!(drain(&mut rx2).contains(&detached));
+    assert!(!drain(&mut rx1).contains(&detached));
+    assert_eq!(h.state.sessions.len(), 1);
+    (h, outcome)
+}
+
 /// Asserts that the command line `cli`, owed `%1`'s start by
 /// [`Harness::owing_a_start`], was told once that `%1` closed before its
 /// process started, that nothing is left pending, and that the start, when

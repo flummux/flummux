@@ -573,6 +573,7 @@ mod tests {
     fn break_pane(focus: bool) -> Command {
         Command::BreakPane {
             pane: PaneId(0),
+            to: None,
             focus,
         }
     }

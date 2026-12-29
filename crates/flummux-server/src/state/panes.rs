@@ -649,6 +649,7 @@ mod tests {
         };
         let break_out = Command::BreakPane {
             pane: unknown,
+            to: None,
             focus: false,
         };
         for cmd in [kill(9), scroll(9, 1), resize, break_out] {

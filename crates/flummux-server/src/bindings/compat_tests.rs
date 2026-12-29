@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::lex::quote;
 use super::parse::{CommandLineError, parse_args, parse_command, words as strings};
-use super::{Binding, PanePattern, SendKey, ServerBinding, TargetError, display};
+use super::{Arrange, Binding, PanePattern, SendKey, ServerBinding, TargetError, display};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -54,7 +54,13 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         ("resize-pane -D 5", Binding::resizing(Direction::Down, 5)),
         ("resize-pane -L 5", Binding::resizing(Direction::Left, 5)),
         ("resize-pane -U", Binding::resizing(Direction::Up, 1)),
-        ("break-pane -d", Binding::BreakPane { focus: false }),
+        (
+            "break-pane -d",
+            Binding::Arrange(Arrange::Break {
+                source: None,
+                focus: false,
+            }),
+        ),
         ("killp", Binding::KillPane(None)),
         ("select-pane -l", Binding::stepping(PaneTarget::Last)),
         ("send-prefix -2", Binding::SendPrefix { second: true }),
