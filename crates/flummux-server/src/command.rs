@@ -22,7 +22,7 @@ pub use outcome::{Ask, CommandError, Outcome};
 pub use question::{Choice, QuestionText};
 pub(crate) use question::{QuestionError, check_question_id, question_lasts, question_wait};
 pub(crate) use rows::InSession;
-pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
+pub use rows::{AgentRow, BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use tree::TreeOptions;
 #[cfg(test)]

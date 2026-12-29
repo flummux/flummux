@@ -72,7 +72,7 @@ impl State {
             withdrawn: VecDeque::new(),
         });
         if let Some(pane) = origin_pane {
-            self.agent_came(pane);
+            self.seats_changed(pane);
         }
         Ok(id)
     }

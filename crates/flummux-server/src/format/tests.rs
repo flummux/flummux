@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use flummux_protocol::{Attrs, Color, Size, Style};
 
 use super::*;
-use crate::command::{PaneRow, SessionRow, WindowRow};
-use crate::model::{PaneExit, PaneId, SessionId, WindowId};
+use crate::command::{AgentRow, PaneRow, SessionRow, WindowRow};
+use crate::model::{AgentState, PaneExit, PaneId, SessionId, WindowId};
 use crate::render::MESSAGE_STYLE;
 
 pub(super) fn sample() -> PaneRow {
@@ -28,6 +28,7 @@ pub(super) fn sample() -> PaneRow {
             highlighted: false,
             panes: 3,
             size: Size { cols: 80, rows: 24 },
+            agent_state: Some(AgentState::Working),
         },
         id: PaneId(5),
         index: 1,
@@ -39,6 +40,11 @@ pub(super) fn sample() -> PaneRow {
         history: 7,
         title: "t\x1b".into(),
         owner: None,
+        agent: Some(AgentRow {
+            label: "claude".into(),
+            state: AgentState::Waiting,
+            since: 1_700_000_100,
+        }),
         exit: None,
     }
 }
@@ -201,6 +207,7 @@ fn every_variable_has_its_value() {
         ("window_height", "24"),
         ("window_zoomed_flag", "1"),
         ("window_highlight_flag", "0"),
+        ("window_agent_state", "working"),
         ("pane_id", "%5"),
         ("pane_index", "1"),
         ("pane_active", "1"),
@@ -214,6 +221,9 @@ fn every_variable_has_its_value() {
         ("pane_dead", "0"),
         ("pane_dead_status", ""),
         ("pane_dead_signal", ""),
+        ("pane_agent", "claude"),
+        ("pane_agent_state", "waiting"),
+        ("pane_agent_since", "1700000100"),
     ];
     let expected: Vec<(&str, &str)> = expected
         .into_iter()

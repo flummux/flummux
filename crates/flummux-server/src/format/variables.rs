@@ -61,6 +61,7 @@ variables! {
     WindowHeight => "window_height", Window;
     WindowZoomedFlag => "window_zoomed_flag", Window;
     WindowHighlightFlag => "window_highlight_flag", Window;
+    WindowAgentState => "window_agent_state", Window;
     PaneId => "pane_id", Pane;
     PaneIndex => "pane_index", Pane;
     PaneActive => "pane_active", Pane;
@@ -74,6 +75,9 @@ variables! {
     PaneDead => "pane_dead", Pane;
     PaneDeadStatus => "pane_dead_status", Pane;
     PaneDeadSignal => "pane_dead_signal", Pane;
+    PaneAgent => "pane_agent", Pane;
+    PaneAgentState => "pane_agent_state", Pane;
+    PaneAgentSince => "pane_agent_since", Pane;
     Host => "host", Session;
     HostShort => "host_short", Session;
 }

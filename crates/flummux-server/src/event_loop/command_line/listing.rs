@@ -168,6 +168,7 @@ mod tests {
             highlighted: false,
             panes: 1,
             size: Size::new(80, 24),
+            agent_state: None,
         }
     }
 
@@ -184,6 +185,7 @@ mod tests {
             history: 3,
             title: String::new(),
             owner: None,
+            agent: None,
             exit: None,
         }
     }

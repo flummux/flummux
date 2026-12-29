@@ -2,9 +2,9 @@
 
 use flummux_protocol::ReportedState;
 
-/// What is shown of the agent in a pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AgentState {
+/// What is shown of the agent in a pane, from the most to the least urgent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AgentState {
     /// It said that it cannot go on without the person, or it asked them
     /// something that is still open.
     Waiting,
@@ -19,9 +19,25 @@ pub(crate) enum AgentState {
     Unknown,
 }
 
+impl AgentState {
+    /// The name a format gives it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            AgentState::Waiting => "waiting",
+            AgentState::Working => "working",
+            AgentState::Finished => "finished",
+            AgentState::Idle => "idle",
+            AgentState::Unknown => "unknown",
+        }
+    }
+}
+
 /// The agent in a pane: what it reported, what is shown of it, since when.
 /// Several connections can be this one agent.
 pub(crate) struct PaneAgent {
+    /// The label of the connection made first of those still there, empty if
+    /// it gave no name.
+    pub(crate) label: String,
     /// The last report of any of its connections.
     reported: Option<ReportedState>,
     /// Whether it went from working or waiting to idle and the person has not
@@ -34,9 +50,10 @@ pub(crate) struct PaneAgent {
 }
 
 impl PaneAgent {
-    /// An agent that came at `now` and has reported nothing.
+    /// An agent that came at `now`, has no label yet and has reported nothing.
     pub(crate) fn new(now: u64) -> PaneAgent {
         PaneAgent {
+            label: String::new(),
             reported: None,
             unseen: false,
             shown: AgentState::Unknown,
@@ -86,7 +103,6 @@ impl PaneAgent {
     }
 
     /// When the state shown last changed, in Unix seconds.
-    #[cfg(test)]
     pub(crate) fn since(&self) -> u64 {
         self.since
     }
@@ -95,6 +111,17 @@ impl PaneAgent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_states_go_from_the_most_to_the_least_urgent() {
+        use AgentState::{Finished, Idle, Unknown, Waiting, Working};
+        let mut states = [Unknown, Idle, Finished, Working, Waiting];
+        states.sort();
+        assert_eq!(
+            states.map(AgentState::name),
+            ["waiting", "working", "finished", "idle", "unknown"]
+        );
+    }
 
     #[test]
     fn a_clock_that_goes_back_is_no_error() {

@@ -37,23 +37,24 @@ impl State {
         Ok(Outcome::StateReported)
     }
 
-    /// Gives `pane` an agent, unless it has one already.
-    pub(super) fn agent_came(&mut self, pane: PaneId) {
+    /// Keeps the agent of `pane` in step with the connected agents that were
+    /// started there: one comes with the first of them and goes with the
+    /// last, with its state, and in between it has the label of the one
+    /// connected longest.
+    pub(super) fn seats_changed(&mut self, pane: PaneId) {
         let now = self.clock.unix_seconds();
-        if let Some(pane) = self.pane_mut(pane) {
-            pane.agent.get_or_insert_with(|| PaneAgent::new(now));
-        }
-    }
-
-    /// Takes the agent of `pane` away, with its state, if no agent that is
-    /// still connected was started there.
-    pub(super) fn agent_left(&mut self, pane: PaneId) {
-        if self.seats().any(|seat| seat.origin_pane == Some(pane)) {
+        let started_there = self.seats().filter(|seat| seat.origin_pane == Some(pane));
+        let label = started_there
+            .min_by_key(|seat| seat.id)
+            .map(|seat| seat.label.clone());
+        let Some(pane) = self.pane_mut(pane) else {
             return;
-        }
-        if let Some(pane) = self.pane_mut(pane) {
+        };
+        let Some(label) = label else {
             pane.agent = None;
-        }
+            return;
+        };
+        pane.agent.get_or_insert_with(|| PaneAgent::new(now)).label = label;
     }
 
     /// Works out the state shown of the agent in each pane that has one, and

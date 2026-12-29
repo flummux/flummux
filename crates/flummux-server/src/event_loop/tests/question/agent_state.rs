@@ -1,5 +1,7 @@
 //! The state an agent reports for the pane it runs in, and what is shown.
 
+mod formats;
+
 use flummux_protocol::ReportedState::{self, Idle, Waiting, Working};
 
 use super::*;

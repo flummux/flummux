@@ -511,7 +511,7 @@ impl State {
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
             self.drop_questions(seat.id);
             if let Some(pane) = seat.origin_pane {
-                self.agent_left(pane);
+                self.seats_changed(pane);
             }
         }
         self.settle_gone(id);

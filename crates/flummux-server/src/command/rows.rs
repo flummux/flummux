@@ -4,7 +4,7 @@
 use flummux_protocol::Size;
 
 use crate::format::{Format, Variable};
-use crate::model::{AgentId, PaneExit, PaneId, SessionId, WindowId};
+use crate::model::{AgentId, AgentState, PaneExit, PaneId, SessionId, WindowId};
 
 /// The fields of a [`PaneRow`] that cost system calls for each pane, which a
 /// pane listing fills in only when asked. Every other field is read from
@@ -93,6 +93,22 @@ pub struct WindowRow {
     pub panes: usize,
     /// The window's layout size.
     pub size: Size,
+    /// The most urgent state of the agents in the window's panes; `None` when
+    /// no pane has one.
+    pub agent_state: Option<AgentState>,
+}
+
+/// The agent that runs in a pane, as a listing describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRow {
+    /// Its label, made from the name its MCP client gave and empty if that
+    /// gave none; with several agents in the pane, that of the one connected
+    /// longest.
+    pub label: String,
+    /// The state shown of it.
+    pub state: AgentState,
+    /// When that state began, in whole seconds since the Unix epoch.
+    pub since: u64,
 }
 
 /// One pane, as a listing describes it.
@@ -124,6 +140,9 @@ pub struct PaneRow {
     pub title: String,
     /// The agent that created the pane; `None` for a person's pane.
     pub owner: Option<AgentId>,
+    /// The agent that runs in the pane, unlike [`PaneRow::owner`], which
+    /// created it; `None` when none does.
+    pub agent: Option<AgentRow>,
     /// How the pane's process ended, once it has and `remain-on-exit` kept
     /// the pane; `None` while it runs or starts.
     pub exit: Option<PaneExit>,

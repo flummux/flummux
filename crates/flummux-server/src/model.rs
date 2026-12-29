@@ -29,8 +29,7 @@ mod pane_agent;
 mod recent;
 
 pub(crate) use history::History;
-#[cfg(test)]
-pub(crate) use pane_agent::AgentState;
+pub use pane_agent::AgentState;
 pub(crate) use pane_agent::PaneAgent;
 pub(crate) use recent::{RecentOutput, Since};
 

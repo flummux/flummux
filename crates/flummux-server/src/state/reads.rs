@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use super::State;
 use crate::command::{
-    CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
+    AgentRow, CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
+    WindowScope,
 };
 use crate::format::{Budget, Context, Format, MAX_STEPS};
-use crate::model::{PaneId, Session, SessionId, Window, WindowId};
+use crate::model::{PaneAgent, PaneId, Session, SessionId, Window, WindowId};
 use crate::pty::ProcessProbe;
 
 /// The most rows one listing may have. It bounds how long a listing holds
@@ -305,6 +306,7 @@ pub(in crate::state) fn window_row(
     session: &Session,
     window: &Window,
 ) -> WindowRow {
+    let agents = window.panes.values().filter_map(|pane| pane.agent.as_ref());
     WindowRow {
         session: session_row.clone(),
         id: window.id,
@@ -316,6 +318,7 @@ pub(in crate::state) fn window_row(
         highlighted: window.highlighted && session.active != window.id,
         panes: window.panes.len(),
         size: window.layout.size(),
+        agent_state: agents.map(PaneAgent::shown).min(),
     }
 }
 
@@ -348,6 +351,11 @@ pub(in crate::state) fn pane_rows(
                 history: pane.screen.scroll_position().1,
                 title: pane.screen.title().to_owned(),
                 owner: pane.owner,
+                agent: pane.agent.as_ref().map(|agent| AgentRow {
+                    label: agent.label.clone(),
+                    state: agent.shown(),
+                    since: agent.since(),
+                }),
                 exit: pane.exit(),
             };
             fill_costly(&mut row, probe, fields);
