@@ -482,8 +482,8 @@ a command line:
 
 | Command line | Meaning |
 |---|---|
-| `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
-| `new-window [-c DIR]` | Open a window. `-c DIR` sets the directory it starts in (see below) |
+| `detach-client [-s SESSION]` (`detach`) | Detach this client, or with `-s` every client of `SESSION` (see [Targets](#targets)), which may have none. Each prints `[detached (from session NAME)]`, the session it was in, by its name then. From the command line without `-s`, see [The command line](#the-command-line) |
+| `new-window [-d] [-c DIR] [-t WINDOW] [COMMAND...]` (`neww`) | Open a window and select it; `-d` does not select it. `-t` says where it goes (see [Targets](#targets)): a session, for its lowest free index, or an index, which no window may have yet. Without it, the current session. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
 | `send-keys -X [-N COUNT] [-t PANE] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on `PANE` (see [Targets](#targets)), or the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] [-t PANE] KEY…` (`send`) | Type into `PANE`, or the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
@@ -553,8 +553,9 @@ directory. `PWD` in a pane is the directory it really started in.
 `-c DIR` of `new-window`, `split-window` and `respawn-pane` is a
 [format](#formats), expanded when the command runs: `-c "#{pane_current_path}"`
 starts in the directory the pane is in now. It is expanded against the pane that
-is split or respawned, and for `new-window` against the active pane; tmux uses
-the active pane for all three. The result must be an absolute path, since the
+is split or respawned, and for `new-window` against the active pane, with `-t`
+that of the session the window opens in; tmux uses the active pane for all
+three. The result must be an absolute path, since the
 server does not know the directory you typed the command in. If it is empty, as
 when the pane's directory cannot be read, the command starts where it would
 without `-c`. Values are used as they are, without the escapes a listing prints.
@@ -807,6 +808,13 @@ number (`3`, `=3`) in a window or pane target is first a window index of the
 current session, then a session name. So `select-window -t 3` selects window 3,
 though sessions are named `0`, `1`, `2` by default. `flummux attach -t` takes a
 session target only.
+
+`new-window -t` takes a window target too, but as the place for a new window
+rather than a window that exists. `SESSION` and `SESSION:` mean the lowest free
+index of that session. `INDEX`, `:INDEX` and `SESSION:INDEX` mean that index,
+which must be free: if a window has it, the command fails with `create window
+failed: index 3 in use`. A bare number is always an index of the current
+session here, never a session's name.
 
 Differences from tmux:
 
@@ -2655,7 +2663,7 @@ If the server accepts the connection but does not greet the client within 5
 seconds, the command is not run and fails with `the server on PATH did not
 answer within 5 seconds` (see [The basics](config-guide.md#the-basics) for what
 to do). Once greeted, the client waits for the command, however long it takes.
-`detach-client`, `send-prefix` and `switch-client -T` are refused. A command
+`send-prefix` and `switch-client -T` are refused. A command
 that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and
 the wheel are uses, and so is attaching, being moved to the session or being
@@ -2669,8 +2677,15 @@ has one). `switch-client -t` looks in the session the command runs in (the
 session of `$FLUMMUX_PANE`, else the one you created or attached to last),
 whichever session `-t` names, and so does `next-agent`. These five,
 `display-message` with `-p` excepted, fail with `no client attached` if the
-session they look in has no client. A key always acts on the client that pressed
-it. `flummux kill-server` stops the server even
+session they look in has no client. `detach-client` without `-s` looks in the
+session the command runs in too, but if that has no client it takes the one used
+most recently in any session, as tmux does. `detach-client -s` detaches every
+client of the session it names, and does nothing if that has none while another
+session has one. With or without `-s`, `detach-client` fails with `no client
+attached` when the server has no client at all. `-s` with a session that does
+not exist fails with `can't find session: NAME`, where tmux says nothing and
+succeeds. A key always acts on the client that pressed it, except
+`detach-client -s`. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and

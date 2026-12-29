@@ -155,6 +155,16 @@ mod tests {
                 Some("client 3"),
             ),
             (
+                Command::NewWindow {
+                    session: SessionId(1),
+                    index: None,
+                    command: None,
+                    cwd: None,
+                    focus: false,
+                },
+                Some("$1"),
+            ),
+            (
                 Command::DisplayMessage {
                     client,
                     text: String::new().into(),
@@ -247,15 +257,6 @@ mod tests {
                     focus: false,
                 },
                 Some("%2"),
-            ),
-            (
-                Command::NewWindow {
-                    session,
-                    command: None,
-                    cwd: None,
-                    focus: false,
-                },
-                Some("$1"),
             ),
             (
                 Command::SelectWindow {

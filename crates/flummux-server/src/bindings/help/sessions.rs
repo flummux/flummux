@@ -36,10 +36,11 @@ pub(in crate::bindings) const CHOOSE_TREE: HelpText = HelpText {
 
 pub(in crate::bindings) const DETACH_CLIENT: HelpText = HelpText {
     group: CommandGroup::Sessions,
-    summary: "Detach the client that presses the key",
-    usage: &[""],
-    arguments: &[],
-    details: "Only for a key: it is refused from the command line.",
+    summary: "Detach a client, or every client of a session",
+    usage: &["[-s SESSION]"],
+    arguments: &[("-s SESSION", "Detach every client of this session")],
+    details: "Without -s, a key detaches the client that pressed it. The command line\n\
+        detaches the one used last in the current session, or in any if it has none.",
 };
 
 pub(in crate::bindings) const DISPLAY_MESSAGE: HelpText = HelpText {

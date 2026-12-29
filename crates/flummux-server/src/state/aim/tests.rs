@@ -172,7 +172,7 @@ fn a_binding_without_a_target_keeps_its_focus() {
     for binding in [
         Binding::KillPane(None),
         Binding::ZoomPane(None),
-        Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
+        Binding::opening_a_window(),
         respawn(None),
     ] {
         let aimed = h.state.aim(&binding, current);
@@ -483,9 +483,10 @@ fn family_rows(session: SessionId, window: WindowId, pane: PaneId) -> Vec<(Bindi
             Command::RotateWindow { window, down: true },
         ),
         (
-            Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
+            Binding::opening_a_window(),
             Command::NewWindow {
                 session,
+                index: None,
                 command: None,
                 cwd: None,
                 focus: true,
@@ -508,7 +509,7 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
     let mut table = vec![
         (
-            Binding::Detach,
+            Binding::Detach(None),
             Command::DetachClient {
                 client: ClientId(9),
                 from: None,

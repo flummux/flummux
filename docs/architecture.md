@@ -151,12 +151,8 @@ Consequences:
   (`has-session`, `if-pane-command`). These differences remain.
 
   Only an agent can:
-  - open a window in a session it names, with a command, without selecting it
-    (#314): a person's `new-window` takes only `-c`;
   - get back the id of the pane or window that `split-window`, `new-window` or
     `break-pane` creates: a person's commands print nothing;
-  - detach every client of a session: a person's `detach-client` is for keys
-    only and detaches the client that pressed the key;
   - show a message on every client of a session: a person's `display-message`
     reaches one client;
   - wait for a pane's output (`wait-for-output`);
@@ -167,8 +163,11 @@ Consequences:
   Only a person can:
   - use copy mode (`copy-mode`, `send-keys -X`);
   - move a client to another session (`switch-client -t`);
+  - detach one client (`detach-client`): an agent's `detach-client` detaches
+    every client of a session;
   - move a pane into a new window of another session (`break-pane -s`): an
     agent's `break-pane` keeps the pane's session;
+  - choose the index a new window gets (`new-window -t SESSION:INDEX`);
   - use a session if it exists and create it if not, in one step (`new -A`);
   - go back to the window used before (`last-window`): an agent's listing does
     not say which it was;
@@ -206,11 +205,11 @@ run; `state/aim.rs` turns a binding into what it does, for a key, a command line
 and a `choose-tree` template alike: a command to run, several to run in order, a
 question to ask the person, or nothing. That conversion names every binding, so
 one that is left out does not compile, and a caller that cannot ask reports an
-error. The `-t` target of a binding, what it prints and the
-client a command line runs it for are
-decided the same way, since a binding left out of those would act on the wrong
-thing or show nothing, without an error. The target is decided for each variant
-of a group with a type of its own too, such as the paste buffer commands.
+error. The target of a binding (its `-t`, or the `-s` of `detach-client`), what
+it prints and the client a command line runs it for are decided the same way,
+since a binding left out of those would act on the wrong thing or show nothing,
+without an error. The target is decided for each variant of a group with a type
+of its own too, such as the paste buffer commands.
 The server asks
 `State::taker` what takes the client's keys now (`Taker`: the pane, a dead pane
 a key closes, the pane numbers, a box, or nobody in the pause after a question
@@ -268,13 +267,14 @@ client of.
 
 A command line has no client of its own, so one that acts on a client takes the
 client used most recently of those attached to the session it looks in:
-`State::latest_client_of`, the one rule for every such command. It reads the
-stamp (`ClientEntry::touched`) that `window-size = "latest"` and the
-confirmation prompt read, so the three agree on which client was used last. A
-client may have moved, and its session may have been renamed, since it
-attached, so the server sends the session's name with a requested detach
-(`DetachReason::Requested`, protocol 16) for the client to print as it exits.
-The client keeps no session name.
+`State::latest_client_of`, the one rule for every such command, except that
+`detach-client` without `-s` falls back to the client used last in any session,
+as in tmux. It reads the stamp (`ClientEntry::touched`) that
+`window-size = "latest"` and the confirmation prompt read, so the three agree on
+which client was used last. A client may have moved, and its session may have
+been renamed, since it attached, so the server sends the session's name with a
+requested detach (`DetachReason::Requested`, protocol 16) for the client to
+print as it exits. The client keeps no session name.
 
 Each session keeps the wall-clock second it was last used in
 (`Session::activity`), which the format variable `session_activity` shows. It

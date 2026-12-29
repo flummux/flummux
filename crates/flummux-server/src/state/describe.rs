@@ -140,7 +140,6 @@ impl State {
                 let spawned = spawn(command.as_deref(), cwd.as_deref());
                 format!(" with a new pane {}{spawned}", side(*axis).0)
             }
-            Command::NewWindow { command, cwd, .. } => spawn(command.as_deref(), cwd.as_deref()),
             Command::RespawnPane {
                 pane,
                 kill,
@@ -343,10 +342,16 @@ fn message_flags(overrides: &MessageOverrides) -> String {
     [kind, position, lasts].into_iter().flatten().collect()
 }
 
-/// The numbers and bounds `cmd` carries, in words, for a command whose
-/// detail needs nothing of the state; `None` for any other.
+/// What `cmd` carries, in words, for a command whose detail needs nothing of
+/// the state; `None` for any other.
 fn arguments(cmd: &Command) -> Option<String> {
     let text = match cmd {
+        Command::NewWindow {
+            index,
+            command,
+            cwd,
+            ..
+        } => placed(*index, &spawn(command.as_deref(), cwd.as_deref())),
         Command::ResizePane {
             direction, cells, ..
         } => format!(
@@ -417,6 +422,13 @@ fn arguments(cmd: &Command) -> Option<String> {
         _ => return buffer_detail(cmd),
     };
     Some(text)
+}
+
+/// The index a new window is asked to take, if one is, then what it runs,
+/// `spawned`.
+fn placed(index: Option<u32>, spawned: &str) -> String {
+    let place = index.map(|index| format!(" at index {index}"));
+    format!("{}{spawned}", place.unwrap_or_default())
 }
 
 /// The `-N` flag of a copy-mode command run `count` times; nothing for

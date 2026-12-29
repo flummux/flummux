@@ -593,6 +593,7 @@ mod tests {
     fn new_window(focus: bool) -> Command {
         Command::NewWindow {
             session: SessionId(0),
+            index: None,
             command: None,
             cwd: None,
             focus,

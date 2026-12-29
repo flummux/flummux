@@ -4,6 +4,7 @@ use flummux_protocol::{AgentReply, AgentRequest, ReportedState};
 
 use super::wire::Wire;
 use super::*;
+use crate::testing::config_from;
 
 /// Clients 1 and 2 attached to `w` (`$0`, pane 0), client 2 connected last
 /// though client 1 typed last; client 3 attached to `b` (`$1`, pane 1);
@@ -20,6 +21,14 @@ fn viewers() -> Wire {
     for n in 1..=4 {
         wire.queued(n);
     }
+    wire
+}
+
+/// [`viewers`] with `destroy-unattached` on for `w`.
+fn viewers_of_a_session_that_ends_with_them() -> Wire {
+    let mut wire = viewers();
+    let on = ["set-option", "destroy-unattached", "on"];
+    assert_eq!(wire.run(4, &on, Some(0)), None);
     wire
 }
 
@@ -146,9 +155,7 @@ fn switch_client_names_a_missing_session_before_a_missing_client() {
 
 #[test]
 fn switch_client_ends_a_destroy_unattached_session_when_its_last_client_leaves() {
-    let mut wire = viewers();
-    let on = ["set-option", "destroy-unattached", "on"];
-    assert_eq!(wire.run(4, &on, Some(0)), None);
+    let mut wire = viewers_of_a_session_that_ends_with_them();
     let w_alive = |wire: &Wire| wire.state.focus_of_pane(PaneId(0)).is_some();
     let to_b = ["switch-client", "-t", "b"];
     assert_eq!(wire.run(4, &to_b, Some(0)), None);
@@ -166,6 +173,73 @@ fn switch_client_ends_a_destroy_unattached_session_when_its_last_client_leaves()
         let told = wire.queued(n);
         let detached = |msg: &ServerMessage| matches!(msg, ServerMessage::Detached { .. });
         assert!(!told.iter().any(detached), "client {n}: {told:?}");
+    }
+}
+
+/// `detach-client` with `args`, run by client 4 in `pane`: its error, if any.
+fn detach(wire: &mut Wire, args: &[&str], pane: u32) -> Option<String> {
+    let line: Vec<&str> = ["detach-client"].iter().chain(args).copied().collect();
+    wire.run(4, &line, Some(pane))
+}
+
+#[test]
+fn detach_client_s_detaches_every_client_of_the_session_it_names() {
+    for session in ["w", "=w", "$0"] {
+        let mut wire = viewers();
+        assert_eq!(detach(&mut wire, &["-s", session], 1), None);
+        assert_eq!(shown_sessions(&wire), [None, None, Some(1)], "{session}");
+        wire.assert_detached_from("w", &[1, 2]);
+        assert_eq!(wire.shown(3).1, None);
+    }
+}
+
+#[test]
+fn detach_client_s_of_a_session_nobody_shows_detaches_nobody() {
+    let mut wire = viewers();
+    wire.request(4, new_detached("idle"));
+    wire.state.start_queued_panes();
+    wire.queued(4);
+    assert_eq!(detach(&mut wire, &["-s", "idle"], 0), None);
+    let missing = detach(&mut wire, &["-s", "nope"], 0);
+    assert_eq!(missing.as_deref(), Some("can't find session: nope"));
+    assert_eq!(shown_sessions(&wire), [Some(0), Some(0), Some(1)]);
+}
+
+#[test]
+fn detach_client_takes_the_client_used_last_in_the_panes_session_then_in_any() {
+    let mut wire = viewers();
+    for left in [
+        [None, Some(0), Some(1)],
+        [None, None, Some(1)],
+        [None, None, None],
+    ] {
+        assert_eq!(detach(&mut wire, &[], 0), None);
+        assert_eq!(shown_sessions(&wire), left);
+    }
+    for args in [&[][..], &["-s", "w"]] {
+        let none_left = detach(&mut wire, args, 0);
+        assert_eq!(none_left.as_deref(), Some("no client attached"), "{args:?}");
+    }
+    let missing = detach(&mut wire, &["-s", "nope"], 0);
+    assert_eq!(missing.as_deref(), Some("can't find session: nope"));
+}
+
+#[test]
+fn detach_client_s_ends_a_destroy_unattached_session() {
+    let mut wire = viewers_of_a_session_that_ends_with_them();
+    assert_eq!(detach(&mut wire, &["-s", "w"], 0), None);
+    assert!(wire.state.focus_of_pane(PaneId(0)).is_none());
+    wire.assert_detached_from("w", &[1, 2]);
+}
+
+#[test]
+fn a_key_detaches_every_client_of_the_session_it_names() {
+    let bound = "[bindings]\nb = \"detach-client -s b\"\nw = \"detach-client -s w\"\n";
+    let mut wire = viewers();
+    wire.state.apply_config(config_from(bound));
+    for (key, left) in [(b"\x02b", [Some(0), Some(0), None]), (b"\x02w", [None; 3])] {
+        wire.request(1, ClientMessage::Input(key.to_vec()));
+        assert_eq!(shown_sessions(&wire), left);
     }
 }
 

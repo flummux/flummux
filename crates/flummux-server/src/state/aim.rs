@@ -1,7 +1,7 @@
 //! From a binding to what it does, which is a command to run, several to run
 //! in order, a question to ask or nothing: the branch of an
-//! `if-pane-command`, the focus a `-t` target names, and the one conversion
-//! that names every binding. All of it is read from the state on the human's
+//! `if-pane-command`, the focus a target names, and the one conversion that
+//! names every binding. All of it is read from the state on the human's
 //! behalf. Key presses, command lines and `choose-tree` templates all come
 //! through here.
 
@@ -10,7 +10,7 @@ use super::prompt::rename_command;
 use crate::bindings::{Binding, BindingAction, BindingTarget, SendKey, send_keys_command};
 use crate::command::{Command, CommandError, DisplayText, PaneTarget, Requester, WindowTarget};
 use crate::floating::Renaming;
-use crate::model::{Focus, PaneId};
+use crate::model::{Focus, PaneId, SessionId};
 
 impl State {
     /// The name of the process in `pane`'s foreground or, when that cannot be
@@ -48,8 +48,9 @@ impl State {
     }
 
     /// Where `binding` acts when it is run from `current`: the focus its
-    /// `-t` target names, or `current` for a binding without one and for an
-    /// [`Arrange`](crate::bindings::Arrange) one ([`State::aimed_action`]).
+    /// target ([`Binding::target`]) names, or `current` for a binding without
+    /// one, for an [`Arrange`](crate::bindings::Arrange) one and for a
+    /// `new-window` ([`State::aimed_action`]).
     ///
     /// # Errors
     ///
@@ -65,8 +66,7 @@ impl State {
     }
 
     /// What `binding` does when `requester` runs it from `current`: the
-    /// branch an `if-pane-command` takes, aimed at the focus its `-t` target
-    /// names.
+    /// branch an `if-pane-command` takes, aimed at the focus its target names.
     ///
     /// # Errors
     ///
@@ -86,19 +86,20 @@ impl State {
     }
 
     /// What `binding` does when `requester` runs it. `focus` is what
-    /// [`State::aim`] gave for it: where its `-t` target is, except for an
+    /// [`State::aim`] gave for it: where its target is, except for an
     /// [`Arrange`](crate::bindings::Arrange) binding, which can name two
-    /// panes. For that one it is where the command runs, and
-    /// [`State::arrange_command`] resolves its targets.
+    /// panes, and for a `new-window`, whose target need not exist yet. For
+    /// those it is where the command runs, and [`State::arrange_command`] and
+    /// [`State::launch_command`] resolve their targets.
     ///
     /// Every binding has an arm of its own, so that one left out does not
     /// compile.
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a target of an `Arrange` binding, or of the
-    /// branch an `if-pane-command` takes, that names nothing, of a `-c`
-    /// directory that cannot be told or is relative
+    /// The [`CommandError`] of a target of an `Arrange` binding or of a
+    /// `new-window`, or of the branch an `if-pane-command` takes, that names
+    /// nothing, of a `-c` directory that cannot be told or is relative
     /// ([`State::launch_command`]), of a pane typed into that is gone, or
     /// of a `next-agent` when no agent waits.
     pub(crate) fn aimed_action(
@@ -114,7 +115,8 @@ impl State {
             pane,
         } = focus;
         Ok(BindingAction::Run(match binding {
-            Binding::Detach => Command::DetachClient { client, from: None },
+            Binding::Detach(None) => Command::DetachClient { client, from: None },
+            Binding::Detach(Some(_)) => return Ok(self.detach_everyone(session)),
             Binding::Launch(launch) => self.launch_command(launch, focus)?,
             Binding::SelectWindow(target) => Command::SelectWindow {
                 session,
@@ -181,6 +183,17 @@ impl State {
             Binding::Paste(paste) => paste.command(pane),
             Binding::Copy(copy) => return Ok(copy.action(requester, pane)),
         }))
+    }
+
+    /// What `detach-client -s` of `session` does: detaches each client
+    /// attached to it, by a command of its own.
+    fn detach_everyone(&self, session: SessionId) -> BindingAction {
+        let detach = |client| Command::DetachClient {
+            client,
+            from: Some(session),
+        };
+        let clients = self.clients_attached_to(session);
+        BindingAction::Steps(clients.into_iter().map(detach).collect())
     }
 
     /// What `send-prefix` does on `pane`: types the prefix key, or `prefix2`

@@ -51,6 +51,16 @@ impl Binding {
         })
     }
 
+    /// A `new-window` with nothing else given.
+    pub(crate) fn opening_a_window() -> Binding {
+        Binding::Launch(LaunchBinding::NewWindow {
+            target: None,
+            focus: true,
+            cwd: None,
+            words: Vec::new(),
+        })
+    }
+
     /// A `select-pane` that makes `step` from the current pane.
     pub(crate) fn stepping(step: PaneTarget) -> Binding {
         Binding::SelectPane {
@@ -96,14 +106,14 @@ fn defaults_match_m2() {
     };
     check("\"", Binding::split(Axis::TopBottom));
     check("%", Binding::split(Axis::LeftRight));
-    check("c", Binding::Launch(LaunchBinding::NewWindow { cwd: None }));
+    check("c", Binding::opening_a_window());
     check("n", Binding::SelectWindow(WindowTarget::Next));
     check("p", Binding::SelectWindow(WindowTarget::Previous));
     check("l", Binding::SelectWindow(WindowTarget::Last));
     check("o", Binding::stepping(PaneTarget::Next));
     check(";", Binding::stepping(PaneTarget::Last));
     check("z", Binding::ZoomPane(None));
-    check("d", Binding::Detach);
+    check("d", Binding::Detach(None));
     check(
         ",",
         Binding::RenameWindow {
@@ -829,7 +839,7 @@ fn named_table_keys_are_bound_in_their_table() {
     let t = keys.table_named("t").expect("declared");
     assert_eq!(
         keys.get(t, &k("h")).map(|b| b.binding.clone()),
-        Some(Binding::Launch(LaunchBinding::NewWindow { cwd: None }))
+        Some(Binding::opening_a_window())
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
     assert!(keys.get(TableId::ROOT, &k("h")).is_none());
@@ -1097,7 +1107,11 @@ fn every_command_given_a_target_names_it() {
         };
         let line = format!("{} -t 0{rest}", spec.name);
         let binding = parse_command(&line).unwrap();
-        let named = binding.target().is_some() || matches!(binding, Binding::Arrange(_));
+        let named = match &binding {
+            Binding::Arrange(_) => true,
+            Binding::Launch(LaunchBinding::NewWindow { target, .. }) => target.is_some(),
+            _ => binding.target().is_some(),
+        };
         assert!(named, "{line}");
     }
 }

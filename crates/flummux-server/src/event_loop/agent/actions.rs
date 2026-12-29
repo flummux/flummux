@@ -118,7 +118,6 @@ fn command(
             ScrollPane => pane_id(pane), lines;
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
-            NewWindow => session_id(session), command, cwd, focus;
             HighlightPane => pane_id(pane), duration_ms;
             SetOption => session_id(session), name, value;
             KillSession => session_id(session);
@@ -136,6 +135,12 @@ fn command(
                 cwd,
                 focus,
             } => pane_id(pane).map(|pane| create::split(pane, axis, command, cwd, focus)),
+            AgentRequest::NewWindow {
+                session,
+                command,
+                cwd,
+                focus,
+            } => session_id(session).map(|session| create::window(session, command, cwd, focus)),
             AgentRequest::NewSession { name, command, cwd } => {
                 Ok(create::new_session(name, command, cwd, state.default_size()))
             }
