@@ -2379,10 +2379,9 @@ killing a session.
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
   `window.focus`, `client.message`, `client.prompt`, `server.kill` and
   `client.clipboard`. A
-  `break-pane` that moves focus also needs `window.focus`. One that does not is
-  asked only about `pane.break`, even when it moves the window on show and the
-  session then shows another: closing that window with `pane.kill` does the
-  same. A `join-pane` that
+  `break-pane` that moves focus also needs `window.focus`. Moving the window on
+  show, after which the session may show another, does not need `window.focus`
+  by itself: closing that window with `pane.kill` does the same. A `join-pane` that
   moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
   the pane it moves, not the pane it goes beside, since splitting any pane is
   safe. `rotate-window`, a `swap-pane` that makes its target active and a zoom

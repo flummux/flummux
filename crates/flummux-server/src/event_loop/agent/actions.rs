@@ -220,7 +220,7 @@ fn zoom(window: WindowId) -> Command {
     Command::ZoomPane { window, pane: None }
 }
 
-/// The command that moves `pane` into a new window of its own session.
+/// The command that moves `pane` into a window of its own in its session.
 fn break_out(pane: PaneId, focus: bool) -> Command {
     Command::BreakPane {
         pane,
