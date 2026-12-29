@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use super::{
-    BufferRow, Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
-    WindowScope,
+    ActivityRow, BufferRow, Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow,
+    WaitFor, WindowRow, WindowScope,
 };
 use crate::bindings::TargetError;
 use crate::buffers::BufferError;
@@ -151,6 +151,14 @@ pub enum Outcome {
         /// One row per pane, by session name, then by window index, then in
         /// layout order.
         rows: Vec<PaneRow>,
+    },
+    /// What agents did.
+    AgentActivityListed {
+        /// One row per entry that was asked for, oldest first.
+        rows: Vec<ActivityRow>,
+        /// How many entries of all agents were dropped to keep the history
+        /// within its bounds.
+        dropped: u64,
     },
     /// The session exists.
     SessionFound {

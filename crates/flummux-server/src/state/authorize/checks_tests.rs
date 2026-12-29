@@ -367,6 +367,13 @@ fn buffer_and_copy_mode_cases() -> Cases {
         (rename, &[Kind::BufferWrite]),
         (delete, &[Kind::BufferWrite]),
         (Command::ListBuffers, &[Kind::BufferRead]),
+        (
+            Command::ListAgentActivity {
+                agent: None,
+                refused: false,
+            },
+            &[Kind::AgentActivity],
+        ),
         (paste(None, false), &[Kind::SendInput, Kind::BufferRead]),
         (
             paste(Some("n"), true),
@@ -425,7 +432,7 @@ fn the_policy_is_asked_every_check_of_every_command_in_order() {
         .iter()
         .map(|(cmd, _)| std::mem::discriminant(cmd))
         .collect();
-    assert_eq!(variants.len(), 48, "a case for every command");
+    assert_eq!(variants.len(), 49, "a case for every command");
     for (cmd, kinds) in cases {
         assert_eq!(asks(&h, &cmd), kinds, "{cmd:?}");
         assert_eq!(h.state.authorize(&human(1), &cmd).unwrap(), [], "{cmd:?}");

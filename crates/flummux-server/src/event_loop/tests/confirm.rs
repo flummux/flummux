@@ -5,6 +5,7 @@
 mod buffers;
 mod clients;
 mod copy_mode;
+mod history;
 mod layout;
 mod wait;
 
@@ -18,8 +19,9 @@ use super::*;
 use crate::floating::tests::line_box;
 use crate::floating::{ANSWER_GUARD, Opener};
 use crate::layout::Rect;
+use crate::model::AgentId;
 use crate::settings::{LoadError, ServerConfig};
-use crate::state::Effect;
+use crate::state::{AgentEvent, Effect, EntryResult};
 use crate::testing::{config_from, load_error, loaded_config};
 
 /// The person's client, attached to session `w`.
@@ -217,6 +219,15 @@ impl Scene {
             assert_eq!(self.prompts(n), [] as [String; 0], "client {n}");
         }
         assert!(self.wire.state.pending.is_empty(), "nothing waits");
+    }
+
+    /// Agent 0's events, oldest first, each with its count, without the
+    /// first, which says that it connected.
+    pub(super) fn events(&self) -> Vec<(AgentEvent, u64)> {
+        let history = &self.wire.state.agent_history;
+        let mut events = history.events_of(Some(AgentId(0)));
+        assert_eq!(events.remove(0), (AgentEvent::Connected, 1));
+        events
     }
 
     /// Whether pane `%id` exists.

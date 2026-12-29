@@ -143,6 +143,7 @@ impl Command {
             | Command::SelectWindow { .. }
             | Command::SelectPane { .. }
             | Command::ListSessions
+            | Command::ListAgentActivity { .. }
             | Command::ListWindows { .. }
             | Command::ListPanes { .. }
             | Command::HasSession { .. }
@@ -213,6 +214,7 @@ impl Command {
             | Command::SelectPane { .. }
             | Command::ScrollPane { .. }
             | Command::ListSessions
+            | Command::ListAgentActivity { .. }
             | Command::ListWindows { .. }
             | Command::ListPanes { .. }
             | Command::HasSession { .. }

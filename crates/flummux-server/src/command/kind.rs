@@ -163,6 +163,8 @@ command_kinds! {
     SetOption => "session.option", OwnPanes;
     /// [`Command::PromptUser`].
     PromptUser => "client.prompt", Dangerous;
+    /// Reading what agents did: [`Command::ListAgentActivity`].
+    AgentActivity(ListAgentActivity) => "agent.activity", Dangerous;
     /// [`Command::ReportState`].
     ReportState => "agent.state", Safe;
     @side:
@@ -252,6 +254,7 @@ impl Command {
             | Command::HighlightPane { .. }
             | Command::ScrollPane { .. }
             | Command::ListSessions
+            | Command::ListAgentActivity { .. }
             | Command::ListWindows { .. }
             | Command::ListPanes { .. }
             | Command::HasSession { .. }
@@ -536,6 +539,13 @@ mod tests {
                 CommandKind::BufferWrite,
             ),
             (Command::ListBuffers, CommandKind::BufferRead),
+            (
+                Command::ListAgentActivity {
+                    agent: None,
+                    refused: false,
+                },
+                CommandKind::AgentActivity,
+            ),
             (
                 Command::SendInput {
                     pane: PaneId(0),

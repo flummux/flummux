@@ -70,9 +70,9 @@ impl State {
 
     /// Tells `requester`, if there is one, how its request went: `Ok` with
     /// what to show on success, `Err` with why it failed. A pane start's
-    /// requester, and a failed or superseded reload's, are told this way,
-    /// each exactly once; a successful reload is told through
-    /// [`State::report_reloaded`].
+    /// requester, a failed or superseded reload's, and that of a listing of
+    /// what agents did that a stop cut short are told this way, each exactly
+    /// once; a successful reload is told through [`State::report_reloaded`].
     pub(super) fn report(&mut self, requester: Option<Requester>, result: Result<String, String>) {
         match requester {
             Some(Requester::Attached(client)) => {
@@ -234,6 +234,8 @@ mod tests {
                 Effect::StartPane(_)
                 | Effect::CheckDirectory { .. }
                 | Effect::Match(_)
+                | Effect::WriteActivity { .. }
+                | Effect::ReadZone(_)
                 | Effect::Status(_) => None,
             })
             .collect()

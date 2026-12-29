@@ -15,6 +15,7 @@ use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
 
+mod activity;
 mod choice;
 mod preview;
 mod rows;
@@ -50,6 +51,8 @@ pub(crate) enum BoxTake {
 const TREE_TITLE: &str = "choose-tree";
 /// The footer on the tree's frame.
 const TREE_FOOTER: &str = "Enter chooses, q quits";
+/// The footer on the frame of a list of agents.
+const AGENTS_FOOTER: &str = "Enter chooses, a activity, q quits";
 
 impl State {
     /// Opens a tree on `client` with `options`, opened by `actor`, in place
@@ -72,7 +75,9 @@ impl State {
             .ok_or(CommandError::ClientNotFound(client))?;
         let mut selected = Item::Pane(focus.pane);
         let mut drawn = Vec::new();
+        let mut footer = TREE_FOOTER;
         if options.agents {
+            footer = AGENTS_FOOTER;
             drawn = tree_nodes(&self.tree_rows(Shown::by(&options)));
             let first = drawn.first().ok_or(CommandError::NoAgentRunning)?;
             if drawn.iter().all(|node| node.item != selected) {
@@ -84,7 +89,7 @@ impl State {
         tree.drawn = drawn;
         let float = Float {
             body: Body::Tree {
-                content: Content::new(TREE_TITLE, "", Some(TREE_FOOTER)),
+                content: Content::new(TREE_TITLE, "", Some(footer)),
                 tree: Box::new(tree),
             },
             keys: KeyRule::Unprefixed,
@@ -136,13 +141,24 @@ impl State {
     }
 
     /// Acts on `key`, typed into the tree on `client`'s screen: it moves the
-    /// selection, folds a line, or ends the tree, quitting it or choosing a
-    /// line.
+    /// selection, folds a line, opens the view of what the agents of a line of
+    /// a list of agents did, or ends the tree, quitting it or choosing a line.
+    /// While that view is up, it takes the key instead.
     fn press_tree(&mut self, client: ClientId, key: Key) -> BoxTake {
+        if let Some(taken) = self.press_activity(client, key) {
+            return taken;
+        }
         let pressed = self.act_on_tree(client, |view, nodes, body| view.press(key, nodes, body));
         match pressed {
             None => BoxTake::Pass,
             Some(Press::Ignored | Press::Redraw) => BoxTake::Taken,
+            Some(Press::Activity(item)) => {
+                let agents = self.tree_on(client).is_some_and(|t| t.options.agents);
+                if let (true, Item::Pane(pane)) = (agents, item) {
+                    self.open_activity(client, pane);
+                }
+                BoxTake::Taken
+            }
             Some(Press::Quit) => {
                 self.end_shown_float(client, Ending::Dismissed);
                 BoxTake::Taken
@@ -163,8 +179,12 @@ impl State {
     }
 
     /// Moves the selection of the tree on `client`'s screen as `input`, the
-    /// mouse in it, asks.
+    /// mouse in it, asks. The view of what agents did takes the mouse instead
+    /// while it is up.
     pub(in crate::state) fn point_in_tree(&mut self, client: ClientId, input: BoxMouse) {
+        if self.point_in_activity(client, input).is_some() {
+            return;
+        }
         self.act_on_tree(client, |view, nodes, body| view.point(input, nodes, body));
     }
 

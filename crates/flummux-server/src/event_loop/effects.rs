@@ -1,16 +1,17 @@
 //! Work the state task starts and never waits for: loads, pane starts,
-//! checks of directories and waits' searches on blocking threads, and pane
-//! events forwarded to its inbox.
+//! checks of directories, waits' searches, listings of what agents did and
+//! reads of the time zone on blocking threads, and pane events forwarded to its inbox.
 
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
 use tokio::task::JoinError;
 
+use super::command_line::activity_listing;
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
 use crate::job::{JobLimits, Runs};
-use crate::local_time;
+use crate::local_time::{self, Zone};
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{ConfigLoader, LoadError, ServerConfig};
 use crate::start_dir;
@@ -28,9 +29,9 @@ pub(crate) struct Outlet {
 }
 
 /// Starts the work the state queued. Nothing here waits: each load, each
-/// pane's start, each check of a directory and each search runs on a
-/// blocking thread, each status run as a task, and posts its result to the
-/// outlet's inbox.
+/// pane's start, each check of a directory, each search, each listing of what
+/// agents did and each read of the time zone runs on a blocking thread, each
+/// status run as a task, and posts its result to the outlet's inbox.
 pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
     for effect in state.take_effects() {
         if outlet.inbox.upgrade().is_none() {
@@ -74,29 +75,60 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
             Effect::Match(matcher) => {
                 tokio::spawn(search_off_the_state_task(matcher, inbox));
             }
-            Effect::Status(StatusWork::ReadClock(read)) => {
-                let report = move |done: Result<_, JoinError>| match done {
-                    Ok(time) => Some(StateMsg::Status(StatusReport::Clock { read, time })),
-                    Err(err) => {
-                        tracing::warn!(%err, "reading the local time did not finish");
-                        None
-                    }
+            Effect::WriteActivity {
+                ticket,
+                rows,
+                dropped,
+            } => {
+                let report = move |written: Result<_, JoinError>| StateMsg::ActivityWritten {
+                    ticket,
+                    result: written.map_err(|err| format!("the listing was not written: {err}")),
                 };
-                tokio::spawn(off_the_state_task(local_time::now, report, inbox));
+                let write = move || activity_listing(&rows, dropped, local_time::date_and_time);
+                tokio::spawn(off_the_state_task(write, report, inbox));
             }
-            Effect::Status(StatusWork::Run(run, start)) => {
-                let runs = outlet.runs.clone();
-                tokio::spawn(async move {
-                    let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
-                        tracing::debug!("a status command was stopped with the server");
-                        return;
-                    };
-                    let report = StatusReport::Job { run, output };
-                    if !post(&inbox, StateMsg::Status(report)).await {
-                        tracing::debug!("the server stopped before a status command ended");
-                    }
-                });
+            Effect::ReadZone(client) => {
+                let report = move |read: Result<_, JoinError>| {
+                    let zone = read.unwrap_or_else(|err| {
+                        tracing::warn!(%err, "reading the time zone did not finish");
+                        Zone::default()
+                    });
+                    StateMsg::ZoneRead { client, zone }
+                };
+                tokio::spawn(off_the_state_task(Zone::system, report, inbox));
             }
+            Effect::Status(work) => do_status_work(work, outlet),
+        }
+    }
+}
+
+/// Starts `work` for the status line: the clock is read on a blocking thread,
+/// and a command runs as a task. Each posts its result to the outlet's inbox.
+fn do_status_work(work: StatusWork, outlet: &Outlet) {
+    let inbox = outlet.inbox.clone();
+    match work {
+        StatusWork::ReadClock(read) => {
+            let report = move |done: Result<_, JoinError>| match done {
+                Ok(time) => Some(StateMsg::Status(StatusReport::Clock { read, time })),
+                Err(err) => {
+                    tracing::warn!(%err, "reading the local time did not finish");
+                    None
+                }
+            };
+            tokio::spawn(off_the_state_task(local_time::now, report, inbox));
+        }
+        StatusWork::Run(run, start) => {
+            let runs = outlet.runs.clone();
+            tokio::spawn(async move {
+                let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
+                    tracing::debug!("a status command was stopped with the server");
+                    return;
+                };
+                let report = StatusReport::Job { run, output };
+                if !post(&inbox, StateMsg::Status(report)).await {
+                    tracing::debug!("the server stopped before a status command ended");
+                }
+            });
         }
     }
 }

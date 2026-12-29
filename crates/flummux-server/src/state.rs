@@ -9,7 +9,9 @@ use flummux_protocol::Size;
 
 use crate::buffers::Buffers;
 use crate::clock::Clock;
-use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
+use crate::command::{
+    ActivityRow, Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome,
+};
 use crate::floating::Boxes;
 use crate::format::UserValues;
 use crate::keys::{PrefixDecoder, Taker};
@@ -52,6 +54,7 @@ impl Default for Limits {
 }
 
 mod activity;
+mod agent_history;
 mod agent_state;
 mod agents;
 mod aim;
@@ -98,6 +101,9 @@ mod unattached;
 mod warnings;
 mod windows;
 
+use agent_history::AgentHistory;
+#[cfg(test)]
+pub(crate) use agent_history::{AgentEvent, EntryResult};
 pub(crate) use authorize::Confirmed;
 use capture::CAPTURE_CELLS;
 use highlight::HighlightLog;
@@ -114,7 +120,8 @@ pub(crate) use status::{StatusReport, StatusWork};
 use tree::Listings;
 
 /// Work the state needs the event loop to do, because the state itself never
-/// waits: not on the disk, not on a process starting, and not on a search.
+/// waits: not on the disk, the time zone included, not on a process
+/// starting, and not on a search.
 #[derive(Debug)]
 pub(crate) enum Effect {
     /// Load the configuration on a blocking task, then report back with
@@ -143,6 +150,21 @@ pub(crate) enum Effect {
     /// back with `StateMsg::WaitSearched`, until its wait ends or it
     /// matches.
     Match(Matcher),
+    /// Write the listing of these rows, with their local times, on a blocking
+    /// task, then report back with `StateMsg::ActivityWritten` carrying the
+    /// same `ticket`.
+    WriteActivity {
+        /// The request the text answers.
+        ticket: Ticket,
+        /// The rows, oldest first.
+        rows: Vec<ActivityRow>,
+        /// How many entries were dropped from the history.
+        dropped: u64,
+    },
+    /// Read the system's time zone on a blocking task for the view of what
+    /// agents did on this client's screen, then report back with
+    /// `StateMsg::ZoneRead`.
+    ReadZone(ClientId),
     /// Do this status bar work on a task of its own, reporting back with
     /// `StateMsg::Status`.
     Status(StatusWork),
@@ -178,6 +200,8 @@ pub(crate) struct State {
     next_window: u32,
     next_session: u32,
     next_agent: u64,
+    /// What agents did, for as long as the server runs.
+    pub(crate) agent_history: AgentHistory,
     /// Sessions in the order a person last created or attached them, most
     /// recent last, so an attach that names no session picks the most recent
     /// one still alive. A session an agent creates starts least recent.
@@ -234,7 +258,7 @@ pub(crate) struct State {
     /// Whether a command ran since the last render, so every tree on show
     /// is drawn again, even when its rows are as they were: a command can
     /// change what a tree draws beyond its rows, such as a user option its
-    /// format reads.
+    /// format reads. The view of what agents did, over a tree, reads none.
     pub(crate) trees_stale: bool,
     /// The rows the trees on show were last drawn from. A tree is drawn again
     /// when its own rows differ, whatever changed them, as it is when a pane
@@ -264,6 +288,7 @@ impl State {
             next_window: 0,
             next_session: 0,
             next_agent: 0,
+            agent_history: AgentHistory::default(),
             usage: Vec::new(),
             gone: Vec::new(),
             tick: 0,
@@ -318,7 +343,8 @@ impl State {
     /// through, so that no front end can change state without being checked.
     /// Whatever the result, every pending reply whose pane is now gone is
     /// ended. Every command an agent runs is logged here, once, with its
-    /// verdict.
+    /// verdict, and noted in the history of what agents did, unless it is
+    /// still to be confirmed.
     ///
     /// # Errors
     ///
@@ -352,7 +378,9 @@ impl State {
         Ok(last)
     }
 
-    /// [`Self::dispatch`], with the asks `grant` covers let through.
+    /// [`Self::dispatch`], with the asks `grant` covers let through. An
+    /// agent's command is noted in the history before what it closed is
+    /// settled, so what that ends comes after it.
     fn dispatch_granted(
         &mut self,
         actor: &Actor,
@@ -367,6 +395,9 @@ impl State {
         });
         if let Some(audit) = audit {
             audit.log(&result);
+            if let Some(event) = audit.event(&result) {
+                self.note_agent(actor.agent(), event);
+            }
         }
         self.status.stale = true;
         self.settle_closed_panes();
@@ -440,14 +471,13 @@ impl State {
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
             Command::PromptUser(_) | Command::ReportState { .. } => self.agent_only(actor, &cmd),
 
-            Command::ListSessions => self.list_sessions(),
-            Command::ListWindows { scope } => self.list_windows(scope),
-            Command::ListPanes { scope, fields } => self.list_panes(scope, fields),
-            Command::HasSession { session } => self.has_session(session),
-
-            Command::CapturePane { pane, .. } | Command::WaitPane { pane, .. } => {
-                self.read_pane(pane, cmd)
-            }
+            Command::ListSessions
+            | Command::ListWindows { .. }
+            | Command::ListPanes { .. }
+            | Command::HasSession { .. }
+            | Command::ListAgentActivity { .. }
+            | Command::CapturePane { .. }
+            | Command::WaitPane { .. } => self.execute_read(cmd),
 
             Command::SetBuffer { .. }
             | Command::RenameBuffer { .. }
@@ -515,7 +545,8 @@ impl State {
     /// recomputed without it, then ends every reply still pending for it,
     /// which can no longer be sent. Panes it is owed a reply for carry on,
     /// and the panes an agent created stay its own. The pane it ran in has an
-    /// agent no longer, unless another connection of one is there.
+    /// agent no longer, unless another connection of one is there. That an
+    /// agent left is noted last, after whatever its leaving ended.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(
@@ -528,7 +559,8 @@ impl State {
             tracing::debug!(%err, "removing a client that is not registered");
         }
         let removed = self.clients.remove(&id);
-        if let Some(seat) = removed.and_then(|entry| entry.agent) {
+        let seat = removed.and_then(|entry| entry.agent);
+        if let Some(seat) = &seat {
             self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
             self.drop_questions(seat.id);
@@ -538,11 +570,24 @@ impl State {
         }
         self.settle_gone(id);
         self.settle_agent_states();
+        if let Some(seat) = seat {
+            let time = self.clock.unix_seconds();
+            self.agent_history.leave(time, seat.id);
+        }
     }
 
     /// The work queued since the last call, for the event loop to carry out.
     pub(crate) fn take_effects(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.effects)
+    }
+
+    /// Takes the queued work `wanted` picks, in order, leaving every other
+    /// effect queued in order.
+    #[cfg(test)]
+    pub(crate) fn take_queued(&mut self, wanted: impl Fn(&Effect) -> bool) -> Vec<Effect> {
+        let (taken, left) = self.take_effects().into_iter().partition(wanted);
+        self.effects = left;
+        taken
     }
 
     /// What starts panes' processes, for the event loop to run off the state

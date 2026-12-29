@@ -123,6 +123,14 @@ impl State {
                 self.wait_searched(report);
                 Flow::Continue
             }
+            StateMsg::ActivityWritten { ticket, result } => {
+                self.activity_written(ticket, result);
+                Flow::Continue
+            }
+            StateMsg::ZoneRead { client, zone } => {
+                self.zone_read(client, zone);
+                Flow::Continue
+            }
             StateMsg::Status(report) => {
                 self.status_report(report);
                 Flow::Continue
@@ -202,7 +210,11 @@ impl State {
     /// line. It is worked out before `msg` is parsed, so it tells nothing
     /// about what `msg` names. `None` for an agent's connection, which may
     /// send none of these anyway.
-    fn command_line_refusal(&self, client: ClientId, msg: &ClientMessage) -> Option<ServerMessage> {
+    fn command_line_refusal(
+        &mut self,
+        client: ClientId,
+        msg: &ClientMessage,
+    ) -> Option<ServerMessage> {
         if self.agent_actor(client).is_some() {
             return None;
         }

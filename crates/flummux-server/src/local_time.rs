@@ -1,6 +1,8 @@
-//! Reading the local time, in the system's time zone.
+//! Reading the local time, and writing a time as local time, in the system's
+//! time zone.
 
-use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 
 use crate::format::LocalTime;
 
@@ -38,11 +40,60 @@ pub(crate) fn now() -> LocalTime {
     }
 }
 
+/// [`Zone::date_and_time`] in the system's time zone.
+pub(crate) fn date_and_time(unix: u64) -> String {
+    Zone::system().date_and_time(unix)
+}
+
+/// A time zone, to write times in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Zone(TimeZone);
+
+/// UTC, for where the system's zone is not known.
+impl Default for Zone {
+    fn default() -> Zone {
+        Zone(TimeZone::UTC)
+    }
+}
+
+impl Zone {
+    /// The system's time zone, as [`now`] takes it. This may read files, so
+    /// it never runs on the state task.
+    pub(crate) fn system() -> Zone {
+        Zone(TimeZone::system())
+    }
+
+    /// `unix`, in seconds since the Unix epoch, as `2026-12-29 14:02:11`, in
+    /// this zone; as the number itself when it is past what a date can show.
+    /// Reads no file.
+    pub(crate) fn date_and_time(&self, unix: u64) -> String {
+        let second = i64::try_from(unix).ok();
+        let time = second.and_then(|second| Timestamp::from_second(second).ok());
+        time.map_or_else(
+            || unix.to_string(),
+            |time| {
+                let local = time.to_zoned_datetime(self.0.clone());
+                local.strftime("%Y-%m-%d %H:%M:%S").to_string()
+            },
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
 
     use super::*;
+
+    #[test]
+    fn a_time_is_written_as_the_zones_date_and_time() {
+        let eastern = || TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        let written = |unix, zone| Zone(zone).date_and_time(unix);
+        assert_eq!(written(1_700_000_000, TimeZone::UTC), "2023-11-14 22:13:20");
+        assert_eq!(written(1_700_000_000, eastern()), "2023-11-14 17:13:20");
+        assert_eq!(written(1_689_000_000, eastern()), "2023-07-10 10:40:00");
+        assert_eq!(written(u64::MAX, TimeZone::UTC), "18446744073709551615");
+    }
 
     #[test]
     fn now_is_consistent_with_the_system_clock() {

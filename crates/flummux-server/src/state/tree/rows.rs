@@ -224,10 +224,10 @@ impl State {
     }
 
     /// What the rows of the tree on `client`'s screen hold, `None` if it shows
-    /// none.
+    /// none, or shows what agents did in place of its rows.
     pub(in crate::state) fn tree_reads(&self, client: ClientId) -> Option<Shown> {
         let tree = self.tree_on(client)?;
-        Some(Shown::by(&tree.options))
+        tree.activity.is_none().then(|| Shown::by(&tree.options))
     }
 
     /// Every session, by name, each followed by its windows, by index, each

@@ -7,9 +7,10 @@ use flummux_protocol::{AgentReply, AgentRequest};
 
 use super::*;
 use crate::command::{Actor, Command};
+use crate::event_loop::command_line::activity_listing;
 use crate::peer::Lineage;
 use crate::start_dir::StartDir;
-use crate::state::Matcher;
+use crate::state::{Effect, Matcher};
 use crate::testing::{config_from, fake_state_running, outsider};
 
 /// A state with clients 1 to `n` connected through recording outboxes.
@@ -142,6 +143,7 @@ impl Wire {
     /// what it printed, checking it succeeded.
     pub(super) fn command_line(&mut self, n: u64, line: &[&str]) -> String {
         self.request(n, command(line, None));
+        self.write_listings();
         match self.queued(n).as_slice() {
             [
                 ServerMessage::CommandResult {
@@ -232,6 +234,27 @@ impl Wire {
             for report in reports {
                 self.state.handle(StateMsg::WaitSearched(report));
             }
+        }
+    }
+
+    /// Writes the queued listings of what agents did on this thread, as the
+    /// event loop would off the state task, but with each time as its Unix
+    /// seconds, and has the state handle each text.
+    pub(super) fn write_listings(&mut self) {
+        let listing = |effect: &Effect| matches!(effect, Effect::WriteActivity { .. });
+        for effect in self.state.take_queued(listing) {
+            let Effect::WriteActivity {
+                ticket,
+                rows,
+                dropped,
+            } = effect
+            else {
+                continue;
+            };
+            let text = activity_listing(&rows, dropped, |time| time.to_string());
+            let result = Ok(text);
+            self.state
+                .handle(StateMsg::ActivityWritten { ticket, result });
         }
     }
 

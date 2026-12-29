@@ -3,7 +3,9 @@
 //! grant a person's yes becomes, and running what it covers. And asking it
 //! whether a client may use the command line at all.
 
+use super::agent_history::{AgentEvent, EntryResult};
 use super::{Grant, State};
+use crate::bindings::command_help;
 use crate::buffers::Buffer;
 use crate::command::{
     Actor, Ask, BufferPin, CaptureRange, Check, Command, CommandError, CommandKind, CommandTarget,
@@ -90,7 +92,8 @@ impl State {
     /// Runs `confirmed`, whose commands each act on one client that showed
     /// `session` when the person was asked, as [`Self::dispatch_confirmed`]
     /// does, leaving out those whose client has gone, or shows another
-    /// session or none. The result is empty when that leaves no command.
+    /// session or none. The result is empty when that leaves no command,
+    /// which the history of what agents did keeps as a failure of the first.
     ///
     /// # Errors
     ///
@@ -101,9 +104,16 @@ impl State {
         mut confirmed: Confirmed,
     ) -> Result<Vec<Outcome>, CommandError> {
         let there = self.clients_attached_to(session);
+        let first = confirmed.commands.first();
+        let unreached = first.map(|cmd| AgentEvent::of(cmd, EntryResult::Failed));
         confirmed.commands.retain(|cmd| {
             matches!(cmd.target(), Some(CommandTarget::Client(client)) if there.contains(&client))
         });
+        if confirmed.commands.is_empty()
+            && let Some(event) = unreached
+        {
+            self.note_agent(confirmed.actor.agent(), event);
+        }
         self.dispatch_confirmed(confirmed)
     }
 
@@ -316,20 +326,21 @@ impl State {
     }
 
     /// Asks the policy whether `client` may use the command line now, for a
-    /// request called `request`, and logs a refusal. The name is made safe to
-    /// log; a request's arguments are never logged, as they can hold what a
-    /// person typed or copied.
+    /// request called `request`, and logs a refusal and notes it in the history
+    /// of what agents did. The name is made safe to log; a request's arguments
+    /// are never logged, as they can hold what a person typed or copied. The
+    /// history keeps the name only if it is a command's.
     ///
     /// # Errors
     ///
     /// The policy's refusal, when `client` is or may be an agent's process.
     pub(crate) fn authorize_command_line(
-        &self,
+        &mut self,
         client: ClientId,
         request: &str,
     ) -> Result<(), CommandLineRefused> {
         let sender = self.sender(client);
-        policy::check_command_line(&self.config.policy, sender).inspect_err(|_| {
+        policy::check_command_line(&self.config.policy, sender).inspect_err(|&reason| {
             let (agent, pane) = match sender {
                 Sender::OwnedPane { pane, agent } => (Some(agent), Some(pane)),
                 Sender::Agent(agent) => (Some(agent), None),
@@ -343,6 +354,8 @@ impl State {
                 request = %visible_label(request),
                 "agent command line refused"
             );
+            let command = command_name(request);
+            self.note_agent(agent, AgentEvent::CommandLineRefused { command, reason });
         })
     }
 
@@ -539,6 +552,15 @@ impl State {
     fn owner_of(&self, pane: PaneId) -> PaneOwner {
         PaneOwner(self.pane(pane).and_then(|pane| pane.owner))
     }
+}
+
+/// The full name of the command `word` names, if it names one. The two that
+/// ask for a session in a message of their own have no help to look up.
+fn command_name(word: &str) -> Option<&'static str> {
+    let session = ["new-session", "attach-session"];
+    command_help(word)
+        .map(|help| help.name)
+        .or_else(|| session.into_iter().find(|name| *name == word))
 }
 
 /// `cmd` with the clipboard it sets, if any, made that of `by`, the client

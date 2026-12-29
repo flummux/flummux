@@ -290,6 +290,15 @@ impl Harness {
         self.quiet_output(&self.command_line(args)).await
     }
 
+    /// Like [`Harness::script`], but checks the command exited 1 and printed
+    /// nothing, and returns what it wrote to stderr.
+    pub(crate) async fn script_err(&self, args: &[&str]) -> String {
+        let out = self.script(args).await;
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
     /// Like [`Harness::script_ok`], but `flummux` is run in `dir`.
     pub(crate) async fn script_ok_in(&self, dir: &Path, args: &[&str]) -> String {
         let mut shell: Vec<OsString> = vec![

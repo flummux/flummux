@@ -9,7 +9,7 @@ pub(super) fn withdrawal(id: &str) -> AgentRequest {
 
 /// The scene under the `[agents]` lines `agents` in which agent 0 withdrew
 /// the question `a` with request 1 before it asked it with request 2.
-fn withdrawn_beforehand(agents: &str) -> Scene {
+pub(super) fn withdrawn_beforehand(agents: &str) -> Scene {
     let mut s = Scene::outside(agents);
     s.send(AGENT, 1, withdrawal("a"));
     s.send(AGENT, 2, prompt("a"));

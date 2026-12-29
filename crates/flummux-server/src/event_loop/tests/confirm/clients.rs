@@ -2,6 +2,7 @@
 //! session, when a client leaves the session before the person answers.
 
 use super::*;
+use crate::command::{CommandKind, CommandTarget};
 use crate::model::SessionId;
 
 /// The `[agents]` lines that ask about both requests.
@@ -79,16 +80,24 @@ fn a_confirmed_detach_skips_a_client_that_left() {
     }
 }
 
+/// The scene in which the person allowed agent 0's request 1, `request`,
+/// after both clients asked about left `$0`, the person for `v`, and client 5
+/// came to `$0`.
+fn allowed_after_both_left(request: AgentRequest) -> Scene {
+    let mut s = asking(request, PERSON);
+    let [disconnect, move_to_v, _] = LEAVE;
+    s.wire.attach(5, "w");
+    left(&mut s, OTHER, disconnect);
+    left(&mut s, PERSON, move_to_v);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [denied(1, NONE_LEFT)]);
+    s
+}
+
 #[test]
 fn a_confirmed_request_that_reaches_no_client_fails() {
     for request in [say_hi(), detach()] {
-        let mut s = asking(request, PERSON);
-        let [disconnect, move_to_v, _] = LEAVE;
-        s.wire.attach(5, "w");
-        left(&mut s, OTHER, disconnect);
-        left(&mut s, PERSON, move_to_v);
-        s.answer(PERSON, b"y");
-        assert_eq!(s.replies(AGENT), [denied(1, NONE_LEFT)]);
+        let s = allowed_after_both_left(request);
         let person = ClientId(PERSON);
         assert_eq!(s.wire.state.line_on(person), None);
         assert_eq!(s.wire.state.clients_attached_to(SessionId(1)), [person]);
@@ -122,4 +131,36 @@ fn a_confirmed_request_the_policy_now_denies_reaches_no_client() {
         assert_eq!(s.wire.state.notices_on(ClientId(PERSON)), [""; 0]);
         assert_eq!(s.wire.shown(PERSON).1, None, "{kind}");
     }
+}
+
+/// Agent 0's request to detach client `n`, which went as `result`, once.
+fn detached(n: u64, result: EntryResult) -> (AgentEvent, u64) {
+    let event = AgentEvent::Command {
+        kind: CommandKind::DetachClient,
+        target: Some(CommandTarget::Client(ClientId(n))),
+        result,
+    };
+    (event, 1)
+}
+
+#[test]
+fn a_request_for_several_clients_is_one_entry_until_it_runs() {
+    for yes in [true, false] {
+        let mut s = asking(detach(), PERSON);
+        let waiting = EntryResult::Waiting { prompt: 0 };
+        assert_eq!(s.events(), [detached(PERSON, waiting)]);
+        s.answer(PERSON, if yes { b"y" } else { b"n" });
+        if yes {
+            let confirmed = [PERSON, OTHER].map(|n| detached(n, EntryResult::Confirmed));
+            assert_eq!(s.events(), confirmed);
+        } else {
+            assert_eq!(s.events(), [detached(PERSON, EntryResult::Refused)]);
+        }
+    }
+}
+
+#[test]
+fn a_confirmed_request_that_reaches_no_client_failed() {
+    let s = allowed_after_both_left(detach());
+    assert_eq!(s.events(), [detached(PERSON, EntryResult::Failed)]);
 }

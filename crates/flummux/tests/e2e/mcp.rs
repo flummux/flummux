@@ -7,6 +7,7 @@ use tokio::time::timeout;
 
 use crate::harness::{Bridge, GUARD, Harness, NEW_DETACHED, Terminal};
 
+mod activity;
 mod boxes;
 mod command_line;
 mod questions;
