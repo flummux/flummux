@@ -27,6 +27,9 @@ use flummux_protocol::CellWidth;
 use super::{Screen, Slot, row, slots};
 use crate::cell::spacer_after;
 use crate::terminal::CursorState;
+use mark::Mark;
+
+mod mark;
 
 /// The cursor while lines move: its row can go above the screen, and its
 /// column past the last one.
@@ -35,22 +38,6 @@ struct Point {
     row: i64,
     col: usize,
     pending_wrap: bool,
-}
-
-/// Where the first cell of the view's top row is while lines move (X26).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Top {
-    /// The view is on the live screen: nothing to keep.
-    Live,
-    /// On input line `index`, not reached yet: a line of history, or a
-    /// screen line above the cursor's that more rows brought down.
-    Ahead(usize),
-    /// `col` cells into the line being split.
-    On(usize),
-    /// `col` cells into the fragment carried onto the next line.
-    Carried(usize),
-    /// On output row `row`.
-    At(usize),
 }
 
 /// What a width change works on.
@@ -62,8 +49,9 @@ struct Width {
     cursor: Point,
     /// The view's new offset, once the lines have moved.
     offset: usize,
-    /// Where the first cell of the view's top row has got to.
-    top: Top,
+    /// The first cell of the view's top row (X26), or `None` when the view
+    /// is on the live screen.
+    top: Option<Mark>,
     /// The most lines of history kept.
     limit: usize,
     /// The input line after the settled ones: the first that may come onto
@@ -87,41 +75,9 @@ impl Width {
         }
     }
 
-    /// Input line `index` lands on output row `row`: the view's top cell
-    /// goes with it when it is on that line.
-    fn top_reached(&mut self, index: usize, row: usize) {
-        if self.top == Top::Ahead(index) {
-            self.top = Top::At(row);
-        }
-    }
-
-    /// Input line `index` is about to be split, with a carried fragment of
-    /// `front_len` cells before it: the view's top cell is on it now.
-    fn top_entered(&mut self, index: usize, front_len: usize) {
-        self.top = match self.top {
-            Top::Carried(col) => Top::On(col),
-            Top::Ahead(at) if at == index => Top::On(front_len),
-            top => top,
-        };
-    }
-
-    /// Output row `row` took the first `kept` cells of the line being
-    /// split: the view's top cell is on it, or that many cells nearer.
-    fn top_split(&mut self, row: usize, kept: usize) {
-        if let Top::On(col) = self.top {
-            self.top = if col < kept {
-                Top::At(row)
-            } else {
-                Top::On(col - kept)
-            };
-        }
-    }
-
-    /// The rest of the line being split was carried onto the next line.
-    fn top_carried(&mut self) {
-        if let Top::On(col) = self.top {
-            self.top = Top::Carried(col);
-        }
+    /// The cells followed while lines move.
+    fn marks(&mut self) -> impl Iterator<Item = &mut Mark> {
+        self.top.iter_mut()
     }
 
     /// Sets the new offset once the lines are `out_len` rows, after the
@@ -129,13 +85,12 @@ impl Width {
     /// top, the oldest row kept when that row went, or the live screen when
     /// too few rows are left under it. A view at the live bottom stays
     /// there.
-    fn settle_offset(&mut self, out_len: usize, drained: usize) {
+    fn settle_marks(&mut self, out_len: usize, drained: usize) {
         let history_len = out_len - self.rows;
-        self.offset = match self.top {
-            Top::Live => 0,
-            Top::At(row) => history_len.saturating_sub(row.saturating_sub(drained)),
-            Top::Ahead(_) | Top::On(_) | Top::Carried(_) => history_len,
-        };
+        self.offset = self.top.map_or(0, |top| {
+            let row = top.output_cell().map_or(0, |(row, _)| row);
+            history_len.saturating_sub(row.saturating_sub(drained))
+        });
     }
 
     /// How far the cursor's line is from the bottom row.
@@ -243,22 +198,12 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
         .map(slots)
         .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
-    let mut cursor_col = usize::from(screen.cursor.col);
     let cursor_line = lines.len() - rows + usize::from(screen.cursor.row);
+    let cursor_col = character_col(&lines[cursor_line], *screen.cursor, cols);
     if cols < 2 {
-        for (index, line) in lines.iter_mut().enumerate() {
-            let spacers = drop_spacers(line, cursor_col);
-            if index == cursor_line {
-                cursor_col -= spacers;
-            }
-        }
+        lines.iter_mut().for_each(drop_spacers);
     } else if screen.grid.cols() < 2 {
-        for (index, line) in lines.iter_mut().enumerate() {
-            let restored = restore_spacer(line);
-            if restored && index == cursor_line && screen.cursor.pending_wrap {
-                cursor_col += 1;
-            }
-        }
+        lines.iter_mut().for_each(restore_spacer);
     }
     let state = Width {
         cols: usize::from(cols),
@@ -270,7 +215,7 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
             pending_wrap: screen.cursor.pending_wrap,
         },
         offset: 0,
-        top: top.map_or(Top::Live, Top::Ahead),
+        top: top.map(|line| Mark::Ahead { line, col: 0 }),
         limit: screen.history.limit(),
         settled,
         floor: 0,
@@ -287,36 +232,45 @@ fn cursor_state(point: Point) -> CursorState {
     }
 }
 
+/// The column that the character under `at`, a cursor on `line`, will have
+/// once the spacers have changed for `cols` columns (X2). To one column, a
+/// cursor on a spacer lands on its character. From one column, a cursor
+/// waiting to wrap after a wide character waits after its spacer.
+fn character_col(line: &[Slot], at: CursorState, cols: u16) -> usize {
+    let col = usize::from(at.col);
+    if cols < 2 {
+        let spacers = line
+            .iter()
+            .take(col + 1)
+            .filter(|slot| slot.cell.width == CellWidth::WideSpacer)
+            .count();
+        return col - spacers;
+    }
+    let after_wide = at.pending_wrap && line.get(col).is_some_and(Slot::is_wide);
+    col + usize::from(after_wide)
+}
+
 /// Drops the spacer of each wide character of `line`, which in one column is
 /// a cell alone (X2). What the spacer carried moves onto the character's
-/// cell. Returns how many spacers went at or before column `col`, so a cursor
-/// on a spacer lands on its character.
-fn drop_spacers(line: &mut Vec<Slot>, col: usize) -> usize {
+/// cell.
+fn drop_spacers(line: &mut Vec<Slot>) {
     let mut kept: Vec<Slot> = Vec::with_capacity(line.len());
-    let mut up_to_col = 0;
-    for (at, slot) in line.drain(..).enumerate() {
+    for slot in line.drain(..) {
         if slot.cell.width != CellWidth::WideSpacer {
             kept.push(slot);
-            continue;
-        }
-        if at <= col {
-            up_to_col += 1;
-        }
-        if let Some(wide) = kept.last_mut() {
+        } else if let Some(wide) = kept.last_mut() {
             wide.wrap |= slot.wrap;
             wide.padding |= slot.padding;
         }
     }
     *line = kept;
-    up_to_col
 }
 
 /// Gives the wide character that ends `line`, a line of a one-column screen,
 /// its spacer back, and moves what the character's cell carried onto it (X2).
-/// Returns whether there was one.
-fn restore_spacer(line: &mut Vec<Slot>) -> bool {
+fn restore_spacer(line: &mut Vec<Slot>) {
     let Some(wide) = line.last_mut().filter(|slot| slot.is_wide()) else {
-        return false;
+        return;
     };
     let spacer = Slot {
         cell: spacer_after(&wide.cell),
@@ -324,7 +278,6 @@ fn restore_spacer(line: &mut Vec<Slot>) -> bool {
         padding: mem::take(&mut wide.padding),
     };
     line.push(spacer);
-    true
 }
 
 /// Whether every slot of `line` is empty.
@@ -361,12 +314,14 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
         let below = count - 1 - index;
         state.settled_reached(index, out.len());
         let Some(prev) = out.last_mut().filter(|prev| takes_more(state, prev)) else {
-            state.top_reached(index, out.len());
+            let row = out.len();
+            for mark in state.marks() {
+                mark.landed(index, |col| (row, col));
+            }
             out.push(line);
             continue;
         };
-        let unjoined = line.len();
-        let moved = join(state, prev, &mut line);
+        let (start, moved) = join(state, prev, &mut line);
         let keep = if state.reflow && state.is_cursor_line(below) {
             match cursor_joined(state, moved, &line) {
                 Some(up) => {
@@ -381,8 +336,16 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
         } else {
             true
         };
-        let stays = keep && line.len() == unjoined;
-        state.top_reached(index, if stays { out.len() } else { out.len() - 1 });
+        let row = out.len() - 1;
+        for mark in state.marks() {
+            mark.landed(index, |col| {
+                if keep && col >= moved {
+                    (row + 1, col - moved)
+                } else {
+                    (row, start + col)
+                }
+            });
+        }
         if keep {
             if let Some(last) = out.last_mut().and_then(|prev| prev.last_mut()) {
                 last.wrap = true;
@@ -399,25 +362,27 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
             line.resize_with(state.cols, Slot::default);
         }
     }
-    state.settle_offset(out.len(), 0);
+    state.settle_marks(out.len(), 0);
     out
 }
 
 /// Moves as much of the start of `line` onto the end of `prev` as fits,
 /// dropping the padding `prev` ended with. A wide character that would be
-/// cut stays on `line` and `prev` gets padding instead. Returns the cells
-/// of room `prev` had, less any padding added.
-fn join(state: &Width, prev: &mut Vec<Slot>, line: &mut Vec<Slot>) -> usize {
+/// cut stays on `line` and `prev` gets padding instead. Returns the column of
+/// `prev` the cells start at, and the cells of room it had there, less any
+/// padding added.
+fn join(state: &Width, prev: &mut Vec<Slot>, line: &mut Vec<Slot>) -> (usize, usize) {
     if let Some(last) = prev.last_mut() {
         last.wrap = false;
     }
     if prev.last().is_some_and(|s| s.padding) {
         prev.pop();
     }
-    let mut room = state.cols - prev.len();
+    let start = prev.len();
+    let mut room = state.cols - start;
     let taken = line.len().min(room);
     if taken == 0 {
-        return room;
+        return (start, room);
     }
     let mut cells = if line[taken - 1].is_wide() {
         room -= 1;
@@ -428,7 +393,7 @@ fn join(state: &Width, prev: &mut Vec<Slot>, line: &mut Vec<Slot>) -> usize {
         line.drain(..taken).collect()
     };
     prev.append(&mut cells);
-    room
+    (start, room)
 }
 
 /// Moves the cursor back by the `moved` cells its line gave to the line
@@ -527,7 +492,9 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
             front.append(&mut line);
             line = front;
         }
-        state.top_entered(index, front_len);
+        for mark in state.marks() {
+            mark.entered(index, front_len);
+        }
         carried = split(state, &mut out, line, below);
     }
     drop_blank_tail(state, &mut out, screen_start);
@@ -535,7 +502,7 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     let drained = out.len() - keep;
     out.drain(..drained);
     state.floor = state.floor.saturating_sub(drained);
-    state.settle_offset(out.len(), drained);
+    state.settle_marks(out.len(), drained);
     settle_cursor(state, &out);
     out
 }
@@ -624,14 +591,16 @@ fn split(
         if let Some(end) = line.last_mut() {
             end.wrap = true;
         }
-        state.top_split(out.len(), kept);
+        for mark in state.marks() {
+            mark.split(out.len(), kept);
+        }
         out.push(line);
         if below >= 1 && rest.len() < state.cols && rest.back().is_some_and(|s| s.wrap) {
             if let Some(end) = rest.back_mut() {
                 end.wrap = false;
             }
             carry_cursor(state, below, kept);
-            state.top_carried();
+            state.marks().for_each(Mark::carried);
             return Some(rest.into());
         }
         new_line_under(state, below, kept);
@@ -639,10 +608,12 @@ fn split(
     }
 }
 
-/// Pushes the last row of the line being split to `out`: the view's top
-/// cell, if it is on that line, ends on it.
+/// Pushes the last row of the line being split to `out`: a cell followed on
+/// that line ends on it.
 fn push_last(state: &mut Width, out: &mut Vec<Vec<Slot>>, line: Vec<Slot>) {
-    state.top_split(out.len(), usize::MAX);
+    for mark in state.marks() {
+        mark.split(out.len(), usize::MAX);
+    }
     out.push(line);
 }
 

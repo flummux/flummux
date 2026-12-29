@@ -506,8 +506,8 @@ fn x2_the_spacer_dropped_for_one_column_is_restored() {
     };
     let whole = vec![slot(&wide, false), slot(&spacer, true)];
     let mut line = whole.clone();
-    assert_eq!(drop_spacers(&mut line, 1), 1);
+    drop_spacers(&mut line);
     assert_eq!(line, [slot(&wide, true)]);
-    assert!(restore_spacer(&mut line));
+    restore_spacer(&mut line);
     assert_eq!(line, whole);
 }
