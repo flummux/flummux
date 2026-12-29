@@ -51,12 +51,22 @@ fn selected(output: &[u8], keys: ModeKeys, steps: &[&str], begin: Pos, end: Pos)
     c
 }
 
-/// Checks how many cells from column 0 are highlighted on each row of `c` on
-/// a pane `cols` wide.
-fn assert_widths(c: &CopyMode, cols: u16, keys: ModeKeys, widths: &[usize], case: &str) {
+/// Checks how many cells from column 0 are highlighted on each row of a pane
+/// `cols` wide showing [`copy_after`] of `output`, `keys`, `from` and `steps`.
+fn assert_widths(
+    output: &[u8],
+    keys: ModeKeys,
+    from: Pos,
+    steps: &[&str],
+    cols: u16,
+    widths: &[usize],
+) {
+    let c = copy_after(output, keys, from, steps);
+    let text = String::from_utf8_lossy(output);
+    let case = format!("{keys:?}, {text:?}, {from:?}, {steps:?}, {cols} columns");
     let rows = u16::try_from(widths.len()).unwrap();
     let want: Vec<Vec<usize>> = widths.iter().map(|&width| (0..width).collect()).collect();
-    assert_eq!(painted(c, Size::new(cols, rows), keys), want, "{case}");
+    assert_eq!(painted(&c, Size::new(cols, rows), keys), want, "{case}");
 }
 
 /// The selection's anchor and cursor after a drag from `press` to `to`:
@@ -330,10 +340,7 @@ fn selected_lines_are_highlighted_to_the_end_of_the_last_rows_text() {
         (wide, at(0, 1), LINE, [7, 0, 0, 0], [6, 0, 0, 0]),
     ] {
         for (keys, widths) in [(Vi, vi), (Emacs, emacs)] {
-            let c = copy_after(output, keys, from, steps);
-            let text = String::from_utf8_lossy(output);
-            let case = format!("{keys:?}, {text:?}, {from:?}, {steps:?}");
-            assert_widths(&c, 20, keys, &widths, &case);
+            assert_widths(output, keys, from, steps, 20, &widths);
         }
     }
 }
@@ -354,10 +361,7 @@ fn selected_lines_with_the_rectangle_setting_on_are_highlighted_as_a_rectangle()
             (right_half, at(0, 0), RECT_DOWN, [4, 4, 0, 0]),
             (left_half, at(0, 0), RECT_DOWN, [5, 4, 0, 0]),
         ] {
-            let c = copy_after(output, keys, from, steps);
-            let text = String::from_utf8_lossy(output);
-            let case = format!("{keys:?}, {text:?}, {from:?}, {steps:?}");
-            assert_widths(&c, 20, keys, &widths, &case);
+            assert_widths(output, keys, from, steps, 20, &widths);
         }
         let c = copy_after(TEXT, keys, at(1, 4), RECT_DOWN);
         assert_eq!(c.selection_text(keys, usize::MAX), copied, "{keys:?}");
@@ -372,8 +376,7 @@ fn the_highlight_of_selected_lines_is_cut_to_the_pane() {
         (20, &[20, 20], &[20, 20]),
     ] {
         for (keys, widths) in [(Vi, vi), (Emacs, emacs)] {
-            let c = copy_after(TEXT, keys, at(0, 4), TWO_DOWN);
-            assert_widths(&c, cols, keys, widths, &format!("{keys:?}, {cols}"));
+            assert_widths(TEXT, keys, at(0, 4), TWO_DOWN, cols, widths);
         }
     }
 }
