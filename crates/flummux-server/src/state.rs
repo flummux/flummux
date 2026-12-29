@@ -52,6 +52,7 @@ impl Default for Limits {
 }
 
 mod activity;
+mod agent_history;
 mod agents;
 mod aim;
 mod arrange;
@@ -97,6 +98,7 @@ mod unattached;
 mod warnings;
 mod windows;
 
+use agent_history::AgentHistory;
 pub(crate) use authorize::Confirmed;
 use capture::CAPTURE_CELLS;
 use highlight::HighlightLog;
@@ -177,6 +179,8 @@ pub(crate) struct State {
     next_window: u32,
     next_session: u32,
     next_agent: u64,
+    /// What agents did, for as long as the server runs.
+    pub(crate) agent_history: AgentHistory,
     /// Sessions in the order a person last created or attached them, most
     /// recent last, so an attach that names no session picks the most recent
     /// one still alive. A session an agent creates starts least recent.
@@ -263,6 +267,7 @@ impl State {
             next_window: 0,
             next_session: 0,
             next_agent: 0,
+            agent_history: AgentHistory::default(),
             usage: Vec::new(),
             gone: Vec::new(),
             tick: 0,
@@ -317,7 +322,8 @@ impl State {
     /// through, so that no front end can change state without being checked.
     /// Whatever the result, every pending reply whose pane is now gone is
     /// ended. Every command an agent runs is logged here, once, with its
-    /// verdict.
+    /// verdict, and noted in the history of what agents did, unless it is
+    /// still to be confirmed.
     ///
     /// # Errors
     ///
@@ -333,7 +339,9 @@ impl State {
         self.dispatch_granted(actor, cmd, None)
     }
 
-    /// [`Self::dispatch`], with the asks `grant` covers let through.
+    /// [`Self::dispatch`], with the asks `grant` covers let through. An
+    /// agent's command is noted in the history before what it closed is
+    /// settled, so what that ends comes after it.
     fn dispatch_granted(
         &mut self,
         actor: &Actor,
@@ -348,6 +356,9 @@ impl State {
         });
         if let Some(audit) = audit {
             audit.log(&result);
+            if let Some(event) = audit.event(&result) {
+                self.note_agent(actor.agent(), event);
+            }
         }
         self.status.stale = true;
         self.settle_closed_panes();
@@ -491,7 +502,8 @@ impl State {
     /// Forgets a client, detaching it first so its session's size is
     /// recomputed without it, then ends every reply still pending for it,
     /// which can no longer be sent. Panes it is owed a reply for carry on,
-    /// and the panes an agent created stay its own.
+    /// and the panes an agent created stay its own. That an agent left is
+    /// noted last, after whatever its leaving ended.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(
@@ -504,12 +516,17 @@ impl State {
             tracing::debug!(%err, "removing a client that is not registered");
         }
         let removed = self.clients.remove(&id);
-        if let Some(seat) = removed.and_then(|entry| entry.agent) {
+        let seat = removed.and_then(|entry| entry.agent);
+        if let Some(seat) = &seat {
             self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
             self.drop_questions(seat.id);
         }
         self.settle_gone(id);
+        if let Some(seat) = seat {
+            let time = self.clock.unix_seconds();
+            self.agent_history.leave(time, seat.id);
+        }
     }
 
     /// The work queued since the last call, for the event loop to carry out.

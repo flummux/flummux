@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::State;
+use super::agent_history::{AgentEvent, EntryResult};
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget, Outcome};
 use crate::model::{AgentId, AgentSeat, ClientEntry, ClientId, PaneId, visible_label};
 
@@ -66,10 +67,12 @@ impl State {
         entry.agent = Some(AgentSeat {
             id,
             origin_pane,
-            label,
+            label: label.clone(),
             root: entry.peer.as_ref().and_then(|peer| peer.root),
             withdrawn: VecDeque::new(),
         });
+        let time = self.clock.unix_seconds();
+        self.agent_history.connect(time, id, label, origin_pane);
         Ok(id)
     }
 
@@ -179,6 +182,23 @@ impl State {
 }
 
 impl AgentAudit {
+    /// What the history keeps of the command and how it went; `None` while
+    /// it waits for the person's answer.
+    pub(super) fn event(&self, result: &Result<Outcome, CommandError>) -> Option<AgentEvent> {
+        let result = match result {
+            Ok(_) if self.confirmed_by.is_some() => EntryResult::Confirmed,
+            Ok(_) => EntryResult::Allowed,
+            Err(CommandError::NeedsConfirmation(_)) => return None,
+            Err(CommandError::Denied(denied)) => EntryResult::Denied(*denied),
+            Err(_) => EntryResult::Failed,
+        };
+        Some(AgentEvent::Command {
+            kind: self.kind,
+            target: self.target,
+            result,
+        })
+    }
+
     /// Logs the command and how it went: allowed (and who confirmed it, if
     /// anyone did), waiting for the user's confirmation, denied (and why) or
     /// failed.
