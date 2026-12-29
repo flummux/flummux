@@ -99,15 +99,15 @@ fn break_pane_moves_the_pane_it_names_to_the_current_session() {
 }
 
 #[test]
-fn only_a_break_that_names_its_pane_moves_a_whole_window() {
+fn break_pane_of_a_windows_only_pane_moves_the_window_with_and_without_a_target() {
     let mut wire = scene();
-    let refused = wire.run(1, &["break-pane"], Some(1));
-    assert_eq!(refused.as_deref(), Some("can't break with only one pane"));
-    assert_eq!(wire.run(1, &["break-pane", "-s", "%1"], Some(1)), None);
-    assert_eq!(
-        listed(&mut wire),
-        "a:0 %0 0\na:0 %3 1\na:0 %2 0\nb:1 %1 1\n"
-    );
+    for (line, index) in [(&["break-pane"][..], 1), (&["breakp", "-s", "%1"], 0)] {
+        assert_eq!(wire.run(1, line, Some(1)), None, "{line:?}");
+        assert_eq!(
+            listed(&mut wire),
+            format!("a:0 %0 0\na:0 %3 1\na:0 %2 0\nb:{index} %1 1\n")
+        );
+    }
 }
 
 #[test]

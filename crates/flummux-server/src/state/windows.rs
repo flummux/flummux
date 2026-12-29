@@ -57,9 +57,9 @@ impl State {
         })
     }
 
-    /// Moves `pane` into a new window of the session `to`, or of its own.
-    /// With `to`, a window's only pane takes its window along; without, it is
-    /// refused. Every check is made before anything changes.
+    /// Moves `pane` into a new window of the session `to`, or of its own. A
+    /// window's only pane takes its window along instead. Every check is made
+    /// before anything changes.
     pub(super) fn break_pane(
         &mut self,
         pane: PaneId,
@@ -106,14 +106,10 @@ impl State {
     ///
     /// # Errors
     ///
-    /// [`CommandError::OnlyPane`] for a window's only pane without `to`, and
-    /// the error of a pane, a session or a free index that does not exist.
+    /// The error of a pane, a session or a free index that does not exist.
     fn breakout(&self, pane: PaneId, to: Option<SessionId>) -> Result<Breakout, CommandError> {
         let (from, count) = self.laid_out(pane)?;
         let alone = count < 2;
-        if alone && to.is_none() {
-            return Err(CommandError::OnlyPane);
-        }
         let to = to.unwrap_or(from.session);
         let index = lowest_free_index(self.session(to)?, self.config.windows.base_index)
             .ok_or(CommandError::NoFreeWindowIndex)?;
@@ -776,6 +772,11 @@ mod tests {
         }
     }
 
+    /// The two ways to break `%pane` out within session `$0`: without a
+    /// target session, and naming its own.
+    const WITHIN: [fn(u32, bool) -> Command; 2] =
+        [break_pane, |pane, focus| break_into(pane, 0, focus)];
+
     /// `break-pane -s` of `%pane`, run in session `$session`.
     fn break_into(pane: u32, session: u32, focus: bool) -> Command {
         Command::BreakPane {
@@ -936,11 +937,8 @@ mod tests {
     }
 
     #[test]
-    fn break_only_pane_is_an_error() {
+    fn breaking_a_missing_pane_is_an_error() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let err = h.run(human(1), break_pane(0, true)).unwrap_err();
-        assert_eq!(err.to_string(), "can't break with only one pane");
-        assert_eq!(h.session(0).windows.len(), 1);
         h.assert_pane_not_found(human(1), break_pane(9, true), PaneId(9));
     }
 
@@ -992,30 +990,34 @@ mod tests {
 
     #[test]
     fn a_windows_only_pane_takes_its_window_to_a_free_index_of_its_own_session() {
-        let mut h = Harness::with_options(|o| o.renumber_windows = true);
-        h.create(None);
-        h.new_window(0, false);
-        h.new_window(0, false);
-        for (pane, focus, order, shown) in [
-            (1, true, [(W0, 0), (W2, 2), (W1, 3)], (W1, Some(W0))),
-            (1, false, [(W0, 0), (W1, 1), (W2, 2)], (W0, None)),
-            (0, false, [(W1, 1), (W2, 2), (W0, 3)], (W0, None)),
-        ] {
-            let outcome = h.run(human(1), break_into(pane, 0, focus));
-            let (window, pane) = (WindowId(pane), PaneId(pane));
-            assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window, pane }));
-            assert_eq!(indices(&h), order);
-            assert_eq!(h.window_focus(0), shown);
+        for within in WITHIN {
+            let mut h = Harness::with_options(|o| o.renumber_windows = true);
+            h.create(None);
+            h.new_window(0, false);
+            h.new_window(0, false);
+            for (pane, focus, order, shown) in [
+                (1, true, [(W0, 0), (W2, 2), (W1, 3)], (W1, Some(W0))),
+                (1, false, [(W0, 0), (W1, 1), (W2, 2)], (W0, None)),
+                (0, false, [(W1, 1), (W2, 2), (W0, 3)], (W0, None)),
+            ] {
+                let outcome = h.run(human(1), within(pane, focus));
+                let (window, pane) = (WindowId(pane), PaneId(pane));
+                assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window, pane }));
+                assert_eq!(indices(&h), order);
+                assert_eq!(h.window_focus(0), shown);
+            }
         }
     }
 
     #[test]
     fn a_sessions_only_window_moves_to_a_free_index() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        for (focus, index) in [(true, 1), (false, 0)] {
-            h.run(human(1), break_into(0, 0, focus)).unwrap();
-            assert_eq!(indices(&h), [(W0, index)]);
-            assert_eq!(h.window_focus(0), (W0, None));
+        for within in WITHIN {
+            let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+            for (focus, index) in [(true, 1), (false, 0)] {
+                h.run(human(1), within(0, focus)).unwrap();
+                assert_eq!(indices(&h), [(W0, index)]);
+                assert_eq!(h.window_focus(0), (W0, None));
+            }
         }
     }
 
@@ -1100,6 +1102,30 @@ mod tests {
         );
         assert_eq!(h.focus_of(0), (P0, None));
         assert_eq!(h.session(0).active, W0);
+    }
+
+    #[test]
+    fn agent_break_pane_of_its_windows_only_pane_moves_the_window_like_break_pane_d() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.run(agent(7), new_window(0, false)).unwrap();
+        for index in [2, 1] {
+            let outcome = h.run(agent(7), break_pane(1, false));
+            let moved = Outcome::PaneBroken {
+                window: W1,
+                pane: P1,
+            };
+            assert_eq!(outcome.ok(), Some(moved));
+            assert_eq!(indices(&h), [(W0, 0), (W1, index)]);
+            assert_eq!(h.window_focus(0), (W0, None));
+        }
+        h.assert_agent_owns(7, 1);
+        h.assert_selects(&[to(WindowTarget::Id(W1), W1)]);
+        h.run(agent(7), break_pane(1, false)).unwrap();
+        assert_eq!(h.window_focus(0), (W0, None));
+        let denied = h.run(agent(7), break_pane(0, false));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::BreakPane));
+        let denied = h.run(agent(7), break_pane(1, true));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectWindow));
     }
 
     #[test]

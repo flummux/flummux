@@ -245,7 +245,7 @@ fn rows_moving() -> Vec<Row> {
                 focus: false,
             },
             vec![],
-            "break-pane %1 (vim)",
+            "break-pane %1 (vim); if %1 is its window's only pane, that window moves instead",
         ),
         (
             Command::BreakPane {
@@ -254,7 +254,7 @@ fn rows_moving() -> Vec<Row> {
                 focus: true,
             },
             vec![CommandKind::BreakPane, CommandKind::SelectWindow],
-            "break-pane %1 (vim), and moves your focus",
+            "break-pane %1 (vim), and moves your focus; if %1 is its window's only pane, that window moves instead",
         ),
         (
             Command::ScrollPane { pane: P0, lines: 3 },
