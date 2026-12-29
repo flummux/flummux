@@ -23,15 +23,16 @@
 //! spacer comes back when the screen widens (X2).
 
 use std::collections::VecDeque;
-use std::mem;
+use std::{iter, mem};
 
 use flummux_protocol::CellWidth;
 
 use super::{Screen, Slot, row, slots};
 use crate::cell::spacer_after;
+use crate::grid::Lent;
 use crate::terminal::CursorState;
 use mark::Mark;
-use room::{drop_blank_tail, fill_screen, pull_down};
+use room::{blank_under_cursor, bring_home, drop_blank_tail, fill_screen, pull_down};
 
 mod mark;
 mod room;
@@ -63,6 +64,11 @@ struct Width {
     saved: Option<Mark>,
     /// The new saved cursor, once the lines have moved.
     restored: Option<CursorState>,
+    /// The first cell that belongs on the screen at the width it had before
+    /// it was narrowed: all before it was in history then (X52).
+    home: Mark,
+    /// What narrowing took from the screen (X52).
+    lent: Lent,
     /// The most lines of history kept.
     limit: usize,
     /// The input line after the settled ones: the first that may come onto
@@ -88,7 +94,8 @@ impl Width {
 
     /// The cells followed while lines move.
     fn marks(&mut self) -> impl Iterator<Item = &mut Mark> {
-        self.top.iter_mut().chain(&mut self.saved)
+        let home = iter::once(&mut self.home);
+        self.top.iter_mut().chain(&mut self.saved).chain(home)
     }
 
     /// Sets the new offset once the lines are `out_len` rows, after the
@@ -98,7 +105,8 @@ impl Width {
     /// there. Sets the new saved cursor too: in the cell it was followed to,
     /// or at the top left when that is not on the screen. Just past the last
     /// column it waits there to wrap, on blank space too; further right it
-    /// only stops there.
+    /// only stops there. Sets how many of the lines in history belong on the
+    /// screen (X52): all of them when the oldest that did was dropped.
     fn settle_marks(&mut self, out_len: usize, drained: usize) {
         let history_len = out_len - self.rows;
         self.offset = self.top.map_or(0, |top| {
@@ -117,6 +125,14 @@ impl Width {
                 ..CursorState::default()
             })
         });
+        let (row, col) = self.home.output_cell().unwrap_or_default();
+        self.lent.lines = history_len.saturating_sub(row.saturating_sub(drained));
+        self.lent.col = col;
+    }
+
+    /// The output row holding the first cell that belongs on the screen.
+    fn home_row(&self) -> usize {
+        self.home.output_cell().map_or(0, |(row, _)| row)
     }
 
     /// How far the cursor's line is from the bottom row.
@@ -190,6 +206,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
     screen.history.refill(lines.by_ref().take(history_len));
     screen.history.set_offset(state.offset);
     screen.history.settle(state.floor);
+    screen.history.lend(state.lent);
     screen.grid.set_rows(lines.collect(), cols);
     *screen.cursor = cursor_state(state.cursor);
     *screen.saved = state.restored;
@@ -200,12 +217,20 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
 /// to one column wide characters lose their spacers first, and on the way
 /// from it they get them back (X2). The cursors stay on their characters, and
 /// one waiting to wrap after a wide character waits after its spacer.
+///
+/// Narrowing pushes lines into history only once it has taken every blank row
+/// under the cursor, and widening leaves none under such lines ([`bring_home`]).
+/// Where there are both all the same, the program has freed the rows since, so
+/// before a narrower width the screen as it is becomes what belongs on the
+/// screen (X52).
 fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Vec<Vec<Slot>>) {
     let rows = usize::from(screen.grid.rows());
     let settled = screen.history.settled();
+    let old_cols = screen.grid.cols();
+    let lent = screen.history.lent(old_cols);
     let mut lines: Vec<Vec<Slot>> = screen
         .history
-        .take_newest(screen.history.len(), screen.grid.cols())
+        .take_newest(screen.history.len(), old_cols)
         .map(slots)
         .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
@@ -214,12 +239,13 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
     screen.cursor.pending_wrap &= !screen.cursor.on_char;
     let cursor_col = character_col(&lines[cursor_line], *screen.cursor, cols);
     let saved = saved_mark(screen, &lines[screen_start..], screen_start, cols);
+    let home = home_mark(lent, &lines, screen_start, cols);
     if cols < 2 {
         lines.iter_mut().for_each(drop_spacers);
-    } else if screen.grid.cols() < 2 {
+    } else if old_cols < 2 {
         lines.iter_mut().for_each(restore_spacer);
     }
-    let state = Width {
+    let mut state = Width {
         cols: usize::from(cols),
         rows,
         reflow: screen.reflow,
@@ -232,12 +258,45 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
         top: top.map(|line| Mark::Ahead { line, col: 0 }),
         saved,
         restored: None,
+        home,
+        lent,
         limit: screen.history.limit(),
         settled,
         floor: 0,
         cursor_carried: false,
     };
+    let freed = lent.lines > 0 && blank_under_cursor(&state, &lines) > 0;
+    if freed && cols < old_cols {
+        state.lent.cols = old_cols;
+        state.home = Mark::Ahead {
+            line: screen_start,
+            col: 0,
+        };
+    }
     (state, lines)
+}
+
+/// Where to follow the first cell that belongs on the screen from: `lent.lines`
+/// lines above the screen, whose first line is `lines[screen_start]`. `lines`
+/// still have the spacers they had before the change to `cols` columns.
+///
+/// `lent.col` counts only where the line before goes on on that row. A line that
+/// begins there was drawn after the program cleared the row, or came down whole
+/// when the pane was widened, and none of it goes into history while a blank row
+/// is left (X46).
+fn home_mark(lent: Lent, lines: &[Vec<Slot>], screen_start: usize, cols: u16) -> Mark {
+    let line = screen_start.saturating_sub(lent.lines);
+    let at = CursorState {
+        col: to_u16(lent.col),
+        ..CursorState::default()
+    };
+    let goes_on = line > 0 && lines[line - 1].last().is_some_and(|slot| slot.wrap);
+    let col = if goes_on {
+        character_col(&lines[line], at, cols)
+    } else {
+        0
+    };
+    Mark::Ahead { line, col }
 }
 
 /// Where to follow `screen`'s saved cursor from. `shown` are the screen's
@@ -393,6 +452,7 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
             out.push(line);
         }
     }
+    bring_home(state, &mut out);
     fill_screen(state, &mut out);
     if cursor_rows_up != 0 {
         pull_down(state, &mut out, cursor_rows_up);
@@ -502,6 +562,7 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
         carried = split(state, &mut out, line, below);
     }
     drop_blank_tail(state, &mut out, screen_start);
+    fill_screen(state, &mut out);
     let keep = state.rows + (out.len() - state.rows).min(state.limit);
     let drained = out.len() - keep;
     out.drain(..drained);

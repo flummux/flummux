@@ -5,6 +5,8 @@ use crate::reflow::view_top;
 use crate::testing::{at, cell, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
+mod round_trips;
+
 /// A seeded xorshift64 generator, so every run sees the same cases.
 struct Rng(u64);
 

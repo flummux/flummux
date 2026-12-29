@@ -397,8 +397,51 @@ pub(crate) struct History {
     pushed: u64,
     /// How many of the oldest lines never come back onto the screen (X39).
     settled: usize,
+    /// What narrowing took from the screen (X52).
+    lent: Lent,
     /// What the newest line lost when only its first rows left a region.
     parted: Option<Parted>,
+}
+
+/// What narrowing took from the primary screen, for widening to give back
+/// (X52).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Lent {
+    /// Blank rows taken from the bottom of the screen.
+    pub(crate) blank: usize,
+    /// The newest lines of history that would be on the screen had it not
+    /// been narrowed.
+    pub(crate) lines: usize,
+    /// Where the text that belongs on the screen begins in the oldest of
+    /// those lines, or in the top row when there are none. The cells before
+    /// it were in history at the wider width. It counts only while the line
+    /// before goes on on that row: all of a line that begins there belongs on
+    /// the screen.
+    pub(crate) col: usize,
+    /// The width of the screen when that text began at its top left.
+    pub(crate) cols: u16,
+}
+
+impl Lent {
+    /// A row left the top of the screen for history. The wider screen would
+    /// have had a blank row for it while one is lent, so it still belongs on
+    /// the screen; otherwise the oldest row that did leaves it.
+    fn row_left(&mut self) {
+        if self.blank > 0 {
+            self.blank -= 1;
+            self.lines += 1;
+        } else {
+            self.col = 0;
+        }
+    }
+
+    /// The newest `n` lines came back onto the screen.
+    fn came_back(&mut self, n: usize) {
+        if n > self.lines {
+            self.col = 0;
+        }
+        self.lines = self.lines.saturating_sub(n);
+    }
 }
 
 /// The newest line's ends, kept while the row it goes on on is on the screen
@@ -420,6 +463,7 @@ impl History {
             offset: 0,
             pushed: 0,
             settled: 0,
+            lent: Lent::default(),
             parted: None,
         }
     }
@@ -485,6 +529,24 @@ impl History {
         self.settled = lines.min(self.rows.len());
     }
 
+    /// What narrowing took from the screen, which is `cols` columns wide:
+    /// nothing at the width it was taken from, or at a wider one (X52).
+    pub(crate) fn lent(&self, cols: u16) -> Lent {
+        if cols < self.lent.cols {
+            self.lent
+        } else {
+            Lent {
+                cols,
+                ..Lent::default()
+            }
+        }
+    }
+
+    /// Records what narrowing has taken from the screen by now (X52).
+    pub(crate) fn lend(&mut self, lent: Lent) {
+        self.lent = lent;
+    }
+
     /// Makes the end that [`History::part`] gave a line final: no row is its
     /// rest any more (X49).
     pub(crate) fn end_parted(&mut self) {
@@ -511,6 +573,7 @@ impl History {
         }
         let row = self.trimmed(row);
         self.rows.push_back(row);
+        self.lent.row_left();
         self.pushed = self.pushed.wrapping_add(1);
         if self.offset > 0 {
             self.offset = (self.offset + 1).min(self.rows.len());
@@ -551,6 +614,7 @@ impl History {
     pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> impl Iterator<Item = Row> {
         let from = self.rows.len().saturating_sub(n);
         self.settled = self.settled.min(from);
+        self.lent.came_back(n);
         self.parted = None;
         self.rows
             .drain(from..)
@@ -576,6 +640,7 @@ impl History {
         self.rows.clear();
         self.offset = 0;
         self.settled = 0;
+        self.lent = Lent::default();
     }
 
     /// The line on row `row` of the view, if that row shows history.

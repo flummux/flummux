@@ -89,16 +89,18 @@ fn x16_widening_keeps_rows_below_the_cursor() {
     assert_eq!(at(&t), (0, 13));
 }
 
+/// X52: alacritty drops the blank row to bring `h3` onto the screen, so that
+/// the cursor stays on its row.
 #[test]
-fn widening_drops_blank_rows_below_the_cursor_to_pull_history_down() {
+fn x52_widening_keeps_blank_rows_when_the_cursor_rises_with_its_line() {
     let mut t = term(
         10,
         3,
         b"h1\r\nh2\r\nh3\r\n\r\n\r\n\x1b[Haaaaaaaaaabbbbbbbbbb\x1b[2;4H",
     );
     t.resize(Size::new(15, 3));
-    assert_eq!(rows(&t), ["h3", "aaaaaaaaaabbbbb", "bbbbb"]);
-    assert_eq!(at(&t), (1, 13));
+    assert_eq!(rows(&t), ["aaaaaaaaaabbbbb", "bbbbb", ""]);
+    assert_eq!(at(&t), (0, 13));
 }
 
 /// Issue #456: the padding that a wide character leaves on the joined row is
