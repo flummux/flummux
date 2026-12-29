@@ -791,13 +791,13 @@ pub(crate) struct Selecting {
     /// The pane.
     pub(crate) pane: PaneId,
     /// The cell pressed, column then row from the pane's top-left corner:
-    /// the selection's anchor.
+    /// where the selection begins or is taken hold of.
     pub(crate) from: (u16, u16),
     /// The cell of the client's terminal the pointer was last on, column
     /// then row: at first the one pressed.
     pub(crate) pointer: (u16, u16),
-    /// The selection, once a drag has started it: the rest of the drag
-    /// acts only while it lasts.
+    /// The selection, once a drag has started it or taken hold of it: the
+    /// rest of the drag acts only while it lasts.
     pub(crate) run: Option<SelectionRun>,
     /// The scrolling at the top or bottom row of the part of the pane the
     /// client shows, or beyond it, while the drag scrolls there.
