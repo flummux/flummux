@@ -459,6 +459,18 @@ moves them into history at once. A shell that draws its prompt again after a
 resize can clear only what is on the screen, so half of a wrapped prompt left
 in history would come back as a stale line when the pane grows.
 
+A change of width moves the cursor that DECSC saved with its character, so DECRC
+comes back to the same text. tmux keeps the saved row and column, which hold
+other text once lines above have wrapped or rejoined. A saved cursor whose
+character is no longer on the screen goes to the top left. One saved past the end
+of a full row is on the column after it when the pane gets wider, as in tmux. One
+saved just right of the last column of a narrower pane, after a character or on
+blank space, is past the end of that row: the next character goes to the next
+row, where tmux puts it in the last column. A saved cursor never changes where
+lines go. The alternate screen is cut, not reflowed, so there a saved cursor
+keeps its row and stops at the last column; only the rule for a wider pane is
+the same. With nothing saved, DECRC goes to the top left after any resize.
+
 A full reset (RIS, `ESC c`), which `reset` sends and stray binary output may
 hold, keeps the history, as in tmux; only ED 3 drops it. On the alternate
 screen it returns to the primary one, as in xterm, where tmux stays: `reset`
