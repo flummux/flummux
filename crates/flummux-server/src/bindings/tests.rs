@@ -1029,3 +1029,21 @@ fn choose_tree_is_bindable() {
         Some(Binding::ChooseTree(_))
     ));
 }
+
+#[test]
+fn every_command_given_a_target_names_it() {
+    for spec in parse::specs().filter(|spec| spec.valued.contains(&"-t")) {
+        let rest = match spec.name {
+            // Its `-t` takes only `:.+` and `:.-`.
+            "select-pane" => continue,
+            "set-option" => " @a b",
+            "capture-pane" => " -p",
+            "display-message" => " text",
+            _ => "",
+        };
+        let line = format!("{} -t 0{rest}", spec.name);
+        let binding = parse_command(&line).unwrap();
+        let named = binding.target().is_some() || matches!(binding, Binding::Arrange(_));
+        assert!(named, "{line}");
+    }
+}
