@@ -3,7 +3,7 @@
 
 use std::fs::{File, OpenOptions, Permissions};
 use std::io;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,7 +15,7 @@ use flummux_protocol::{
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{mpsc, watch};
@@ -111,7 +111,8 @@ pub enum ServeError {
 ///
 /// Only one server runs per set of paths: the lock file decides which, and
 /// only its holder touches the socket. With `opts.starter_on_stdin`, the
-/// holder serves only if the client that started it still needs a server.
+/// holder serves only if the client that started it still needs a server, and
+/// it also ends if that client goes and nobody has come.
 ///
 /// # Latency
 ///
@@ -142,7 +143,7 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     };
     // Only under the lock: a server that served the starter may hold it until
     // just before, so an earlier look could find the pipe still open.
-    if starter_on_stdin && hung_up(rustix::stdio::stdin()) {
+    if starter_on_stdin && polled(rustix::stdio::stdin()).contains(PollFlags::HUP) {
         tracing::info!("the client that started this server is served or gone");
         return Ok(ServeOutcome::NotNeeded);
     }
@@ -167,7 +168,7 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     };
     tokio::select! {
         () = run_state(state, rx, pending.clone(), animating, outlet) => {}
-        () = accept_loop(&listener, inbox, &pending, &live) => {}
+        () = accept_loop(&listener, inbox, &pending, &live, starter_gone(starter_on_stdin)) => {}
     }
     signals.abort();
     // Stop accepting before the socket goes, then let the lock go last.
@@ -265,15 +266,16 @@ fn take_lock(path: &Path) -> Result<Option<File>, ServeError> {
     }
 }
 
-/// Whether the other end of `pipe` is closed.
-fn hung_up(pipe: impl AsFd) -> bool {
+/// What the kernel reports about `fd` now: whether it can be read or
+/// accepted from, and whether its other end is closed.
+fn polled(fd: impl AsFd) -> PollFlags {
     // macOS reports a hang-up only when some event is asked for.
-    let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
+    let mut fds = [PollFd::new(&fd, PollFlags::IN)];
     match poll(&mut fds, Some(&Timespec::default())) {
-        Ok(_) => fds[0].revents().contains(PollFlags::HUP),
+        Ok(_) => fds[0].revents(),
         Err(err) => {
-            tracing::warn!(%err, "cannot tell whether the starting client is there");
-            false
+            tracing::warn!(%err, "cannot poll a descriptor");
+            PollFlags::empty()
         }
     }
 }
@@ -362,35 +364,101 @@ async fn forward_signals(handlers: Option<SignalHandlers>, inbox: mpsc::Sender<S
 }
 
 /// Accepts connections forever, giving each a new id and its own task.
+///
+/// Once `starter` ends, tells the state that the client that started this
+/// server is gone, but only after accepting every connection made before
+/// that: one of them may be that client's own.
 async fn accept_loop(
     listener: &UnixListener,
     inbox: mpsc::Sender<StateMsg>,
     pending: &Pending,
     live: &mpsc::Sender<()>,
+    starter: impl Future<Output = ()>,
 ) {
     let mut next = 0;
+    let mut accept = async || {
+        accept_one(listener, ClientId(next), &inbox, pending, live).await;
+        next += 1;
+    };
+    tokio::pin!(starter);
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                let client = ClientId(next);
-                next += 1;
-                let guard = pending.enter(&inbox);
-                tokio::spawn(connection(
-                    client,
-                    stream,
-                    inbox.clone(),
-                    guard,
-                    live.clone(),
-                ));
-            }
-            Err(err) => {
-                tracing::warn!(%err, "accept failed");
-                // Errors such as running out of descriptors recur at once;
-                // pausing keeps them from becoming a hot loop.
-                tokio::time::sleep(ACCEPT_BACKOFF).await;
-            }
+        tokio::select! {
+            () = accept() => {}
+            () = &mut starter => break,
         }
     }
+    // The runtime may not have seen yet that they are waiting, so it is the
+    // kernel that is asked.
+    while polled(listener).contains(PollFlags::IN) {
+        accept().await;
+    }
+    if inbox.send(StateMsg::StarterGone).await.is_err() {
+        tracing::debug!("state already stopped");
+    }
+    loop {
+        accept().await;
+    }
+}
+
+/// Accepts the next connection as `client` and gives it its own task, or
+/// pauses if that fails.
+///
+/// May be dropped while it waits: nothing is awaited once a connection is
+/// accepted, so none is lost.
+async fn accept_one(
+    listener: &UnixListener,
+    client: ClientId,
+    inbox: &mpsc::Sender<StateMsg>,
+    pending: &Pending,
+    live: &mpsc::Sender<()>,
+) {
+    match listener.accept().await {
+        Ok((stream, _)) => {
+            let guard = pending.enter(inbox);
+            tokio::spawn(connection(
+                client,
+                stream,
+                inbox.clone(),
+                guard,
+                live.clone(),
+            ));
+        }
+        Err(err) => {
+            tracing::warn!(%err, "accept failed");
+            // Errors such as running out of descriptors recur at once;
+            // pausing keeps them from becoming a hot loop.
+            tokio::time::sleep(ACCEPT_BACKOFF).await;
+        }
+    }
+}
+
+/// Returns once the client that started this server has closed its end of the
+/// pipe that is stdin. Never returns if the server was not started so
+/// (`on_stdin` is false), or if stdin cannot be watched, which is logged.
+async fn starter_gone(on_stdin: bool) {
+    if on_stdin {
+        let ended = match rustix::stdio::stdin().try_clone_to_owned() {
+            Ok(pipe) => closed(pipe).await,
+            Err(err) => Err(err),
+        };
+        match ended {
+            Ok(()) => return,
+            Err(err) => tracing::warn!(%err, "cannot watch the client that started this server"),
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
+/// Waits until the other end of `pipe` is closed, dropping what is written to
+/// it.
+///
+/// # Errors
+///
+/// Fails if `pipe` is not the reading end of a pipe, or cannot be read.
+async fn closed(pipe: OwnedFd) -> io::Result<()> {
+    let mut pipe = pipe::Receiver::from_owned_fd(pipe)?;
+    tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await?;
+    Ok(())
 }
 
 /// Runs one connection: the handshake, then requests in and replies out
@@ -925,5 +993,37 @@ mod tests {
         release.await.expect("the release does not panic");
         assert!(!socket.exists());
         assert_eq!(start.elapsed(), SHUTDOWN_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn connections_made_before_the_starter_left_are_counted_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("s");
+        let listener = UnixListener::bind(&socket).expect("listen");
+        let connect = |_| std::os::unix::net::UnixStream::connect(&socket).expect("connect");
+        let _clients = [0; 3].map(connect);
+        let (inbox, mut state_rx) = mpsc::channel(INBOX);
+        let (live, _ended) = mpsc::channel(1);
+        let pending = Pending::default();
+        let told = async {
+            let msg = state_rx.recv().await;
+            assert!(matches!(msg, Some(StateMsg::StarterGone)), "{msg:?}");
+            assert_eq!(pending.count(), 3);
+        };
+        tokio::select! {
+            () = accept_loop(&listener, inbox, &pending, &live, async {}) => {}
+            told = timeout(Duration::from_secs(10), told) => told.expect("told in time"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pipe_is_closed_once_its_other_end_is() {
+        let (pipe, held) = io::pipe().expect("create a pipe");
+        let closed = closed(pipe.into());
+        tokio::pin!(closed);
+        assert!(timeout(Duration::ZERO, &mut closed).await.is_err(), "held");
+        drop(held);
+        let ended = timeout(Duration::from_secs(10), closed).await;
+        ended.expect("seen in time").expect("a pipe");
     }
 }
