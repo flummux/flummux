@@ -59,13 +59,16 @@ impl State {
     pub(crate) fn settle_agent_states(&mut self) {
         let now = self.clock.unix_seconds();
         let client = self.most_recent_client();
+        let mut asking = self.confirming_panes();
+        asking.extend(self.questioning_panes());
         let origins: Vec<PaneId> = self.seats().filter_map(|seat| seat.origin_pane).collect();
         for origin in origins {
+            let asks = asking.contains(&origin);
             let seen = client.is_some_and(|client| self.has_on_show(client, origin));
             let Some(agent) = self.pane_mut(origin).and_then(|pane| pane.agent.as_mut()) else {
                 continue;
             };
-            if let Some((before, lasted)) = agent.settle(seen, now) {
+            if let Some((before, lasted)) = agent.settle(asks, seen, now) {
                 let state = agent.shown();
                 tracing::debug!(pane = %origin, ?before, ?state, lasted, "agent state changed");
             }

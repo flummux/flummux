@@ -57,6 +57,26 @@ impl Scene {
         s.assert_shown(AgentState::Finished);
         s
     }
+
+    /// The scene under [`ALLOW`] with two agents in `%0`, of which `reporter`
+    /// reported `working`, and agent 0's request 1, the question `a`, on the
+    /// screen of the person, who left the pane.
+    fn shared_and_asking(reporter: u64) -> Scene {
+        let mut s = Scene::new(ALLOW);
+        s.second_agent();
+        s.reports(reporter, Working);
+        s.person_leaves();
+        s.send(AGENT, 1, prompt("a"));
+        s.assert_shown(AgentState::Waiting);
+        s
+    }
+
+    /// Hides `%0` from a command line, which works also while a box has the
+    /// person's keys.
+    fn person_leaves_by_command(&mut self) {
+        self.wire
+            .command_line(OTHER, &["select-window", "-t", "w:1"]);
+    }
 }
 
 #[test]
@@ -233,4 +253,106 @@ fn nobody_attached_sees_no_pane() {
     s.detach_person();
     s.reports(AGENT, Idle);
     s.assert_shown(AgentState::Finished);
+}
+
+#[test]
+fn an_open_question_is_waiting_over_a_reported_working() {
+    let mut s = Scene::working(ALLOW);
+    s.person_leaves();
+    s.after(SECOND);
+    s.send(AGENT, 1, prompt("a"));
+    s.assert_since(AgentState::Waiting, 1);
+    s.chooses_first(PERSON, 1);
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
+fn a_question_is_waiting_until_the_last_of_the_panes_agents_has_none() {
+    let mut s = Scene::shared_and_asking(AGENT);
+    s.send(SECOND_AGENT, 1, prompt("b"));
+    s.disconnect(AGENT);
+    s.assert_shown(AgentState::Waiting);
+    s.send(SECOND_AGENT, 2, withdraw::withdrawal("b"));
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
+fn a_question_told_to_ask_in_its_pane_is_never_waiting() {
+    let mut s = Scene::working(ALLOW);
+    s.after(SECOND);
+    s.send(AGENT, 1, prompt("a"));
+    s.assert_over(&[ended(1, PromptEnd::PaneVisible)]);
+    s.assert_since(AgentState::Working, 0);
+}
+
+#[test]
+fn a_question_that_ends_as_its_turn_comes_is_waiting_no_longer() {
+    let mut s = Scene::working(ALLOW);
+    s.person_leaves();
+    s.send(AGENT, 1, prompt("a"));
+    s.send(AGENT, 2, prompt("b"));
+    s.person_returns();
+    s.press(PERSON, &[b"1", b"\r"]);
+    s.assert_over(&[answered(1, &[0], None), ended(2, PromptEnd::PaneVisible)]);
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
+fn a_question_of_an_agent_elsewhere_is_not_this_panes() {
+    let mut s = Scene::working(ALLOW);
+    s.wire.hello(SECOND_AGENT, None);
+    s.send(SECOND_AGENT, 1, prompt("a"));
+    s.assert_shows(&["a?"]);
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
+fn an_open_confirmation_is_waiting() {
+    let mut s = Scene::working("request = [\"pane.kill\"]");
+    s.send(AGENT, 1, kill(0));
+    s.assert_shown(AgentState::Waiting);
+    s.answer(PERSON, b"n");
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
+fn a_report_that_needs_a_yes_counts_after_it() {
+    let mut s = Scene::new("request = [\"agent.state\"]");
+    s.send(AGENT, 1, report(Working));
+    assert_eq!(s.prompts(PERSON), [confirming("report-state: working", 0)]);
+    s.assert_shown(AgentState::Waiting);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    s.assert_shown(AgentState::Working);
+}
+
+#[test]
+fn a_pane_seen_during_a_question_is_idle_after_it() {
+    let mut s = Scene::finished(ALLOW);
+    s.send(AGENT, 1, prompt("a"));
+    s.person_returns();
+    s.assert_shown(AgentState::Waiting);
+    s.person_leaves_by_command();
+    s.chooses_first(PERSON, 1);
+    s.assert_shown(AgentState::Idle);
+}
+
+#[test]
+fn an_agent_dropped_outside_a_message_leaves_no_state_behind() {
+    let mut s = Scene::shared_and_asking(SECOND_AGENT);
+    s.wire.state.remove_client(ClientId(AGENT));
+    s.assert_shown(AgentState::Working);
+    s.wire.state.remove_client(ClientId(SECOND_AGENT));
+    assert_eq!(s.state(), None);
+}
+
+#[test]
+fn an_agent_dropped_with_a_confirmation_open_leaves_no_waiting_behind() {
+    let mut s = Scene::new("request = [\"pane.kill\"]");
+    s.second_agent();
+    s.reports(SECOND_AGENT, Working);
+    s.send(AGENT, 1, kill(0));
+    s.assert_shown(AgentState::Waiting);
+    s.wire.state.remove_client(ClientId(AGENT));
+    s.assert_shown(AgentState::Working);
 }

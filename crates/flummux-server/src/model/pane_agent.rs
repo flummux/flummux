@@ -5,7 +5,8 @@ use flummux_protocol::ReportedState;
 /// What is shown of the agent in a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AgentState {
-    /// It cannot go on without the person.
+    /// It said that it cannot go on without the person, or it asked them
+    /// something that is still open.
     Waiting,
     /// It is busy with a task.
     Working,
@@ -56,12 +57,15 @@ impl PaneAgent {
         self.reported = Some(state);
     }
 
-    /// Works out the state to show at `now`, in Unix seconds. `seen` is
-    /// whether the person has the pane on show. If the state changed: the one
-    /// before, and how many seconds it lasted.
-    pub(crate) fn settle(&mut self, seen: bool, now: u64) -> Option<(AgentState, u64)> {
+    /// Works out the state to show at `now`, in Unix seconds. `asks` is
+    /// whether a question or confirmation of it is open, which counts as
+    /// waiting whatever it reported, and `seen` whether the person has the
+    /// pane on show. If the state changed: the one before, and how many
+    /// seconds it lasted.
+    pub(crate) fn settle(&mut self, asks: bool, seen: bool, now: u64) -> Option<(AgentState, u64)> {
         self.unseen &= !seen;
         let shown = match self.reported {
+            _ if asks => AgentState::Waiting,
             Some(ReportedState::Waiting) => AgentState::Waiting,
             Some(ReportedState::Working) => AgentState::Working,
             Some(ReportedState::Idle) if self.unseen => AgentState::Finished,
@@ -96,7 +100,10 @@ mod tests {
     fn a_clock_that_goes_back_is_no_error() {
         let mut agent = PaneAgent::new(100);
         agent.report(ReportedState::Working);
-        assert_eq!(agent.settle(false, 40), Some((AgentState::Unknown, 0)));
+        assert_eq!(
+            agent.settle(false, false, 40),
+            Some((AgentState::Unknown, 0))
+        );
         assert_eq!((agent.shown, agent.since), (AgentState::Working, 40));
     }
 }
