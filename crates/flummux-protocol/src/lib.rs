@@ -19,8 +19,8 @@ pub use agent::{
     AgentReply, AgentRequest, BufferInfo, DEFAULT_HIGHLIGHT_MS, DEFAULT_WAIT_TIMEOUT_MS,
     HIGHLIGHT_MS_RANGE, KeyInput, LayoutStep, MAX_MESSAGE_MS, MAX_PROMPT_ID, MAX_PROMPT_OPTIONS,
     MAX_WAIT_PATTERN, MAX_WAIT_TEXT, MessageKind, MessagePosition, PROMPT_MS_RANGE, PaneDirection,
-    PaneInfo, PaneStep, PanesOf, PresetLayout, PromptEnd, PromptOption, SessionInfo, SplitAxis,
-    SwapWith, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
+    PaneInfo, PaneStep, PanesOf, PresetLayout, PromptEnd, PromptOption, ReportedState, SessionInfo,
+    SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, encode_message, read_message, write_message};
 pub use cursor_style::{CursorShape, CursorStyle};
@@ -37,7 +37,7 @@ pub use socket::{
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 25;
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

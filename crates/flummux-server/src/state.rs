@@ -52,6 +52,7 @@ impl Default for Limits {
 }
 
 mod activity;
+mod agent_state;
 mod agents;
 mod aim;
 mod arrange;
@@ -424,7 +425,7 @@ impl State {
             } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
-            Command::PromptUser(_) => Ok(Outcome::QuestionAllowed),
+            Command::PromptUser(_) | Command::ReportState { .. } => self.agent_only(actor, &cmd),
 
             Command::ListSessions => self.list_sessions(),
             Command::ListWindows { scope } => self.list_windows(scope),

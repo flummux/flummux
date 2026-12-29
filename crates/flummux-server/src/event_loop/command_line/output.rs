@@ -60,6 +60,7 @@ pub(super) fn output<'u>(
         | Outcome::PanesArranged
         | Outcome::WaitStarted { .. }
         | Outcome::QuestionAllowed
+        | Outcome::StateReported
         | Outcome::WaitEnded { .. }
         | Outcome::BufferSet { .. }
         | Outcome::BufferRenamed { .. }

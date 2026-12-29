@@ -13,7 +13,7 @@ use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId, caret_letter};
 use crate::pty::ProcessProbe;
 use crate::session_options::turns_on_destroy_unattached;
-use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, Size};
+use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, ReportedState, Size};
 
 /// The buffer a paste buffer command that names none uses.
 const NEWEST_BUFFER: &str = "the newest automatic buffer";
@@ -362,6 +362,12 @@ fn arguments(cmd: &Command) -> Option<String> {
         Command::CapturePane { range, escapes, .. } => captured(*range, *escapes),
         Command::WaitPane { until, .. } => waiting(until),
         Command::HighlightPane { duration_ms, .. } => highlighted(*duration_ms),
+        Command::ReportState { state } => match state {
+            ReportedState::Working => ": working",
+            ReportedState::Waiting => ": waiting",
+            ReportedState::Idle => ": idle",
+        }
+        .to_owned(),
         Command::EnterCopyMode {
             page_up,
             exit_at_bottom,
@@ -650,6 +656,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::HighlightPane => "highlight-pane",
         CommandKind::SetOption => "set-option",
         CommandKind::PromptUser => "prompt-user",
+        CommandKind::ReportState => "report-state",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",

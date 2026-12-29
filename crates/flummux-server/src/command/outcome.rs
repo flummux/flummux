@@ -218,6 +218,8 @@ pub enum Outcome {
     },
     /// The policy let an agent ask a person a question.
     QuestionAllowed,
+    /// What an agent is doing was noted.
+    StateReported,
     /// A pane went into copy mode, or paged up in it.
     CopyModeEntered,
     /// A copy-mode command ran.
@@ -353,6 +355,9 @@ pub enum CommandError {
     /// An agent named no pane and was not started inside one.
     #[error("no target pane: this agent was not started inside a pane")]
     NoOriginPane,
+    /// An agent that was not started inside a pane reported its state.
+    #[error("no pane to report a state for: this agent was not started inside a pane")]
+    NoAgentPane,
     /// The pane's process could not start.
     #[error(transparent)]
     Spawn(#[from] SpawnError),

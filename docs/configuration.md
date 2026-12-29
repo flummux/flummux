@@ -2407,6 +2407,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
 | `session.option` | `set-option` (`set`), the `set-option` agent tool | safe: allowed when the agent created every pane in the session | dangerous: denied (an option can steer your scripts and shows in your status bar) |
 | `client.prompt` | the `prompt-user` agent tool | dangerous: denied (a question takes your keys until you answer or dismiss it) | dangerous: denied (same) |
+| `agent.state` | the `report-state` agent tool | safe: allowed (an agent reports only for the pane it runs in, whoever created it) | safe: allowed (same) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and your own command line run as you, and the kinds are never

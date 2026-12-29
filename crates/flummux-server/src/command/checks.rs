@@ -145,7 +145,8 @@ impl Command {
             | Command::ListWindows { .. }
             | Command::ListPanes { .. }
             | Command::HasSession { .. }
-            | Command::PromptUser(_) => return None,
+            | Command::PromptUser(_)
+            | Command::ReportState { .. } => return None,
         })
     }
 
@@ -221,7 +222,8 @@ impl Command {
             | Command::ListBuffers
             | Command::EnterCopyMode { .. }
             | Command::CopyModeAt { .. }
-            | Command::PromptUser(_) => Vec::new(),
+            | Command::PromptUser(_)
+            | Command::ReportState { .. } => Vec::new(),
         }
     }
 }

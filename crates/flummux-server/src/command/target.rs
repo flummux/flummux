@@ -86,7 +86,8 @@ impl Command {
             | Self::RenameBuffer { .. }
             | Self::DeleteBuffer { .. }
             | Self::ListBuffers
-            | Self::PromptUser(_) => None,
+            | Self::PromptUser(_)
+            | Self::ReportState { .. } => None,
         }
     }
 }
@@ -117,7 +118,7 @@ impl PaneScope {
 #[cfg(test)]
 mod tests {
     use crate::floating::question::tests::asks;
-    use flummux_protocol::Size;
+    use flummux_protocol::{ReportedState, Size};
 
     use super::*;
     use crate::command::{
@@ -343,6 +344,12 @@ mod tests {
             (Command::KillServer, None),
             (Command::PromptUser(asks(&["a"])), None),
             (
+                Command::ReportState {
+                    state: ReportedState::Working,
+                },
+                None,
+            ),
+            (
                 Command::SetOption {
                     session,
                     name: "@x".into(),
@@ -466,7 +473,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 50, "one case per command and scope");
+        assert_eq!(cases.len(), 51, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

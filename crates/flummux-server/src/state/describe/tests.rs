@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{BoxPosition, ConfigSource, MessageType};
-use flummux_protocol::Size;
+use flummux_protocol::{ReportedState, Size};
 
 use super::*;
 use crate::command::{
@@ -487,6 +487,13 @@ fn rows_acting() -> Vec<Row> {
             },
             vec![],
             "set-option $0 \"a\": unsets \"@x\"",
+        ),
+        (
+            Command::ReportState {
+                state: ReportedState::Working,
+            },
+            vec![],
+            "report-state: working",
         ),
     ]
 }

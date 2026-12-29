@@ -679,7 +679,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap", "buffer.write", "buffer.read", "pane.respawn", "pane.highlight", "session.option"]
+deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap", "buffer.write", "buffer.read", "pane.respawn", "pane.highlight", "session.option", "agent.state"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as

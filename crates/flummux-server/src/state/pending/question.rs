@@ -162,12 +162,9 @@ impl State {
     /// was started in, where that is now. Not for an agent started outside
     /// any pane, nor once its pane has closed.
     fn sees_asker(&self, client: ClientId, actor: &Actor) -> bool {
-        match *actor {
-            Actor::Agent { origin_pane, .. } => {
-                origin_pane.is_some_and(|pane| self.has_on_show(client, pane))
-            }
-            Actor::Human { .. } => false,
-        }
+        actor
+            .origin_pane()
+            .is_some_and(|pane| self.has_on_show(client, pane))
     }
 
     /// How the question `asking`, which is allowed, is over before it can
