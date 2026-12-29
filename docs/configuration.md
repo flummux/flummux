@@ -226,10 +226,15 @@ Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on, or a prompt, a `choose-tree` tree, a warning's
 box, the pane numbers or a dead pane that a key closes is up, or, for a client
 whose terminal has been asked for mouse reports, by `mouse = true` or by a
-program (see [mouse](#mouse)), from then until it detaches. With none
+program (see [mouse](#mouse)), from then until it detaches, or for a client
+whose terminal has an erase character other than DEL (see
+[Key names](#key-names)).
+With none
 of these, every byte goes to the pane except the prefix, and
-outside a paste. With one of the first three, or once the terminal was asked,
-a key that is not bound still reaches the pane byte for byte, as typed; under a
+outside a paste. With one of the first three, once the terminal was asked, or
+with such an erase character,
+a key that is not bound still reaches the pane byte for byte, as typed, except
+that the pane gets DEL for that erase character; under a
 tree, none does. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
 reads is still one key and cannot fire a binding on its last byte. Bytes that
@@ -1479,8 +1484,19 @@ Ctrl on a character folds into the control byte, so `C-m` is `Enter`, `C-[` is
 `Escape`, `C-@` is `C-Space` and `C-?` is `BSpace`. Binding two of them is the
 same "key bound twice" error as any other pair of spellings.
 
+`BSpace` is the byte DEL, and also the erase character of the terminal you
+attach from (`erase` in `stty -a`), which is read when you attach. Where that is
+`^H`, Backspace and Ctrl-H are one key, `BSpace`: a binding on `C-h` does not
+run, and the pane gets DEL if `BSpace` is not bound, as in tmux.
+
 `Escape` can be bound after the prefix. A lone Escape is told apart from the
 start of a key sequence by waiting `escape-time`; see below.
+
+**Differences from tmux.**
+
+- DEL is `BSpace` on every terminal, also where the erase character is another
+  byte. tmux then passes DEL to the pane, but runs no binding for it, and its
+  prompt ignores it.
 
 ### The prefix
 
@@ -1544,7 +1560,8 @@ always held for at least 1 ms, even when `escape-time` is 0. While input is
 decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or a prompt, a
 `choose-tree` tree, a warning's box, the pane numbers or a dead pane that a key
 closes, or, for a client whose terminal has been asked for mouse reports, by
-`mouse = true` or by a program, from then until it detaches), a lone Escape
+`mouse = true` or by a program, from then until it detaches, or for a client
+whose terminal has an erase character other than DEL), a lone Escape
 typed without the prefix is held in the same way. This is so that a key or
 report split across two reads, as
 happens over SSH, is still one. A sequence cut off after the prefix is given up

@@ -300,7 +300,7 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in eight blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
-| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment. It lays out the help of every command. |
+| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment, and the erase character of the terminal it attaches. It lays out the help of every command. |
 
 Dependency direction:
 
@@ -618,7 +618,8 @@ its program was last told, because the program wrote it for that size.
 A session's size follows its attached clients by `window-size`, per
 dimension: the smallest of them (the default), the largest, the one typed
 into or attached last, or none (`manual`). With no client attached it keeps
-its size. A session created detached starts at `default-size`, as does every
+its size. A session created detached, whose client sends no size, starts at
+`default-size`, as does every
 new session under `manual`. A reload that changes `window-size` refits every
 session at once.
 
@@ -730,6 +731,16 @@ other's. The erase character equals what the server's Backspace key sends
 A pane's control characters are fixed: they do not follow the terminal a
 client is attached from. On macOS the visible change is that after `^S` only
 `^Q` resumes output, where the system default let any key resume it.
+
+Instead, the erase character of the client's terminal is read as the Backspace
+key. The client sends it with its size as it attaches (`HostTerminal`, since
+protocol 27), and only then, so a later `stty erase` there counts from the next
+attach. The decoder makes the change on a finished key (`PrefixDecoder::emit`)
+and where it looks for the prefix, not on the bytes as they arrive, so pastes,
+escape sequences and multi-byte characters keep theirs, as in tmux. The key is
+then `BSpace`, whose byte, DEL, is the pane's erase character. DEL is Backspace
+on every terminal, where tmux only passes it to the pane if the erase character
+is another byte.
 
 ### Rendering: the server composes, the client paints
 

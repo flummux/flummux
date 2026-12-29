@@ -4,8 +4,8 @@ use crate::renderer::{CloseWait, Renderer};
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
 use flummux_protocol::{
-    ClientMessage, CodecError, DetachReason, NewSession, ServerMessage, Size, read_message,
-    write_message,
+    ClientMessage, CodecError, DetachReason, HostTerminal, NewSession, ServerMessage, Size,
+    read_message, write_message,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -19,8 +19,8 @@ use tokio::task::JoinHandle;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachTarget {
     /// Attach to the session this request creates, or with its `reuse`, to
-    /// the one that is already there. [`attach`] sets the request's `size`
-    /// and `attach`, whatever they are here.
+    /// the one that is already there. [`attach`] sets the request's
+    /// `attach`, whatever it is here.
     New(NewSession),
     /// Attach to an existing session.
     Existing {
@@ -107,21 +107,22 @@ const SERVER_QUEUE: usize = 16;
 /// terminal.
 const STOP_GRACE: Duration = Duration::from_secs(1);
 
-fn request(target: AttachTarget, size: Size) -> ClientMessage {
+fn request(target: AttachTarget, terminal: HostTerminal) -> ClientMessage {
     match target {
         AttachTarget::New(new) => ClientMessage::NewSession(NewSession {
-            size,
-            attach: true,
+            attach: Some(terminal),
             ..new
         }),
-        AttachTarget::Existing { target } => ClientMessage::AttachSession { target, size },
+        AttachTarget::Existing { target } => ClientMessage::AttachSession { target, terminal },
     }
 }
 
 /// Attaches the host terminal to a session over `stream`, whose handshake
 /// must already be done, and runs until the attachment ends. The caller has
 /// checked the terminal with [`require_terminal`](crate::require_terminal):
-/// by the time there is a `stream`, a server is running.
+/// by the time there is a `stream`, a server is running. The server is told
+/// `erase`, the terminal's erase character (`VERASE`), and reads it as the
+/// Backspace key.
 ///
 /// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
 /// and [`AttachOutcome::LostTty`] rather than killing the process; the end
@@ -144,6 +145,7 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 pub async fn attach(
     stream: UnixStream,
     target: AttachTarget,
+    erase: u8,
 ) -> Result<AttachOutcome, ClientError> {
     // Registered before the first size read so a resize in between is not
     // lost, and before raw mode so SIGTERM and SIGHUP end the loop instead of
@@ -156,7 +158,7 @@ pub async fn attach(
     let (events, watcher) = signals.spawn(size);
     let result = run_attached(
         stream,
-        request(target, size),
+        request(target, HostTerminal { size, erase }),
         tokio::io::stdin(),
         io::stdout(),
         events,
@@ -523,7 +525,11 @@ mod tests {
 
     /// The request every test client sends.
     fn attach_request() -> ClientMessage {
-        request(AttachTarget::Existing { target: None }, Size::new(80, 24))
+        let size = Size::new(80, 24);
+        request(
+            AttachTarget::Existing { target: None },
+            HostTerminal { size, erase: 0x7f },
+        )
     }
 
     #[test]
@@ -532,13 +538,15 @@ mod tests {
             name: Some("work".to_owned()),
             reuse: true,
             print: Some("#S".to_owned()),
-            ..NewSession::new(Size::new(80, 24))
+            ..NewSession::default()
         };
-        let size = Size::new(132, 50);
-        let sent = request(AttachTarget::New(asked.clone()), size);
+        let terminal = HostTerminal {
+            size: Size::new(132, 50),
+            erase: 0x08,
+        };
+        let sent = request(AttachTarget::New(asked.clone()), terminal);
         let expected = NewSession {
-            size,
-            attach: true,
+            attach: Some(terminal),
             ..asked
         };
         assert_eq!(sent, ClientMessage::NewSession(expected));

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use flummux_config::{Config, ConfigSource, Options};
 use flummux_protocol::{
-    Cell, CellWidth, ClientMessage, FrameUpdate, MouseReport, NewSession, ServerMessage, Size,
-    SocketPaths, client_handshake, read_message, resolve, write_message,
+    Cell, CellWidth, ClientMessage, FrameUpdate, HostTerminal, MouseReport, NewSession,
+    ServerMessage, Size, SocketPaths, client_handshake, read_message, resolve, write_message,
 };
 use flummux_server::{ConfigLoader, ServeError, ServeOptions, ServeOutcome, ServerConfig, serve};
 use tempfile::TempDir;
@@ -21,6 +21,11 @@ use tokio::time::timeout;
 pub(crate) const GUARD: Duration = Duration::from_secs(10);
 /// The terminal size every test client reports.
 pub(crate) const SIZE: Size = Size { cols: 80, rows: 24 };
+/// The terminal every test client attaches.
+const TERMINAL: HostTerminal = HostTerminal {
+    size: SIZE,
+    erase: flummux_pty::ERASE,
+};
 /// Unix socket paths are limited to about 104 bytes on macOS.
 const MAX_SOCKET_PATH: usize = 100;
 
@@ -241,8 +246,8 @@ impl TestClient {
     pub(crate) async fn create_on(mut client: TestClient, command: Vec<String>) -> TestClient {
         let msg = ClientMessage::NewSession(NewSession {
             command: Some(command),
-            attach: true,
-            ..NewSession::new(SIZE)
+            attach: Some(TERMINAL),
+            ..NewSession::default()
         });
         client.send(&msg).await;
         client.expect_attached().await;
@@ -254,7 +259,7 @@ impl TestClient {
         let mut client = TestClient::connect(paths).await;
         let msg = ClientMessage::AttachSession {
             target: None,
-            size: SIZE,
+            terminal: TERMINAL,
         };
         client.send(&msg).await;
         client.expect_attached().await;

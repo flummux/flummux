@@ -64,6 +64,15 @@ pub(super) fn lookup<K: PartialEq>(table: &[(K, KeyCode)], wanted: &K) -> Option
         .find_map(|(known, code)| (known == wanted).then_some(*code))
 }
 
+/// The key that `byte` typed alone is.
+pub(super) fn byte_code(byte: u8) -> KeyCode {
+    if byte == ESC {
+        KeyCode::Escape
+    } else {
+        KeyCode::Char(char::from(byte))
+    }
+}
+
 pub(super) fn char_key(c: char, meta: bool) -> Key {
     with_meta(KeyCode::Char(c), Mods::default(), meta)
 }

@@ -515,7 +515,8 @@ impl KeyTable {
     /// Whether every input byte must be decoded into keys, rather than only
     /// the prefix bytes looked for: true while the root table has a binding or
     /// the mouse or focus events are on. A decoder that expects mouse
-    /// reports decodes every byte whatever this says.
+    /// reports, or whose client's terminal has an erase byte other than DEL,
+    /// decodes every byte whatever this says.
     pub(crate) fn decodes_all(&self) -> bool {
         self.mouse
             || self.focus_events

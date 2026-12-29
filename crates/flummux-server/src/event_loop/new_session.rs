@@ -1,7 +1,7 @@
 //! Creating a session for a client, or finding one, and attaching the client
 //! to it.
 
-use flummux_protocol::{NewSession, ServerMessage, Size};
+use flummux_protocol::{HostTerminal, NewSession, ServerMessage};
 
 use super::request::{human, reply};
 use crate::command::{Command, CommandError, Outcome};
@@ -18,8 +18,8 @@ impl State {
     /// comes of it:
     ///
     /// - When attaching, the reply is `Attached`, at once, whether the
-    ///   session was found or created. A created one starts at the client's
-    ///   `size`.
+    ///   session was found or created. A created one starts at the size of
+    ///   the client's terminal.
     /// - A session found without attaching is left as it is, and the reply is
     ///   `SessionCreated`, at once, unless the session's first process is
     ///   still starting: then the client is owed it once that start settles,
@@ -59,13 +59,12 @@ impl State {
                 }));
             }
         };
-        let size = asked.size;
         if asked.reuse
             && let Some(found) = self.session_to_reuse(asked.name.as_deref())
         {
             let id = found.id;
-            if asked.attach {
-                return self.attach_request(client, Some(id.to_string()), size);
+            if let Some(terminal) = asked.attach {
+                return self.attach_request(client, Some(id.to_string()), terminal);
             }
             let (name, starting) = (found.name.clone(), found.first_start());
             return self.answer_found(client, id, name, starting, print);
@@ -74,11 +73,9 @@ impl State {
             name: asked.name,
             command: asked.command,
             cwd: StartDir::Remembered(asked.cwd),
-            size: if asked.attach {
-                size
-            } else {
-                self.default_size()
-            },
+            size: asked
+                .attach
+                .map_or_else(|| self.default_size(), |terminal| terminal.size),
         };
         let outcome = self.dispatch(&human(client), cmd)?;
         let Outcome::SessionCreated {
@@ -90,7 +87,7 @@ impl State {
         else {
             return Ok(reply(outcome));
         };
-        if !asked.attach {
+        let Some(terminal) = asked.attach else {
             let reply = StartReply::SessionCreated {
                 session,
                 name,
@@ -98,13 +95,13 @@ impl State {
             };
             self.owe_start_reply(pane, client, reply);
             return Ok(None);
-        }
+        };
         let shown = print.map(|print| StartReply::SessionShown {
             session,
             name,
             print,
         });
-        self.attach_created(client, session, size, pane, shown)
+        self.attach_created(client, session, terminal, pane, shown)
     }
 
     /// Attaches `client` to the session just created, `session`, and owes it
@@ -116,12 +113,12 @@ impl State {
         &mut self,
         client: ClientId,
         session: SessionId,
-        size: Size,
+        terminal: HostTerminal,
         pane: PaneId,
         shown: Option<StartReply>,
     ) -> Result<Option<ServerMessage>, CommandError> {
         let warned = self.holds_start_warnings();
-        let attached = self.attach_request(client, Some(session.to_string()), size)?;
+        let attached = self.attach_request(client, Some(session.to_string()), terminal)?;
         match shown {
             Some(_) if warned => {
                 tracing::debug!(%client, "line of new -P not shown: start warnings are");

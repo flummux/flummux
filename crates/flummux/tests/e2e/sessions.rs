@@ -340,3 +340,18 @@ async fn new_detached_in_a_pane_uses_the_panes_server() {
     assert_eq!(names, "first\nsecond\n");
     h.stop_server().await;
 }
+
+/// Regression for #145: the pane got `^H`, which erases nothing there.
+#[tokio::test]
+async fn backspace_erases_on_a_terminal_whose_erase_character_is_control_h() {
+    let h = Harness::new("bs");
+    // `cat -v` shows a `^H` the pane's line editing did not take, which `cat`
+    // would print as a move left that also ends up looking like `ac`.
+    let script = "printf READY; exec cat -v";
+    let mut term = h.run_held_erasing("^H", &["new", "-s", "bs", "--", "/bin/sh", "-c", script]);
+    term.read_until("READY").await;
+    term.write(b"ab\x08c\r").await;
+    term.read_until_screen(|rows| rows.iter().any(|row| row == "ac"))
+        .await;
+    detach_and_stop(&h, term, "bs").await;
+}

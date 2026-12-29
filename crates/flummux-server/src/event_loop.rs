@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use flummux_protocol::{ClientMessage, Size};
+use flummux_protocol::ClientMessage;
 use tokio::sync::mpsc::{
     self,
     error::{TryRecvError, TrySendError},
@@ -36,8 +36,6 @@ pub(crate) const OUTBOX: usize = 64;
 /// holds here: the forwarder holds at most one `Output` per pane (and its
 /// `Exited`), so it waits only when the inbox is full.
 const PANE_EVENTS: usize = 64;
-/// The size a client is registered with until it attaches with its real one.
-const UNATTACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 /// How often the state is sent a [`StateMsg::Tick`] while something pulses.
 const TICK: Duration = Duration::from_millis(TICK_MS);
 

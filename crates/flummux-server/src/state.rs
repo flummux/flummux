@@ -461,8 +461,9 @@ impl State {
         }
     }
 
-    /// Registers a connected client. The event loop passes a placeholder
-    /// size and sends `ResizeClient` with the real one before attaching it.
+    /// Registers a connected client. The event loop passes
+    /// `default-size` and sends `ResizeClient` with the size of the client's
+    /// terminal before attaching it.
     pub(crate) fn add_client(&mut self, id: ClientId, tx: OutboxSender, size: Size) {
         self.clients.insert(
             id,
@@ -499,6 +500,14 @@ impl State {
     pub(crate) fn set_peer(&mut self, client: ClientId, peer: Option<Lineage>) {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.peer = peer;
+        }
+    }
+
+    /// Records the erase character of a client's terminal, which is read as
+    /// the Backspace key from the next key on.
+    pub(crate) fn set_erase(&mut self, client: ClientId, erase: u8) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.set_erase(erase);
         }
     }
 
