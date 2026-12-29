@@ -1016,12 +1016,8 @@ fn build_list_agent_activity(spec: &Spec, scanned: &Scanned) -> Result<Binding, 
     let agent = scanned
         .value("-a")
         .map(|id| {
-            decimal(id).ok_or_else(|| CommandLineError::BadValue {
-                command: spec.name,
-                flag: "-a",
-                argument: id.to_owned(),
-                expected: "an agent's id, such as 3".to_owned(),
-            })
+            decimal(id)
+                .ok_or_else(|| spec.bad_value("-a", id, "an agent's id, such as 3".to_owned()))
         })
         .transpose()?;
     Ok(Binding::Server(ServerBinding::ListAgentActivity {
