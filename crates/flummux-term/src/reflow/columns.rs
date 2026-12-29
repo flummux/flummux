@@ -22,8 +22,8 @@
 //! rows under the cursor, and only then pushes lines into history (X46),
 //! but never the start of the cursor's own line while a row under the
 //! cursor can go instead (X53). What it takes that way is lent: the history
-//! remembers how many blank rows, and which cell was the first on the
-//! screen, and widening puts the screen back from that (X52).
+//! remembers how many rows, with text or not, and which cell was the first
+//! on the screen, and widening puts the screen back from that (X52).
 //!
 //! In one column a wide character is a cell with no spacer after it. The
 //! spacer comes back when the screen widens (X2).

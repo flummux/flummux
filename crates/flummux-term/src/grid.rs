@@ -407,7 +407,8 @@ pub(crate) struct History {
 /// (X52).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Lent {
-    /// Blank rows taken from the bottom of the screen.
+    /// Rows taken from the bottom of the screen, which widening gives back as
+    /// blank ones: blank rows, and rows with text that were cut (X53).
     pub(crate) blank: usize,
     /// The newest lines of history that would be on the screen had it not
     /// been narrowed.
