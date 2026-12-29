@@ -2321,9 +2321,12 @@ killing a session.
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** A highlight pulses the pane's
   border, ripples from its edge (inward across its cells by default, so a lone
-  or zoomed pane, which has no border, still shows it), and flags a window
-  other than its session's active one with `^` in the status bar until a
-  client shows it, since a pulse nobody sees draws no eye. The ripple only
+  or zoomed pane, which has no border, still shows it), and, when the pane is
+  not on show, because its window is not its session's active one or another
+  pane is zoomed over it, flags its window with `^` in the status bar until a
+  client shows the pane, since a pulse nobody sees draws no eye. The flag is
+  the window's: when the pane closes or moves to another window, it stays
+  until a client shows the window. The ripple only
   ever tints cells' background: by default only the pane's own cells, and the
   cells of the panes around it only when the person opts in with
   `highlight-ripple-direction`, never over a border. Only a requested

@@ -29,9 +29,10 @@ target_tool!(
             to 10): its border pulses and a ripple moves from its edge, inward across its cells by \
             default, or outward across its neighbours' cells or both if the person's \
             `highlight-ripple-direction` says so, all in the `highlight-pane-colour`, which tells \
-            it apart from the pulse an agent's typing makes. If the pane's window is not its \
-            session's active window, the status bar flags that window with `^` until a client \
-            shows it. It changes no text in \
+            it apart from the pulse an agent's typing makes. If the pane is not on show, \
+            because its window is not its session's active window or another pane is zoomed over \
+            it, the status bar flags its window with `^` until a client shows the pane. It \
+            changes no text in \
             the pane and moves no focus. Kind pane.highlight: allowed on panes this agent \
             created, denied on others by default; at most 5 highlights a minute. ",
         missing_target!(pane),

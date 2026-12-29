@@ -55,8 +55,9 @@ border, and a pane an agent types into pulses for 3 seconds. An agent's
 across its cells by default, or outward across its neighbours' cells or both
 if `highlight-ripple-direction` says so, in `highlight-pane-colour`, which
 typing never uses, so you can tell a request to look from an agent typing. If
-the pane's window is not its session's active window, the status bar flags
-that window with `^` until a client shows it. The server logs at least one
+the pane is not on show, because its window is not its session's active window
+or another pane is zoomed over it, the status bar flags its window with `^`
+until a client shows the pane. The server logs at least one
 line in its log file for every command an agent runs, with the agent, its
 label, the kind, the target and whether it was allowed, denied or failed. A
 command that needs your confirmation logs "needs confirmation" when it asks, a
