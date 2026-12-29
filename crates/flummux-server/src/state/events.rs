@@ -143,15 +143,15 @@ impl State {
         })
     }
 
-    /// Whether `client`'s screen has a place for `pane`: it is in the active
-    /// window of the session `client` is attached to, and no other pane is
-    /// zoomed over it. What is drawn over the panes, and a client too small to
-    /// show the whole window, do not count.
+    /// Whether `client`'s screen has a place for `pane`: the session `client`
+    /// is attached to [shows](crate::model::Session::shows) it. What is drawn
+    /// over the panes, and a client too small to show the whole window, do
+    /// not count.
     pub(crate) fn has_on_show(&self, client: ClientId, pane: PaneId) -> bool {
         let attached = self.clients.get(&client).and_then(|entry| entry.attached);
         attached
-            .and_then(|session| self.sessions.get(&session)?.active_window())
-            .is_some_and(|window| window.panes.contains_key(&pane) && window.shows(pane))
+            .and_then(|session| self.sessions.get(&session))
+            .is_some_and(|session| session.shows(pane))
     }
 
     /// The clients attached to `session`, in id order. Agents are never
@@ -291,23 +291,29 @@ impl State {
             tracing::debug!(%pane, "pulse for an unknown pane dropped");
             return;
         };
-        let expires = match cause {
-            Cause::Activity => None,
-            Cause::Asked => Some(self.clock.now() + Duration::from_millis(ticks * TICK_MS)),
-        };
-        let mark = Highlight {
-            started: self.tick,
-            ticks,
-            expires,
-        };
+        let mark = self.new_mark(ticks);
         if let Some(target) = self.pane_mut(pane) {
             match cause {
                 Cause::Activity => target.highlight = Some(mark),
                 Cause::Asked => target.asked = Some(mark),
             }
         }
-        if self.sessions.get(&loc.session).map(|s| s.active) == Some(loc.window) {
+        if self
+            .sessions
+            .get(&loc.session)
+            .is_some_and(|session| session.shows(pane))
+        {
             self.mark_dirty(loc.session);
+        }
+    }
+
+    /// A highlight that starts now and pulses for `ticks` ticks, or for as
+    /// long as they should take if some of them never come.
+    pub(super) fn new_mark(&self, ticks: u64) -> Highlight {
+        Highlight {
+            started: self.tick,
+            ticks,
+            expires: Some(self.clock.now() + Duration::from_millis(ticks * TICK_MS)),
         }
     }
 
@@ -322,20 +328,23 @@ impl State {
         }
     }
 
-    /// Whether the state needs ticks: a highlight pulses in some session's
-    /// visible window.
+    /// Whether the state needs ticks: a highlight pulses on a pane some
+    /// session shows.
     pub(crate) fn is_animating(&self) -> bool {
         self.pulsing_sessions().next().is_some()
     }
 
-    /// The sessions whose visible window has a highlight still pulsing.
+    /// The sessions that show a pane whose highlight still pulses.
     fn pulsing_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
         self.sessions
             .values()
             .filter(|session| {
-                session
-                    .active_window()
-                    .is_some_and(|window| window.panes.values().any(|pane| pane.pulsing(self.tick)))
+                session.active_window().is_some_and(|window| {
+                    window
+                        .panes
+                        .values()
+                        .any(|pane| pane.pulsing(self.tick) && window.shows(pane.id))
+                })
             })
             .map(|session| session.id)
     }
@@ -521,6 +530,45 @@ mod tests {
         assert!(h.state.is_animating(), "it pulses once its window is shown");
     }
 
+    /// Client 1 viewing `$0`, its panes `%0 | %1` with `%0` zoomed and
+    /// nothing waiting to be drawn.
+    fn viewing_zoomed_pair() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_pair();
+        h.zoom();
+        h.take_dirty(0);
+        (h, rx)
+    }
+
+    #[test]
+    fn a_pulse_on_a_pane_hidden_by_zoom_draws_nothing() {
+        let (mut h, _rx) = viewing_zoomed_pair();
+        h.state.restart_pulse(P1);
+        h.state.start_mark(P1, Cause::Asked, PULSE_TICKS);
+        assert!(!h.state.is_animating(), "it asks for no ticks");
+        assert!(!h.take_dirty(0), "its start draws nothing");
+        h.state.tick();
+        assert!(!h.take_dirty(0), "a tick draws nothing");
+    }
+
+    #[test]
+    fn a_pulse_on_the_zoomed_pane_is_drawn() {
+        let (mut h, _rx) = viewing_zoomed_pair();
+        h.state.restart_pulse(P0);
+        assert!(h.state.is_animating());
+        assert!(h.take_dirty(0), "its start is drawn");
+        h.state.tick();
+        assert!(h.take_dirty(0), "each tick is drawn");
+    }
+
+    #[test]
+    fn unzooming_shows_a_pulse_that_still_runs() {
+        let (mut h, _rx) = viewing_zoomed_pair();
+        h.state.restart_pulse(P1);
+        h.zoom();
+        assert!(h.state.is_animating());
+        assert_eq!(h.border(P1), Some(pulse_at(0)));
+    }
+
     #[test]
     fn zoomed_view_carries_the_active_panes_highlight() {
         let (mut h, _rx) = Harness::viewing_pair();
@@ -530,6 +578,7 @@ mod tests {
             human(1),
             Command::ZoomPane {
                 window: WindowId(0),
+                pane: None,
             },
         )
         .unwrap();

@@ -123,7 +123,8 @@ fn check_config(config: &ConfigLoader) -> anyhow::Result<()> {
 /// Starts `flummux server` in the background. The server makes itself a
 /// session leader, so it outlives this process and its terminal. The handle
 /// tells how the start went, and holds the pipe that tells the server it is
-/// still needed: keep it until the start is over.
+/// still needed: once that closes, the server ends unless somebody has
+/// connected to it. Keep the handle until the start is over.
 fn start_server(name: &str, config: &ConfigLoader) -> anyhow::Result<Child> {
     server_command(name, config)?
         .spawn()
@@ -146,7 +147,8 @@ fn server_command(name: &str, config: &ConfigLoader) -> anyhow::Result<Command> 
         .env_remove(SERVER_VAR)
         .env_remove(PANE_VAR)
         // Closed when the handle is dropped, so with the start over: a server
-        // that takes the name only then must not serve, as nobody will come.
+        // that nobody has connected to by then ends, and one that takes the
+        // name only then does not serve.
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

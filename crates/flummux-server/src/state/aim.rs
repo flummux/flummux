@@ -8,7 +8,7 @@
 use super::State;
 use super::prompt::rename_command;
 use crate::bindings::{Binding, BindingAction, BindingTarget, SendKey, send_keys_command};
-use crate::command::{Command, CommandError, DisplayText, Requester, WindowTarget};
+use crate::command::{Command, CommandError, DisplayText, PaneTarget, Requester, WindowTarget};
 use crate::floating::Renaming;
 use crate::model::{Focus, PaneId};
 
@@ -124,17 +124,22 @@ impl State {
                 session,
                 target: WindowTarget::Id(window),
             },
-            Binding::SelectPane(target) => Command::SelectPane {
+            Binding::SelectPane { step, .. } => Command::SelectPane {
                 window,
                 origin: Some(pane),
-                target: *target,
+                target: step.unwrap_or(PaneTarget::Id(pane)),
             },
-            Binding::ResizePane(direction, cells) => Command::ResizePane {
+            Binding::ResizePane {
+                direction, cells, ..
+            } => Command::ResizePane {
                 pane,
                 direction: *direction,
                 cells: *cells,
             },
-            Binding::ZoomPane => Command::ZoomPane { window },
+            Binding::ZoomPane(target) => Command::ZoomPane {
+                window,
+                pane: target.as_ref().map(|_| pane),
+            },
             Binding::Arrange(arrange) => self.arrange_command(arrange, focus)?,
             Binding::KillPane(_) => Command::KillPane { pane },
             Binding::HighlightPane(highlight) => highlight.command(pane),
@@ -147,10 +152,6 @@ impl State {
             Binding::RenameWindow { name, .. } => {
                 return Ok(rename_action(Renaming::Window(window), name.as_ref()));
             }
-            Binding::BreakPane { focus } => Command::BreakPane {
-                pane,
-                focus: *focus,
-            },
             Binding::SendPrefix { second } => return Ok(self.prefix_action(*second, pane)),
             Binding::DisplayMessage {
                 message, overrides, ..
@@ -163,7 +164,7 @@ impl State {
             Binding::NextAgent => {
                 return self.steps_to_next_agent(client).map(BindingAction::Steps);
             }
-            Binding::SendKeys(keys) => return self.typing_action(keys, pane),
+            Binding::SendKeys { keys, .. } => return self.typing_action(keys, pane),
             Binding::IfPaneCommand { .. } => return self.action_for(binding, requester, focus),
             Binding::SwitchClient(table) => Command::SwitchClient {
                 client,

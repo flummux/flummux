@@ -10,7 +10,7 @@ use crate::state::State;
 impl State {
     /// Acts on every timer that is due, in this order: the message lines,
     /// boxes, window names, pane numbers, mouse gestures, held updates,
-    /// requested highlights and the status bar's tick, then every Escape the
+    /// highlights and the status bar's tick, then every Escape the
     /// clients held, as if it had just been typed, and last what
     /// [`State::settle_due`] settles. Held keys come after the boxes and the
     /// pane numbers, since what takes them depends on what is still up.
@@ -36,7 +36,7 @@ impl State {
     }
 
     /// Acts on the timers the panes hold that are due: held updates and
-    /// requested highlights.
+    /// highlights.
     pub(in crate::state) fn expire_pane_timers(&mut self) {
         self.expire_syncs();
         self.expire_highlights();
@@ -96,8 +96,9 @@ impl State {
             .flat_map(|window| window.panes.values())
             .flat_map(|pane| {
                 let sync = pane.sync_since.map(|since| since + SYNC_TIMEOUT);
-                let highlight = pane.asked.and_then(|mark| mark.expires);
-                sync.into_iter().chain(highlight)
+                let highlights = [pane.highlight, pane.asked].into_iter().flatten();
+                sync.into_iter()
+                    .chain(highlights.filter_map(|mark| mark.expires))
             });
         key_timers
             .chain(overlays)
@@ -287,6 +288,7 @@ mod tests {
             human(0),
             Command::ZoomPane {
                 window: WindowId(0),
+                pane: None,
             },
         )
         .unwrap();

@@ -399,18 +399,14 @@ impl Harness {
             .expect("wait for flummux")
     }
 
-    /// Runs the server as a client starts it, when that client is already gone.
-    pub(crate) async fn run_unneeded_server(&self) -> ExitStatus {
-        let (stdin, held) = std::io::pipe().expect("create a pipe");
-        drop(held);
-        let mut child = self
-            .process(&self.command_line(&["server", "--starter-on-stdin"]), &[])
+    /// Starts the server with `args`, and `stdin` as its stdin: for one a
+    /// client starts, the pipe that client holds the other end of.
+    pub(crate) fn start_server(&self, args: &[&str], stdin: impl Into<Stdio>) -> Child {
+        self.process(&self.command_line(args), &[])
             .stdin(stdin)
             .kill_on_drop(true)
             .spawn()
-            .expect("start flummux");
-        let ended = timeout(GUARD, child.wait()).await;
-        ended.expect("exits in time").expect("wait for flummux")
+            .expect("start flummux")
     }
 
     /// Waits until the server has exited and removed its socket.

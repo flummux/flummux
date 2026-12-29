@@ -185,8 +185,8 @@ pub(crate) struct State {
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
     gone: Vec<ClientId>,
-    /// How many ticks the state has counted: the clock that highlight
-    /// pulses are timed by.
+    /// How many ticks the state has counted: what steps highlight pulses,
+    /// which end by `clock` at the latest.
     tick: u64,
     /// Where the time comes from: of input's arrival, of timers and of a
     /// session's last use.
@@ -415,12 +415,12 @@ impl State {
                 direction,
                 cells,
             } => self.resize_pane(pane, direction, cells),
-            Command::ZoomPane { window } => self.zoom_pane(window),
+            Command::ZoomPane { window, pane } => self.zoom_pane(window, pane),
             Command::SelectLayout { window, choice } => self.select_layout(window, choice),
             Command::SwapPane { pane, with, focus } => self.swap_panes(pane, with, focus),
             Command::RotateWindow { window, down } => self.rotate_window(window, down),
             Command::KillPane { pane } => self.kill_pane(pane),
-            Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
+            Command::BreakPane { pane, to, focus } => self.break_pane(pane, to, focus),
             Command::JoinPane {
                 pane,
                 beside,

@@ -1,6 +1,8 @@
 //! Parses command lines, in the grammar of `docs/configuration.md`, into
 //! bindings.
 
+use std::fmt::Display;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -11,8 +13,8 @@ use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::TargetError;
 use super::{
-    Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
-    lex,
+    Arrange, Binding, BufferBinding, PanePattern, PaneRef, ReadBinding, SendKey, ServerBinding,
+    Template, lex,
 };
 use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
@@ -93,16 +95,16 @@ pub(crate) enum CommandLineError {
         /// The argument as written.
         argument: String,
     },
-    /// A flag is given a value it does not take.
+    /// A flag or a named argument is given a value it does not take.
     #[error("invalid argument {argument:?} for {command} {flag}: expected {expected}")]
     BadValue {
-        /// The command that was given the flag.
+        /// The command that was given the value.
         command: &'static str,
-        /// The flag.
+        /// The flag, or the argument's name in the command's usage.
         flag: &'static str,
         /// The value as written.
         argument: String,
-        /// The values the flag takes, in words.
+        /// The values it takes, in words.
         expected: String,
     },
     /// The pattern of an `if-pane-command` is not a regular expression.
@@ -227,6 +229,45 @@ impl Spec {
         }
     }
 
+    /// The error for the value `argument` of `flag`, which takes `expected`.
+    pub(super) fn bad_value(
+        &self,
+        flag: &'static str,
+        argument: &str,
+        expected: String,
+    ) -> CommandLineError {
+        CommandLineError::BadValue {
+            command: self.name,
+            flag,
+            argument: argument.to_owned(),
+            expected,
+        }
+    }
+
+    /// The number `text` gives `flag`, which takes `what` within `range`.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandLineError::BadValue`], naming `range`, for any other `text`.
+    pub(super) fn number_in<T>(
+        &self,
+        flag: &'static str,
+        text: &str,
+        what: &str,
+        range: &RangeInclusive<T>,
+    ) -> Result<T, CommandLineError>
+    where
+        T: FromStr + PartialOrd + Display,
+    {
+        text.parse()
+            .ok()
+            .filter(|number| range.contains(number))
+            .ok_or_else(|| {
+                let expected = format!("{what} from {} to {}", range.start(), range.end());
+                self.bad_value(flag, text, expected)
+            })
+    }
+
     /// The error for a command that lacks `flag`, or for a flag that lacks
     /// its value.
     pub(super) fn needs(&self, flag: &'static str) -> CommandLineError {
@@ -333,7 +374,10 @@ const SPECS: [Spec; 36] = [
     aliased(
         "lastp",
         fixed("last-pane", &help::panes::LAST_PANE, |_| {
-            Binding::SelectPane(PaneTarget::Last)
+            Binding::SelectPane {
+                target: None,
+                step: Some(PaneTarget::Last),
+            }
         }),
     ),
     aliased(
@@ -364,6 +408,7 @@ const SPECS: [Spec; 36] = [
         "resizep",
         Spec {
             switches: &["-Z"],
+            valued: &["-t"],
             directions: true,
             positionals: 1,
             ..plain(
@@ -428,7 +473,12 @@ const SPECS: [Spec; 36] = [
         "breakp",
         Spec {
             switches: &["-d"],
-            ..fixed("break-pane", &help::panes::BREAK_PANE, build_break)
+            valued: &["-s"],
+            ..plain(
+                "break-pane",
+                &help::panes::BREAK_PANE,
+                Build::Fallible(build_break),
+            )
         },
     ),
     joining("join-pane", "joinp"),
@@ -437,7 +487,7 @@ const SPECS: [Spec; 36] = [
         "send",
         Spec {
             switches: &["-l", "-X"],
-            valued: &["-N"],
+            valued: &["-N", "-t"],
             positionals: usize::MAX,
             ..plain(
                 "send-keys",
@@ -657,18 +707,19 @@ fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
 /// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
 fn build_join(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     Ok(Binding::Arrange(Arrange::Join {
-        source: scanned.value("-s").map(str::parse).transpose()?,
+        source: source(scanned)?,
         target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
     }))
 }
 
-/// `break-pane [-d]`.
-fn build_break(scanned: &Scanned) -> Binding {
-    Binding::BreakPane {
+/// `break-pane [-d] [-s PANE]`.
+fn build_break(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    Ok(Binding::Arrange(Arrange::Break {
+        source: source(scanned)?,
         focus: !scanned.has("-d"),
-    }
+    }))
 }
 
 /// `select-window -t WINDOW`.
@@ -684,52 +735,68 @@ fn rename_arguments<T: FromStr<Err = TargetError>>(
     Ok((target(scanned)?, scanned.positional.first().cloned()))
 }
 
-/// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
+/// `select-pane [-t PANE] -U|-D|-L|-R|-l`, `select-pane -t PANE` or
+/// `select-pane -t :.+|:.-`.
 fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let target = match scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-l", "-t"])? {
-        Some("-l") => PaneTarget::Last,
-        Some("-t") => match scanned.value("-t").unwrap_or_default() {
-            ":.+" => PaneTarget::Next,
-            ":.-" => PaneTarget::Previous,
-            other => return Err(spec.bad(other)),
-        },
-        Some(flag) => direction_of(flag)
-            .map(PaneTarget::Towards)
-            .ok_or_else(|| spec.bad(flag))?,
-        None => return Err(spec.needs("-U|-D|-L|-R|-l|-t")),
+    let flag = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-l"])?;
+    let (named, step) = match (flag, scanned.value("-t")) {
+        (None, None) => return Err(spec.needs("-U|-D|-L|-R|-l|-t")),
+        (None, Some(":.+")) => (None, Some(PaneTarget::Next)),
+        (None, Some(":.-")) => (None, Some(PaneTarget::Previous)),
+        (None, Some(_)) => (target(scanned)?, None),
+        (Some("-l"), _) => (target(scanned)?, Some(PaneTarget::Last)),
+        (Some(flag), _) => {
+            let direction = direction_of(flag).ok_or_else(|| spec.bad(flag))?;
+            (target(scanned)?, Some(PaneTarget::Towards(direction)))
+        }
     };
-    Ok(Binding::SelectPane(target))
+    Ok(Binding::SelectPane {
+        target: named,
+        step,
+    })
 }
 
-/// `resize-pane -U|-D|-L|-R [N]` or `resize-pane -Z`.
+/// `resize-pane [-t PANE] -U|-D|-L|-R [N]` or `resize-pane [-t PANE] -Z`.
 fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let count = scanned.positional.first();
     let Some(flag) = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-Z"])? else {
         return Err(spec.needs("-U|-D|-L|-R|-Z"));
     };
     let Some(direction) = direction_of(flag) else {
-        return count.map_or(Ok(Binding::ZoomPane), |count| Err(spec.bad(count)));
+        return match count {
+            Some(count) => Err(spec.bad(count)),
+            None => Ok(Binding::ZoomPane(target(scanned)?)),
+        };
     };
-    let cells = count_up_to(spec, count.map(String::as_str), MAX_RESIZE)?;
-    Ok(Binding::ResizePane(direction, cells))
+    let cells = count_up_to(spec, "N", count.map(String::as_str), MAX_RESIZE)?;
+    Ok(Binding::ResizePane {
+        target: target(scanned)?,
+        direction,
+        cells,
+    })
 }
 
 /// The count `text` gives, from 1 to `max`, or 1 when it is not given.
-pub(super) fn count_up_to<T>(spec: &Spec, text: Option<&str>, max: T) -> Result<T, CommandLineError>
+/// `flag` is the flag that takes the count, or the count's name in the
+/// command's usage.
+pub(super) fn count_up_to<T>(
+    spec: &Spec,
+    flag: &'static str,
+    text: Option<&str>,
+    max: T,
+) -> Result<T, CommandLineError>
 where
-    T: FromStr + PartialOrd + From<u8>,
+    T: FromStr + PartialOrd + From<u8> + Display,
 {
     let Some(text) = text else {
         return Ok(T::from(1));
     };
-    text.parse()
-        .ok()
-        .filter(|count| (T::from(1)..=max).contains(count))
-        .ok_or_else(|| spec.bad(text))
+    spec.number_in(flag, text, "a number", &(T::from(1)..=max))
 }
 
-/// `send-keys [-l] KEY...`: arguments that name keys are keys unless `-l`.
-/// With `-X`, it is `send-keys -X [-N COUNT] NAME`, a copy-mode command.
+/// `send-keys [-l] [-t PANE] KEY...`: arguments that name keys are keys unless
+/// `-l`. With `-X`, it is `send-keys -X [-N COUNT] [-t PANE] NAME`, a copy-mode
+/// command.
 fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     if scanned.has("-X") {
         return copy::build_copy_command(spec, scanned);
@@ -749,7 +816,10 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
             _ => SendKey::Text(arg.clone()),
         })
         .collect();
-    Ok(Binding::SendKeys(keys))
+    Ok(Binding::SendKeys {
+        target: target(scanned)?,
+        keys,
+    })
 }
 
 /// `if-pane-command PATTERN THEN [ELSE]`: the branches are command lines.
@@ -847,6 +917,11 @@ fn format_at(
         .value(flag)
         .map(|text| Format::parse_in(text, scope, spec.name, scanned.environment.as_ref()))
         .transpose()
+}
+
+/// The pane the `-s` value given to a command names.
+fn source(scanned: &Scanned) -> Result<Option<PaneRef>, TargetError> {
+    scanned.value("-s").map(str::parse).transpose()
 }
 
 /// The `-t` value given to a command, parsed as the target `T`.
@@ -991,8 +1066,9 @@ pub(super) fn words(line: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::super::target::{PaneRef, SessionRef, WindowRef};
-    use super::super::{LaunchBinding, display};
+    use super::super::{CopyBinding, LaunchBinding, SearchBinding, display};
     use super::*;
+    use crate::copy::{CopyAction, SearchDirection, SearchText};
     use crate::model::{PaneId, SessionId, WindowId};
 
     /// `source-file`, with `path` when there is one.
@@ -1019,7 +1095,7 @@ mod tests {
 
     #[test]
     fn parses_every_form() {
-        use Binding::{Detach, SelectPane, SelectWindow, SelectWindowAt, ZoomPane};
+        use Binding::{Detach, SelectWindow, SelectWindowAt};
         let table = [
             ("split-window", Binding::split(Axis::TopBottom)),
             ("split-window -v", Binding::split(Axis::TopBottom)),
@@ -1031,25 +1107,28 @@ mod tests {
             ("next-window", SelectWindow(WindowTarget::Next)),
             ("previous-window", SelectWindow(WindowTarget::Previous)),
             ("last-window", SelectWindow(WindowTarget::Last)),
-            ("last-pane", SelectPane(PaneTarget::Last)),
-            ("select-pane -t :.+", SelectPane(PaneTarget::Next)),
-            ("select-pane -t :.-", SelectPane(PaneTarget::Previous)),
-            ("select-pane -l", SelectPane(PaneTarget::Last)),
+            ("last-pane", Binding::stepping(PaneTarget::Last)),
+            ("select-pane -t :.+", Binding::stepping(PaneTarget::Next)),
+            (
+                "select-pane -t :.-",
+                Binding::stepping(PaneTarget::Previous),
+            ),
+            ("select-pane -l", Binding::stepping(PaneTarget::Last)),
             (
                 "select-pane -U",
-                SelectPane(PaneTarget::Towards(Direction::Up)),
+                Binding::stepping(PaneTarget::Towards(Direction::Up)),
             ),
             (
                 "select-pane -R",
-                SelectPane(PaneTarget::Towards(Direction::Right)),
+                Binding::stepping(PaneTarget::Towards(Direction::Right)),
             ),
-            ("resize-pane -L", Binding::ResizePane(Direction::Left, 1)),
-            ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
+            ("resize-pane -L", Binding::resizing(Direction::Left, 1)),
+            ("resize-pane -U 5", Binding::resizing(Direction::Up, 5)),
             (
                 "resize-pane -D 1000",
-                Binding::ResizePane(Direction::Down, 1000),
+                Binding::resizing(Direction::Down, 1000),
             ),
-            ("resize-pane -Z", ZoomPane),
+            ("resize-pane -Z", Binding::ZoomPane(None)),
             (
                 "new-window",
                 Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
@@ -1059,8 +1138,6 @@ mod tests {
                 "kill-pane -t %3",
                 Binding::KillPane(Some(PaneRef::Id(PaneId(3)))),
             ),
-            ("break-pane", Binding::BreakPane { focus: true }),
-            ("break-pane -d", Binding::BreakPane { focus: false }),
             ("send-prefix", Binding::SendPrefix { second: false }),
             ("send-prefix -2", Binding::SendPrefix { second: true }),
             ("source-file", source(None)),
@@ -1078,6 +1155,65 @@ mod tests {
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
         }
+    }
+
+    /// The pane target `%id`.
+    fn by_id(id: u32) -> PaneRef {
+        PaneRef::Id(PaneId(id))
+    }
+
+    #[test]
+    fn parses_select_pane_targets() {
+        let table = [
+            ("select-pane -t %3", Some(by_id(3)), None),
+            (
+                "select-pane -t %3 -L",
+                Some(by_id(3)),
+                Some(PaneTarget::Towards(Direction::Left)),
+            ),
+            (
+                "select-pane -l -t :2",
+                Some(PaneRef::Window(current_index(2))),
+                Some(PaneTarget::Last),
+            ),
+        ];
+        for (line, target, step) in table {
+            let binding = Binding::SelectPane { target, step };
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_resize_pane_targets() {
+        let resize = |direction, cells| Binding::ResizePane {
+            target: Some(by_id(3)),
+            direction,
+            cells,
+        };
+        let table = [
+            ("resize-pane -t %3 -R 5", resize(Direction::Right, 5)),
+            ("resize-pane -U -t %3", resize(Direction::Up, 1)),
+            ("resize-pane -Z -t %3", Binding::ZoomPane(Some(by_id(3)))),
+        ];
+        for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+        assert!(parse_command("resize-pane -R 5 -t %3").is_err());
+    }
+
+    #[test]
+    fn parses_break_pane() {
+        let table = [
+            ("break-pane", None, true),
+            ("break-pane -d", None, false),
+            ("breakp -d -s %3", Some(by_id(3)), false),
+        ];
+        for (line, source, focus) in table {
+            let binding = Binding::Arrange(Arrange::Break { source, focus });
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+        let missing = parse_command("break-pane -s").unwrap_err();
+        assert_eq!(missing.to_string(), "break-pane needs -s");
     }
 
     #[test]
@@ -1130,23 +1266,25 @@ mod tests {
                 focus,
             })
         };
-        let by_id = |id| Some(PaneRef::Id(PaneId(id)));
         let table = [
             ("join-pane", join(None, None, Axis::TopBottom, true)),
             (
                 "joinp -dh -s :2 -t %1",
                 join(
                     Some(PaneRef::Window(current_index(2))),
-                    by_id(1),
+                    Some(by_id(1)),
                     Axis::LeftRight,
                     false,
                 ),
             ),
             (
                 "move-pane -v -s %3",
-                join(by_id(3), None, Axis::TopBottom, true),
+                join(Some(by_id(3)), None, Axis::TopBottom, true),
             ),
-            ("movep -s %3", join(by_id(3), None, Axis::TopBottom, true)),
+            (
+                "movep -s %3",
+                join(Some(by_id(3)), None, Axis::TopBottom, true),
+            ),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
@@ -1206,14 +1344,6 @@ mod tests {
             argument: argument.to_owned(),
         };
         assert_eq!(
-            parse_command("resize-pane -U 0"),
-            Err(bad("resize-pane", "0"))
-        );
-        assert_eq!(
-            parse_command("resize-pane -U 1001"),
-            Err(bad("resize-pane", "1001"))
-        );
-        assert_eq!(
             parse_command("select-window -t"),
             Err(CommandLineError::MissingArgument {
                 command: "select-window",
@@ -1230,8 +1360,8 @@ mod tests {
         );
         assert_eq!(message("kill-pane -t %x"), "invalid id in target \"%x\"");
         assert_eq!(
-            parse_command("select-pane -t :.x"),
-            Err(bad("select-pane", ":.x"))
+            message("select-pane -t :.x"),
+            "invalid window index in target \":.x\""
         );
         assert_eq!(
             parse_command("rename-window a b"),
@@ -1267,6 +1397,23 @@ mod tests {
         assert_eq!(
             parse_command("kill-server now"),
             Err(bad("kill-server", "now"))
+        );
+    }
+
+    #[test]
+    fn a_bad_resize_count_is_refused_with_the_range() {
+        let message = |line: &str| parse_command(line).unwrap_err().to_string();
+        for bad in ["0", "1001", "70000", "x"] {
+            assert_eq!(
+                message(&format!("resize-pane -U {bad}")),
+                format!(
+                    "invalid argument {bad:?} for resize-pane N: expected a number from 1 to 1000"
+                )
+            );
+        }
+        assert_eq!(
+            message("resize-pane -Z 5"),
+            "invalid argument \"5\" for resize-pane"
         );
     }
 
@@ -1318,10 +1465,18 @@ mod tests {
         assert_aliases(&pairs);
     }
 
+    /// The key `name` as an argument of `send-keys`.
+    fn key(name: &str) -> SendKey {
+        SendKey::Key(name.parse().expect("a valid key name"))
+    }
+
+    /// `text` as an argument of `send-keys` that names no key.
+    fn text(text: &str) -> SendKey {
+        SendKey::Text(text.to_owned())
+    }
+
     #[test]
     fn send_keys_parses_names_and_text() {
-        let key = |name: &str| SendKey::Key(name.parse().expect("a valid key name"));
-        let text = |text: &str| SendKey::Text(text.to_owned());
         let table = [
             ("send-keys C-w s", vec![key("C-w"), key("s")]),
             ("send C-w", vec![key("C-w")]),
@@ -1333,7 +1488,7 @@ mod tests {
             ),
         ];
         for (line, keys) in table {
-            assert_eq!(parse_command(line), Ok(Binding::SendKeys(keys)), "{line:?}");
+            assert_eq!(parse_command(line), Ok(Binding::typing(keys)), "{line:?}");
         }
         assert_eq!(
             parse_command("display-message"),
@@ -1349,6 +1504,46 @@ mod tests {
                 flag: "KEY"
             })
         );
+    }
+
+    #[test]
+    fn parses_send_keys_targets() {
+        let typing = |keys| Binding::SendKeys {
+            target: Some(by_id(3)),
+            keys,
+        };
+        let table = [
+            ("send-keys -t %3 C-w", typing(vec![key("C-w")])),
+            ("send -l -t %3 C-h", typing(vec![text("C-h")])),
+            (
+                "send-keys x -t %3",
+                Binding::typing(vec![key("x"), text("-t"), text("%3")]),
+            ),
+            (
+                "send-keys -X -N 5 -t %3 scroll-up",
+                Binding::Copy(CopyBinding::Action {
+                    target: Some(by_id(3)),
+                    action: CopyAction::from_name("scroll-up").unwrap(),
+                    count: 5,
+                }),
+            ),
+            (
+                "send-keys -t %3 -X search-forward foo",
+                Binding::Copy(CopyBinding::Search {
+                    target: Some(by_id(3)),
+                    search: SearchBinding::New {
+                        text: SearchText::new("foo"),
+                        direction: SearchDirection::Down,
+                    },
+                    count: 1,
+                }),
+            ),
+        ];
+        for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+        let missing = parse_command("send-keys -t %3").unwrap_err();
+        assert_eq!(missing.to_string(), "send-keys needs KEY");
     }
 
     #[test]
@@ -1377,17 +1572,13 @@ mod tests {
 
     #[test]
     fn double_dash_ends_the_flags() {
-        let text = |text: &str| SendKey::Text(text.to_owned());
         assert_eq!(
             parse_command("send-keys -l -- -n"),
-            Ok(Binding::SendKeys(vec![text("-n")]))
+            Ok(Binding::typing(vec![text("-n")]))
         );
         assert_eq!(
             parse_command("send-keys -- -- Up"),
-            Ok(Binding::SendKeys(vec![
-                text("--"),
-                SendKey::Key("Up".parse().expect("a valid key name"))
-            ]))
+            Ok(Binding::typing(vec![text("--"), key("Up")]))
         );
         assert_eq!(parse_command("display-message -- -n"), Ok(display("-n")));
         assert_eq!(
@@ -1406,14 +1597,13 @@ mod tests {
     #[test]
     fn if_pane_command_parses_nested_branches() {
         let line = r#"if-pane-command '^vim$' 'send-keys C-h' 'if-pane-command fzf "select-pane -L" "select-pane -R"'"#;
-        let left = Binding::SelectPane(PaneTarget::Towards(Direction::Left));
-        let right = Binding::SelectPane(PaneTarget::Towards(Direction::Right));
-        let key = SendKey::Key("C-h".parse().expect("a valid key name"));
+        let left = Binding::stepping(PaneTarget::Towards(Direction::Left));
+        let right = Binding::stepping(PaneTarget::Towards(Direction::Right));
         assert_eq!(
             parse_command(line),
             Ok(Binding::IfPaneCommand {
                 pattern: pattern("^vim$"),
-                then: Box::new(Binding::SendKeys(vec![key])),
+                then: Box::new(Binding::typing(vec![key("C-h")])),
                 otherwise: Some(Box::new(Binding::IfPaneCommand {
                     pattern: pattern("fzf"),
                     then: Box::new(left.clone()),

@@ -200,8 +200,8 @@ impl State {
         let budget = self.limits.feed_budget;
         let session = self.sessions.get_mut(&loc.session)?;
         let active = session.active == loc.window;
+        let shown = session.shows(pane);
         let window = session.windows.get_mut(&loc.window)?;
-        let shown = active && window.shows(pane);
         window.name_stale |= pane == window.active;
         let listed = !active && pane == window.active && self.config.status.window_titles;
         let target = window.panes.get_mut(&pane)?;

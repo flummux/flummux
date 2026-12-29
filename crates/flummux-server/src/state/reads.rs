@@ -493,8 +493,14 @@ mod tests {
         h.create(Some("a"));
         let (second, _) = h.new_window(0, true);
         h.split(1, Axis::LeftRight, false);
-        h.run(human(1), Command::ZoomPane { window: second })
-            .unwrap();
+        h.run(
+            human(1),
+            Command::ZoomPane {
+                window: second,
+                pane: None,
+            },
+        )
+        .unwrap();
         let rows = windows(&mut h, WindowScope::Session(SessionId(0)));
         let shown: Vec<_> = rows
             .iter()

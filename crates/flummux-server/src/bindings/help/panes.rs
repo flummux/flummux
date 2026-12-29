@@ -4,9 +4,15 @@ use super::{CommandGroup, HelpText, START_DIRECTORY};
 
 pub(in crate::bindings) const BREAK_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Move the active pane into a new window",
-    usage: &["[-d]"],
-    arguments: &[("-d", "Do not select the new window")],
+    summary: "Move a pane into a new window",
+    usage: &["[-d] [-s PANE]"],
+    arguments: &[
+        ("-d", "Do not select the new window"),
+        (
+            "-s PANE",
+            "The pane to move, from any session (default: the active pane)",
+        ),
+    ],
     details: "",
 };
 
@@ -137,9 +143,13 @@ pub(in crate::bindings) const NEXT_AGENT: HelpText = HelpText {
 
 pub(in crate::bindings) const RESIZE_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Resize or zoom the active pane",
-    usage: &["-U|-D|-L|-R [N]", "-Z"],
+    summary: "Resize or zoom a pane",
+    usage: &["[-t PANE] -U|-D|-L|-R [N]", "[-t PANE] -Z"],
     arguments: &[
+        (
+            "-t PANE",
+            "The pane to resize or zoom (default: the active pane)",
+        ),
         ("-U", "Move its border up"),
         ("-D", "Move its border down"),
         ("-L", "Move its border left"),
@@ -171,14 +181,18 @@ pub(in crate::bindings) const RESPAWN_PANE: HelpText = HelpText {
 
 pub(in crate::bindings) const SELECT_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Select another pane of the window",
-    usage: &["-U|-D|-L|-R|-l", "-t :.+|:.-"],
+    summary: "Select a pane",
+    usage: &["[-t PANE] -U|-D|-L|-R|-l", "-t PANE", "-t :.+|:.-"],
     arguments: &[
         ("-U", "The pane above"),
         ("-D", "The pane below"),
         ("-L", "The pane to the left"),
         ("-R", "The pane to the right"),
         ("-l", "The pane active before this one"),
+        (
+            "-t PANE",
+            "Select this pane, or start from it (default: the active pane)",
+        ),
         (
             "-t :.+|:.-",
             "The next pane (:.+) or the previous one (:.-)",
@@ -190,15 +204,19 @@ pub(in crate::bindings) const SELECT_PANE: HelpText = HelpText {
 pub(in crate::bindings) const SEND_KEYS: HelpText = HelpText {
     group: CommandGroup::Panes,
     summary: "Type into a pane, or drive its copy mode",
-    usage: &["[-l] KEY...", "-X [-N COUNT] NAME [PATTERN]"],
+    usage: &[
+        "[-l] [-t PANE] KEY...",
+        "-X [-N COUNT] [-t PANE] NAME [PATTERN]",
+    ],
     arguments: &[
         ("-l", "Type every KEY as text, even one that names a key"),
         ("KEY...", "A key, such as C-w or Enter, or text to type"),
-        ("-X", "Run a copy-mode command on the active pane"),
+        ("-X", "Run a copy-mode command, on a pane in copy mode"),
         (
             "-N COUNT",
             "How many times to run it: 1 to 65535 (default: 1)",
         ),
+        ("-t PANE", "The pane to act on (default: the active pane)"),
         ("NAME", "The copy-mode command, such as page-up"),
         (
             "PATTERN",

@@ -416,6 +416,21 @@ impl Pane {
             .flatten()
             .any(|mark| mark.running(tick))
     }
+
+    /// Ends each of its highlights whose time is up at `now`, and returns
+    /// whether one of them still pulsed at state tick `tick`. Its activity
+    /// mark stays, no longer pulsing: an agent's own pane keeps it.
+    pub(crate) fn end_due_highlights(&mut self, now: Instant, tick: u64) -> bool {
+        let asked = self.asked.take_if(|mark| mark.due(now));
+        let activity = self.highlight.filter(|mark| mark.due(now));
+        if let Some(mark) = activity {
+            self.highlight = Some(mark.settled());
+        }
+        [asked, activity]
+            .into_iter()
+            .flatten()
+            .any(|mark| mark.running(tick))
+    }
 }
 
 /// What a pane's highlight marks.
@@ -434,8 +449,9 @@ pub(crate) struct Highlight {
     pub(crate) started: u64,
     /// How many ticks it pulses.
     pub(crate) ticks: u64,
-    /// When it ends even if fewer ticks have passed, as ticks stop while its
-    /// window is hidden and can be dropped; `None` if only ticks end it.
+    /// When it ends even if fewer ticks have passed, as ticks stop while no
+    /// pulsing pane is on show and can be dropped; `None` once that has ended
+    /// it.
     pub(crate) expires: Option<Instant>,
 }
 
@@ -448,6 +464,20 @@ impl Highlight {
     /// Whether its pulse still runs at state tick `now`.
     pub(crate) fn running(self, now: u64) -> bool {
         self.age(now) < self.ticks
+    }
+
+    /// Whether its time is up at `now`.
+    fn due(self, now: Instant) -> bool {
+        self.expires.is_some_and(|at| at <= now)
+    }
+
+    /// The steady mark it leaves once its time is up.
+    fn settled(self) -> Highlight {
+        Highlight {
+            ticks: 0,
+            expires: None,
+            ..self
+        }
     }
 }
 
@@ -605,6 +635,13 @@ impl Session {
     /// The window clients see.
     pub(crate) fn active_window(&self) -> Option<&Window> {
         self.windows.get(&self.active)
+    }
+
+    /// Whether `pane` is on show to whoever views the session: it is in the
+    /// active window, and no other pane is zoomed over it.
+    pub(crate) fn shows(&self, pane: PaneId) -> bool {
+        self.active_window()
+            .is_some_and(|window| window.panes.contains_key(&pane) && window.shows(pane))
     }
 
     /// Its first pane, while the session is still starting: the pane is in

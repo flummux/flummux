@@ -521,6 +521,7 @@ mod tests {
             human(1),
             Command::ZoomPane {
                 window: WindowId(0),
+                pane: None,
             },
         )
         .unwrap();
@@ -538,6 +539,7 @@ mod tests {
         h.state.pane_output(PaneId(2), b"zoomed");
         let zoom = Command::ZoomPane {
             window: WindowId(0),
+            pane: None,
         };
         h.run(human(1), zoom).unwrap();
         let view = h.state.view(SessionId(0)).unwrap();

@@ -42,7 +42,10 @@ fn made_by(maker: Actor) -> Harness {
         new_session(Some("a")),
         split(0, Axis::LeftRight, false),
         new_session(Some("b")),
-        Command::ZoomPane { window: W0 },
+        Command::ZoomPane {
+            window: W0,
+            pane: None,
+        },
         buffer(None),
         buffer(Some("n")),
     ] {
@@ -207,7 +210,20 @@ fn window_cases() -> Cases {
         (new_window(0, false), &[Kind::NewWindow]),
         (new_window(0, true), &[Kind::NewWindow, Kind::SelectWindow]),
         (select_window(W0), &[Kind::SelectWindow]),
-        (Command::ZoomPane { window: W0 }, &[Kind::ZoomPane]),
+        (
+            Command::ZoomPane {
+                window: W0,
+                pane: None,
+            },
+            &[Kind::ZoomPane],
+        ),
+        (
+            Command::ZoomPane {
+                window: W0,
+                pane: Some(P0),
+            },
+            &[Kind::ZoomPane, Kind::SelectPane],
+        ),
         (layout, &[Kind::WindowLayout, Kind::ZoomPane]),
         (
             rotate,
@@ -219,7 +235,11 @@ fn window_cases() -> Cases {
 }
 
 fn moving_cases() -> Cases {
-    let break_out = |focus| Command::BreakPane { pane: P0, focus };
+    let break_out = |focus| Command::BreakPane {
+        pane: P0,
+        to: None,
+        focus,
+    };
     vec![
         (break_out(false), &[Kind::BreakPane, Kind::ZoomPane]),
         (
@@ -511,7 +531,8 @@ fn a_join_between_two_zoomed_windows_asks_about_the_zoom_once() {
     let mut h = made_by(human(1));
     let (window, pane) = h.new_window(0, false);
     h.split(pane.0, Axis::LeftRight, false);
-    h.run(human(1), Command::ZoomPane { window }).unwrap();
+    h.run(human(1), Command::ZoomPane { window, pane: None })
+        .unwrap();
     h.state.config.policy = asking_everything("").policy;
     assert_eq!(
         asks(&h, &join(pane, false)),

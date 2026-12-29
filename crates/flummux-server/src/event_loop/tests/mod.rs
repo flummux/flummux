@@ -237,6 +237,15 @@ impl Rig {
         (rig, viewer)
     }
 
+    /// A running state with session `w`, whose maker, client 1, has left.
+    async fn with_session_left_alone() -> Rig {
+        let rig = Rig::start();
+        let _rx = rig.create_detached(1).await;
+        let client = ClientId(1);
+        rig.send(StateMsg::ClientGone { client }).await;
+        rig
+    }
+
     /// Connects client 1 to a new session and takes the first pane's
     /// writer end.
     async fn create_with_pane(&self) -> (OutboxReceiver, FakePane) {
@@ -776,6 +785,7 @@ mod message;
 mod naming;
 mod new_session;
 mod options;
+mod pane_targets;
 mod paste;
 mod pending;
 mod pulse;

@@ -22,12 +22,7 @@ pub(super) const SPECS: [Spec; 1] = [Spec {
 fn build_highlight(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let duration_ms = scanned
         .value("-d")
-        .map(|text| {
-            text.parse::<u32>()
-                .ok()
-                .filter(|ms| HIGHLIGHT_MS_RANGE.contains(ms))
-                .ok_or_else(|| spec.bad(text))
-        })
+        .map(|text| spec.number_in("-d", text, "a number of milliseconds", &HIGHLIGHT_MS_RANGE))
         .transpose()?;
     Ok(Binding::HighlightPane(HighlightBinding {
         target: target(scanned)?,
@@ -67,11 +62,14 @@ mod tests {
 
     #[test]
     fn highlight_pane_refuses_bad_durations() {
-        for bad in ["99", "10001", "3s", "-1", ""] {
+        for bad in ["99", "10001", "4294967296", "3s", "-1", ""] {
             let error = parse_args(&words(&["highlight-pane", "-d", bad])).expect_err(bad);
             assert_eq!(
                 error.to_string(),
-                format!("invalid argument {bad:?} for highlight-pane")
+                format!(
+                    "invalid argument {bad:?} for highlight-pane -d: expected a number of \
+                     milliseconds from 100 to 10000"
+                )
             );
         }
         assert!(matches!(

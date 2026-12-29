@@ -79,6 +79,10 @@ pub(crate) enum StateMsg {
     /// lets a server that was waiting on that connection re-check whether it
     /// may exit.
     ConnectionEnded,
+    /// The client that started this server is connected to a server, this
+    /// one or another, or gone. Sent once every connection made before that
+    /// is counted as pending.
+    StarterGone,
     /// Time passed: advances highlight pulses. Sent only while the state
     /// reports that something pulses.
     Tick,
@@ -142,7 +146,7 @@ impl Pending {
     }
 
     /// How many connections are pending now.
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.0.load(Ordering::SeqCst)
     }
 }
@@ -175,7 +179,8 @@ impl Drop for PendingGuard {
 pub(crate) enum Flow {
     /// Keep going.
     Continue,
-    /// A client or session went away; stop if nothing is left.
+    /// A client or session went away, or the client that started the server
+    /// did; stop if nothing is left.
     Removed,
     /// Stop now.
     Stop,
@@ -183,11 +188,12 @@ pub(crate) enum Flow {
 
 /// Runs the state until it is empty or told to shut down.
 ///
-/// The server only exits when an event leaves the state empty, never merely
-/// because it starts empty: the first client connects after the loop starts.
-/// Even then it waits for connections that are still [`Pending`], and for
-/// registrations already in the inbox, since those clients are about to
-/// appear in the state.
+/// The server only exits when an event leaves the state empty, or finds it
+/// empty once the client that started the server is gone
+/// ([`StateMsg::StarterGone`]), never merely because it starts empty: the
+/// first client connects after the loop starts. Even then it waits for
+/// connections that are still [`Pending`], and for registrations already in
+/// the inbox, since those clients are about to appear in the state.
 ///
 /// `outlet` is where the results of [`Effect`](crate::state::Effect)s are
 /// posted, and what the status runs they start watch to know when to stop.
@@ -216,8 +222,9 @@ pub(crate) async fn run_state(
     animating: watch::Sender<bool>,
     outlet: Outlet,
 ) {
-    // Remembered across wake-ups: a removal emptied the state, and the server
-    // is waiting for pending connections to decide whether to exit.
+    // Remembered across wake-ups: a removal emptied the state, or the starter
+    // went and left it empty, and the server is waiting for pending
+    // connections to decide whether to exit.
     let mut candidate = false;
     while let Some(msg) = next_message(state.until_deadline(), state.has_backlog(), &mut rx).await {
         let started = state.now();
@@ -285,8 +292,8 @@ async fn next_message(
 /// `animating` closes.
 ///
 /// Ticks are offered with `try_send`: a tick that finds the inbox full is
-/// dropped, which only slows the pulse, while waiting could hold up the
-/// messages that do need handling.
+/// dropped, which only makes the pulse less smooth, as it still ends by the
+/// clock, while waiting could hold up the messages that do need handling.
 pub(crate) async fn tick_while_animating(
     inbox: mpsc::Sender<StateMsg>,
     mut animating: watch::Receiver<bool>,
@@ -366,8 +373,9 @@ fn drain_queued(
     flow
 }
 
-/// Sends the frames owed for a batch whose flow was `flow`. Sets `candidate`
-/// if the batch or the render emptied the state.
+/// Sends the frames owed for a batch whose flow was `flow`. If that is
+/// [`Flow::Removed`], or the render dropped a client, sets `candidate` to
+/// whether the state is empty.
 fn render(state: &mut State, flow: Flow, candidate: &mut bool) {
     // Rendering can find closed outboxes and remove those clients too.
     let dropped = state.render_dirty();
@@ -376,7 +384,7 @@ fn render(state: &mut State, flow: Flow, candidate: &mut bool) {
     }
 }
 
-/// Whether a server whose state was emptied may now exit. Clears `candidate`
+/// Whether a server that is a `candidate` may now exit. Clears `candidate`
 /// if the state has filled again.
 ///
 /// A pending connection counts as a client. At zero, everything that ever

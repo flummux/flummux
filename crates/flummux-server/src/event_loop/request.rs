@@ -73,8 +73,8 @@ impl State {
                 Flow::Continue
             }
             StateMsg::ClientGone { client } => {
-                // Only a removal may end the server: an unregistered client
-                // leaving must not stop a server that has just started.
+                // An unregistered client leaving is no removal: it must not
+                // stop a server that has just started.
                 if !self.has_client(client) {
                     tracing::debug!(%client, "unknown client gone");
                     return Flow::Continue;
@@ -102,6 +102,7 @@ impl State {
                 Flow::Continue
             }
             StateMsg::ConnectionEnded => Flow::Continue,
+            StateMsg::StarterGone => Flow::Removed,
             StateMsg::Tick => {
                 self.tick();
                 Flow::Continue

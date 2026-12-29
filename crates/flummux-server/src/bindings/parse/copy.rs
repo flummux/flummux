@@ -15,7 +15,7 @@ pub(super) fn build_copy_mode(_: &Spec, scanned: &Scanned) -> Result<Binding, Co
     }))
 }
 
-/// `send-keys -X [-N COUNT] NAME [PATTERN]`, which `send-keys` is when
+/// `send-keys -X [-N COUNT] [-t PANE] NAME [PATTERN]`, which `send-keys` is when
 /// given `-X`: `NAME` is a copy-mode command, and only a new search takes an
 /// argument, its pattern.
 pub(super) fn build_copy_command(
@@ -27,15 +27,24 @@ pub(super) fn build_copy_command(
         .positional
         .split_first()
         .ok_or_else(|| spec.needs("NAME"))?;
-    let count = count_up_to(spec, scanned.value("-N"), MAX_COUNT)?;
+    let count = count_up_to(spec, "-N", scanned.value("-N"), MAX_COUNT)?;
+    let target = target(scanned)?;
     if let Some(search) = search_named(spec, name, rest)? {
-        return Ok(Binding::Copy(CopyBinding::Search { search, count }));
+        return Ok(Binding::Copy(CopyBinding::Search {
+            target,
+            search,
+            count,
+        }));
     }
     let action = CopyAction::from_name(name).ok_or_else(|| spec.bad(name))?;
     if let Some(extra) = rest.first() {
         return Err(spec.bad(extra));
     }
-    Ok(Binding::Copy(CopyBinding::Action { action, count }))
+    Ok(Binding::Copy(CopyBinding::Action {
+        target,
+        action,
+        count,
+    }))
 }
 
 /// The search `name` names with the arguments `rest` after it, or `None`
@@ -87,13 +96,18 @@ mod tests {
 
     fn action(name: &str, count: u32) -> Binding {
         Binding::Copy(CopyBinding::Action {
+            target: None,
             action: CopyAction::from_name(name).unwrap(),
             count,
         })
     }
 
     fn searching(search: SearchBinding, count: u32) -> Binding {
-        Binding::Copy(CopyBinding::Search { search, count })
+        Binding::Copy(CopyBinding::Search {
+            target: None,
+            search,
+            count,
+        })
     }
 
     fn new(text: Option<&str>, direction: SearchDirection) -> SearchBinding {
@@ -204,13 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn send_keys_x_rejects_unknown_names_commands_and_bad_counts() {
+    fn send_keys_x_rejects_unknown_names_and_commands() {
         for (line, argument) in [
             ("send-keys -X nope", "nope"),
             ("send-keys -X copy-pipe-and-cancel pbcopy", "pbcopy"),
-            ("send-keys -X -N 0 cursor-up", "0"),
-            ("send-keys -X -N 65536 cursor-up", "65536"),
-            ("send-keys -X -N x cursor-up", "x"),
         ] {
             assert_eq!(
                 parse_command(line),
@@ -242,10 +253,23 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_copy_command_count_is_refused_with_the_range() {
+        for bad in ["0", "65536", "x"] {
+            let error = parse_command(&format!("send-keys -X -N {bad} cursor-up")).expect_err(bad);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "invalid argument {bad:?} for send-keys -N: expected a number from 1 to 65535"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn send_keys_without_x_is_unchanged() {
         assert_eq!(
             parse_command("send-keys a Enter"),
-            Ok(Binding::SendKeys(vec![
+            Ok(Binding::typing(vec![
                 SendKey::Key("a".parse::<Key>().unwrap()),
                 SendKey::Key("Enter".parse::<Key>().unwrap()),
             ]))
