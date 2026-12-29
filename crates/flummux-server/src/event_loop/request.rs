@@ -120,6 +120,10 @@ impl State {
                 self.wait_searched(report);
                 Flow::Continue
             }
+            StateMsg::ActivityWritten { ticket, result } => {
+                self.activity_written(ticket, result);
+                Flow::Continue
+            }
             StateMsg::Status(report) => {
                 self.status_report(report);
                 Flow::Continue

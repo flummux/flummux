@@ -57,6 +57,7 @@ pub(super) fn output<'u>(
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
+        | Outcome::AgentActivityListed { .. }
         | Outcome::PanesArranged
         | Outcome::WaitStarted { .. }
         | Outcome::QuestionAllowed
@@ -77,9 +78,6 @@ pub(super) fn output<'u>(
         }
 
         Outcome::BuffersListed { rows } => buffer_listing(rows, limit),
-        Outcome::AgentActivityListed { rows, dropped } => {
-            Ok(activity_listing(rows, *dropped, |time| time.to_string()))
-        }
         Outcome::PaneCaptured { lines } => Ok(lines.iter().flat_map(|line| [line, "\n"]).collect()),
     }
 }

@@ -19,7 +19,7 @@ use crate::peer::Lineage;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
 use crate::render::TICK_MS;
 use crate::settings::{LoadError, LoadedConfig};
-use crate::state::{State, StatusReport, WaitReport};
+use crate::state::{State, StatusReport, Ticket, WaitReport};
 
 /// How many messages may queue for the state task. Pane output takes at most
 /// one slot per pane, because a pane's reader has one read in flight (see
@@ -115,6 +115,13 @@ pub(crate) enum StateMsg {
     /// A wait's matcher found its pattern, or caught up after falling
     /// behind.
     WaitSearched(WaitReport),
+    /// A listing of what agents did was written, or could not be.
+    ActivityWritten {
+        /// The request it answers.
+        ticket: Ticket,
+        /// The whole text, or why there is none.
+        result: Result<String, String>,
+    },
     /// Status bar work ended.
     Status(StatusReport),
     /// The server is stopping.

@@ -11,6 +11,7 @@ use flummux_protocol::ServerMessage;
 mod listing;
 mod output;
 
+pub(super) use self::output::activity_listing;
 use self::output::output;
 use super::request::human;
 use crate::bindings::{Binding, BufferBinding, CommandLineError, parse_args};
@@ -42,9 +43,10 @@ impl State {
     /// created or attached to last.
     ///
     /// The result is the reply to send, except for a `source-file`, which
-    /// replies once the file has been read, and a command that creates a
-    /// pane or starts a new process in one, which replies once that process
-    /// has started or failed to.
+    /// replies once the file has been read, a command that creates a pane or
+    /// starts a new process in one, which replies once that process has
+    /// started or failed to, and a `list-agent-activity`, which replies once
+    /// its text has been written.
     /// A `kill-server`'s reply is queued before the server stops, so it
     /// reaches the client before its connection closes.
     pub(super) fn command_line_request(
@@ -62,6 +64,10 @@ impl State {
                 _,
             ))) => {
                 self.owe_start_reply(pane, client, StartReply::CommandResult);
+                return None;
+            }
+            Ok(Some((Outcome::AgentActivityListed { rows, dropped }, _))) => {
+                self.write_activity(client, rows, dropped);
                 return None;
             }
             Ok(Some((outcome, format))) => {

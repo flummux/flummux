@@ -9,7 +9,9 @@ use flummux_protocol::Size;
 
 use crate::buffers::Buffers;
 use crate::clock::Clock;
-use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
+use crate::command::{
+    ActivityRow, Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome,
+};
 use crate::floating::Boxes;
 use crate::format::UserValues;
 use crate::keys::{PrefixDecoder, Taker};
@@ -117,7 +119,8 @@ pub(crate) use status::{StatusReport, StatusWork};
 use tree::Listings;
 
 /// Work the state needs the event loop to do, because the state itself never
-/// waits: not on the disk, not on a process starting, and not on a search.
+/// waits: not on the disk, the time zone included, not on a process
+/// starting, and not on a search.
 #[derive(Debug)]
 pub(crate) enum Effect {
     /// Load the configuration on a blocking task, then report back with
@@ -146,6 +149,17 @@ pub(crate) enum Effect {
     /// back with `StateMsg::WaitSearched`, until its wait ends or it
     /// matches.
     Match(Matcher),
+    /// Write the listing of these rows, with their local times, on a blocking
+    /// task, then report back with `StateMsg::ActivityWritten` carrying the
+    /// same `ticket`.
+    WriteActivity {
+        /// The request the text answers.
+        ticket: Ticket,
+        /// The rows, oldest first.
+        rows: Vec<ActivityRow>,
+        /// How many entries were dropped from the history.
+        dropped: u64,
+    },
     /// Do this status bar work on a task of its own, reporting back with
     /// `StateMsg::Status`.
     Status(StatusWork),
@@ -533,6 +547,15 @@ impl State {
     /// The work queued since the last call, for the event loop to carry out.
     pub(crate) fn take_effects(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.effects)
+    }
+
+    /// Takes the queued work `wanted` picks, in order, leaving every other
+    /// effect queued in order.
+    #[cfg(test)]
+    pub(crate) fn take_queued(&mut self, wanted: impl Fn(&Effect) -> bool) -> Vec<Effect> {
+        let (taken, left) = self.take_effects().into_iter().partition(wanted);
+        self.effects = left;
+        taken
     }
 
     /// What starts panes' processes, for the event loop to run off the state

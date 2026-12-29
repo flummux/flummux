@@ -1,6 +1,8 @@
-//! Reading the local time, in the system's time zone.
+//! Reading the local time, and writing a time as local time, in the system's
+//! time zone.
 
-use jiff::ZonedDateTime;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 
 use crate::format::LocalTime;
 
@@ -38,11 +40,41 @@ pub(crate) fn now() -> LocalTime {
     }
 }
 
+/// `unix`, in seconds since the Unix epoch, as `2026-12-29 14:02:11`, in the
+/// system's time zone as [`now`] takes it; as the number itself when it is
+/// past what a date can show.
+pub(crate) fn date_and_time(unix: u64) -> String {
+    date_and_time_in(unix, TimeZone::system())
+}
+
+/// [`date_and_time`] in `zone`.
+fn date_and_time_in(unix: u64, zone: TimeZone) -> String {
+    let second = i64::try_from(unix).ok();
+    let time = second.and_then(|second| Timestamp::from_second(second).ok());
+    time.map_or_else(
+        || unix.to_string(),
+        |time| {
+            let local = time.to_zoned_datetime(zone);
+            local.strftime("%Y-%m-%d %H:%M:%S").to_string()
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
 
     use super::*;
+
+    #[test]
+    fn a_time_is_written_as_the_zones_date_and_time() {
+        let eastern = || TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        let written = |unix, zone| date_and_time_in(unix, zone);
+        assert_eq!(written(1_700_000_000, TimeZone::UTC), "2023-11-14 22:13:20");
+        assert_eq!(written(1_700_000_000, eastern()), "2023-11-14 17:13:20");
+        assert_eq!(written(1_689_000_000, eastern()), "2023-07-10 10:40:00");
+        assert_eq!(written(u64::MAX, TimeZone::UTC), "18446744073709551615");
+    }
 
     #[test]
     fn now_is_consistent_with_the_system_clock() {
