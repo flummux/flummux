@@ -278,6 +278,9 @@ pub enum Command {
     NewWindow {
         /// The session to open it in.
         session: SessionId,
+        /// Its index, which no window of the session may have; the lowest
+        /// free one when `None`.
+        index: Option<u32>,
         /// The program and arguments; the default command when `None`.
         command: Option<Vec<String>>,
         /// The working directory; the session's when `None`.

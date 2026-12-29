@@ -24,6 +24,7 @@ impl State {
         Ok(match launch {
             LaunchBinding::NewWindow { cwd } => Command::NewWindow {
                 session: focus.session,
+                index: None,
                 command: None,
                 cwd: directory(cwd)?,
                 focus: true,
@@ -265,6 +266,7 @@ mod tests {
             launched(&h, "new-window", P1).ok(),
             Some(Command::NewWindow {
                 session: focus.session,
+                index: None,
                 command: None,
                 cwd: None,
                 focus: true,

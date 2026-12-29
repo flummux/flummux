@@ -486,6 +486,7 @@ fn family_rows(session: SessionId, window: WindowId, pane: PaneId) -> Vec<(Bindi
             Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
             Command::NewWindow {
                 session,
+                index: None,
                 command: None,
                 cwd: None,
                 focus: true,

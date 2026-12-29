@@ -379,12 +379,7 @@ impl State {
             Command::HighlightPane { pane, duration_ms } => {
                 self.highlight_pane(actor, pane, duration_ms)
             }
-            Command::NewWindow {
-                session,
-                command,
-                cwd,
-                focus,
-            } => self.new_window(actor, session, spawn::Launch { command, cwd }, focus),
+            Command::NewWindow { session, .. } => self.new_window(actor, session, cmd),
             Command::SelectWindow { session, target } => self.select_window(session, target),
             Command::SelectPane {
                 window,

@@ -1161,6 +1161,7 @@ pub(super) fn split(pane: u32, axis: Axis, focus: bool) -> Command {
 pub(super) fn new_window(session: u32, focus: bool) -> Command {
     Command::NewWindow {
         session: SessionId(session),
+        index: None,
         command: None,
         cwd: None,
         focus,

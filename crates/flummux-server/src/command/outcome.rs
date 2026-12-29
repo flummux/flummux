@@ -307,6 +307,9 @@ pub enum CommandError {
     /// Every window index of the session is taken.
     #[error("no free window index")]
     NoFreeWindowIndex,
+    /// A new window was asked for at an index a window of the session has.
+    #[error("create window failed: index {0} in use")]
+    WindowIndexInUse(u32),
     /// The pane has too few cells to split.
     #[error("pane {0} is too small to split")]
     PaneTooSmall(PaneId),
