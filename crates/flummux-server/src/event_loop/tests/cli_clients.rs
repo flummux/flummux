@@ -1,5 +1,7 @@
 //! Which client a command line acts on when several are attached.
 
+use flummux_protocol::{AgentReply, AgentRequest, ReportedState};
+
 use super::wire::Wire;
 use super::*;
 
@@ -24,6 +26,58 @@ fn viewers() -> Wire {
 /// The sessions clients 1, 2 and 3 show.
 fn shown_sessions(wire: &Wire) -> [Option<u32>; 3] {
     [1, 2, 3].map(|n| wire.state.focus(ClientId(n)).map(|focus| focus.session.0))
+}
+
+/// Connects client `n`, the next one, as an agent started in `%pane`, and
+/// has it wait for the person from now, a second before anything that comes
+/// after.
+fn waits(wire: &mut Wire, n: u64, pane: u32) {
+    wire.join(n);
+    wire.hello(n, Some(pane));
+    wire.queued(n);
+    let state = ReportedState::Waiting;
+    let told = wire.ask(n, 1, AgentRequest::ReportState { state });
+    assert!(matches!(told, Ok(AgentReply::Done)), "{told:?}");
+    wire.clock.advance(Duration::from_secs(1));
+}
+
+#[test]
+fn next_agent_moves_the_client_used_last_on_the_panes_session() {
+    let mut wire = viewers();
+    waits(&mut wire, 5, 1);
+    assert_eq!(wire.run(4, &["next-agent"], Some(0)), None);
+    assert_eq!(shown_sessions(&wire), [Some(1), Some(0), Some(1)]);
+}
+
+#[test]
+fn next_agent_goes_on_from_the_pane_the_client_shows() {
+    let mut wire = viewers();
+    wire.request(1, ClientMessage::Input(b"\x02c".to_vec()));
+    wire.state.start_queued_panes();
+    for (n, pane) in [(5, 0), (6, 2), (7, 1)] {
+        waits(&mut wire, n, pane);
+    }
+    assert_eq!(wire.run(4, &["next-agent"], Some(0)), None);
+    let shown = wire.state.focus(ClientId(1)).map(|focus| focus.pane);
+    assert_eq!(
+        shown,
+        Some(PaneId(1)),
+        "the one after %2, which client 1 showed"
+    );
+}
+
+#[test]
+fn next_agent_with_none_waiting_fails_and_moves_nothing() {
+    let mut wire = viewers();
+    let error = wire.run(4, &["next-agent"], Some(0));
+    assert_eq!(error.as_deref(), Some("no agent is waiting"));
+    assert_eq!(shown_sessions(&wire), [Some(0), Some(0), Some(1)]);
+}
+
+#[test]
+fn choose_tree_a_with_no_agent_fails() {
+    let error = viewers().run(4, &["choose-tree", "-A"], Some(0));
+    assert_eq!(error.as_deref(), Some("no agent is running in a pane"));
 }
 
 #[test]

@@ -443,6 +443,24 @@ pub enum AgentRequest {
         /// [`PROMPT_MS_RANGE`]. The server refuses any other value.
         wait_ms: u64,
     },
+    /// Says what the agent is doing, for the pane it was started in. Refused
+    /// for an agent started outside any pane and once that pane has closed.
+    /// Answered `Done`.
+    ReportState {
+        /// What it is doing.
+        state: ReportedState,
+    },
+}
+
+/// What an agent says it is doing, in an [`AgentRequest::ReportState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReportedState {
+    /// It is busy with a task.
+    Working,
+    /// It cannot go on without the person.
+    Waiting,
+    /// It has nothing to do.
+    Idle,
 }
 
 /// An option of an [`AgentRequest::PromptUser`].
@@ -1326,6 +1344,17 @@ mod tests {
                 },
                 b"\x24\x00\x02@x\x00",
             ),
+        ];
+        assert_encodings(table);
+    }
+
+    #[test]
+    fn the_report_state_request_encodings_are_frozen() {
+        let report = |state| AgentRequest::ReportState { state };
+        let table: Table<AgentRequest> = vec![
+            (report(ReportedState::Working), b"\x28\x00"),
+            (report(ReportedState::Waiting), b"\x28\x01"),
+            (report(ReportedState::Idle), b"\x28\x02"),
         ];
         assert_encodings(table);
     }

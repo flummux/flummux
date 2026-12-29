@@ -214,9 +214,10 @@ impl State {
             .collect();
         let current = rows.iter().position(|row| row.window.active)?;
         let user = self.user_values(session);
+        let now = self.unix_seconds();
         let mut budget = Budget::new(STATUS_STEPS).with_bytes(STATUS_BYTES);
         let mut part = |format: &Format, row: &StatusRow<'_>| {
-            expand_part(format, row, user, &mut budget, options.style)
+            expand_part(format, row, user, now, &mut budget, options.style)
         };
         let left = part(&options.left, &fields[current]);
         let windows = fields
@@ -471,16 +472,18 @@ pub(super) fn bar_of<'a>(
     Some((bar, &session_line.windows))
 }
 
-/// One part of a status line: `format` expanded for `row` from `style`,
-/// with its steps taken out of `budget`, or the error's text in `style`.
+/// One part of a status line: `format` expanded for `row` at `now`, in Unix
+/// seconds, from `style`, with its steps taken out of `budget`, or the
+/// error's text in `style`.
 fn expand_part(
     format: &Format,
     row: &dyn Fields,
     user: UserValues<'_>,
+    now: u64,
     budget: &mut Budget,
     style: Style,
 ) -> Vec<Span> {
-    let ctx = Context { row, user };
+    let ctx = Context { row, user, now };
     format
         .expand_styled_within(&ctx, style, budget)
         .unwrap_or_else(|error| {

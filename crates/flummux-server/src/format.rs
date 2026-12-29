@@ -20,9 +20,11 @@
 //! replaces each match of a regular expression in the value, ignoring case
 //! with an `i` after the last delimiter, and inserts the groups of the match
 //! for `\0` to `\9`; both texts are fixed, so the pattern is compiled when the
-//! format is parsed. A `;` chains modifiers (`#{=9;s/a/b/:name}`): the
-//! substitutions run first, in order, then the last cut, then the last
-//! padding. In a status format
+//! format is parsed. `#{t/r:name}` is how long ago the time in the value, in
+//! seconds since the Unix epoch, was, in its two largest units (`2m23s`), and
+//! nothing for a value that is no time in the past. A `;` chains modifiers
+//! (`#{=9;s/a/b/:name}`): the `t/r` runs first, then the substitutions, in
+//! order, then the last cut, then the last padding. In a status format
 //! ([`Format::parse_status`]), `%` starts a strftime time conversion of the
 //! row's [`Fields::local_time`] and `%%` is a `%`; `#(command)` inserts
 //! the row's [`Fields::job_output`] for the command, which is the text up to
@@ -66,9 +68,9 @@
 //!
 //! All three expand against a [`Context`]: a row that answers variables (any
 //! [`Fields`]; a new consumer implements it for its own row, and answers
-//! `None` for what it cannot give) and the user options. [`Format::uses`]
-//! tells whether a format may show a variable, so a costly value is looked
-//! up only then. [`Format::reaches`] tells precisely whether it names one,
+//! `None` for what it cannot give), the user options and the current time.
+//! [`Format::uses`] tells whether a format may show a variable, so a costly
+//! value is looked up only then. [`Format::reaches`] tells precisely whether it names one,
 //! following each `E:` into the user option it expands: the title check
 //! uses it, and so does the status bar for `pane_current_path`.
 //!
@@ -125,6 +127,7 @@ use std::collections::HashSet;
 
 use flummux_protocol::Style;
 
+mod age;
 mod environment;
 mod expand;
 mod fields;

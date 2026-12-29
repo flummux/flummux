@@ -556,6 +556,45 @@ start of the path:
 status-right = '#{=-40;s!^$HOME(/|$)!~\1!:pane_current_path} '
 ```
 
+To mark each window in which an agent waits for you:
+
+```toml
+[options]
+window-status-format = "#{?#{==:#{window_agent_state},waiting},#[bg=yellow],}#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }"
+```
+
+This is the default with the first condition added. Give
+`window-status-current-format` the same text to mark the current window too. An
+agent waits while a question or a confirmation of its is open, or once it has
+[said that it does](mcp.md#what-an-agent-is-doing). For a script, this lists
+every pane with the state and the name of the agent in it, both empty for a pane
+without one:
+
+```sh
+flummux list-panes -a -F '#{pane_agent_state} #{pane_id} #{pane_agent}'
+```
+
+To go to the agents that wait for you with a key, the one that has waited
+longest first:
+
+```toml
+[bindings]
+a = "next-agent"
+```
+
+Press it again for the next one. It has no default key.
+
+To see all of them at once, with how long each has been in its state, and go to
+one:
+
+```toml
+[bindings]
+A = "choose-tree -A"
+```
+
+Agents that wait for you come first, then those that have finished. `-F` changes
+the text of a line: see [Formats](configuration.md#formats).
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -679,7 +718,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap", "buffer.write", "buffer.read", "pane.respawn", "pane.highlight", "session.option"]
+deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap", "buffer.write", "buffer.read", "pane.respawn", "pane.highlight", "session.option", "agent.state"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as
@@ -941,8 +980,8 @@ These are deliberately not built yet.
 - The status bar has one row; `status-justify`, the `*-style` options but
   `status-style`, and the bell and activity flags
   are not built.
-- Formats have no modifiers but `E:`, `s/…/…/:`, `=N:` and `pN:` (`t:`, `m:`,
-  `e|…|:`, …), and commands (`#()`) only in the status formats.
+- Formats have no modifiers but `E:`, `s/…/…/:`, `=N:`, `pN:` and `t/r:`
+  (`t/p:`, `m:`, `e|…|:`, …), and commands (`#()`) only in the status formats.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
   `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
   is never answered.
@@ -953,9 +992,10 @@ These are deliberately not built yet.
 - `set-option` sets the user options and `destroy-unattached` of one session
   only: no `-g` (use `[user-options]`), no option of `[options]`, and no
   `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
-- `switch-client -t`, `display-message` without `-p`, `display-panes` and
-  `choose-tree` from the command line fail with `no client attached` when the
-  session has no client, where tmux takes a client of another session.
+- `switch-client -t`, `display-message` without `-p`, `display-panes`,
+  `next-agent` and `choose-tree` from the command line fail with
+  `no client attached` when the session has no client. For those of these
+  commands that tmux has, it takes a client of another session.
 - `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - `split-window` has only `-c`, `-d`, `-h`, `-t` and `-v` (no `-b`, `-e`, `-F`,

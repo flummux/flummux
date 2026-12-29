@@ -219,6 +219,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `prompt-user` | `client.prompt` | `id`, `text`, `title`, `options`, `multiple`, `allow_text`, `timeout` (seconds), `wait` (seconds) | Denied: a question takes your keys. See [Asking you a question](#asking-you-a-question) |
 | `await-prompt` | none | `id`, `wait` (seconds) | Always allowed: it only waits for the agent's own question. See [A question that outlives its call](#a-question-that-outlives-its-call) |
 | `withdraw-prompt` | none | `id` | Always allowed: it only takes back the agent's own question |
+| `report-state` | `agent.state` | `state` (`working`, `waiting` or `idle`) | Allowed: it only says what the agent is doing in the pane it runs in. See [What an agent is doing](#what-an-agent-is-doing) |
 | `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
@@ -301,7 +302,8 @@ warning = true
 This lets an agent create sessions, windows and panes, list everything the
 server has, and type into, read, resize, scroll, break out, zoom and close the
 panes it created. It may rename or close a session or window, or set a session's
-options, only when it created every pane in it. It may not touch a pane it did not create, move
+options, only when it created every pane in it. It may say what it is doing in the
+pane it runs in. It may not touch a pane it did not create, move
 your focus, show text on your screen, ask you a question, detach you, reload the config or stop
 the server. It may own 32 panes at once. It may write paste buffers it names
 and read, paste and delete the ones it wrote, but may not read or change
@@ -396,6 +398,7 @@ deny = [
   "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read",
   "session.kill", "window.kill", "session.rename", "window.rename",
   "buffer.write", "window.layout", "pane.swap", "session.option",
+  "agent.state",
 ]
 pane-limit = 0
 ```
@@ -446,7 +449,8 @@ A buffer you or a pane's program wrote is never an agent's.
 
 One bridge connection is one agent. A restarted bridge is a new agent: it no
 longer owns its predecessor's panes, which keep running. The label shown in
-`list-panes` is the MCP client's own name, cut to 32 characters.
+`list-panes` is the MCP client's own name, cut to 32 characters. It is that of
+the agent that created the pane, not of one that runs in it.
 
 ## Asking you a question
 
@@ -673,6 +677,48 @@ nowhere until you have paused for 0.5 s, so the rest of an answer never runs in
 your shell. A warning's box or a prompt that is up meanwhile still takes its
 keys.
 
+## What an agent is doing
+
+An agent can tell flummux what it is doing with `report-state`. A state is only
+what the agent claims: flummux does not check it and never guesses it from what
+a pane prints.
+
+flummux works out one state for the pane, the first of these that fits:
+
+| State | When |
+|---|---|
+| waiting | the last report is `waiting`, or a question or a confirmation of an agent in the pane is open |
+| working | the last report is `working` |
+| finished | the last report is `idle`, it came after `working` or `waiting`, and you have not seen the pane since |
+| idle | the last report is `idle`, and you have seen the pane since or it followed neither of the others |
+| unknown | an agent is connected and none in the pane has reported anything |
+
+The state belongs to the pane, not to the connection that reported it: the last
+report of any agent started in the pane counts, and the state moves with the
+pane. It goes when the last of those agents disconnects, so an agent that
+crashed does not stay "working". An agent counts as connected from its first
+tool call. You see a pane under the same rule as in
+[Asking you a question](#asking-you-a-question): it is in the current window of
+the client you used last, with no other pane zoomed over it.
+
+An agent can report only for the pane it runs in. One started outside any pane
+gets `no pane to report a state for: this agent was not started inside a pane`.
+
+The [format variables](configuration.md#formats) `pane_agent`,
+`pane_agent_state`, `pane_agent_since` and `window_agent_state` show you the
+agent, its state and since when, in the status bar, in `choose-tree` and in
+scripts. Of the default formats, only that of `choose-tree -A` names any of
+them; the config guide has
+[an example](config-guide.md#a-status-bar-of-your-own). Agents do not see them.
+The server's log has each change at debug level, as `agent state changed`.
+
+[`next-agent`](configuration.md#bindings) takes you to the next pane whose agent
+is waiting. [`choose-tree -A`](configuration.md#bindings) lists every pane with
+an agent, the most urgent first, to go to one. There is no tool for either.
+
+To refuse reports, put `agent.state` in `deny`. Under
+`request` each report asks you first, and the pane is waiting until you answer.
+
 ## Cancelling and waiting
 
 Calls overlap. A capture or a listing holds the connection until its reply is
@@ -843,6 +889,9 @@ sandbox keeps a shell off the socket. See
   the host writes the request's `id` or `method` after its arguments. The bridge
   goes on.
 - The policy is not a sandbox.
+- A host that connects only to report its state, with no other connection open
+  in the pane, loses the state as it disconnects. Another of its connections
+  has to stay open.
 - An agent is told `pane-visible` also when it has no way to ask in its pane,
   such as one that runs without a terminal interface: flummux cannot tell.
 - A pane counts as visible also when your terminal is smaller than the window

@@ -219,6 +219,8 @@ pub enum Outcome {
     },
     /// The policy let an agent ask a person a question.
     QuestionAllowed,
+    /// What an agent is doing was noted.
+    StateReported,
     /// A pane went into copy mode, or paged up in it.
     CopyModeEntered,
     /// A copy-mode command ran.
@@ -304,6 +306,12 @@ pub enum CommandError {
     /// The window has no pane that was active before the current one.
     #[error("no last pane")]
     NoLastPane,
+    /// No agent waits for the person.
+    #[error("no agent is waiting")]
+    NoAgentWaiting,
+    /// No agent runs in any pane.
+    #[error("no agent is running in a pane")]
+    NoAgentRunning,
     /// Every window index of the session is taken.
     #[error("no free window index")]
     NoFreeWindowIndex,
@@ -354,6 +362,9 @@ pub enum CommandError {
     /// An agent named no pane and was not started inside one.
     #[error("no target pane: this agent was not started inside a pane")]
     NoOriginPane,
+    /// An agent that was not started inside a pane reported its state.
+    #[error("no pane to report a state for: this agent was not started inside a pane")]
+    NoAgentPane,
     /// The pane's process could not start.
     #[error(transparent)]
     Spawn(#[from] SpawnError),
@@ -516,5 +527,13 @@ mod tests {
         );
         assert_eq!(CommandError::NoLastWindow.to_string(), "no last window");
         assert_eq!(CommandError::NoLastPane.to_string(), "no last pane");
+        assert_eq!(
+            CommandError::NoAgentWaiting.to_string(),
+            "no agent is waiting"
+        );
+        assert_eq!(
+            CommandError::NoAgentRunning.to_string(),
+            "no agent is running in a pane"
+        );
     }
 }

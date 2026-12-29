@@ -342,7 +342,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 35] = [
+const SPECS: [Spec; 36] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
@@ -641,8 +641,11 @@ const SPECS: [Spec; 35] = [
             Binding::DisplayPanes
         }),
     ),
+    fixed("next-agent", &help::panes::NEXT_AGENT, |_| {
+        Binding::NextAgent
+    }),
     Spec {
-        switches: &["-s", "-w", "-Z", "-N"],
+        switches: &["-s", "-w", "-A", "-Z", "-N"],
         valued: &["-F"],
         repeats: &["-N"],
         positionals: 1,
@@ -861,16 +864,27 @@ fn build_switch_client(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
 /// a window's name and flags, a pane's command, `*` if active, and title.
 pub(super) const DEFAULT_TREE_FORMAT: &str = "#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, \"#{pane_title}\",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}";
 
-/// `choose-tree [-s|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-Z` is
-/// accepted and changes nothing; `-N` starts without the preview, and given
-/// twice or more with the big one.
+/// The line format of `choose-tree -A` without `-F`: the state of the pane's
+/// agent, how long it has lasted, the agent's name and where the pane is.
+pub(super) const DEFAULT_AGENTS_FORMAT: &str = "#{p8:pane_agent_state} #{p-6;t/r:pane_agent_since}  #{p12:pane_agent}  #{session_name}:#{window_index}.#{pane_index}";
+
+/// `choose-tree [-s|-w|-A] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-A`
+/// lists only the panes with an agent; `-Z` is accepted and changes nothing;
+/// `-N` starts without the preview, and given twice or more with the big one.
 fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let collapsed = match scanned.one_of(spec.name, &["-s", "-w"])? {
+    let listing = scanned.one_of(spec.name, &["-s", "-w", "-A"])?;
+    let collapsed = match listing {
         Some("-s") => Collapsed::Sessions,
-        Some(_) => Collapsed::Windows,
-        None => Collapsed::Nothing,
+        Some("-w") => Collapsed::Windows,
+        _ => Collapsed::Nothing,
     };
-    let text = scanned.value("-F").unwrap_or(DEFAULT_TREE_FORMAT);
+    let agents = listing == Some("-A");
+    let default = if agents {
+        DEFAULT_AGENTS_FORMAT
+    } else {
+        DEFAULT_TREE_FORMAT
+    };
+    let text = scanned.value("-F").unwrap_or(default);
     let environment = scanned.environment.as_ref();
     let format = Format::parse_in(text, Scope::Pane, spec.name, environment)?;
     let template = scanned
@@ -885,6 +899,7 @@ fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
     };
     Ok(Binding::ChooseTree(TreeOptions {
         collapsed,
+        agents,
         format,
         template,
         preview,
@@ -1147,6 +1162,7 @@ mod tests {
             ("  detach-client  ", Detach),
             ("kill-server", Binding::Server(ServerBinding::KillServer)),
             ("display-panes", Binding::DisplayPanes),
+            ("next-agent", Binding::NextAgent),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");

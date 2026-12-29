@@ -25,9 +25,12 @@ use crate::session_options::SessionOptions;
 use crate::start_dir::StartDir;
 
 mod history;
+mod pane_agent;
 mod recent;
 
 pub(crate) use history::History;
+pub use pane_agent::AgentState;
+pub(crate) use pane_agent::PaneAgent;
 pub(crate) use recent::{RecentOutput, Since};
 
 /// The most characters [`visible_label`] keeps.
@@ -175,6 +178,9 @@ pub(crate) struct Pane {
     /// other agent may zoom in while the zoom would hide it or it is the
     /// window's only pane, nor zoom out while it is the zoomed pane.
     pub(crate) owner: Option<AgentId>,
+    /// The agent that runs in it, while a connection of an agent started in
+    /// it is there.
+    pub(crate) agent: Option<PaneAgent>,
     /// The way to talk to the running process, with nothing behind it once
     /// the process is let go ([`Pane::let_go`]).
     pub(crate) handle: PaneHandle,

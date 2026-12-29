@@ -26,6 +26,7 @@ pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandEr
 
 mod choice;
 pub(super) mod mouse;
+mod next_agent;
 mod pause;
 
 /// Client 1 viewing a session, under a tree it opened.

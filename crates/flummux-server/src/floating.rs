@@ -34,9 +34,10 @@ pub(crate) const MAX_FLOATS: usize = 8;
 /// How long an asking box ignores keys once it is shown, so a person already
 /// typing into the pane beneath cannot answer it by accident. Also how long a
 /// tree does nothing with the keys it takes once a prompt or a question over it
-/// goes, so a key meant for that cannot choose a line, and how long a person
-/// pauses before their keys act again once a question goes by itself. Keys
-/// inside it are swallowed, not queued.
+/// goes, or the selected line of a list of agents, so a key meant for that
+/// cannot choose a line, and how long a person pauses before their keys act
+/// again once a question goes by itself. Keys inside it are swallowed, not
+/// queued.
 pub(crate) const ANSWER_GUARD: Duration = Duration::from_millis(500);
 /// How long no question shows on a client after one on its screen ended
 /// without an answer. Until a question's own pause is over it holds back
@@ -580,7 +581,8 @@ pub(crate) struct Shown {
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
     /// For a tree, until when it does nothing with keys, once a prompt or a
-    /// question over it has gone: they may have been meant for that.
+    /// question over it has gone, or the selected line of a list of agents:
+    /// they may have been meant for that.
     paused_until: Option<Instant>,
     /// Which of the boxes and messages shown to its client it is, counting
     /// from 1.

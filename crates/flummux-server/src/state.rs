@@ -52,6 +52,7 @@ impl Default for Limits {
 }
 
 mod activity;
+mod agent_state;
 mod agents;
 mod aim;
 mod arrange;
@@ -333,6 +334,24 @@ impl State {
         self.dispatch_granted(actor, cmd, None)
     }
 
+    /// [`Self::dispatch`]es `commands` in order on behalf of `actor`, and
+    /// gives the outcome of the last, or `None` when there are none.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of the first that fails, after which none runs.
+    pub(crate) fn dispatch_all(
+        &mut self,
+        actor: &Actor,
+        commands: Vec<Command>,
+    ) -> Result<Option<Outcome>, CommandError> {
+        let mut last = None;
+        for cmd in commands {
+            last = Some(self.dispatch(actor, cmd)?);
+        }
+        Ok(last)
+    }
+
     /// [`Self::dispatch`], with the asks `grant` covers let through.
     fn dispatch_granted(
         &mut self,
@@ -424,7 +443,7 @@ impl State {
             } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
-            Command::PromptUser(_) => Ok(Outcome::QuestionAllowed),
+            Command::PromptUser(_) | Command::ReportState { .. } => self.agent_only(actor, &cmd),
 
             Command::ListSessions => self.list_sessions(),
             Command::ListWindows { scope } => self.list_windows(scope),
@@ -491,7 +510,8 @@ impl State {
     /// Forgets a client, detaching it first so its session's size is
     /// recomputed without it, then ends every reply still pending for it,
     /// which can no longer be sent. Panes it is owed a reply for carry on,
-    /// and the panes an agent created stay its own.
+    /// and the panes an agent created stay its own. The pane it ran in has an
+    /// agent no longer, unless another connection of one is there.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(
@@ -508,8 +528,12 @@ impl State {
             self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
             self.drop_questions(seat.id);
+            if let Some(pane) = seat.origin_pane {
+                self.seats_changed(pane);
+            }
         }
         self.settle_gone(id);
+        self.settle_agent_states();
     }
 
     /// The work queued since the last call, for the event loop to carry out.

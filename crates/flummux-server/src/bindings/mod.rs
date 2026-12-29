@@ -137,6 +137,8 @@ pub(crate) enum Binding {
     },
     /// Show each pane's number over it on the client's screen.
     DisplayPanes,
+    /// Show the next pane whose agent waits on the client.
+    NextAgent,
     /// Type keys and text into a pane.
     SendKeys {
         /// The pane; the current pane when `None`.
@@ -245,6 +247,7 @@ impl Binding {
             | Binding::Arrange(_)
             | Binding::SendPrefix { second: _ }
             | Binding::DisplayPanes
+            | Binding::NextAgent
             | Binding::IfPaneCommand {
                 pattern: _,
                 then: _,
@@ -289,6 +292,7 @@ impl Binding {
             | Binding::SendPrefix { .. }
             | Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
+            | Binding::NextAgent
             | Binding::SendKeys { .. }
             | Binding::IfPaneCommand { .. }
             | Binding::SwitchClient(_)

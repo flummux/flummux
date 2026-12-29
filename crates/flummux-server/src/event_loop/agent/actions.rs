@@ -2,9 +2,9 @@
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
 //! renaming panes, windows and sessions, respawning and highlighting a pane,
 //! setting an option of a session, showing a message, asking a person a
-//! question, detaching clients, stopping the server and sourcing a file. Each
-//! maps to the [`Command`] it stands for, and its outcome to the reply the
-//! agent gets.
+//! question, saying what it is doing, detaching clients, stopping the server
+//! and sourcing a file. Each maps to the [`Command`] it stands for, and its
+//! outcome to the reply the agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
@@ -170,6 +170,7 @@ fn command(
                 path,
                 requester: None,
             }),
+            AgentRequest::ReportState { state } => Ok(Command::ReportState { state }),
             request @ (AgentRequest::DisplayMessage { .. }
             | AgentRequest::DetachClient { .. }
             | AgentRequest::PromptUser { .. }) => {
@@ -319,7 +320,8 @@ fn reply(outcome: &Outcome) -> Reply {
         | Outcome::PaneJoined
         | Outcome::PanesArranged
         | Outcome::PaneHighlighted
-        | Outcome::OptionSet => return Reply::Now(Ok(AgentReply::Done)),
+        | Outcome::OptionSet
+        | Outcome::StateReported => return Reply::Now(Ok(AgentReply::Done)),
         _ => return Reply::Internal,
     };
     Reply::Later(Start::agent(pane, started))

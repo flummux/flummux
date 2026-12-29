@@ -44,6 +44,7 @@ mod new_window;
 mod params;
 mod rename_session;
 mod rename_window;
+mod report_state;
 mod resize_pane;
 mod respawn_pane;
 mod rotate_window;
@@ -71,6 +72,7 @@ use new_session::NewSession;
 use new_window::NewWindow;
 use rename_session::RenameSession;
 use rename_window::RenameWindow;
+use report_state::ReportState;
 use resize_pane::ResizePane;
 use respawn_pane::RespawnPane;
 use rotate_window::RotateWindow;
@@ -112,6 +114,7 @@ pub(super) fn routes() -> Vec<Route> {
         RespawnPane,
         HighlightPane,
         SetOption,
+        ReportState,
     ]
 }
 
@@ -763,6 +766,7 @@ mod tests {
             "select-layout" => json!({"layout": "tiled"}),
             "swap-pane" => json!({"with": "next"}),
             "set-option" => json!({"name": "@x", "value": "1"}),
+            "report-state" => json!({"state": "idle"}),
             _ => json!({}),
         };
         args.as_object().cloned().unwrap()

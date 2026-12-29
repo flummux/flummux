@@ -10,7 +10,7 @@ use super::{
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
-const TOOLS: [&str; 38] = [
+const TOOLS: [&str; 39] = [
     "await-prompt",
     "break-pane",
     "capture-pane",
@@ -33,6 +33,7 @@ const TOOLS: [&str; 38] = [
     "prompt-user",
     "rename-session",
     "rename-window",
+    "report-state",
     "resize-pane",
     "respawn-pane",
     "rotate-window",
@@ -61,6 +62,9 @@ const KILL_SERVER_DENIED: &str =
 /// What the default policy tells an agent that tags a session with a pane it
 /// did not create.
 const OPTION_DENIED: &str = "session.option denied: agents may not set an option of a session with a pane they did not create unless allowed in [agents] allow";
+/// What an agent started outside any pane gets for a report.
+const NO_AGENT_PANE: &str =
+    "no pane to report a state for: this agent was not started inside a pane";
 /// A tool result that succeeded with nothing to say.
 const DONE: &str = r#""structuredContent":{}"#;
 
@@ -134,6 +138,22 @@ async fn an_agent_types_into_a_session_it_made_and_reads_the_answer() {
         capture.contains(r#""content":[{"type":"text","text":""#),
         "{capture}"
     );
+}
+
+#[tokio::test]
+async fn an_agent_reports_its_state_for_the_pane_it_runs_in_alone() {
+    let h = Harness::new("mcp-report");
+    start_session(&h).await;
+    let working = r#"{"state":"working"}"#;
+    let mut inside = h.bridge_in_pane("%0");
+    inside.initialize().await;
+    let reported = inside.call("report-state", working).await;
+    assert_ok(&reported);
+    assert!(reported.contains(DONE), "{reported}");
+    let mut outside = h.bridge();
+    outside.initialize().await;
+    let refused = outside.call("report-state", working).await;
+    assert_tool_error(&refused, NO_AGENT_PANE);
 }
 
 #[tokio::test]

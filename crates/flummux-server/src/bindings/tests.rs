@@ -1019,6 +1019,38 @@ fn choose_tree_refuses_s_with_w() {
 }
 
 #[test]
+fn choose_tree_a_lists_agents_in_a_format_of_its_own() {
+    let options = |line: &str| match parse_command(line) {
+        Ok(Binding::ChooseTree(options)) => options,
+        other => panic!("{line}: {other:?}"),
+    };
+    let agents = options("choose-tree -A");
+    assert!(agents.agents);
+    assert_eq!(agents.format.source(), parse::DEFAULT_AGENTS_FORMAT);
+    assert_eq!(agents.preview, Preview::Normal);
+    let own = options("choose-tree -ZNA -F '#{pane_id}' 'kill-pane -t %%'");
+    assert_eq!((own.agents, own.format.source()), (true, "#{pane_id}"));
+    assert!(own.template.is_some());
+    assert!(!options("choose-tree").agents);
+}
+
+#[test]
+fn choose_tree_refuses_a_with_a_fold() {
+    for (line, message) in [
+        (
+            "choose-tree -A -s",
+            "-s cannot be combined with -A for choose-tree",
+        ),
+        (
+            "choose-tree -w -A",
+            "-A cannot be combined with -w for choose-tree",
+        ),
+    ] {
+        assert_eq!(parse_command(line).unwrap_err().to_string(), message);
+    }
+}
+
+#[test]
 fn choose_tree_refuses_a_bad_format() {
     let err = parse_command("choose-tree -F '#{nope}'").unwrap_err();
     assert_eq!(err.to_string(), "unknown format variable: nope");

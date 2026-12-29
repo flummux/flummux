@@ -125,6 +125,32 @@ fn modifiers_run_in_tmuxs_order() {
 }
 
 #[test]
+fn a_time_shows_how_long_ago_it_was() {
+    let user = user_options(&[
+        ("then", "1699999939"),
+        ("later", "1700000005"),
+        ("name", "abc"),
+    ]);
+    for (text, expected) in [
+        ("#{t/r:@then}", "1m1s"),
+        ("#{t/r:session_name}|", "|"),
+        ("#{t/r:@later}|", "|"),
+        ("#{t/r:@name}|", "|"),
+        ("#{t/r:@unset}|", "|"),
+        ("#{p-8;t/r:@then}|", "    1m1s|"),
+        ("#{t/r;p-8:@then}|", "    1m1s|"),
+        ("#{=2;t/r:@then}", "1m"),
+        ("#{s/s/X/;t/r:@then}", "1m1X"),
+    ] {
+        assert_eq!(
+            shown_with(listed(text), &user).as_deref(),
+            Ok(expected),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn what_is_not_supported_is_named() {
     for (text, named) in [
         ("#{s/#{session_name}/x/:@v}", "#{session_name}"),
@@ -150,6 +176,11 @@ fn what_is_not_supported_is_named() {
         "#{s/a/b/;;:@v}",
         "#{;:@v}",
         "#{s/a/b/}",
+        "#{t:@v}",
+        "#{t/p:@v}",
+        "#{t/r/:@v}",
+        "#{t/rx:@v}",
+        "#{t/r;t/p:@v}",
     ] {
         assert_eq!(expand(text), unsupported(text), "{text}");
     }
@@ -242,6 +273,7 @@ fn a_substitution_takes_steps_from_the_budget() {
     let ctx = Context {
         row: &row,
         user: UserValues::new(&user, None),
+        now: 0,
     };
     let mut out = String::new();
     let mut budget = Budget::new(10);
