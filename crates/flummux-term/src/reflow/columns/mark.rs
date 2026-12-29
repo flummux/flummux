@@ -12,6 +12,8 @@ pub(super) enum Mark {
     /// At column `col` of output row `row`; a column past the last one is
     /// right of the row's cells.
     At { row: usize, col: usize },
+    /// On a row that was cut from the bottom of the screen (X53).
+    Cut,
 }
 
 impl Mark {
@@ -55,12 +57,23 @@ impl Mark {
         }
     }
 
+    /// Output row `row` and those under it were cut: a mark on one of them
+    /// has no cell any more, unless `blank` says that the row showed nothing.
+    pub(super) fn cut_from(&mut self, row: usize, blank: impl Fn(usize) -> bool) {
+        if let Mark::At { row: at, .. } = *self
+            && at >= row
+            && !blank(at)
+        {
+            *self = Mark::Cut;
+        }
+    }
+
     /// The output row and column, or `None` for a cell on a line that was
-    /// dropped unsplit.
+    /// dropped unsplit or on a row that was cut.
     pub(super) fn output_cell(self) -> Option<(usize, usize)> {
         match self {
             Mark::At { row, col } => Some((row, col)),
-            Mark::Ahead { .. } | Mark::On(_) | Mark::Carried(_) => None,
+            Mark::Ahead { .. } | Mark::On(_) | Mark::Carried(_) | Mark::Cut => None,
         }
     }
 }

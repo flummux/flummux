@@ -503,6 +503,8 @@ fn x2_one_column_and_back_keeps_every_character() {
         let size = Size::new(to_u16(cols), to_u16(rows));
         let mut t = Terminal::new(size, Config { history: 100_000 });
         t.feed(&output(&mut rng, cols, rows));
+        // With no text after the cursor there is none to cut (X53).
+        t.feed(b"\x1b[99;99H");
         let before = letters(&t);
         wide += usize::from(before.contains('中'));
         t.resize(Size::new(1, size.rows));

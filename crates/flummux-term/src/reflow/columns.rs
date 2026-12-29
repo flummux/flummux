@@ -32,7 +32,7 @@ use crate::cell::spacer_after;
 use crate::grid::Lent;
 use crate::terminal::CursorState;
 use mark::Mark;
-use room::{blank_under_cursor, bring_home, drop_blank_tail, fill_screen, pull_down};
+use room::{blank_under_cursor, bring_home, fill_screen, make_room, pull_down};
 
 mod mark;
 mod room;
@@ -561,7 +561,7 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
         }
         carried = split(state, &mut out, line, below);
     }
-    drop_blank_tail(state, &mut out, screen_start);
+    make_room(state, &mut out, screen_start);
     fill_screen(state, &mut out);
     let keep = state.rows + (out.len() - state.rows).min(state.limit);
     let drained = out.len() - keep;

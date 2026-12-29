@@ -128,15 +128,6 @@ fn x46_a_scrolled_back_view_keeps_its_top_line() {
     assert_eq!(t.scroll_position(), (1, 2));
 }
 
-/// X46 does not change where such a cursor lands: that is #149.
-#[test]
-fn x46_a_cursor_pushed_off_the_top_keeps_its_column_in_the_split_line() {
-    let mut t = term(10, 3, b"CURSORLINE\r\naaaaaaaaaa\r\nbbbbbbbbbb\x1b[1;4H");
-    t.resize(Size::new(2, 3));
-    assert_eq!(rows(&t), ["bb", "bb", "bb"]);
-    assert_eq!(at(&t), (0, 1));
-}
-
 /// X50: the saved cursor goes down with its row, as the cursor does.
 #[test]
 fn x50_the_saved_cursor_moves_down_when_blank_rows_make_room() {

@@ -5,6 +5,7 @@ use crate::{Config, Size, Terminal};
 
 mod blank_rows;
 mod cleared;
+mod cursor_line;
 mod saved;
 
 /// Asserts no view row of `t` keeps a background colour.

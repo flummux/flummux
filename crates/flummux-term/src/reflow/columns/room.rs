@@ -40,14 +40,29 @@ pub(super) fn blank_under_cursor(state: &Width, out: &[Vec<Slot>]) -> usize {
     under.min(blank_tail)
 }
 
-/// Drops blank lines under the cursor to make room for the rows that
-/// splitting the screen's own lines added, so that only the rows left
-/// without one push lines into history (X46). They are lent until widening
-/// gives them back (X52). `screen_start` is the output row where the screen's
+/// Drops lines under the cursor from the bottom of `out` to make room for the
+/// rows that splitting the screen's own lines added. Blank ones go first, so
+/// that only the rows left without one push lines into history (X46). Lines
+/// with content go only where the start of the cursor's own line would be
+/// pushed out otherwise (X53). All of them are lent until widening gives them
+/// back as blank rows (X52). `screen_start` is the output row where the screen's
 /// first line begins. A cursor still above the screen goes to the top row.
-pub(super) fn drop_blank_tail(state: &mut Width, out: &mut Vec<Vec<Slot>>, screen_start: usize) {
-    let added = out.len().saturating_sub(screen_start + state.rows);
-    lend(state, out, added.min(blank_under_cursor(state, out)));
+pub(super) fn make_room(state: &mut Width, out: &mut Vec<Vec<Slot>>, screen_start: usize) {
+    let above = out.len() - state.rows;
+    let blank = blank_under_cursor(state, out).min(above.saturating_sub(screen_start));
+    let under = usize::try_from(state.cursor_below()).unwrap_or(0);
+    let line = line_start(out, screen_start, out.len() - 1 - under);
+    let dropped = blank.max(above.saturating_sub(line).min(under));
+    if let Some(saved) = &mut state.saved {
+        saved.cut_from(out.len() - dropped, |row| is_clear(&out[row]));
+    }
+    lend(state, out, dropped);
+    if dropped > 0
+        && let Some(end) = out.last_mut().and_then(|line| line.last_mut())
+    {
+        end.wrap = false;
+        end.padding = false;
+    }
     state.cursor.row = state.cursor.row.max(0);
 }
 
@@ -70,4 +85,12 @@ fn lend(state: &mut Width, out: &mut Vec<Vec<Slot>>, count: usize) {
     out.truncate(out.len() - count);
     state.lent.blank += count;
     state.cursor.row += to_i64(count);
+}
+
+/// The output row where the line that goes on on row `row` begins, no higher
+/// than row `top`.
+fn line_start(out: &[Vec<Slot>], top: usize, row: usize) -> usize {
+    let wraps = |line: &&Vec<Slot>| line.last().is_some_and(|slot| slot.wrap);
+    let above = out.get(top..row).unwrap_or_default();
+    row - above.iter().rev().take_while(wraps).count()
 }
