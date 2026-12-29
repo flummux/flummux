@@ -509,7 +509,7 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
     let mut table = vec![
         (
-            Binding::Detach,
+            Binding::Detach(None),
             Command::DetachClient {
                 client: ClientId(9),
                 from: None,

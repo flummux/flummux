@@ -9,7 +9,7 @@ use super::prompt::rename_command;
 use crate::bindings::{Binding, BindingAction, BindingTarget, SendKey, send_keys_command};
 use crate::command::{Command, CommandError, DisplayText, PaneTarget, Requester, WindowTarget};
 use crate::floating::Renaming;
-use crate::model::{Focus, PaneId};
+use crate::model::{Focus, PaneId, SessionId};
 
 impl State {
     /// The name of the process in `pane`'s foreground or, when that cannot be
@@ -114,7 +114,8 @@ impl State {
             pane,
         } = focus;
         Ok(BindingAction::Run(match binding {
-            Binding::Detach => Command::DetachClient { client, from: None },
+            Binding::Detach(None) => Command::DetachClient { client, from: None },
+            Binding::Detach(Some(_)) => return Ok(self.detach_everyone(session)),
             Binding::Launch(launch) => self.launch_command(launch, focus)?,
             Binding::SelectWindow(target) => Command::SelectWindow {
                 session,
@@ -178,6 +179,17 @@ impl State {
             Binding::Paste(paste) => paste.command(pane),
             Binding::Copy(copy) => return Ok(copy.action(requester, pane)),
         }))
+    }
+
+    /// What `detach-client -s` of `session` does: detaches each client
+    /// attached to it, by a command of its own.
+    fn detach_everyone(&self, session: SessionId) -> BindingAction {
+        let detach = |client| Command::DetachClient {
+            client,
+            from: Some(session),
+        };
+        let clients = self.clients_attached_to(session);
+        BindingAction::RunEach(clients.into_iter().map(detach).collect())
     }
 
     /// What `send-prefix` does on `pane`: types the prefix key, or `prefix2`

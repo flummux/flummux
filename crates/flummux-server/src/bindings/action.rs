@@ -8,6 +8,8 @@ use crate::floating::{Renaming, Searching};
 pub(crate) enum BindingAction {
     /// Runs a command.
     Run(Command),
+    /// Runs commands in turn, up to the first that fails.
+    RunEach(Vec<Command>),
     /// Asks the person for a new name, which only a key can do.
     Prompt(Renaming),
     /// Asks the person for the text of a search, which only a key can do.
@@ -17,17 +19,18 @@ pub(crate) enum BindingAction {
 }
 
 impl BindingAction {
-    /// The command to run where nobody can be asked for an argument, or
-    /// `None` when there is nothing to do.
+    /// The commands to run, in turn up to the first that fails, where nobody
+    /// can be asked for an argument; none when there is nothing to do.
     ///
     /// # Errors
     ///
     /// [`CommandError::NeedsArgument`] when it asks for one.
-    pub(crate) fn without_asking(self) -> Result<Option<Command>, CommandError> {
+    pub(crate) fn without_asking(self) -> Result<Vec<Command>, CommandError> {
         match self {
-            BindingAction::Run(command) => Ok(Some(command)),
+            BindingAction::Run(command) => Ok(vec![command]),
+            BindingAction::RunEach(commands) => Ok(commands),
             BindingAction::Prompt(_) | BindingAction::Search(_) => Err(CommandError::NeedsArgument),
-            BindingAction::Nothing => Ok(None),
+            BindingAction::Nothing => Ok(Vec::new()),
         }
     }
 }

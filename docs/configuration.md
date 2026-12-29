@@ -482,7 +482,7 @@ a command line:
 
 | Command line | Meaning |
 |---|---|
-| `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
+| `detach-client [-s SESSION]` (`detach`) | Detach this client, or with `-s` every client of `SESSION` (see [Targets](#targets)), which may have none. Each prints `[detached (from session NAME)]`, the session it was in, by its name then. From the command line without `-s`, see [The command line](#the-command-line) |
 | `new-window [-d] [-c DIR] [-t WINDOW] [COMMAND...]` (`neww`) | Open a window and select it; `-d` does not select it. `-t` says where it goes (see [Targets](#targets)): a session, for its lowest free index, or an index, which no window may have yet. Without it, the current session. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
 | `send-keys -X [-N COUNT] [-t PANE] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on `PANE` (see [Targets](#targets)), or the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |

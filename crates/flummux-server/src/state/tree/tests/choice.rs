@@ -202,3 +202,19 @@ fn a_name_too_long_for_its_prompt_never_reaches_the_tree_under_it() {
     let apart = renamed_over_a_tree(&[long.as_bytes(), b"\r"]);
     assert_eq!(apart, two_lines, "what fitted");
 }
+
+#[test]
+fn an_agents_template_detaches_a_sessions_clients_only_with_client_detach() {
+    for (allow, attached) in [
+        (&["client.message"][..], [true, true]),
+        (&["client.message", "client.detach"], [false, false]),
+    ] {
+        let (mut h, _rx) = two_sessions(config_from(&format!("[agents]\nallow = {allow:?}\n")));
+        let _two = h.client(2, 80, 24);
+        h.attach(2, Some("$0")).unwrap();
+        open(&mut h, agent(7), Some("detach-client -s '%%'"));
+        h.input(1, b"0");
+        let shows = |n| h.state.focus(ClientId(n)).is_some();
+        assert_eq!([1, 2].map(shows), attached, "{allow:?}");
+    }
+}

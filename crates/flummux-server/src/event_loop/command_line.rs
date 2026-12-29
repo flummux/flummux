@@ -77,8 +77,9 @@ impl State {
         Some(ServerMessage::CommandResult { error, output })
     }
 
-    /// Runs the command line `args`: its outcome and the `-F` format its
-    /// output is written with, or `None` when it had nothing to run. A
+    /// Runs the command line `args`: its outcome, the last one if it runs
+    /// several commands, and the `-F` format its output is written with, or
+    /// `None` when it had nothing to run. A
     /// target that does not exist is reported before a missing client.
     fn run_command_line(
         &mut self,
@@ -100,11 +101,11 @@ impl State {
         let aimed = self.aim(binding, focus)?;
         let requester = self.command_line_requester(binding, client, focus, aimed)?;
         let action = self.aimed_action(binding, requester, aimed)?;
-        let Some(cmd) = action.without_asking()? else {
-            return Ok(None);
-        };
-        let outcome = self.dispatch(&human(client), cmd)?;
-        Ok(Some((outcome, binding.format().cloned())))
+        let mut last = None;
+        for cmd in action.without_asking()? {
+            last = Some(self.dispatch(&human(client), cmd)?);
+        }
+        Ok(last.map(|outcome| (outcome, binding.format().cloned())))
     }
 
     /// Who asks for `binding` when the command-line client `client` runs it
@@ -114,7 +115,9 @@ impl State {
     /// A message, the pane numbers and a tree go to a client of the session
     /// they are aimed at, and so does what a copy sends to the clipboard.
     /// `switch-client -t` moves a client of the session the command runs in, as
-    /// the one it names is where that client goes.
+    /// the one it names is where that client goes. `detach-client` acts on one
+    /// of the session it runs in too, and alone falls back to a client of any
+    /// session when that one has none, as in tmux.
     ///
     /// Every binding is named here, so that a new one does not compile until
     /// it says whom it acts on: left out, one that acts on a client would act
@@ -125,7 +128,8 @@ impl State {
     /// [`CommandLineFailure::Refused`] for a binding that only makes sense
     /// for the client that typed it, and [`CommandLineFailure::NoClient`] for
     /// a message, the pane numbers, a tree or a `switch-client -t` when that
-    /// session has no attached client. A copy to the clipboard needs none.
+    /// session has no attached client, and for a `detach-client` when no
+    /// session has one. A copy to the clipboard needs none.
     fn command_line_requester(
         &self,
         binding: &Binding,
@@ -134,7 +138,12 @@ impl State {
         aimed: Focus,
     ) -> Result<Requester, CommandLineFailure> {
         Ok(match binding {
-            Binding::Detach => return Err(CommandLineFailure::Refused("detach-client")),
+            Binding::Detach(_) => {
+                let viewer = self
+                    .latest_client_of(focus.session)
+                    .or_else(|| self.latest_client(|_| true));
+                Requester::Attached(viewer.ok_or(CommandLineFailure::NoClient)?)
+            }
             Binding::SendPrefix { .. } => return Err(CommandLineFailure::Refused("send-prefix")),
             Binding::SwitchClient(_) => {
                 return Err(CommandLineFailure::Refused("switch-client -T"));

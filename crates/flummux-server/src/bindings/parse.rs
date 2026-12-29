@@ -13,8 +13,8 @@ use super::help::{self, HelpText};
 use super::scan::Scanned;
 use super::target::TargetError;
 use super::{
-    Arrange, Binding, BufferBinding, PanePattern, PaneRef, ReadBinding, SendKey, ServerBinding,
-    Template, lex,
+    Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
+    lex,
 };
 use crate::command::{
     Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
@@ -345,9 +345,14 @@ const fn renaming(
 const SPECS: [Spec; 35] = [
     aliased(
         "detach",
-        fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
-            Binding::Detach
-        }),
+        Spec {
+            valued: &["-s"],
+            ..plain(
+                "detach-client",
+                &help::sessions::DETACH_CLIENT,
+                Build::Fallible(|_, scanned| Ok(Binding::Detach(source(scanned)?))),
+            )
+        },
     ),
     Spec {
         switches: &["-2"],
@@ -916,8 +921,8 @@ fn format_at(
         .transpose()
 }
 
-/// The pane the `-s` value given to a command names.
-fn source(scanned: &Scanned) -> Result<Option<PaneRef>, TargetError> {
+/// The `-s` value given to a command, parsed as the target `T`.
+fn source<T: FromStr<Err = TargetError>>(scanned: &Scanned) -> Result<Option<T>, TargetError> {
     scanned.value("-s").map(str::parse).transpose()
 }
 
@@ -1141,7 +1146,11 @@ mod tests {
             ),
             ("source-file '/a b.toml'", source(Some("/a b.toml"))),
             ("source-file \"/c d.toml\"", source(Some("/c d.toml"))),
-            ("  detach-client  ", Detach),
+            ("  detach-client  ", Detach(None)),
+            (
+                "detach-client -s work",
+                Detach(Some(SessionRef::Name("work".into()))),
+            ),
             ("kill-server", Binding::Server(ServerBinding::KillServer)),
             ("display-panes", Binding::DisplayPanes),
         ];

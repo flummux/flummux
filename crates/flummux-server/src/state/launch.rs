@@ -160,8 +160,8 @@ mod tests {
         let binding = parse_command(line).unwrap();
         let requester = Requester::Attached(ClientId(1));
         let action = h.state.action_for(&binding, requester, focus)?;
-        let command = action.without_asking()?;
-        h.run(human(1), command.expect("a command to run"))
+        let mut commands = action.without_asking()?;
+        h.run(human(1), commands.remove(0))
     }
 
     /// What the last process started runs, and where.

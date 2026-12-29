@@ -40,8 +40,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of the command, or of its `-t` target, or
-    /// [`CommandError::NeedsArgument`] for one that asks for an argument.
+    /// The [`CommandError`] of the first command that fails, or of its target,
+    /// or [`CommandError::NeedsArgument`] for one that asks for an argument.
     fn run_template(
         &mut self,
         actor: &Actor,
@@ -63,9 +63,9 @@ impl State {
             return Ok(());
         };
         let action = self.action_for(&binding, Requester::Attached(client), focus)?;
-        match action.without_asking()? {
-            Some(cmd) => self.dispatch(actor, cmd).map(drop),
-            None => Ok(()),
+        for cmd in action.without_asking()? {
+            self.dispatch(actor, cmd)?;
         }
+        Ok(())
     }
 }

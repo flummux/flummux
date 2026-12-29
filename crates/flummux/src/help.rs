@@ -146,9 +146,11 @@ Arguments:
         );
         assert_eq!(
             text(Some("detach-client")).unwrap(),
-            "Detach the client that presses the key\n\n\
-            Usage: flummux detach-client\nAlias: detach\n\n\
-            Only for a key: it is refused from the command line.\n"
+            "Detach a client, or every client of a session\n\n\
+            Usage: flummux detach-client [-s SESSION]\nAlias: detach\n\n\
+            Arguments:\n  -s SESSION  Detach every client of this session\n\n\
+            Without -s, a key detaches the client that pressed it. The command line\n\
+            detaches the one used last in the current session, or in any if it has none.\n"
         );
     }
 

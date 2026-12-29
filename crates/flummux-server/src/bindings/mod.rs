@@ -62,8 +62,8 @@ pub(crate) use template::Template;
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Binding {
-    /// Detach the client.
-    Detach,
+    /// Detach the client, or every client of the session a `-s` target names.
+    Detach(Option<SessionRef>),
     /// Start a program in a pane: a new window's, a split's or one that
     /// exists.
     Launch(LaunchBinding),
@@ -201,10 +201,11 @@ impl Binding {
         }
     }
 
-    /// The `-t` target the binding names, if it names one, but not that of an
-    /// [`Arrange`], which `State::arrange_command` resolves itself, nor that
-    /// of a `new-window`, a place rather than a window that exists, which
-    /// `State::launch_command` resolves.
+    /// The target the binding names, if it names one: its `-t`, or the `-s` of
+    /// a `detach-client`. It leaves out those of an [`Arrange`], which
+    /// `State::arrange_command` resolves itself, and that of a `new-window`, a
+    /// place rather than a window that exists, which `State::launch_command`
+    /// resolves.
     ///
     /// Every binding is named here, and so is every field of a variant
     /// without a target, so that a new binding, or a field added to such a
@@ -232,7 +233,9 @@ impl Binding {
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
             Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
             Binding::RenameWindow { target, .. } => target.as_ref().map(BindingTarget::Window),
-            Binding::KillSession(session) => session.as_ref().map(BindingTarget::Session),
+            Binding::Detach(session) | Binding::KillSession(session) => {
+                session.as_ref().map(BindingTarget::Session)
+            }
             Binding::RenameSession { target, .. }
             | Binding::SetOption(SetOptionBinding { target, .. }) => {
                 target.as_ref().map(BindingTarget::Session)
@@ -241,8 +244,7 @@ impl Binding {
             Binding::Server(server) => server.target(),
             Binding::Read(read) => read.target(),
             Binding::Buffer(buffer) => buffer.target(),
-            Binding::Detach
-            | Binding::Launch(LaunchBinding::NewWindow { .. })
+            Binding::Launch(LaunchBinding::NewWindow { .. })
             | Binding::SelectWindow(_)
             | Binding::Arrange(_)
             | Binding::SendPrefix { second: _ }
@@ -273,7 +275,7 @@ impl Binding {
             Binding::Server(server) => server.prints().map(|name| (name, server.format())),
             Binding::Read(read) => Some((read.name(), read.format())),
             Binding::Buffer(BufferBinding::List) => Some(("list-buffers", None)),
-            Binding::Detach
+            Binding::Detach(_)
             | Binding::Launch(_)
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)

@@ -113,7 +113,7 @@ fn defaults_match_m2() {
     check("o", Binding::stepping(PaneTarget::Next));
     check(";", Binding::stepping(PaneTarget::Last));
     check("z", Binding::ZoomPane(None));
-    check("d", Binding::Detach);
+    check("d", Binding::Detach(None));
     check(
         ",",
         Binding::RenameWindow {

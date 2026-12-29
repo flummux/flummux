@@ -280,7 +280,7 @@ impl PaneRef {
     }
 }
 
-/// The `-t` target of a binding, by the kind of object it names.
+/// The target of a binding (`Binding::target`), by the kind of object it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BindingTarget<'b> {
     /// A pane.

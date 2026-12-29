@@ -64,7 +64,8 @@ impl State {
         }
     }
 
-    /// Does `action` for `client`: runs the command or opens the prompt.
+    /// Does `action` for `client`: runs the command, or each of several up to
+    /// the first that fails, or opens the prompt.
     ///
     /// # Errors
     ///
@@ -78,6 +79,9 @@ impl State {
         match action {
             BindingAction::Nothing => Ok(()),
             BindingAction::Run(cmd) => self.dispatch(&Actor::Human { client }, cmd).map(|_| ()),
+            BindingAction::RunEach(cmds) => cmds
+                .into_iter()
+                .try_for_each(|cmd| self.dispatch(&Actor::Human { client }, cmd).map(drop)),
             BindingAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
             BindingAction::Search(searching) => self.open_search_prompt(client, searching),
         }
