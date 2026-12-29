@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use super::BindingTarget;
 use crate::command::{Command, PaneFields, PaneScope, Requester, WindowScope};
 use crate::format::Format;
 
@@ -40,6 +41,19 @@ impl ServerBinding {
                 scope: PaneScope::All,
                 fields: PaneFields::written_by(format.as_ref()),
             },
+        }
+    }
+
+    /// The `-t` target it names: none has one. Every variant and field is
+    /// named, so that a new one does not compile until someone decides its
+    /// target.
+    pub(super) fn target(&self) -> Option<BindingTarget<'_>> {
+        match self {
+            ServerBinding::SourceFile(_)
+            | ServerBinding::KillServer
+            | ServerBinding::ListSessions(_)
+            | ServerBinding::ListWindows(_)
+            | ServerBinding::ListPanes(_) => None,
         }
     }
 
