@@ -317,9 +317,8 @@ impl State {
         }
     }
 
-    /// Counts one tick, marking for redraw every session whose pulse it
-    /// moves on: those still pulsing before it, including the ones it turns
-    /// steady.
+    /// Counts one tick, marking for redraw every session that shows a
+    /// highlight the tick moves, including one it ends.
     pub(crate) fn tick(&mut self) {
         let moved: Vec<SessionId> = self.pulsing_sessions().collect();
         self.tick += 1;
@@ -328,23 +327,21 @@ impl State {
         }
     }
 
-    /// Whether the state needs ticks: a highlight pulses on a pane some
-    /// session shows.
+    /// Whether the state needs ticks: some session shows a highlight that
+    /// ticks move.
     pub(crate) fn is_animating(&self) -> bool {
         self.pulsing_sessions().next().is_some()
     }
 
-    /// The sessions that show a pane whose highlight still pulses.
+    /// The sessions that show a highlight that ticks move (see
+    /// [`Window::pulses`](crate::model::Window::pulses)).
     fn pulsing_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
         self.sessions
             .values()
             .filter(|session| {
-                session.active_window().is_some_and(|window| {
-                    window
-                        .panes
-                        .values()
-                        .any(|pane| pane.pulsing(self.tick) && window.shows(pane.id))
-                })
+                session
+                    .active_window()
+                    .is_some_and(|window| window.pulses(self.tick))
             })
             .map(|session| session.id)
     }
@@ -514,7 +511,7 @@ mod tests {
 
     #[test]
     fn highlight_in_a_hidden_window_does_not_animate() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (mut h, _rx) = Harness::viewing_pair();
         h.new_window(0, true);
         h.take_dirty(0);
         h.state.restart_pulse(P0);
@@ -551,13 +548,42 @@ mod tests {
     }
 
     #[test]
-    fn a_pulse_on_the_zoomed_pane_is_drawn() {
-        let (mut h, _rx) = viewing_zoomed_pair();
-        h.state.restart_pulse(P0);
-        assert!(h.state.is_animating());
-        assert!(h.take_dirty(0), "its start is drawn");
-        h.state.tick();
-        assert!(h.take_dirty(0), "each tick is drawn");
+    fn a_typing_pulse_with_no_border_to_draw_on_asks_for_no_ticks() {
+        for (mut h, _rx) in [Harness::viewing(INPUT_BACKLOG), viewing_zoomed_pair()] {
+            h.state.restart_pulse(P0);
+            h.take_dirty(0);
+            assert!(!h.state.is_animating());
+            h.state.tick();
+            assert!(!h.take_dirty(0), "a tick draws nothing");
+        }
+    }
+
+    #[test]
+    fn a_typing_pulse_asks_for_no_ticks_once_its_pane_loses_its_border() {
+        let zoom = Command::ZoomPane {
+            window: WindowId(0),
+            pane: None,
+        };
+        for cmd in [zoom, Command::KillPane { pane: P1 }] {
+            let (mut h, _rx) = Harness::viewing_pair();
+            h.state.restart_pulse(P0);
+            assert!(h.state.is_animating());
+            h.run(human(1), cmd).unwrap();
+            assert!(!h.state.is_animating());
+        }
+    }
+
+    #[test]
+    fn a_request_keeps_its_ticks_on_a_pane_without_a_border() {
+        for (mut h, _rx) in [Harness::viewing(INPUT_BACKLOG), viewing_zoomed_pair()] {
+            h.state.start_mark(P0, Cause::Asked, 50);
+            assert!(h.take_dirty(0), "its start is drawn");
+            assert!(h.state.is_animating());
+            h.state.tick();
+            assert!(h.take_dirty(0), "each tick is drawn");
+            h.state.restart_pulse(P0);
+            assert!(h.state.is_animating(), "also under a typing pulse");
+        }
     }
 
     #[test]
