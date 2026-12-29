@@ -1018,7 +1018,7 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
     let bound = |flag, default| {
         scanned
             .value(flag)
-            .map_or(Ok(default), |text| line_bound(spec, text))
+            .map_or(Ok(default), |text| line_bound(spec, flag, text))
     };
     let defaults = CaptureRange::default();
     Ok(Binding::Read(ReadBinding::CapturePane {
@@ -1031,17 +1031,18 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
     }))
 }
 
-/// The line a `-S` or `-E` value names: `-` for the edge, or a decimal
-/// number with an optional leading `-`.
-fn line_bound(spec: &Spec, text: &str) -> Result<LineBound, CommandLineError> {
+/// The line the value `text` of `flag`, `-S` or `-E`, names: `-` for the
+/// edge, or a decimal number with an optional leading `-`.
+fn line_bound(spec: &Spec, flag: &'static str, text: &str) -> Result<LineBound, CommandLineError> {
+    let bad = || spec.bad_value(flag, text, "a line number or -".to_owned());
     if text == "-" {
         return Ok(LineBound::Edge);
     }
     let digits = text.strip_prefix('-').unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(spec.bad(text));
+        return Err(bad());
     }
-    text.parse().map(LineBound::At).map_err(|_| spec.bad(text))
+    text.parse().map(LineBound::At).map_err(|_| bad())
 }
 
 /// The binding a command line stands for. Its formats read `environment`,
@@ -1827,20 +1828,17 @@ mod tests {
             error("capture-pane"),
             "capture-pane needs -p: flummux does not capture into a paste buffer, so it can only print"
         );
-        for bound in ["x", "+5", "--1", "1.5", "", "2147483648"] {
-            assert_eq!(
-                parse_command(&format!("capture-pane -p -S '{bound}'")),
-                Err(CommandLineError::BadArgument {
-                    command: "capture-pane",
-                    argument: bound.to_owned(),
-                }),
-                "{bound:?}"
-            );
+        for flag in ["-S", "-E"] {
+            for bound in ["x", "+5", "--1", "1.5", "", "2147483648"] {
+                assert_eq!(
+                    error(&format!("capture-pane -p {flag} '{bound}'")),
+                    format!(
+                        "invalid argument {bound:?} for capture-pane {flag}: \
+                         expected a line number or -"
+                    )
+                );
+            }
         }
-        assert_eq!(
-            error("capture-pane -p -S x"),
-            "invalid argument \"x\" for capture-pane"
-        );
         assert_eq!(
             error("list-windows -a -t w"),
             "-t cannot be combined with -a for list-windows"
