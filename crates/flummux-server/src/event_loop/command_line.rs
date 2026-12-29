@@ -141,7 +141,7 @@ impl State {
             Binding::Detach(_) => {
                 let viewer = self
                     .latest_client_of(focus.session)
-                    .or_else(|| self.latest_client(|_| true));
+                    .or_else(|| self.most_recent_client());
                 Requester::Attached(viewer.ok_or(CommandLineFailure::NoClient)?)
             }
             Binding::SendPrefix { .. } => return Err(CommandLineFailure::Refused("send-prefix")),

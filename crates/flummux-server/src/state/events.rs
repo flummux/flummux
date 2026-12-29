@@ -176,7 +176,7 @@ impl State {
     /// The attached client used most recently, among those whose session
     /// `wanted` accepts: the one with the latest use stamp, the higher id on
     /// a tie.
-    pub(crate) fn latest_client(&self, wanted: impl Fn(SessionId) -> bool) -> Option<ClientId> {
+    pub(super) fn latest_client(&self, wanted: impl Fn(SessionId) -> bool) -> Option<ClientId> {
         self.clients
             .iter()
             .filter(|(_, entry)| entry.attached.is_some_and(&wanted))
