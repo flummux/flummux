@@ -323,6 +323,8 @@ alias    = PageUp (PPage) | PageDown (NPage) | Insert (IC) | Delete (DC)
 
 - `C-m` is `Enter`, `C-i` is `Tab` and `C-[` is `Escape`. `C-@` is `C-Space`
   and `C-?` is `BSpace`. Binding two spellings of one key is an error.
+- `BSpace` is DEL and the erase character of the terminal a client attaches
+  from. Where that is `^H`, a binding on `C-h` never fires; bind `BSpace`.
 - `C-\`, `C-]`, `C-^` and `C-_` are valid keys. In TOML a backslash key is
   written `"C-\\"`.
 - `Escape` is bindable. After the prefix it fires once `escape-time` ms pass
