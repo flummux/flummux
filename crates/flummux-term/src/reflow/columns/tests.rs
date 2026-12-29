@@ -40,7 +40,7 @@ const LIMITS: [usize; 5] = [0, 1, 3, 10, 40];
 /// cursor moves that save the cursor, inserted and scrolled lines and erased line ends.
 fn output(rng: &mut Rng, cols: usize, rows: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for _ in 0..rng.range(0, 120) {
+    for _ in 0..rng.range(0, 160) {
         match rng.below(14) {
             0..=2 => bytes.extend_from_slice(b"\r\n"),
             3 => bytes.extend_from_slice("中".as_bytes()),
@@ -145,35 +145,28 @@ fn skipping_lines_the_limit_drops_changes_nothing() {
 }
 
 #[test]
-fn first_kept_never_passes_the_cursor_line() {
-    let mut t = Terminal::new(Size::new(6, 3), Config { history: 2 });
-    t.feed(b"abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx\r\nyz0123\x1b[1;1H");
-    let (state, lines) = prepared(&t, 2);
-    assert_eq!(lines.len(), 5);
-    // The lines under the cursor alone fill the 5 kept rows at 2 columns,
-    // yet the cut stops at the cursor's line, index 2.
-    assert_eq!(first_kept(&state, &lines), 2);
-    assert_eq!(
-        first_kept(
-            &Width {
-                reflow: false,
-                ..state
-            },
-            &lines
-        ),
-        0
-    );
-
-    // Ruling Q1: here today's narrowing pushes the cursor's line, index 1,
-    // off the top. The cut stops at it, and the result equals today's.
-    let mut t = Terminal::new(Size::new(10, 3), Config { history: 1 });
-    t.feed(b"old\r\nCURSORLINE\r\naaaaaaaaaa\r\nbbbbbbbbbb\x1b[1;3H");
-    let (state, lines) = prepared(&t, 2);
-    assert_eq!(lines.len(), 4);
-    assert_eq!(first_kept(&state, &lines), 1);
-    let (bounded, reference) = narrowed_both_ways(state, lines);
-    assert_eq!(bounded.cursor, reference.cursor);
-    assert_eq!(bounded.offset, reference.offset);
+fn first_kept_counts_no_cells_after_the_cursor() {
+    let mut t = Terminal::new(Size::new(6, 3), Config { history: 8 });
+    for _ in 0..10 {
+        t.feed(b"abcdef\r\n");
+    }
+    t.feed(b"abcdef");
+    // The 11 rows kept at 2 columns take more than 20 cells. From the bottom
+    // row they are lines 7 to 10. On the top row, line 8, the cells from the
+    // cursor on do not count.
+    for (goto, first) in [("3;6", 7), ("1;1", 4), ("1;4", 5)] {
+        t.feed(format!("\x1b[{goto}H").as_bytes());
+        let (state, lines) = prepared(&t, 2);
+        assert_eq!(lines.len(), 11);
+        assert_eq!(first_kept(&state, &lines), first, "{goto}");
+        let whole = Width {
+            reflow: false,
+            ..state
+        };
+        assert_eq!(first_kept(&whole, &lines), 0);
+        let (bounded, reference) = narrowed_both_ways(state, lines);
+        assert_eq!(bounded.cursor, reference.cursor, "{goto}");
+    }
 }
 
 #[test]

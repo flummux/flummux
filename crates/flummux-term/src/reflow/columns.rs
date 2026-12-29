@@ -572,11 +572,12 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     out
 }
 
-/// The first line narrowing has to split: the newest line that is not
-/// under the cursor's, that the line before it does not continue onto,
-/// and from which on the cells shown are sure to fill the `rows + limit`
-/// rows kept, so every row of the lines before it would be dropped. 0
-/// when no line qualifies, or when the screen does not reflow.
+/// The first line narrowing has to split: the newest line that the line
+/// before it does not continue onto, and from which on the cells shown down
+/// to the cursor are sure to fill the `rows + limit` rows kept, so every row
+/// of the lines before it would be dropped. The cells after the cursor do not
+/// count, since their rows can be cut (X53). 0 when no line qualifies, or when
+/// the screen does not reflow.
 fn first_kept(state: &Width, lines: &[Vec<Slot>]) -> usize {
     if !state.reflow {
         return 0;
@@ -588,11 +589,17 @@ fn first_kept(state: &Width, lines: &[Vec<Slot>]) -> usize {
         .saturating_mul(state.cols);
     let mut shown = 0;
     for (above, pair) in lines.windows(2).enumerate().rev() {
-        if shown <= needed {
-            shown += pair[1].iter().filter(|s| s.shows()).count();
-        }
         let below = lines.len() - 2 - above;
-        if shown > needed && !state.is_under_cursor(below) && ends_line(&pair[0]) {
+        if shown <= needed && !state.is_under_cursor(below) {
+            let to_cursor = if state.is_cursor_line(below) {
+                state.cursor.col
+            } else {
+                usize::MAX
+            };
+            let cells = pair[1].iter().take(to_cursor);
+            shown += cells.filter(|s| s.shows()).count();
+        }
+        if shown > needed && ends_line(&pair[0]) {
             return above + 1;
         }
     }
