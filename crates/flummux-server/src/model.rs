@@ -443,8 +443,9 @@ pub(crate) struct Highlight {
     pub(crate) started: u64,
     /// How many ticks it pulses.
     pub(crate) ticks: u64,
-    /// When it ends even if fewer ticks have passed, as ticks stop while its
-    /// window is hidden and can be dropped; `None` once that has ended it.
+    /// When it ends even if fewer ticks have passed, as ticks stop while no
+    /// pulsing pane is on show and can be dropped; `None` once that has ended
+    /// it.
     pub(crate) expires: Option<Instant>,
 }
 
@@ -628,6 +629,13 @@ impl Session {
     /// The window clients see.
     pub(crate) fn active_window(&self) -> Option<&Window> {
         self.windows.get(&self.active)
+    }
+
+    /// Whether `pane` is on show to whoever views the session: it is in the
+    /// active window, and no other pane is zoomed over it.
+    pub(crate) fn shows(&self, pane: PaneId) -> bool {
+        self.active_window()
+            .is_some_and(|window| window.panes.contains_key(&pane) && window.shows(pane))
     }
 
     /// Its first pane, while the session is still starting: the pane is in

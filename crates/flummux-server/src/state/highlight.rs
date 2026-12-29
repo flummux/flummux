@@ -115,16 +115,18 @@ impl State {
         }
     }
 
-    /// Ends every highlight whose time is up, on show or not, and
-    /// has the sessions still drawing one redrawn.
+    /// Ends every highlight whose time is up, on show or not, and has the
+    /// sessions still drawing one redrawn.
     pub(super) fn expire_highlights(&mut self) {
         let (now, tick) = (self.clock.now(), self.tick);
         for session in self.sessions.values_mut() {
-            for (&id, window) in &mut session.windows {
-                for pane in window.panes.values_mut() {
-                    session.dirty |= pane.end_due_highlights(now, tick) && id == session.active;
-                }
-            }
+            let ended: Vec<PaneId> = session
+                .windows
+                .values_mut()
+                .flat_map(|window| window.panes.values_mut())
+                .filter_map(|pane| pane.end_due_highlights(now, tick).then_some(pane.id))
+                .collect();
+            session.dirty |= ended.into_iter().any(|pane| session.shows(pane));
         }
     }
 }
@@ -447,6 +449,27 @@ mod tests {
         pass(&mut h, 2_999);
         assert!(h.state.is_animating(), "typing again starts its time again");
         assert_ends_drawn(&mut h, P1, 1);
+    }
+
+    #[test]
+    fn highlights_hidden_by_zoom_end_on_time_undrawn() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.zoom();
+        h.take_dirty(0);
+        h.state.restart_pulse(P1);
+        h.state.start_mark(P1, Cause::Asked, PULSE_TICKS);
+        pass(&mut h, 3_000);
+        assert!(!h.take_dirty(0), "ending a hidden pulse draws nothing");
+        h.zoom();
+        h.assert_unmarked(P1);
+    }
+
+    #[test]
+    fn a_pulse_on_the_zoomed_pane_ends_drawn() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.zoom();
+        h.state.restart_pulse(P0);
+        assert_ends_drawn(&mut h, P0, 3_000);
     }
 
     /// Whether window `window` of session `$0` carries the highlight flag.
