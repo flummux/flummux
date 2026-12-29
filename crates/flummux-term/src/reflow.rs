@@ -8,12 +8,11 @@
 //! alacritty pushes lines into history first (X46). A view scrolled back
 //! keeps the line at its top as far as the history allows (X26). The saved
 //! cursor goes with its character too, or to the top left when that left the
-//! screen, and never changes where lines go (X50). On the alternate screen,
-//! which is cut, it keeps its row and stops at the last column. The
-//! alternate screen is cut or padded instead; widening it moves a cursor
-//! waiting to wrap to the column after the character it is on, as reflow
-//! does (X30), unless a wide character widened from one column fills the row
-//! (X2).
+//! screen, and never changes where lines go (X50). The alternate screen is
+//! cut or padded instead: its saved cursor keeps its row and stops at the
+//! last column. Widening it moves a cursor waiting to wrap to the column
+//! after the character it is on, as reflow does (X30), unless a wide
+//! character widened from one column fills the row (X2).
 //! Both keep the cursor's row on screen as rows go, pushing lines into
 //! history or pulling them back. Only lines that left the screen after it
 //! was last cleared, by ED 2, a reset or ED 0 from the top left (X41), come
