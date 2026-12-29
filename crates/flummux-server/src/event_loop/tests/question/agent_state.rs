@@ -47,6 +47,16 @@ impl Scene {
         s.reports(AGENT, Working);
         s
     }
+
+    /// [`Scene::working`] with agent 0 having reported `idle` after the
+    /// person left its pane.
+    fn finished(agents: &str) -> Scene {
+        let mut s = Scene::working(agents);
+        s.person_leaves();
+        s.reports(AGENT, Idle);
+        s.assert_shown(AgentState::Finished);
+        s
+    }
 }
 
 #[test]
@@ -159,4 +169,68 @@ fn a_closed_pane_takes_its_state_with_it() {
     assert_eq!(s.replies(AGENT), [denied(1, "can't find pane: %0")]);
     s.disconnect(AGENT);
     assert_eq!(s.state(), None);
+}
+
+#[test]
+fn a_finished_pane_is_idle_once_it_is_seen() {
+    let mut s = Scene::finished("");
+    s.after(SECOND);
+    s.assert_since(AgentState::Finished, 0);
+    s.person_returns();
+    s.assert_since(AgentState::Idle, 1);
+    s.person_leaves();
+    s.assert_since(AgentState::Idle, 1);
+}
+
+#[test]
+fn idle_is_finished_only_out_of_view_and_after_other_reports() {
+    let cases: [(&[ReportedState], bool, AgentState); 5] = [
+        (&[Working, Idle], false, AgentState::Finished),
+        (&[Waiting, Idle], false, AgentState::Finished),
+        (&[Working, Idle], true, AgentState::Idle),
+        (&[Idle], false, AgentState::Idle),
+        (&[Working, Idle, Working], false, AgentState::Working),
+    ];
+    for (reported, in_view, shown) in cases {
+        let mut s = Scene::new("");
+        if !in_view {
+            s.person_leaves();
+        }
+        for &state in reported {
+            s.reports(AGENT, state);
+        }
+        let state = s.state().map(|(state, _)| state);
+        assert_eq!(state, Some(shown), "{reported:?}, in view: {in_view}");
+    }
+}
+
+#[test]
+fn idle_again_changes_nothing() {
+    let mut s = Scene::finished("");
+    s.after(SECOND);
+    s.reports(AGENT, Idle);
+    s.assert_since(AgentState::Finished, 0);
+    s.person_returns();
+    s.person_leaves();
+    s.after(SECOND);
+    s.reports(AGENT, Idle);
+    s.assert_since(AgentState::Idle, 1);
+}
+
+#[test]
+fn only_the_client_used_last_sees_a_pane() {
+    let mut s = Scene::working("");
+    s.other_in_its_own_session();
+    s.reports(AGENT, Idle);
+    s.assert_shown(AgentState::Finished);
+    s.input(PERSON, b"x");
+    s.assert_shown(AgentState::Idle);
+}
+
+#[test]
+fn nobody_attached_sees_no_pane() {
+    let mut s = Scene::working("");
+    s.detach_person();
+    s.reports(AGENT, Idle);
+    s.assert_shown(AgentState::Finished);
 }

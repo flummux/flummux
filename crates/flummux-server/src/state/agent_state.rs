@@ -54,15 +54,18 @@ impl State {
     }
 
     /// Works out the state shown of the agent in each pane that has one, and
-    /// logs those that changed.
+    /// logs those that changed. The person sees a pane that the client used
+    /// most recently [has on show](State::has_on_show).
     pub(crate) fn settle_agent_states(&mut self) {
         let now = self.clock.unix_seconds();
+        let client = self.most_recent_client();
         let origins: Vec<PaneId> = self.seats().filter_map(|seat| seat.origin_pane).collect();
         for origin in origins {
+            let seen = client.is_some_and(|client| self.has_on_show(client, origin));
             let Some(agent) = self.pane_mut(origin).and_then(|pane| pane.agent.as_mut()) else {
                 continue;
             };
-            if let Some((before, lasted)) = agent.settle(now) {
+            if let Some((before, lasted)) = agent.settle(seen, now) {
                 let state = agent.shown();
                 tracing::debug!(pane = %origin, ?before, ?state, lasted, "agent state changed");
             }
