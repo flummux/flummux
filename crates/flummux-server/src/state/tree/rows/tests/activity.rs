@@ -402,6 +402,18 @@ fn a_resize_keeps_the_entry_on_the_first_row() {
 }
 
 #[test]
+fn a_view_that_a_resize_brings_to_the_newest_entry_follows() {
+    let (mut h, mut rx, _agents, _) = many();
+    h.input(1, b"j");
+    for (rows, top) in [(50, "%129"), (24, "%129")] {
+        h.resize(1, Size::new(80, rows)).unwrap();
+        assert_eq!(top_of(&paint(&mut h, &mut rx)), top, "{rows}");
+    }
+    split(&mut h, 0, 200, EntryResult::Allowed);
+    assert_eq!(top_of(&paint(&mut h, &mut rx)), "%200");
+}
+
+#[test]
 fn the_smallest_screen_scrolls_to_the_end() {
     let (mut h, mut rx, _agents, _) = after("", b"a");
     h.resize(1, Size::new(12, 3)).unwrap();
@@ -447,4 +459,45 @@ fn d_shows_only_what_was_denied_or_refused_and_keeps_the_place() {
     h.input(1, b"d");
     screen.take(&mut rx, &mut h);
     assert_eq!(top_of(&screen), "%155");
+}
+
+/// [`after`] `a`, with 30 refused splits by agent 0 of `%100` to `%129`
+/// recorded, then allowed ones of `%130` and `%131`, `keys` typed and a
+/// refused split of `%200` recorded.
+fn refused_after(keys: &[u8]) -> (Harness, OutboxReceiver, [OutboxReceiver; 2], Painted) {
+    let (mut h, mut rx, agents, mut screen) = after("", b"a");
+    for n in 100..132 {
+        let refused = n < 130;
+        let result = if refused {
+            EntryResult::Refused
+        } else {
+            EntryResult::Allowed
+        };
+        split(&mut h, 0, n, result);
+    }
+    screen.take(&mut rx, &mut h);
+    h.input(1, keys);
+    screen.take(&mut rx, &mut h);
+    split(&mut h, 0, 200, EntryResult::Refused);
+    screen.take(&mut rx, &mut h);
+    (h, rx, agents, screen)
+}
+
+#[test]
+fn a_new_denial_shows_when_d_left_the_newest_one_on_the_first_row() {
+    for keys in [&b"jd"[..], b"jdk"] {
+        let (mut h, mut rx, _agents, mut screen) = refused_after(keys);
+        assert_eq!(top_of(&screen), "%200", "{keys:?}");
+        h.input(1, b"d");
+        screen.take(&mut rx, &mut h);
+        assert_eq!(top_of(&screen), "%130", "a second d brings it back");
+    }
+}
+
+#[test]
+fn a_second_d_does_not_undo_scrolling() {
+    for (keys, top) in [(&b"jdjd"[..], "%128"), (b"jdgd", "%200")] {
+        let (_h, _rx, _agents, screen) = refused_after(keys);
+        assert_eq!(top_of(&screen), top, "{keys:?}");
+    }
 }

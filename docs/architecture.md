@@ -1188,10 +1188,12 @@ only wrapped lines, each with the serial number of its entry. At the newest entr
 it follows new ones. Once scrolled, its place is the serial of the entry on the
 first row and which of its rows that is, so new entries move nothing; when that
 entry is counted again (it gets a new serial) or dropped, the next older one
-takes its row. `d` leaves the place alone, so a second `d` brings back what was
-there. The view is drawn again when the history has changed, a command ran or
-something else redraws the client, not when a pane under it prints or time
-passes. The time zone is read off the state task when the view opens
+takes its row. `d` keeps the place too, unless the newest denial is then on the
+first row: the view follows, and the place is set aside for a second `d`, which
+brings back what was there unless the person has scrolled. A resize that brings
+the newest entry to the first row has the view follow as well. The view is drawn
+again when the history has changed, a command ran or something else redraws the
+client, not when a pane under it prints or time passes. The time zone is read off the state task when the view opens
 (`Effect::ReadZone`), and the view is empty until it arrives.
 
 The tree's box holds its list and, under a divider, a preview of the selected

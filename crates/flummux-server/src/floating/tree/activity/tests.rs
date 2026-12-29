@@ -52,7 +52,7 @@ fn keys_and_the_wheel_scroll_and_stop_at_the_ends() {
 }
 
 #[test]
-fn only_scrolling_has_the_lines_made() {
+fn a_key_that_neither_scrolls_nor_filters_makes_no_lines() {
     let mut view = ActivityView::new(PaneId(0));
     let keys = [
         ("Enter", Press::Ignored),
@@ -60,7 +60,7 @@ fn only_scrolling_has_the_lines_made() {
         ("q", Press::Quit),
     ];
     for (name, pressed) in keys {
-        let made = view.press(key(name), 4, |_| panic!("{name} does not scroll"));
+        let made = view.press(key(name), 4, |_| panic!("{name} needs no lines"));
         assert_eq!(made, pressed, "{name}");
     }
     let click = BoxMouse::Press { row: 2 };

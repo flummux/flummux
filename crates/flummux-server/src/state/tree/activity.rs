@@ -109,12 +109,12 @@ impl State {
         let history = &self.agent_history;
         view.drawn = history.changes();
         let size = panel.body_size();
-        let mut lines = Vec::new();
+        let rows = usize::from(size.rows);
+        let (mut lines, mut top) = (Vec::new(), 0);
         if view.zone.is_some() {
             lines = activity_lines(history, view, size.cols);
+            top = view.settle(&lines, rows);
         }
-        let rows = usize::from(size.rows);
-        let top = view.top(&lines, rows);
         let in_sight = lines.into_iter().skip(top).take(rows);
         let body = in_sight.map(|ActivityLine { text, .. }| {
             let style = Style::DEFAULT;
