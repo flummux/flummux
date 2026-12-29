@@ -60,7 +60,7 @@ fn print_wide(emu: &mut Emulator, c: char) {
     make_room(emu, 2);
     if emu.cursor.col + 1 >= emu.grid.cols() {
         if !emu.dec.wrap {
-            emu.cursor.pending_wrap = true;
+            wait_to_wrap(emu);
             return;
         }
         write(emu, ' ', CellWidth::Normal);
@@ -208,8 +208,14 @@ pub(crate) fn advance(emu: &mut Emulator) {
     if emu.cursor.col + 1 < emu.grid.cols() {
         emu.cursor.col += 1;
     } else {
-        emu.cursor.pending_wrap = true;
+        wait_to_wrap(emu);
     }
+}
+
+/// Leaves a wrap pending in the last column.
+fn wait_to_wrap(emu: &mut Emulator) {
+    emu.cursor.pending_wrap = true;
+    emu.cursor.on_char = !emu.dec.wrap;
 }
 
 /// Moves the cursor to the start of the next row, scrolling at the bottom

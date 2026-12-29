@@ -5,6 +5,7 @@ use crate::{Config, Size, Terminal};
 
 mod blank_rows;
 mod cleared;
+mod cursor_line;
 mod saved;
 
 /// Asserts no view row of `t` keeps a background colour.
@@ -89,16 +90,31 @@ fn x16_widening_keeps_rows_below_the_cursor() {
     assert_eq!(at(&t), (0, 13));
 }
 
+/// X52: alacritty drops the blank row to bring `h3` onto the screen, so that
+/// the cursor stays on its row.
 #[test]
-fn widening_drops_blank_rows_below_the_cursor_to_pull_history_down() {
+fn x52_widening_keeps_blank_rows_when_the_cursor_rises_with_its_line() {
     let mut t = term(
         10,
         3,
         b"h1\r\nh2\r\nh3\r\n\r\n\r\n\x1b[Haaaaaaaaaabbbbbbbbbb\x1b[2;4H",
     );
     t.resize(Size::new(15, 3));
-    assert_eq!(rows(&t), ["h3", "aaaaaaaaaabbbbb", "bbbbb"]);
-    assert_eq!(at(&t), (1, 13));
+    assert_eq!(rows(&t), ["aaaaaaaaaabbbbb", "bbbbb", ""]);
+    assert_eq!(at(&t), (0, 13));
+}
+
+/// Issue #456: the padding that a wide character leaves on the joined row is
+/// no column the cursor moved over.
+#[test]
+fn widening_keeps_the_cursor_on_its_character_beside_new_padding() {
+    for (goto, printed) in [("2;1", ["abcX", "中"]), ("2;2", ["abcd", "X"])] {
+        let mut t = term(3, 3, format!("abcd中\x1b[{goto}H").as_bytes());
+        t.resize(Size::new(5, 3));
+        assert_eq!(rows(&t), ["abcd", "中", ""]);
+        t.feed(b"X");
+        assert_eq!(rows(&t)[..2], printed, "{goto}");
+    }
 }
 
 #[test]
@@ -321,9 +337,10 @@ fn x18_entering_the_alternate_screen_after_widening_clears_every_cell() {
 fn x9_a_wide_char_cut_by_narrowing_the_alternate_screen_leaves_no_orphan() {
     let mut t = term(20, 3, "\x1b[?1049habc中".as_bytes());
     t.resize(Size::new(4, 3));
+    assert_eq!(rows(&t)[0], "abc");
+    assert_eq!(cell(&t, 0, 3).width, CellWidth::Normal);
     t.feed(b"x");
-    assert_eq!(rows(&t)[0], "abcx");
-    assert_eq!(cell(&t, 0, 2).ch, 'c');
+    assert_eq!(rows(&t)[..2], ["abc", "x"]);
 }
 
 /// Asserts that `abcde`, wrapped at 4 columns and then lowered a row by

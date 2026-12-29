@@ -5,6 +5,8 @@ use crate::reflow::view_top;
 use crate::testing::{at, cell, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
+mod round_trips;
+
 /// A seeded xorshift64 generator, so every run sees the same cases.
 struct Rng(u64);
 
@@ -38,7 +40,7 @@ const LIMITS: [usize; 5] = [0, 1, 3, 10, 40];
 /// cursor moves that save the cursor, inserted and scrolled lines and erased line ends.
 fn output(rng: &mut Rng, cols: usize, rows: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for _ in 0..rng.range(0, 120) {
+    for _ in 0..rng.range(0, 160) {
         match rng.below(14) {
             0..=2 => bytes.extend_from_slice(b"\r\n"),
             3 => bytes.extend_from_slice("中".as_bytes()),
@@ -68,7 +70,8 @@ fn to_u16(n: usize) -> u16 {
 
 /// A generated terminal, and a narrower width to change it to. Half have
 /// lost rows and got them back, which pushes rows into history and clears
-/// wraps and their padding (X17, X31); a third have their view scrolled
+/// wraps and their padding (X17, X31); half have printed at other widths
+/// since, which can leave rows lent (X52); a third have their view scrolled
 /// back.
 fn generated(rng: &mut Rng) -> (Terminal, u16) {
     let cols = rng.range(2, 41);
@@ -81,10 +84,18 @@ fn generated(rng: &mut Rng) -> (Terminal, u16) {
         t.resize(Size::new(size.cols, to_u16(rng.range(1, 12))));
         t.resize(size);
     }
+    let mut width = cols;
+    if rng.below(2) == 0 {
+        for _ in 0..rng.range(1, 3) {
+            width = rng.range(2, 41);
+            t.resize(Size::new(to_u16(width), size.rows));
+            t.feed(&output(rng, width, rows));
+        }
+    }
     if rng.below(3) == 0 {
         t.scroll(i32::try_from(rng.below(20)).unwrap());
     }
-    (t, to_u16(rng.range(1, cols - 1)))
+    (t, to_u16(rng.range(1, width - 1)))
 }
 
 /// What narrowing a copy of `t`'s primary screen to `to` columns works
@@ -102,7 +113,6 @@ fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
         saved: &mut saved,
         history: &mut history,
         reflow: true,
-        wrap: emu.dec.wrap,
     };
     prepare(&mut screen, to, top)
 }
@@ -122,12 +132,13 @@ fn narrowed_both_ways(state: Width, lines: Vec<Vec<Slot>>) -> (Width, Width) {
 fn skipping_lines_the_limit_drops_changes_nothing() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let cases = 5000;
-    let mut skipped = 0;
+    let (mut skipped, mut skipped_lent) = (0, 0);
     for case in 0..cases {
         let (t, to) = generated(&mut rng);
         let (state, lines) = prepared(&t, to);
         if first_kept(&state, &lines) > 0 {
             skipped += 1;
+            skipped_lent += usize::from(state.lent.lines > 0);
         }
         let (mut bounded, mut reference) = (state, state);
         let a = shrink(&mut bounded, lines.clone());
@@ -136,43 +147,54 @@ fn skipping_lines_the_limit_drops_changes_nothing() {
         assert_eq!(bounded.cursor, reference.cursor, "cursor, case {case}");
         assert_eq!(bounded.offset, reference.offset, "offset, case {case}");
         assert_eq!(bounded.restored, reference.restored, "saved, case {case}");
+        let history = a.len() - bounded.rows;
+        let lent = |state: &Width| {
+            let Lent {
+                blank,
+                lines,
+                col,
+                cols,
+            } = state.lent;
+            // With all of history lent no line comes before that text, and
+            // the column does not count.
+            (blank, lines, (lines < history).then_some(col), cols)
+        };
+        assert_eq!(lent(&bounded), lent(&reference), "lent, case {case}");
+        assert_eq!(bounded.floor, reference.floor, "floor, case {case}");
     }
     assert!(
         skipped * 5 >= cases,
         "only {skipped} of {cases} cases skipped any line"
     );
+    assert!(
+        skipped_lent * 20 >= cases,
+        "only {skipped_lent} of them had lines lent"
+    );
 }
 
 #[test]
-fn first_kept_never_passes_the_cursor_line() {
-    let mut t = Terminal::new(Size::new(6, 3), Config { history: 2 });
-    t.feed(b"abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx\r\nyz0123\x1b[1;1H");
-    let (state, lines) = prepared(&t, 2);
-    assert_eq!(lines.len(), 5);
-    // The lines under the cursor alone fill the 5 kept rows at 2 columns,
-    // yet the cut stops at the cursor's line, index 2.
-    assert_eq!(first_kept(&state, &lines), 2);
-    assert_eq!(
-        first_kept(
-            &Width {
-                reflow: false,
-                ..state
-            },
-            &lines
-        ),
-        0
-    );
-
-    // Ruling Q1: here today's narrowing pushes the cursor's line, index 1,
-    // off the top. The cut stops at it, and the result equals today's.
-    let mut t = Terminal::new(Size::new(10, 3), Config { history: 1 });
-    t.feed(b"old\r\nCURSORLINE\r\naaaaaaaaaa\r\nbbbbbbbbbb\x1b[1;3H");
-    let (state, lines) = prepared(&t, 2);
-    assert_eq!(lines.len(), 4);
-    assert_eq!(first_kept(&state, &lines), 1);
-    let (bounded, reference) = narrowed_both_ways(state, lines);
-    assert_eq!(bounded.cursor, reference.cursor);
-    assert_eq!(bounded.offset, reference.offset);
+fn first_kept_counts_no_cells_after_the_cursor() {
+    let mut t = Terminal::new(Size::new(6, 3), Config { history: 8 });
+    for _ in 0..10 {
+        t.feed(b"abcdef\r\n");
+    }
+    t.feed(b"abcdef");
+    // The 11 rows kept at 2 columns take more than 20 cells. From the bottom
+    // row they are lines 7 to 10. On the top row, line 8, the cells from the
+    // cursor on do not count.
+    for (goto, first) in [("3;6", 7), ("1;1", 4), ("1;4", 5)] {
+        t.feed(format!("\x1b[{goto}H").as_bytes());
+        let (state, lines) = prepared(&t, 2);
+        assert_eq!(lines.len(), 11);
+        assert_eq!(first_kept(&state, &lines), first, "{goto}");
+        let whole = Width {
+            reflow: false,
+            ..state
+        };
+        assert_eq!(first_kept(&whole, &lines), 0);
+        let (bounded, reference) = narrowed_both_ways(state, lines);
+        assert_eq!(bounded.cursor, reference.cursor, "{goto}");
+    }
 }
 
 #[test]
@@ -397,35 +419,70 @@ fn x30_a_wide_character_in_the_last_column_is_followed_after_widening() {
     }
 }
 
-/// X30 with autowrap off: the last column still leaves a wrap pending
-/// that printing never takes, and alacritty keeps it through widening, so
-/// `d` overwrites `c` and the stale wrap moves `e` down once autowrap is
-/// back on. Widening takes it back as on the primary screen.
+/// X30 with autowrap off: the cursor is on the last character, not after it,
+/// and stays on it, as in tmux. alacritty keeps the wrap that the last column
+/// left pending, which moves `e` down once autowrap is back on.
 #[test]
-fn x30_widening_with_autowrap_off_prints_after_the_last_cell() {
+fn x30_with_autowrap_off_the_cursor_stays_on_the_last_character() {
     for mut t in x30_on_both_screens(3, b"\x1b[?7labc", Size::new(5, 3)) {
-        assert_eq!(at(&t), (0, 3));
+        assert_eq!(at(&t), (0, 2));
         t.feed(b"d\x1b[?7he");
-        assert_eq!(rows(&t)[..2], ["abcde", ""]);
+        assert_eq!(rows(&t)[..2], ["abde", ""]);
         assert_eq!(at(&t), (0, 4));
+    }
+    let mut t = term(5, 3, b"\x1b[?7labcde");
+    t.resize(Size::new(3, 3));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["abc", "dX", ""]);
+}
+
+/// As in tmux, the wrap mode the row was printed with decides, not the one in
+/// force at the resize, and a cursor that narrowing left at the edge is after
+/// its character with wrap mode off too. The saved cursor does the same.
+#[test]
+fn x30_the_wrap_mode_the_row_was_printed_with_decides() {
+    for (text, widths, end) in [
+        ("\x1b[?7labc", &[3, 5][..], "abcX"),
+        ("abcde\x1b[?7l", &[10], "abcdeX"),
+        ("\x1b[?7labcde\x1b[?7h", &[10], "abcdX"),
+    ] {
+        for (save, restore) in [("", ""), ("\x1b7", "\x1b[H\x1b8")] {
+            let mut t = term(5, 3, format!("{text}{save}").as_bytes());
+            for &cols in widths {
+                t.resize(Size::new(cols, 3));
+            }
+            t.feed(format!("{restore}X").as_bytes());
+            assert_eq!(rows(&t), [end, "", ""], "{text:?} {save:?}");
+        }
     }
 }
 
-/// X30 is widening only: narrowing the alternate screen clamps the cursor
-/// to the new last column and keeps its wrap as it was, as alacritty and
-/// xterm do. Pending, the next character wraps; not pending, it
-/// overwrites the last cell (X9's rule).
+/// X30, narrowing: a cursor past the new last column waits there to wrap, on
+/// the alternate screen too, as in tmux. alacritty clamps it onto the last
+/// cell there, which the next character then overwrites.
 #[test]
-fn x30_narrowing_the_alternate_screen_keeps_the_wrap_as_it_was() {
-    let mut t = term(5, 3, b"\x1b[?1049habcde");
+fn x30_narrowing_past_the_cursor_leaves_it_waiting_to_wrap() {
+    for mut t in x30_on_both_screens(5, b"abc", Size::new(3, 3)) {
+        assert_eq!(at(&t), (0, 2));
+        t.feed(b"f");
+        assert_eq!(rows(&t), ["abc", "f", ""]);
+    }
+    for text in ["abcd", "abcde", "\x1b[?7labcde\x1b[?7h"] {
+        let mut t = term(5, 3, format!("\x1b[?1049h{text}").as_bytes());
+        t.resize(Size::new(3, 3));
+        assert_eq!(at(&t), (0, 2));
+        t.feed(b"f");
+        assert_eq!(rows(&t), ["abc", "f", ""], "{text:?}");
+    }
+}
+
+#[test]
+fn x30_the_alternate_screen_narrowed_to_its_text_and_widened_prints_after_it() {
+    let mut t = term(5, 3, b"\x1b[?1049h\x1b[?7labc");
     t.resize(Size::new(3, 3));
-    assert_eq!(at(&t), (0, 2));
-    t.feed(b"f");
-    assert_eq!(rows(&t), ["abc", "f", ""]);
-    let mut t = term(5, 3, b"\x1b[?1049habc");
-    t.resize(Size::new(3, 3));
-    t.feed(b"f");
-    assert_eq!(rows(&t), ["abf", "", ""]);
+    t.resize(Size::new(5, 3));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["abcX", "", ""]);
 }
 
 /// X30 needs the width to change: a resize of the rows alone keeps a
@@ -474,6 +531,8 @@ fn x2_one_column_and_back_keeps_every_character() {
         let size = Size::new(to_u16(cols), to_u16(rows));
         let mut t = Terminal::new(size, Config { history: 100_000 });
         t.feed(&output(&mut rng, cols, rows));
+        // With no text after the cursor there is none to cut (X53).
+        t.feed(b"\x1b[99;99H");
         let before = letters(&t);
         wide += usize::from(before.contains('中'));
         t.resize(Size::new(1, size.rows));

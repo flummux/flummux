@@ -38,16 +38,14 @@ impl Stash {
     }
 
     /// Changes the hidden screen to `size`, with `history` above it. It
-    /// reflows when it is the primary screen. `wrap` is whether wrap mode is
-    /// on.
-    pub(crate) fn resize(&mut self, size: Size, history: &mut History, reflow: bool, wrap: bool) {
+    /// reflows when it is the primary screen.
+    pub(crate) fn resize(&mut self, size: Size, history: &mut History, reflow: bool) {
         let mut screen = reflow::Screen {
             grid: &mut self.grid,
             cursor: &mut self.cursor,
             saved: &mut self.saved.cursor,
             history,
             reflow,
-            wrap,
         };
         reflow::resize(&mut screen, size);
     }

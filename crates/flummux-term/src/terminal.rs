@@ -98,6 +98,18 @@ pub(crate) struct CursorState {
     /// The last column was printed to, so the next printed character wraps
     /// to the next row first.
     pub(crate) pending_wrap: bool,
+    /// That wrap was left by printing with wrap mode off. As in tmux, the
+    /// cursor is then on the character in the last column when the width
+    /// changes, and after it otherwise (X30). Means nothing while no wrap is
+    /// pending.
+    pub(crate) on_char: bool,
+}
+
+impl CursorState {
+    /// Whether it is at the top left with no wrap pending.
+    pub(crate) fn is_home(self) -> bool {
+        (self.row, self.col, self.pending_wrap) == (0, 0, false)
+    }
 }
 
 /// The rows that scroll: `top..bottom`.
@@ -273,10 +285,9 @@ impl Emulator {
             saved: &mut self.saved.cursor,
             history: shown,
             reflow: !alt,
-            wrap: self.dec.wrap,
         };
         reflow::resize(&mut screen, size);
-        self.stash.resize(size, hidden, alt, self.dec.wrap);
+        self.stash.resize(size, hidden, alt);
         resize_tabs(&mut self.tabs, size.cols);
         self.region = Region::full(size.rows);
     }
@@ -390,21 +401,26 @@ impl Terminal {
     /// Changes the screen size. On the primary screen, lines that wrapped
     /// are rejoined and wrapped again at the new width, history included,
     /// and the cursor stays on its character. Rows added by a narrower width
-    /// take the blank rows under the cursor before lines go into history
-    /// (X46). When widening joins the cursor's line onto the newest line of
-    /// history, that line comes back onto the screen with the cursor (X27).
+    /// take the blank rows under the cursor before text that was on the screen
+    /// at the wider width goes into history (X46), and widening gives them back
+    /// before older lines come down (X52). Where no blank row is left, rows
+    /// with text go from the bottom, as when the rows shrink, if text of the
+    /// cursor's own line that was on the wider screen would otherwise go into
+    /// history (X53). When widening joins the cursor's line onto the newest line
+    /// of history, that line comes back onto the screen with the cursor (X27).
     /// If the rest of the cursor's line keeps cells and there is no blank row
-    /// at the bottom of the screen to make room, its character stays in
-    /// history and the cursor goes to the top left instead. The alternate
-    /// screen is cut or padded at the right; widening it moves a cursor
-    /// waiting to wrap to the column after the character it is on, so the
-    /// next character lands there as on the primary screen (X30), unless a
-    /// wide character widened from one column fills the row (X2). Rows go
-    /// from the top into history, or come back from it, to keep the cursor's
-    /// row on screen. Only lines that left the screen after it was last
-    /// cleared, by ED 2, a reset or ED 0 from the top left (X41), come back;
-    /// the lines in history by then stay there, and blank rows at the bottom
-    /// fill the screen (X39).
+    /// at the bottom of the screen to make room, its character stays in history
+    /// and the cursor goes to the top left instead. The alternate screen is cut
+    /// or padded at the right; widening it moves a cursor waiting to wrap to
+    /// the column after the character it is on, so the next character lands
+    /// there as on the primary screen (X30), unless a wide character widened
+    /// from one column fills the row (X2). Narrowing it past the cursor leaves
+    /// the cursor waiting to wrap. A cursor that printed in the last column
+    /// with wrap mode off stays on the character there. Rows go from the top
+    /// into history, or come back from it, to keep the cursor's row on screen.
+    /// Only lines that left the screen after it was last cleared, by ED 2, a
+    /// reset or ED 0 from the top left (X41), come back; the lines in history
+    /// by then stay there, and blank rows at the bottom fill the screen (X39).
     /// When the rows change, a saved cursor moves with its row too. When the
     /// width changes it goes with its character, or to the top left when that
     /// left the screen, and never changes where lines go (X50); on the
@@ -832,7 +848,7 @@ mod tests {
         t.emu.cursor = CursorState {
             row: 0,
             col: 4,
-            pending_wrap: false,
+            ..CursorState::default()
         };
         t.feed(b"x");
         assert!(t.emu.grid.row(0).is_some_and(|r| !r.wraps()));
