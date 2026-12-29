@@ -530,7 +530,8 @@ a command line:
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
-`capture-pane` are reads, and so are `display-message -p` and `list-buffers`.
+`capture-pane` are reads, and so are `display-message -p`, `list-buffers` and
+`list-agent-activity`.
 They answer to the command line (all print but `has-session`, which answers by
 its exit status), so they are for `flummux <command line>` only: a key bound
 to one, in either
@@ -2249,7 +2250,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,
-  `window`, `pane`, `client`, `config`, `server` and `buffer` (`pane.zoom`,
+  `window`, `pane`, `client`, `config`, `server`, `buffer` and `agent` (`pane.zoom`,
   `pane.focus`, `config.reload`, `server.list`). A kind is not a command
   line. A command, key, mouse action or agent tool exercises one kind, and
   sometimes a second as a side effect;
@@ -2260,7 +2261,8 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
   focus, reading a pane the agent did not create, changing or closing such a
   pane or a window or session holding one, asking you a question, stopping the
   server, reading or
-  changing a paste buffer it did not write, setting the system clipboard) are
+  changing a paste buffer it did not write, setting the system clipboard,
+  reading what agents did) are
   denied. So
   `request` and `deny` can also tighten safe kinds.
 - `flummux attach` without a name picks the session you created or attached to
@@ -2271,7 +2273,8 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
   they first call a tool. A restarted bridge is a new agent and does not own its
   predecessor's panes. Every command an agent runs is logged at info level with
   the agent, its label, the kind, the target and whether it was allowed, denied
-  (and why) or failed. The label is the MCP client's own name, cut to 32
+  (and why) or failed. `flummux list-agent-activity` shows the latest of it
+  ([What agents did](#what-agents-did)). The label is the MCP client's own name, cut to 32
   characters, with every character that is not alphanumeric, ASCII punctuation
   or a plain space replaced by U+FFFD. An agent's `list-panes` shows each pane's
   creator and, while that agent is connected, its label.
@@ -2417,7 +2420,8 @@ checked for them (whether an agent's processes may use the command line, see
 the name of the command, plus `zoom-pane`, `scroll-pane`, `wait-for-output`,
 `prompt-user`, and `await-prompt` and `withdraw-prompt`, which have no kind and
 are always allowed;
-`client.attach`, `client.resize` and `client.switch` have no tool. The
+`client.attach`, `client.resize`, `client.switch` and `agent.activity` have no
+tool, so granting one of them changes nothing yet. The
 `display-message` and `detach-client` tools reach every client attached to a
 session, and the policy judges each one. The `source-file` tool always needs your confirmation. The
 session and window kinds are judged by every pane inside, as `pane.zoom` is
@@ -2499,13 +2503,65 @@ copy changes nothing, and the pane stays in copy mode.
 ### What agents did
 
 `flummux list-agent-activity` prints a line for each thing agents did through
-flummux, oldest first.
+flummux, oldest first:
+
+```
+2026-12-29 14:02:11 agent 3 "claude": pane.split %4: allowed
+2026-12-29 14:02:15 agent 3 "claude": pane.read %4: allowed (x6)
+2026-12-29 14:03:40 agent 3 "claude": pane.kill %1: denied: agents may not close a pane they did not create unless allowed in [agents] allow
+2026-12-29 14:05:02 agent 5 "codex": pane.kill %2: confirmed
+```
+
+A line is the time, who and what. The time is the server's local time. The
+number is the one the server gave the agent, and the quoted name is the agent's
+own claim, its label, with `"` and `\` written `\"` and `\\`. An agent without a
+label is `agent 3` alone, and `unknown agent` stands for one the server could
+not tell. `(x6)` says that the same thing happened six times in a row, the last
+of them at that time.
+
+What an agent did is one of these:
+
+| Text | Meaning |
+|---|---|
+| `KIND TARGET: RESULT` | A command, by its [kind](#kinds-and-their-defaults), and the pane, window, session or client it acts on, if it acts on one |
+| `connected in %0`, `connected` | The agent called its first tool, from the pane it was started in, or from outside every pane |
+| `disconnected` | Its connection closed |
+| `question ended: HOW` | A question it asked you was over: `chosen`, `dismissed`, `timed out` and so on |
+| `COMMAND: command line refused: REASON` | A process of its was refused the `flummux` command line. `COMMAND` is the command's name, or `unknown command` |
+
+| Result | Meaning |
+|---|---|
+| `allowed` | The policy let it run |
+| `confirmed` | You were asked and allowed it |
+| `denied: REASON` | The policy refused it, or you could not be asked or did not answer in time. `denied for KIND: REASON` when it was refused for another kind it also needs |
+| `refused by the user` | You were asked and refused it |
+| `waiting for the user's answer` | You are being asked, or are about to be |
+| `not answered: HOW` | The question to you went away: the agent cancelled or left, or the pane closed |
+| `failed` | It was let through but could not be carried out |
+
+`-a 3` prints only agent 3, by its number. `-d` prints only what was denied,
+refused by you, or refused the command line. With both, both hold. When nothing
+matches, nothing is printed and the exit status is 0.
+
+The server keeps at most 200 entries for one agent and 2,000 for all. When older
+ones were dropped, the first line says how many, over all agents, whatever the
+flags: `older entries dropped: 301 (all agents)`. The entries are in the server's
+memory only and end with it; the log file is the lasting record. They never hold
+what was typed, written, asked or answered, and nothing clears or changes them.
+
+Agents may not read them (`agent.activity`), and no agent tool offers them. The
+command cannot be bound to a key.
+
+It shows what agents do through flummux. What an agent's own shell does, and what
+the programs in its panes do, is not in it. It is a record, not a security
+boundary.
 
 ### What the policy does not cover
 
 `[agents]` governs what an agent does through the agent interface, its
 flummux tools (the MCP bridge, `flummux mcp`), and whether its processes may
-run `flummux` commands. It is not a sandbox.
+run `flummux` commands. It is not a sandbox. What it does not govern,
+`list-agent-activity` does not show either.
 
 It does not govern what a pane runs. Creating a pane starts a program as you:
 your default shell (or `default-command`), or the program an agent names in
@@ -2649,14 +2705,15 @@ read the config. A help word after a command's first argument, or after `--`,
 is an ordinary argument: `flummux send-keys less --help` types it.
 
 The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,
-`capture-pane`, `display-message -p` and `list-buffers`, print to stdout, so a
-script can read them: `flummux
+`capture-pane`, `display-message -p`, `list-buffers` and `list-agent-activity`,
+print to stdout, so a script can read them: `flummux
 has-session -t work` exits 1 with `can't find session: work` when there is no
 session `work`. They cannot be bound to a key: a binding to one, in either
 branch of an `if-pane-command` too, fails the config load with `list-panes
 prints to the command line, so it cannot be bound to a key`. A server with no
 sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
-`list-windows -a` and `list-panes -a`, which exit 0. The other reads there,
+`list-windows -a` and `list-panes -a`, which exit 0, and so does
+`list-agent-activity` when agents did nothing. The other reads there,
 `list-windows` and `list-panes` without `-a`, `has-session`, `capture-pane` and
 `display-message -p`, fail with `no sessions`.
 

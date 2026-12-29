@@ -388,6 +388,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Writes a paste buffer: `NAME`, or a new automatic one; `-a` appends; `-w` also sets the host clipboard. `set-buffer -n NEW [-b NAME]` renames, and takes neither `DATA`, `-a` nor `-w`. Kind `buffer.write`; `-w` also `client.clipboard` |
 | `delete-buffer [-b NAME]` (`deleteb`) | Deletes `NAME` or the newest automatic buffer. Kind `buffer.write` |
 | `list-buffers` (`lsb`) | Prints to the command line; cannot be bound; no `-F`. Kind `buffer.read` |
+| `list-agent-activity [-d] [-a AGENT]` | Prints to the command line; cannot be bound. Kind `agent.activity` |
 | `paste-buffer [-dprS] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). Other C0 control characters and DEL are typed as visible text (`^[`), but for tab, carriage return, bell and backspace; `-S` types them as they are. `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
 | `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Opens a full-screen tree of sessions, windows and panes on the client, which takes the keys typed without the prefix until it closes. `-s` and `-w` start with sessions or windows folded; `-Z` does nothing. Under the list is a preview of the selected item: a pane's screen, a window's panes or a session's windows. `-N` starts without it and `-N` twice with a larger one; in the tree, `v` changes it and `<` and `>` scroll it. There is no preview while the tree is smaller than 40 columns or 21 rows, not counting the status bar's row. `FORMAT` is the text after each line's name, a format of that line's session, window or pane. `TEMPLATE` is one quoted command line: on Enter, its first `%%` and every `%1` become the chosen id (`$N`, `@N` or `%N`) and it runs; without it, the client goes to the chosen item. A template that does not parse, is a read, renames without a name, or opens `choose-tree` with a template of its own is a config error. In a key binding, a template whose command is a relative `source-file`, switches to an undeclared key table or sends `prefix2` with none set is a config error too. From the command line it shows on the client used most recently of those attached to the session. Kind `client.message`, denied to agents unless `[agents]` allows it |
 
@@ -439,7 +440,7 @@ else its default.
 | `session.kill`, `window.kill`, `session.rename`, `window.rename`, `session.option` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
 | `pane.swap` | allowed when you created both panes, denied otherwise (a swap that makes its target active also needs `pane.focus`) |
-| `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `client.prompt`, `server.kill` | denied |
+| `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `client.prompt`, `server.kill`, `agent.activity` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` (confirmed each time) and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 | `buffer.write`, `buffer.read` | allowed on paste buffers you wrote, denied on others. A new automatic buffer (`set-buffer` without a name) is not yours, since it is what the user's `prefix ]` pastes next: name your buffers. `list-buffers` needs every buffer to be yours. `paste-buffer` is `pane.input` and also needs `buffer.read` on the buffer, and `buffer.write` to delete it |
@@ -672,7 +673,8 @@ Do not write these. They are errors or do nothing.
   `prompt-cursor-colour`. A program sets its cursor's shape itself.
 
 The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
-`capture-pane`, `display-message -p` and `list-buffers` exist for `flummux
-<command line>`, and all but `has-session` and `display-message -p` as agent
-tools, but cannot be bound. Do not bind them to a key, in an
+`capture-pane`, `display-message -p`, `list-buffers` and `list-agent-activity`
+exist for `flummux <command line>`, and all but `has-session`,
+`display-message -p` and `list-agent-activity` as agent tools, but cannot be
+bound. Do not bind them to a key, in an
 `if-pane-command` branch either: the config fails to load.

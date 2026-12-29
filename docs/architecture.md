@@ -181,7 +181,8 @@ Consequences:
   - read a session's user options, which an agent can set but not read,
     whether a window is highlighted (`window_highlight_flag`) and when a
     session was last used (`session_activity`): an agent's listing does not
-    say.
+    say;
+  - read what agents did (`list-agent-activity`).
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
   into pulses for 3 s, and every agent command is logged with the agent,
@@ -205,8 +206,14 @@ Consequences:
   An agent has at most 200 entries, those of no known agent have 200 between
   them, and all have 2,000. When those are full, the oldest entry of an agent
   that has left or of no known agent goes, else the oldest of the agent with the
-  most, so a busy agent does not push out a quiet one. Nothing shows the history
-  yet (#445).
+  most, so a busy agent does not push out a quiet one.
+  `list-agent-activity` shows it, oldest first, by agent or only what was
+  refused, after a line that counts what was dropped. The state makes a row of
+  each entry, a time and a finished text, so the history's own types stay in the
+  state. The local time is written off the state task (a time zone lookup can
+  read files), and the reply waits in the pending registry until the text is
+  back. Its kind is `agent.activity`. No agent tool has it, and nothing clears
+  or changes the history.
 
 A client's key table is state too. Which table its next key is looked up in (the
 prefix table after the prefix, a table declared under `[key-tables]`, or the
@@ -1318,7 +1325,8 @@ task, like a message's timer, and neither it nor what it reports is a
 `Command`, since they change nothing a front end asked for and only redraw.
 Agents see nothing of the bar. Each tick also reads the local time for the
 bar's `%` conversions, off the state task (a time zone lookup can read files),
-with `jiff` named only in `local_time.rs`; until the first reading arrives the
+with `jiff` named only in `local_time.rs`, which also writes the times of
+`list-agent-activity`; until the first reading arrives the
 conversions expand to nothing.
 
 Each client's outbox has an ordered queue for everything that is not a frame
@@ -2320,15 +2328,17 @@ killing a session.
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
-  `window.focus`, `client.message`, `client.prompt`, `server.kill` and
-  `client.clipboard`. A
+  `window.focus`, `client.message`, `client.prompt`, `server.kill`,
+  `client.clipboard` and `agent.activity`. A
   `break-pane` that moves focus also needs `window.focus`. A `join-pane` that
   moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
   the pane it moves, not the pane it goes beside, since splitting any pane is
   safe. `rotate-window` and a `swap-pane` that makes its target active also
   need `pane.focus`. Text on a human's
   screen could pass for flummux's own, so `client.message` is dangerous, and a
-  question takes their keys as well, so `client.prompt` is.
+  question takes their keys as well, so `client.prompt` is. What agents did
+  tells one agent what others did, and in which panes, so `agent.activity` is
+  too.
   `if-pane-command` has no kind: the branch that runs is checked.
 - **Paste buffers are owned like panes.** A buffer carries the agent that
   wrote it, or none for a person or a pane's program. A new automatic buffer
