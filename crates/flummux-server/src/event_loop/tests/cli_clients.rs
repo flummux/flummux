@@ -75,6 +75,12 @@ fn next_agent_with_none_waiting_fails_and_moves_nothing() {
 }
 
 #[test]
+fn choose_tree_a_with_no_agent_fails() {
+    let error = viewers().run(4, &["choose-tree", "-A"], Some(0));
+    assert_eq!(error.as_deref(), Some("no agent is running in a pane"));
+}
+
+#[test]
 fn switch_client_moves_the_client_used_last_on_the_panes_session() {
     let mut wire = viewers();
     let to_b = ["switch-client", "-t", "b"];

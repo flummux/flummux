@@ -309,6 +309,9 @@ pub enum CommandError {
     /// No agent waits for the person.
     #[error("no agent is waiting")]
     NoAgentWaiting,
+    /// No agent runs in any pane.
+    #[error("no agent is running in a pane")]
+    NoAgentRunning,
     /// Every window index of the session is taken.
     #[error("no free window index")]
     NoFreeWindowIndex,
@@ -527,6 +530,10 @@ mod tests {
         assert_eq!(
             CommandError::NoAgentWaiting.to_string(),
             "no agent is waiting"
+        );
+        assert_eq!(
+            CommandError::NoAgentRunning.to_string(),
+            "no agent is running in a pane"
         );
     }
 }

@@ -1,6 +1,6 @@
 //! Tests of the preview in an open tree.
 
-use flummux_protocol::Color;
+use flummux_protocol::{Color, ReportedState};
 
 use super::*;
 use crate::floating::tree::preview::Preview;
@@ -74,6 +74,18 @@ fn a_pane_s_screen_shows_under_the_list() {
     assert!(lines[11].starts_with(" 0 ─"), "{lines:?}");
     assert_eq!(lines[12], "hello");
     assert_eq!(divider(&screen), Some((12, "0".to_owned())));
+}
+
+#[test]
+fn the_divider_of_a_list_of_agents_names_the_place() {
+    let (mut h, mut rx) = two_sessions();
+    print(&mut h, 2, "hello");
+    let _agent = h.agent_in(12, 2, ReportedState::Waiting);
+    open_showing(&mut h, 1, &["-A"]);
+    let screen = paint(&mut h, &mut rx);
+    let (row, name) = divider(&screen).unwrap();
+    assert_eq!(name, "a:1.0");
+    assert_eq!(body(&screen)[usize::from(row)], "hello");
 }
 
 #[test]

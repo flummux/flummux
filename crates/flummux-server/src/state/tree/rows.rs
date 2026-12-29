@@ -1,5 +1,5 @@
-//! Drawing `choose-tree`'s tree: the rows it lists, read fresh from the
-//! state on every frame, and the lines they make.
+//! Drawing `choose-tree`'s tree or, with `-A`, its list of agents: the rows
+//! it lists, read fresh from the state on every frame, and the lines they make.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,7 +7,7 @@ use flummux_protocol::{Cell, Size, Style};
 
 use super::preview::previewed;
 
-use crate::command::{InSession, PaneFields, PaneRow, SessionRow, WindowRow};
+use crate::command::{InSession, PaneFields, PaneRow, SessionRow, TreeOptions, WindowRow};
 use crate::floating::tree::preview::Split;
 use crate::floating::tree::{Item, Line, Node, Tree, nodes, shortcut_label};
 use crate::format::{Budget, Context, Fields, Format, Span, Variable};
@@ -20,8 +20,8 @@ use crate::state::reads::{by_index, fill_costly, pane_rows, session_row, window_
 /// format for one frame.
 const TREE_STEPS: usize = 1 << 19;
 
-/// One row of a tree: a session, a window or a pane, as a listing describes
-/// it.
+/// One row of a tree or of a list of agents: a session, a window or a pane,
+/// as a listing describes it.
 #[derive(PartialEq)]
 pub(crate) enum TreeRow {
     /// A session.
@@ -30,6 +30,8 @@ pub(crate) enum TreeRow {
     Window(WindowRow),
     /// A pane.
     Pane(PaneRow),
+    /// A pane in a list of agents.
+    Agent(PaneRow),
 }
 
 /// A row of something in a session that a format can read.
@@ -43,14 +45,15 @@ impl TreeRow {
         match self {
             TreeRow::Session(row) => Item::Session(row.id),
             TreeRow::Window(row) => Item::Window(row.id),
-            TreeRow::Pane(row) => Item::Pane(row.id),
+            TreeRow::Pane(row) | TreeRow::Agent(row) => Item::Pane(row.id),
         }
     }
 
-    /// The item the row's item hangs off, `None` for a session.
+    /// The item the row's item hangs off, `None` for a session and for a pane
+    /// in a list of agents.
     pub(crate) fn parent(&self) -> Option<Item> {
         match self {
-            TreeRow::Session(_) => None,
+            TreeRow::Session(_) | TreeRow::Agent(_) => None,
             TreeRow::Window(row) => Some(Item::Session(row.session.id)),
             TreeRow::Pane(row) => Some(Item::Window(row.window.id)),
         }
@@ -62,7 +65,7 @@ impl TreeRow {
         match self {
             TreeRow::Session(_) => false,
             TreeRow::Window(row) => row.active,
-            TreeRow::Pane(row) => row.active,
+            TreeRow::Pane(row) | TreeRow::Agent(row) => row.active,
         }
     }
 
@@ -71,17 +74,22 @@ impl TreeRow {
         match self {
             TreeRow::Session(row) => row,
             TreeRow::Window(row) => row,
-            TreeRow::Pane(row) => row,
+            TreeRow::Pane(row) | TreeRow::Agent(row) => row,
         }
     }
 
-    /// The name its line shows: the session's name, the window's index or
-    /// the pane's index.
+    /// The name the divider of the preview shows, and in a tree its line too:
+    /// the session's name, the window's index or the pane's index, or for a
+    /// pane in a list of agents `SESSION:WINDOW.PANE`.
     pub(crate) fn name(&self) -> String {
         match self {
             TreeRow::Session(row) => row.name.clone(),
             TreeRow::Window(row) => row.index.to_string(),
             TreeRow::Pane(row) => row.index.to_string(),
+            TreeRow::Agent(row) => {
+                let window = &row.window;
+                format!("{}:{}.{}", window.session.name, window.index, row.index)
+            }
         }
     }
 }
@@ -103,9 +111,10 @@ pub(crate) fn tree_nodes(rows: &[TreeRow]) -> Vec<Node> {
     nodes
 }
 
-/// Which values that change on their own a tree's format may read. The others
-/// are left out of the tree's rows, so that they do not have it drawn again.
-/// The default reads none of them.
+/// What the rows of a tree hold: which of the values that change on their own
+/// its format may read, and whether they are only the panes with an agent. The
+/// values not read are left out, so that they do not have it drawn again. The
+/// default is a tree whose format reads none of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(in crate::state) struct Shown {
     /// The panes' history sizes.
@@ -113,31 +122,72 @@ pub(in crate::state) struct Shown {
     /// The time each session was last used.
     activity: bool,
     /// The agents in the panes and their states.
-    agents: bool,
+    agents: Agents,
+}
+
+/// What the rows of a tree hold of the agents in the panes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum Agents {
+    /// The agents are left out of the rows.
+    #[default]
+    Unread,
+    /// They are in the rows.
+    Read,
+    /// They are in the rows, and only the panes with one are listed.
+    Only,
 }
 
 impl Shown {
-    /// What `format` may read.
-    fn by(format: &Format) -> Shown {
+    /// What the rows of a tree with `options` hold.
+    pub(in crate::state) fn by(options: &TreeOptions) -> Shown {
+        let format = &options.format;
+        let mut of_an_agent = Variable::OF_AN_AGENT.iter();
+        let agents = if options.agents {
+            Agents::Only
+        } else if of_an_agent.any(|&variable| format.uses(variable)) {
+            Agents::Read
+        } else {
+            Agents::Unread
+        };
         Shown {
             history: format.uses(Variable::HistorySize),
             activity: format.uses(Variable::SessionActivity),
-            agents: Variable::OF_AN_AGENT
-                .iter()
-                .any(|&variable| format.uses(variable)),
+            agents,
         }
     }
 }
 
-/// The rows of the trees on show, by what a tree's format may read: empty
-/// while no client shows a tree.
+/// Those of `rows` that are a pane with an agent, as a list of agents has
+/// them: by state, the most urgent first, then the one whose state began
+/// first, then the lower pane id.
+fn agent_rows(rows: Vec<TreeRow>) -> Vec<TreeRow> {
+    let mut listed: Vec<_> = rows
+        .into_iter()
+        .filter_map(|row| {
+            let TreeRow::Pane(pane) = row else {
+                return None;
+            };
+            let agent = pane.agent.as_ref()?;
+            Some(((agent.state, agent.since, pane.id), pane))
+        })
+        .collect();
+    listed.sort_unstable_by_key(|&(place, _)| place);
+    listed
+        .into_iter()
+        .map(|(_, pane)| TreeRow::Agent(pane))
+        .collect()
+}
+
+/// The rows of the trees and the lists of agents on show, by what they hold:
+/// empty while no client shows one.
 pub(in crate::state) type Listings = HashMap<Shown, Vec<TreeRow>>;
 
 /// What every line of one frame of a tree is drawn with.
 struct Drawing<'a> {
     /// The branches' glyphs.
     glyphs: Glyphs,
-    /// The text after each line's name.
+    /// The text after each line's name, or the whole line in a list of
+    /// agents.
     format: &'a Format,
     /// Which of a pane's foreground process and its directory the format
     /// may show.
@@ -171,11 +221,11 @@ impl State {
             .collect()
     }
 
-    /// What the format of the tree on `client`'s screen may read, `None` if
-    /// it shows none.
+    /// What the rows of the tree on `client`'s screen hold, `None` if it shows
+    /// none.
     pub(in crate::state) fn tree_reads(&self, client: ClientId) -> Option<Shown> {
         let tree = self.tree_on(client)?;
-        Some(Shown::by(&tree.options.format))
+        Some(Shown::by(&tree.options))
     }
 
     /// Every session, by name, each followed by its windows, by index, each
@@ -184,10 +234,12 @@ impl State {
     /// time a session was last used are 0, and the agents of the panes and the
     /// windows are left out, unless `shown` has them, so that a pane's output
     /// scrolling, a client's input and an agent's state change the rows only
-    /// for a tree that shows it.
+    /// for a tree that shows it. For a list of agents, only the panes with an
+    /// agent, in the order of the list.
     pub(in crate::state) fn tree_rows(&self, shown: Shown) -> Vec<TreeRow> {
         let attached = self.attached_counts();
         let base = self.config.windows.pane_base_index;
+        let no_agents = shown.agents == Agents::Unread;
         let mut rows = Vec::new();
         for session in self.sessions_by_name() {
             let mut session_row = session_row(session, &attached);
@@ -198,7 +250,7 @@ impl State {
             rows.push(TreeRow::Session(session_row.clone()));
             for window in windows {
                 let mut window_row = window_row(&session_row, session, window);
-                if !shown.agents {
+                if no_agents {
                     window_row.agent_state = None;
                 }
                 let mut panes = pane_rows(&window_row, window, base, PaneFields::NONE, None);
@@ -206,13 +258,16 @@ impl State {
                     if !shown.history {
                         pane.history = 0;
                     }
-                    if !shown.agents {
+                    if no_agents {
                         pane.agent = None;
                     }
                 }
                 rows.push(TreeRow::Window(window_row));
                 rows.extend(panes.into_iter().map(TreeRow::Pane));
             }
+        }
+        if shown.agents == Agents::Only {
+            return agent_rows(rows);
         }
         rows
     }
@@ -253,12 +308,15 @@ impl State {
     }
 
     /// Settles the view of the tree on `client`'s screen on `nodes` in a
-    /// panel body of size `body`, with no pane previewed yet. `None` if it
-    /// shows no tree.
+    /// panel body of size `body`, with no pane previewed yet. A list of agents
+    /// keeps `nodes` as the ones it is drawn from. `None` if it shows no tree.
     fn settle_tree(&mut self, client: ClientId, nodes: &[Node], body: Size) -> Option<Settled> {
         let boxes = &mut self.clients.get_mut(&client)?.boxes;
         let tree = boxes.shown_tree_mut()?;
         tree.previewed.clear();
+        if tree.options.agents {
+            tree.drawn = nodes.to_vec();
+        }
         let view = &mut tree.view;
         let lines = view.settle(nodes, body);
         let split = view.split(lines.len(), body);
@@ -299,9 +357,9 @@ impl State {
     }
 
     /// The cells of line `index` of a tree, `line`, which lists `row`:
-    /// its shortcut label, its branches and fold mark, the row's name, and
-    /// the format's expansion, or the error that stopped it, taken out of
-    /// `budget`.
+    /// its shortcut label, its branches and fold mark, the row's name, which a
+    /// list of agents leaves out, and the format's expansion, or the error
+    /// that stopped it, taken out of `budget`.
     fn tree_line(
         &self,
         draw: &Drawing<'_>,
@@ -312,10 +370,13 @@ impl State {
         budget: &mut Budget,
     ) -> Vec<Cell> {
         let label = shortcut_label(index).unwrap_or_default();
+        let name = match row {
+            TreeRow::Agent(_) => String::new(),
+            _ => format!("{}: ", row.name()),
+        };
         let prefix = format!(
-            "{label:<width$}{}{}: ",
+            "{label:<width$}{}{name}",
             line.prefix(&draw.glyphs),
-            row.name(),
             width = draw.label_cols
         );
         let base = if selected {
@@ -325,7 +386,7 @@ impl State {
         };
         let filled;
         let fields = match row {
-            TreeRow::Pane(pane) if draw.fields != PaneFields::NONE => {
+            TreeRow::Pane(pane) | TreeRow::Agent(pane) if draw.fields != PaneFields::NONE => {
                 filled = self.with_costly(pane, draw.fields);
                 &filled
             }
