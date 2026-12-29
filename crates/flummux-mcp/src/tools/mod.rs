@@ -15,7 +15,6 @@ mod input;
 mod questions;
 mod read;
 mod reply;
-mod report_state;
 mod seconds;
 
 use flummux_protocol::{AgentReply, AgentRequest};
@@ -184,7 +183,6 @@ pub(crate) fn routes() -> Vec<Route> {
     routes.extend(input::routes());
     routes.extend(questions::routes());
     routes.extend(read::routes());
-    routes.push(route::<report_state::ReportState>());
     routes
 }
 

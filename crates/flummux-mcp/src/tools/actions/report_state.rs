@@ -4,7 +4,7 @@ use flummux_protocol::{AgentRequest, ReportedState};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::Hints;
+use crate::tools::Hints;
 
 /// What to report.
 #[derive(Deserialize, JsonSchema)]
