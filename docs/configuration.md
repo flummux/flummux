@@ -494,8 +494,8 @@ a command line:
 | `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` (`selectp`) | Select the pane above, below, left or right of `PANE` (see [Targets](#targets)), or of the active pane, or the last pane of its window |
 | `select-pane -t PANE` | Make `PANE` the active pane of its window. The window shown stays the same |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
-| `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
-| `resize-pane -Z` | Toggle zoom |
+| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` (`resizep`) | Resize `PANE` (see [Targets](#targets)), or the active pane, by `N` cells (1 to 1000, default 1). `-t` goes before `N` |
+| `resize-pane [-t PANE] -Z` | Toggle zoom. `PANE` becomes its window's active pane when this zooms it; a window that is already zoomed is unzoomed, whichever pane `PANE` is |
 | `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | Arrange the window of `PANE`, or the current window, as the preset `LAYOUT`; `-n` and `-p` pick the one after or before the window's last one. With none of them it applies the window's last layout again: see [Layouts](#layouts). `-t` takes any [target](#targets) that names a pane |
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `select-layout -p` |
 | `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchange the places of the `-t` pane and the `-s` pane, each the current pane when not given, or of the `-t` pane and the one after it (`-D`) or before it (`-U`) in layout order, wrapping. Both must be in one window. Unless `-d`, the `-t` pane becomes the active pane |
@@ -2382,7 +2382,7 @@ the `flummux` command line, which would get round it. It is not a sandbox: see
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
-| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
+| `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `resize-pane -Z -t PANE` that zooms, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
 | `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |

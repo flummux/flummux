@@ -396,7 +396,7 @@ impl State {
                 direction,
                 cells,
             } => self.resize_pane(pane, direction, cells),
-            Command::ZoomPane { window } => self.zoom_pane(window),
+            Command::ZoomPane { window, pane } => self.zoom_pane(window, pane),
             Command::SelectLayout { window, choice } => self.select_layout(window, choice),
             Command::SwapPane { pane, with, focus } => self.swap_panes(pane, with, focus),
             Command::RotateWindow { window, down } => self.rotate_window(window, down),

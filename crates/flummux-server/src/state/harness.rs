@@ -685,7 +685,8 @@ impl Harness {
     /// Client 1's human zooms `@0`, or unzooms it.
     pub(super) fn zoom(&mut self) {
         let window = WindowId(0);
-        self.run(human(1), Command::ZoomPane { window }).unwrap();
+        self.run(human(1), Command::ZoomPane { window, pane: None })
+            .unwrap();
     }
 
     /// Asserts that `%0` has no room to be split left/right.

@@ -58,6 +58,15 @@ impl Binding {
             step: Some(step),
         }
     }
+
+    /// A `resize-pane` that moves the current pane's border.
+    pub(crate) fn resizing(direction: Direction, cells: u16) -> Binding {
+        Binding::ResizePane {
+            target: None,
+            direction,
+            cells,
+        }
+    }
 }
 
 /// The default bindings with `extra` applied over them, under `prefix`.
@@ -88,7 +97,7 @@ fn defaults_match_m2() {
     check("l", Binding::SelectWindow(WindowTarget::Last));
     check("o", Binding::stepping(PaneTarget::Next));
     check(";", Binding::stepping(PaneTarget::Last));
-    check("z", Binding::ZoomPane);
+    check("z", Binding::ZoomPane(None));
     check("d", Binding::Detach);
     check(
         ",",
@@ -135,12 +144,12 @@ fn defaults_match_m2() {
     ];
     for (name, dir) in directions {
         check(name, Binding::stepping(PaneTarget::Towards(dir)));
-        check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
-        check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
+        check(&format!("C-{name}"), Binding::resizing(dir, 1));
+        check(&format!("M-{name}"), Binding::resizing(dir, 5));
     }
     assert_eq!(keys.len(), 54, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
-        let resizes = matches!(bound.binding, Binding::ResizePane(..));
+        let resizes = matches!(bound.binding, Binding::ResizePane { .. });
         assert_eq!(bound.repeat, resizes, "{key:?}");
     }
     assert_eq!(keys.repeat_time, Duration::from_millis(500));
@@ -781,8 +790,8 @@ fn only_a_listing_has_a_format() {
     assert_eq!(sessions(None).format(), None);
     let has = Binding::Read(ReadBinding::HasSession(None));
     assert_eq!(has.format(), None);
-    assert_eq!(Binding::ZoomPane.format(), None);
-    assert_eq!(Binding::ZoomPane.prints(), None);
+    assert_eq!(Binding::ZoomPane(None).format(), None);
+    assert_eq!(Binding::ZoomPane(None).prints(), None);
     assert_eq!(display("#S").format(), None);
     assert_eq!(display("#S").prints(), None);
 }
@@ -1045,6 +1054,7 @@ fn every_command_given_a_target_names_it() {
             "set-option" => " @a b",
             "capture-pane" => " -p",
             "display-message" => " text",
+            "resize-pane" => " -Z",
             _ => "",
         };
         let line = format!("{} -t 0{rest}", spec.name);

@@ -128,9 +128,13 @@ pub(in crate::bindings) const LIST_PANES: HelpText = HelpText {
 
 pub(in crate::bindings) const RESIZE_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Resize or zoom the active pane",
-    usage: &["-U|-D|-L|-R [N]", "-Z"],
+    summary: "Resize or zoom a pane",
+    usage: &["[-t PANE] -U|-D|-L|-R [N]", "[-t PANE] -Z"],
     arguments: &[
+        (
+            "-t PANE",
+            "The pane to resize or zoom (default: the active pane)",
+        ),
         ("-U", "Move its border up"),
         ("-D", "Move its border down"),
         ("-L", "Move its border left"),

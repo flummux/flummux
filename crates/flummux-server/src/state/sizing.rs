@@ -247,6 +247,7 @@ mod tests {
         for _ in 0..2 {
             let zoom = Command::ZoomPane {
                 window: WindowId(0),
+                pane: None,
             };
             h.run(human(1), zoom).unwrap();
         }

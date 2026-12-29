@@ -18,9 +18,9 @@ use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, Size};
 /// The buffer a paste buffer command that names none uses.
 const NEWEST_BUFFER: &str = "the newest automatic buffer";
 
-/// What a zoom is said to do. It names no direction: the window may be
-/// zoomed or unzoomed by someone else before the person answers, and the
-/// command toggles whatever it finds.
+/// What a zoom that names no pane is said to do. It names no direction: the
+/// window may be zoomed or unzoomed by someone else before the person
+/// answers, and the command toggles whatever it finds.
 const TOGGLES_ZOOM: &str = ": zooms its active pane, or unzooms it if it is zoomed";
 
 impl State {
@@ -154,7 +154,7 @@ impl State {
             Command::SelectPane { origin, target, .. } => {
                 format!(" to {}", self.pane_choice(*origin, *target))
             }
-            Command::ZoomPane { .. } => TOGGLES_ZOOM.to_owned(),
+            Command::ZoomPane { pane, .. } => self.zoom_detail(*pane),
             Command::PasteBuffer {
                 name,
                 delete,
@@ -191,6 +191,19 @@ impl State {
             Command::SwapPane { with, .. } => format!(" with {}", self.pane_text(*with)),
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
+    }
+
+    /// What a zoom on `pane`, or else the active pane, is said to do.
+    fn zoom_detail(&self, pane: Option<PaneId>) -> String {
+        pane.map_or_else(
+            || TOGGLES_ZOOM.to_owned(),
+            |pane| {
+                format!(
+                    ": zooms {}, or unzooms the window if it is zoomed",
+                    self.pane_text(pane)
+                )
+            },
+        )
     }
 
     /// What a rename (of a session, a window or a buffer), a message, a

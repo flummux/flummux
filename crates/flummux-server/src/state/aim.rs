@@ -127,12 +127,17 @@ impl State {
                 origin: Some(pane),
                 target: step.unwrap_or(PaneTarget::Id(pane)),
             },
-            Binding::ResizePane(direction, cells) => Command::ResizePane {
+            Binding::ResizePane {
+                direction, cells, ..
+            } => Command::ResizePane {
                 pane,
                 direction: *direction,
                 cells: *cells,
             },
-            Binding::ZoomPane => Command::ZoomPane { window },
+            Binding::ZoomPane(target) => Command::ZoomPane {
+                window,
+                pane: target.as_ref().map(|_| pane),
+            },
             Binding::Arrange(arrange) => self.arrange_command(arrange, focus)?,
             Binding::KillPane(_) => Command::KillPane { pane },
             Binding::HighlightPane(highlight) => highlight.command(pane),

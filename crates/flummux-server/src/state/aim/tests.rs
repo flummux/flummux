@@ -171,7 +171,7 @@ fn a_binding_without_a_target_keeps_its_focus() {
     let (h, current, _) = targets();
     for binding in [
         Binding::KillPane(None),
-        Binding::ZoomPane,
+        Binding::ZoomPane(None),
         Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
         respawn(None),
     ] {
@@ -537,14 +537,17 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             },
         ),
         (
-            Binding::ResizePane(Direction::Left, 5),
+            Binding::resizing(Direction::Left, 5),
             Command::ResizePane {
                 pane,
                 direction: Direction::Left,
                 cells: 5,
             },
         ),
-        (Binding::ZoomPane, Command::ZoomPane { window }),
+        (
+            Binding::ZoomPane(None),
+            Command::ZoomPane { window, pane: None },
+        ),
         (Binding::KillPane(None), Command::KillPane { pane }),
         (
             Binding::KillPane(Some(PaneRef::Id(PaneId(99)))),

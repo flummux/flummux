@@ -316,6 +316,9 @@ pub enum Command {
     ZoomPane {
         /// The window to zoom or unzoom.
         window: WindowId,
+        /// The pane of it to make active when this zooms it; the active
+        /// pane when `None`. Unzooming leaves the active pane alone.
+        pane: Option<PaneId>,
     },
     /// Arrange the panes of a window as a preset layout, unzooming it. A
     /// window of one pane is left as it is.

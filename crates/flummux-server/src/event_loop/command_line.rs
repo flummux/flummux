@@ -161,8 +161,8 @@ impl State {
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)
             | Binding::SelectPane { .. }
-            | Binding::ResizePane(..)
-            | Binding::ZoomPane
+            | Binding::ResizePane { .. }
+            | Binding::ZoomPane(_)
             | Binding::Arrange(_)
             | Binding::KillPane(_)
             | Binding::HighlightPane(_)
@@ -255,7 +255,7 @@ mod tests {
             (panes(false), None),
             (Binding::Read(ReadBinding::HasSession(None)), None),
             (Binding::KillSession(None), None),
-            (Binding::ZoomPane, None),
+            (Binding::ZoomPane(None), None),
         ];
         for (binding, command) in table {
             assert_eq!(unaimed(&binding, client), command, "{binding:?}");

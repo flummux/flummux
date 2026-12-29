@@ -233,7 +233,7 @@ fn rows_moving() -> Vec<Row> {
             "resize-pane %1 (vim): 1 cell down",
         ),
         (
-            Command::ZoomPane { window },
+            Command::ZoomPane { window, pane: None },
             vec![],
             "zoom-pane @0 \"w\": zooms its active pane, or unzooms it if it is zoomed",
         ),
@@ -287,6 +287,18 @@ fn rows_moving() -> Vec<Row> {
             "respawn-pane %0 (zsh): runs its last command again",
         ),
     ]
+}
+
+fn rows_naming_a_pane() -> Vec<Row> {
+    let window = WindowId(0);
+    vec![(
+        Command::ZoomPane {
+            window,
+            pane: Some(P1),
+        },
+        vec![],
+        "zoom-pane @0 \"w\": zooms %1 (zsh), or unzooms the window if it is zoomed, and moves your focus",
+    )]
 }
 
 fn rows_killing() -> Vec<Row> {
@@ -885,6 +897,7 @@ fn each_kind_is_described_in_one_shape() {
         rows_selecting_windows(),
         rows_selecting_panes(),
         rows_moving(),
+        rows_naming_a_pane(),
         rows_joining(),
         rows_copy_mode(),
         rows_acting(),
@@ -1013,6 +1026,7 @@ fn a_zoom_is_described_the_same_whichever_way_it_would_go() {
     let mut h = setup();
     let zoom = Command::ZoomPane {
         window: WindowId(0),
+        pane: None,
     };
     let unzoomed = described(&h, &zoom, &[]);
     h.window_of_mut(0).zoomed = true;

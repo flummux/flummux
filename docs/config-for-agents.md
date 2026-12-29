@@ -356,8 +356,8 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` | From `PANE`, a pane target, or the active pane; `-l` is the last pane |
 | `select-pane -t PANE` | makes `PANE` its window's active pane; the window shown stays the same |
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
-| `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
-| `resize-pane -Z` | toggle zoom |
+| `resize-pane [-t PANE] -U\|-D\|-L\|-R [N]` | `PANE`, a pane target, or the active pane; `N` from 1 to 1000, default 1; `-t` goes before `N` |
+| `resize-pane [-t PANE] -Z` | toggle zoom; zooming makes `PANE` its window's active pane |
 | `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | `LAYOUT` is `even-horizontal`, `even-vertical`, `main-horizontal`, `main-horizontal-mirrored`, `main-vertical`, `main-vertical-mirrored` or `tiled`, written in full. `-n` and `-p` pick the layout after or before the window's last one; with none of the three it applies the last one again. `-t` names a pane, or a window for its active pane. Kind `window.layout` |
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `-p`. Kind `window.layout` |
 | `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchanges the places of the `-t` pane and the `-s` pane (each defaults to the current pane), or of the `-t` pane and the one after (`-D`) or before (`-U`) it, within one window. The `-t` pane becomes active unless `-d`; a pane swapped with itself only unzooms its window. Kind `pane.swap` |

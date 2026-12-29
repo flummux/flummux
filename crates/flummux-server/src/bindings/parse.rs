@@ -367,6 +367,7 @@ const SPECS: [Spec; 35] = [
         "resizep",
         Spec {
             switches: &["-Z"],
+            valued: &["-t"],
             directions: true,
             positionals: 1,
             ..plain(
@@ -705,17 +706,24 @@ fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
     })
 }
 
-/// `resize-pane -U|-D|-L|-R [N]` or `resize-pane -Z`.
+/// `resize-pane [-t PANE] -U|-D|-L|-R [N]` or `resize-pane [-t PANE] -Z`.
 fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let count = scanned.positional.first();
     let Some(flag) = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-Z"])? else {
         return Err(spec.needs("-U|-D|-L|-R|-Z"));
     };
     let Some(direction) = direction_of(flag) else {
-        return count.map_or(Ok(Binding::ZoomPane), |count| Err(spec.bad(count)));
+        return match count {
+            Some(count) => Err(spec.bad(count)),
+            None => Ok(Binding::ZoomPane(target(scanned)?)),
+        };
     };
     let cells = count_up_to(spec, count.map(String::as_str), MAX_RESIZE)?;
-    Ok(Binding::ResizePane(direction, cells))
+    Ok(Binding::ResizePane {
+        target: target(scanned)?,
+        direction,
+        cells,
+    })
 }
 
 /// The count `text` gives, from 1 to `max`, or 1 when it is not given.
@@ -1023,7 +1031,7 @@ mod tests {
 
     #[test]
     fn parses_every_form() {
-        use Binding::{Detach, SelectWindow, SelectWindowAt, ZoomPane};
+        use Binding::{Detach, SelectWindow, SelectWindowAt};
         let table = [
             ("split-window", Binding::split(Axis::TopBottom)),
             ("split-window -v", Binding::split(Axis::TopBottom)),
@@ -1050,13 +1058,13 @@ mod tests {
                 "select-pane -R",
                 Binding::stepping(PaneTarget::Towards(Direction::Right)),
             ),
-            ("resize-pane -L", Binding::ResizePane(Direction::Left, 1)),
-            ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
+            ("resize-pane -L", Binding::resizing(Direction::Left, 1)),
+            ("resize-pane -U 5", Binding::resizing(Direction::Up, 5)),
             (
                 "resize-pane -D 1000",
-                Binding::ResizePane(Direction::Down, 1000),
+                Binding::resizing(Direction::Down, 1000),
             ),
-            ("resize-pane -Z", ZoomPane),
+            ("resize-pane -Z", Binding::ZoomPane(None)),
             (
                 "new-window",
                 Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
@@ -1110,6 +1118,24 @@ mod tests {
             let binding = Binding::SelectPane { target, step };
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
         }
+    }
+
+    #[test]
+    fn parses_resize_pane_targets() {
+        let resize = |direction, cells| Binding::ResizePane {
+            target: Some(by_id(3)),
+            direction,
+            cells,
+        };
+        let table = [
+            ("resize-pane -t %3 -R 5", resize(Direction::Right, 5)),
+            ("resize-pane -U -t %3", resize(Direction::Up, 1)),
+            ("resize-pane -Z -t %3", Binding::ZoomPane(Some(by_id(3)))),
+        ];
+        for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+        assert!(parse_command("resize-pane -R 5 -t %3").is_err());
     }
 
     #[test]

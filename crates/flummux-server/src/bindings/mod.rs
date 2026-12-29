@@ -79,10 +79,18 @@ pub(crate) enum Binding {
         /// Which pane to select from there; `None`: the target itself.
         step: Option<PaneTarget>,
     },
-    /// Move the active pane's border by this many cells.
-    ResizePane(Direction, u16),
-    /// Toggle zoom on the active window.
-    ZoomPane,
+    /// Move the border of a pane.
+    ResizePane {
+        /// The pane; the current pane when `None`.
+        target: Option<PaneRef>,
+        /// Which way to move its border.
+        direction: Direction,
+        /// How many cells to move it by.
+        cells: u16,
+    },
+    /// Zoom the pane a `-t` target names, or the active pane, or unzoom its
+    /// window.
+    ZoomPane(Option<PaneRef>),
     /// Arrange panes: a layout, a swap, a rotation or a join.
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
@@ -203,11 +211,14 @@ impl Binding {
     /// type with a `target` of its own does the same for its variants.
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
-            Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
+            Binding::KillPane(pane) | Binding::ZoomPane(pane) => {
+                pane.as_ref().map(BindingTarget::Pane)
+            }
             Binding::Launch(
                 LaunchBinding::RespawnPane { target, .. } | LaunchBinding::SplitPane { target, .. },
             )
             | Binding::SelectPane { target, .. }
+            | Binding::ResizePane { target, .. }
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Paste(PasteBinding { target, .. })
@@ -229,8 +240,6 @@ impl Binding {
             Binding::Detach
             | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
             | Binding::SelectWindow(_)
-            | Binding::ResizePane(_, _)
-            | Binding::ZoomPane
             | Binding::Arrange(_)
             | Binding::BreakPane { focus: _ }
             | Binding::SendPrefix { second: _ }
@@ -277,8 +286,8 @@ impl Binding {
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)
             | Binding::SelectPane { .. }
-            | Binding::ResizePane(..)
-            | Binding::ZoomPane
+            | Binding::ResizePane { .. }
+            | Binding::ZoomPane(_)
             | Binding::Arrange(_)
             | Binding::KillPane(_)
             | Binding::HighlightPane(_)

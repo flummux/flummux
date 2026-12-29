@@ -55,6 +55,33 @@ fn select_pane_steps_from_the_pane_it_names() {
 }
 
 #[test]
+fn resize_pane_moves_the_border_of_the_pane_it_names() {
+    let mut wire = scene();
+    let width = |wire: &mut Wire| -> u16 {
+        wire.state.render_dirty();
+        shows(wire, "%0", "#{pane_width}").parse().unwrap()
+    };
+    let (before, panes) = (width(&mut wire), listed(&mut wire));
+    let line = ["resize-pane", "-t", "%0", "-R", "1"];
+    assert_eq!(wire.run(1, &line, Some(1)), None);
+    assert_eq!(width(&mut wire), before + 1);
+    assert_eq!(listed(&mut wire), panes, "nothing was selected");
+}
+
+#[test]
+fn resize_pane_zooms_the_pane_or_the_windows_active_pane_it_names() {
+    let mut wire = scene();
+    for (target, active, zoomed) in [("%0", "%0", "1"), ("%2", "%0", "0"), ("a:0", "%0", "1")] {
+        assert_eq!(wire.run(1, &["resizep", "-Z", "-t", target], Some(1)), None);
+        let state = shows(&mut wire, "a:0", "#{pane_id} #{window_zoomed_flag}");
+        assert_eq!(state, format!("{active} {zoomed}"), "{target}");
+    }
+    let resize = ["resize-pane", "-t", "%2", "-L"];
+    assert_eq!(wire.run(1, &resize, Some(1)), None);
+    assert_eq!(shows(&mut wire, "a:0", "#{window_zoomed_flag}"), "0");
+}
+
+#[test]
 fn a_branch_names_a_pane() {
     let mut wire = scene();
     wire.run_in_every_pane("sh");
@@ -75,6 +102,8 @@ fn a_target_that_names_nothing_changes_nothing() {
     for line in [
         &["select-pane", "-t", "%99"][..],
         &["select-pane", "-t", "%99", "-L"],
+        &["resize-pane", "-t", "%99", "-L"],
+        &["resize-pane", "-t", "%99", "-Z"],
     ] {
         let error = wire.run(1, line, Some(1));
         assert_eq!(error.as_deref(), Some("can't find pane: %99"), "{line:?}");

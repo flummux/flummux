@@ -38,13 +38,26 @@ impl State {
         Ok(Outcome::PaneResized)
     }
 
-    pub(super) fn zoom_pane(&mut self, window: WindowId) -> Result<Outcome, CommandError> {
+    /// Zooms `window`, on `pane` if one is given, or unzooms it if it is
+    /// zoomed on any pane.
+    pub(super) fn zoom_pane(
+        &mut self,
+        window: WindowId,
+        pane: Option<PaneId>,
+    ) -> Result<Outcome, CommandError> {
         let (session, found) = self.window_by_id_mut(window)?;
+        let pane = pane.unwrap_or(found.active);
+        if !found.panes.contains_key(&pane) {
+            return Err(CommandError::PaneNotFound(pane));
+        }
         if found.panes.len() < 2 {
             return Ok(Outcome::ZoomToggled { zoomed: false });
         }
         found.zoomed = !found.zoomed;
         let zoomed = found.zoomed;
+        if zoomed && pane != found.active {
+            set_active(found, pane);
+        }
         self.mark_dirty(session);
         Ok(Outcome::ZoomToggled { zoomed })
     }
@@ -145,7 +158,16 @@ mod tests {
     }
 
     fn zoom(h: &mut Harness, window: WindowId) -> Result<Outcome, CommandError> {
-        h.run(human(1), Command::ZoomPane { window })
+        h.run(human(1), Command::ZoomPane { window, pane: None })
+    }
+
+    /// Zooms window `@0` on `pane`, or unzooms it.
+    fn zoom_on(h: &mut Harness, pane: PaneId) -> Result<Outcome, CommandError> {
+        let cmd = Command::ZoomPane {
+            window: W0,
+            pane: Some(pane),
+        };
+        h.run(human(1), cmd)
     }
 
     fn zoomed(zoomed: bool) -> Outcome {
@@ -293,6 +315,23 @@ mod tests {
     }
 
     #[test]
+    fn zooming_a_named_pane_makes_it_active_and_unzooming_keeps_the_active_one() {
+        let (mut h, _rx) = pair();
+        assert_eq!(zoom_on(&mut h, P0).ok(), Some(zoomed(true)));
+        assert_eq!(h.focus_of(0), (P0, Some(P1)));
+        assert_eq!(zoom_on(&mut h, P1).ok(), Some(zoomed(false)));
+        assert_eq!(h.focus_of(0), (P0, Some(P1)));
+    }
+
+    #[test]
+    fn zooming_a_pane_the_window_lacks_changes_nothing() {
+        let (mut h, _rx) = pair();
+        assert_eq!(error(zoom_on(&mut h, PaneId(9))), "can't find pane: %9");
+        assert!(!h.window_of(0).zoomed);
+        assert_eq!(h.focus_of(0).0, P1);
+    }
+
+    #[test]
     fn split_and_select_unzoom_first() {
         let (mut h, _rx) = zoomed_pair();
         h.split(1, Axis::TopBottom, false);
@@ -385,7 +424,7 @@ mod tests {
     }
 
     fn agent_zoom(h: &mut Harness, window: WindowId) -> Result<Outcome, CommandError> {
-        h.run(agent(7), Command::ZoomPane { window })
+        h.run(agent(7), Command::ZoomPane { window, pane: None })
     }
 
     #[test]
@@ -419,6 +458,38 @@ mod tests {
         assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
         let (window, _) = h.agent_new_window(7);
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
+    }
+
+    #[test]
+    fn agent_zoom_that_names_a_pane_needs_pane_focus() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (window, first) = h.agent_new_window(7);
+        let other = h.agent_split(7, first.0);
+        let named = Command::ZoomPane {
+            window,
+            pane: Some(other),
+        };
+        let denied = h.run(agent(7), named.clone());
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectPane));
+        assert_eq!(h.focus_of(first.0).0, first);
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::SelectPane], InputMode::OwnPanes);
+        assert_eq!(h.run(agent(7), named).ok(), Some(zoomed(true)));
+        assert_eq!(h.focus_of(first.0).0, other);
+    }
+
+    #[test]
+    fn agent_zoom_that_names_a_pane_is_judged_by_the_panes_it_hides() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::SelectPane], InputMode::OwnPanes);
+        let over_a_persons = Command::ZoomPane {
+            window: W0,
+            pane: Some(P1),
+        };
+        let denied = h.run(agent(7), over_a_persons);
+        assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
+        assert!(!h.window_of(0).zoomed);
     }
 
     const UNZOOM_DENIED: &str = "pane.zoom denied: this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";

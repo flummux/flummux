@@ -221,7 +221,14 @@ mod tests {
     }
 
     fn zoom(h: &mut Harness) {
-        h.run(human(1), Command::ZoomPane { window: W0 }).unwrap();
+        h.run(
+            human(1),
+            Command::ZoomPane {
+                window: W0,
+                pane: None,
+            },
+        )
+        .unwrap();
         assert!(h.window_of(0).zoomed);
     }
 

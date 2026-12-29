@@ -49,11 +49,11 @@ const CROSSINGS: [(&str, &str, Direction); 4] = [
 #[test]
 fn command_lines_from_the_docs_keep_their_meaning() {
     let table = vec![
-        ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
-        ("resize-pane -R 5", Binding::ResizePane(Direction::Right, 5)),
-        ("resize-pane -D 5", Binding::ResizePane(Direction::Down, 5)),
-        ("resize-pane -L 5", Binding::ResizePane(Direction::Left, 5)),
-        ("resize-pane -U", Binding::ResizePane(Direction::Up, 1)),
+        ("resize-pane -U 5", Binding::resizing(Direction::Up, 5)),
+        ("resize-pane -R 5", Binding::resizing(Direction::Right, 5)),
+        ("resize-pane -D 5", Binding::resizing(Direction::Down, 5)),
+        ("resize-pane -L 5", Binding::resizing(Direction::Left, 5)),
+        ("resize-pane -U", Binding::resizing(Direction::Up, 1)),
         ("break-pane -d", Binding::BreakPane { focus: false }),
         ("killp", Binding::KillPane(None)),
         ("select-pane -l", Binding::stepping(PaneTarget::Last)),

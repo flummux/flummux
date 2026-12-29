@@ -157,7 +157,7 @@ mod tests {
     }
 
     fn zoom(window: WindowId) -> Command {
-        Command::ZoomPane { window }
+        Command::ZoomPane { window, pane: None }
     }
 
     fn assert_joined(h: &mut Harness, actor: Actor, command: Command) {
