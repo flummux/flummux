@@ -2,7 +2,9 @@
 
 use flummux_protocol::ReportedState::Waiting;
 
-use super::agents::{IDS, SECOND, active_pane, is_open, joins, listed, two_agents};
+use super::agents::{
+    IDS, active_pane, assert_a_minute_draws_nothing, is_open, joins, listed, two_agents,
+};
 use super::preview::divider;
 use super::*;
 use crate::command::{CommandKind, CommandTarget};
@@ -12,7 +14,7 @@ use crate::local_time::Zone;
 use crate::model::AgentId;
 use crate::policy::Denied;
 use crate::state::harness::type_bytes_into;
-use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, report};
+use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, WHEEL_DOWN, WHEEL_UP, report};
 use crate::state::{AgentEvent, AgentHistory, Effect, EntryResult};
 
 /// The time of the harness's clock at its start, in UTC.
@@ -49,6 +51,23 @@ fn after(toml: &str, keys: &[u8]) -> (Harness, OutboxReceiver, [OutboxReceiver; 
     zone_comes(&mut h);
     let screen = paint(&mut h, &mut rx);
     (h, rx, agents, screen)
+}
+
+/// [`after`] `a`, with 30 splits by agent 0 of `%100` to `%129` recorded.
+fn many() -> (Harness, OutboxReceiver, [OutboxReceiver; 2], Painted) {
+    let (mut h, mut rx, agents, mut screen) = after("", b"a");
+    for n in 100..130 {
+        split(&mut h, 0, n, EntryResult::Allowed);
+    }
+    screen.take(&mut rx, &mut h);
+    (h, rx, agents, screen)
+}
+
+/// The pane that the entry on the first body row of `screen` split.
+fn top_of(screen: &Painted) -> String {
+    let line = &body(screen)[0];
+    let (_, split) = line.split_once("pane.split ").expect(line);
+    split.split(':').next().unwrap().to_owned()
 }
 
 #[test]
@@ -166,22 +185,23 @@ fn a_does_nothing_in_a_tree_or_an_empty_list() {
     assert_eq!(listed(&screen, 1), ["no agent is running in a pane"]);
 }
 
+/// Paints `screen`, a view of `%2`, and asserts that the newest of its three
+/// entries is that agent 0 left.
+#[track_caller]
+fn assert_view_says_it_left(h: &mut Harness, rx: &mut OutboxReceiver, screen: &mut Painted) {
+    screen.take(rx, h);
+    let left = format!("{TIME} agent 0: disconnected");
+    assert_eq!(listed(screen, 3)[0], left);
+}
+
 #[test]
 fn the_view_outlives_the_agent_and_the_pane() {
     let (mut h, mut rx, _agents, mut screen) = after("", b"a");
     h.state.remove_client(ClientId(12));
-    screen.take(&mut rx, &mut h);
-    assert_eq!(
-        listed(&screen, 3)[0],
-        format!("{TIME} agent 0: disconnected")
-    );
+    assert_view_says_it_left(&mut h, &mut rx, &mut screen);
     h.run(human(1), Command::KillPane { pane: PaneId(2) })
         .unwrap();
-    screen.take(&mut rx, &mut h);
-    assert_eq!(
-        listed(&screen, 3)[0],
-        format!("{TIME} agent 0: disconnected")
-    );
+    assert_view_says_it_left(&mut h, &mut rx, &mut screen);
     h.input(1, b"q");
     screen.take(&mut rx, &mut h);
     assert_eq!(listed(&screen, 1), ["(0) %3"]);
@@ -198,11 +218,7 @@ fn the_view_outlives_the_last_agent() {
     for agent in [12, 13] {
         h.state.remove_client(ClientId(agent));
     }
-    screen.take(&mut rx, &mut h);
-    assert_eq!(
-        listed(&screen, 3)[0],
-        format!("{TIME} agent 0: disconnected")
-    );
+    assert_view_says_it_left(&mut h, &mut rx, &mut screen);
     h.input(1, b"q");
     screen.take(&mut rx, &mut h);
     assert_eq!(listed(&screen, 1), ["no agent is running in a pane"]);
@@ -220,8 +236,7 @@ fn output_and_time_draw_nothing_under_the_view() {
     h.state
         .pane_output(PaneId(0), "line\r\n".repeat(50).as_bytes());
     assert_no_frame(&mut h, &mut rx);
-    h.clock.advance(60 * SECOND);
-    assert_no_frame(&mut h, &mut rx);
+    assert_a_minute_draws_nothing(&mut h, &mut rx);
 }
 
 #[test]
@@ -312,4 +327,87 @@ fn an_agent_can_open_the_list_but_never_the_view() {
         title(paint(&mut h, &mut rx)).contains("choose-tree"),
         "a new list replaces it"
     );
+}
+
+#[test]
+fn keys_typed_behind_a_reach_the_view() {
+    let (mut h, mut rx, _agents, mut screen) = many();
+    h.input(1, b"q");
+    h.input(1, b"ajj");
+    zone_comes(&mut h);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%127");
+    h.input(1, b"q");
+    h.input(1, b"aq\r");
+    assert!(!is_open(&h));
+    assert_eq!(active_pane(&h), PaneId(2), "Enter chose from the list");
+}
+
+#[test]
+fn what_is_read_stays_when_entries_come_and_go() {
+    let (mut h, mut rx, _agents, mut screen) = many();
+    assert_eq!(top_of(&screen), "%129");
+    h.input(1, b"jj");
+    split(&mut h, 0, 200, EntryResult::Allowed);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%127");
+    h.input(1, b"g");
+    split(&mut h, 0, 201, EntryResult::Allowed);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%201");
+}
+
+#[test]
+fn the_wheel_scrolls_the_view() {
+    let (mut h, mut rx, _agents) = two_agents(MOUSE_ON);
+    open(&mut h, 1, &IDS);
+    h.input(1, b"a");
+    for n in 100..130 {
+        split(&mut h, 0, n, EntryResult::Allowed);
+    }
+    zone_comes(&mut h);
+    report(&mut h, WHEEL_DOWN, 5, 5);
+    assert_eq!(top_of(&paint(&mut h, &mut rx)), "%128");
+    report(&mut h, WHEEL_UP, 5, 5);
+    assert_eq!(top_of(&paint(&mut h, &mut rx)), "%129");
+    h.input(1, b"q");
+    assert_eq!(selected_at(&mut h), 0, "the list did not move");
+}
+
+#[test]
+fn the_last_line_counts_what_was_dropped() {
+    let (mut h, mut rx, _agents, _) = after("", b"a");
+    for n in 0..210 {
+        split(&mut h, 0, n, EntryResult::Allowed);
+    }
+    h.input(1, b"G");
+    let lines = body(&paint(&mut h, &mut rx));
+    assert_eq!(lines[21], "older entries dropped: 12 (all agents)");
+    assert_eq!(
+        lines[20],
+        format!("{TIME} agent 0: pane.split %10: allowed")
+    );
+}
+
+#[test]
+fn a_resize_keeps_the_entry_on_the_first_row() {
+    let (mut h, mut rx, _agents, _) = many();
+    h.input(1, b"jjj");
+    for cols in [40, 100] {
+        h.resize(1, Size::new(cols, 24)).unwrap();
+        let screen = paint(&mut h, &mut rx);
+        assert!(body(&screen)[0].starts_with(TIME), "{cols}");
+        assert!(body(&screen)[..2].concat().contains("%126"), "{cols}");
+    }
+}
+
+#[test]
+fn the_smallest_screen_scrolls_to_the_end() {
+    let (mut h, mut rx, _agents, _) = after("", b"a");
+    h.resize(1, Size::new(12, 3)).unwrap();
+    assert_eq!(body(&paint(&mut h, &mut rx)), ["2023-1"]);
+    h.input(1, b"G");
+    assert_eq!(body(&paint(&mut h, &mut rx)), ["  %2"]);
+    h.resize(1, Size::new(11, 3)).unwrap();
+    assert!(!is_open(&h));
 }

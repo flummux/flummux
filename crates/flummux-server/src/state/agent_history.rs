@@ -108,6 +108,10 @@ pub(crate) struct Entry {
     pub(crate) event: AgentEvent,
     /// How many times in a row the agent did it.
     pub(crate) times: u64,
+    /// What [`AgentHistory::changes`] was once it was last recorded: higher
+    /// than that of every entry before it, and a new one each time it is
+    /// counted again.
+    pub(crate) serial: u64,
 }
 
 /// What agents did, in the order it happened, within fixed bounds.
@@ -159,6 +163,7 @@ impl AgentHistory {
         if let Some(mut entry) = repeated.and_then(|at| self.entries.remove(at)) {
             entry.time = time;
             entry.times += 1;
+            entry.serial = self.changes;
             self.entries.push_back(entry);
             return;
         }
@@ -169,6 +174,7 @@ impl AgentHistory {
             by,
             event,
             times: 1,
+            serial: self.changes,
         });
     }
 

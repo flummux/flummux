@@ -179,9 +179,10 @@ impl State {
     }
 
     /// Moves the selection of the tree on `client`'s screen as `input`, the
-    /// mouse in it, asks, unless the view of what agents did is over the list.
+    /// mouse in it, asks. The view of what agents did takes the mouse instead
+    /// while it is up.
     pub(in crate::state) fn point_in_tree(&mut self, client: ClientId, input: BoxMouse) {
-        if self.activity_on(client).is_some() {
+        if self.point_in_activity(client, input).is_some() {
             return;
         }
         self.act_on_tree(client, |view, nodes, body| view.point(input, nodes, body));

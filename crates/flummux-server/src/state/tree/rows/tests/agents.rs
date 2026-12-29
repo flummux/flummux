@@ -10,7 +10,7 @@ use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, report};
 const BOUND: &str = "[bindings]\nA = \"choose-tree -A\"\n";
 /// What a list whose lines are only pane ids opens with.
 pub(super) const IDS: [&str; 3] = ["-A", "-F", "#{pane_id}"];
-pub(super) const SECOND: Duration = Duration::from_secs(1);
+const SECOND: Duration = Duration::from_secs(1);
 
 /// Connects client `n` as an agent called `name`, started in `%pane`.
 pub(super) fn joins(h: &mut Harness, n: u64, pane: u32, name: &str) -> OutboxReceiver {
@@ -143,12 +143,18 @@ fn the_list_follows_changes_and_keeps_its_selection() {
     assert!(reversed(&screen, 1));
 }
 
+/// Lets a minute pass and asserts that client 1, whose outbox is `rx`, is sent
+/// no frame.
+pub(super) fn assert_a_minute_draws_nothing(h: &mut Harness, rx: &mut OutboxReceiver) {
+    h.clock.advance(60 * SECOND);
+    assert_no_frame(h, rx);
+}
+
 #[test]
 fn time_alone_draws_nothing() {
     let (mut h, mut rx, _agents) = two_agents("");
     painted(&mut h, &mut rx, &["-A"]);
-    h.clock.advance(60 * SECOND);
-    assert_no_frame(&mut h, &mut rx);
+    assert_a_minute_draws_nothing(&mut h, &mut rx);
 }
 
 #[test]

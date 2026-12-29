@@ -11,7 +11,7 @@ use crate::state::harness::{Harness, human};
 use crate::testing::config_from;
 
 pub(in crate::state::tree) const MOUSE_ON: &str = "[options]\nmouse = true\n";
-const WHEEL_UP: u16 = 64;
+pub(in crate::state::tree) const WHEEL_UP: u16 = 64;
 pub(in crate::state::tree) const WHEEL_DOWN: u16 = 65;
 pub(in crate::state::tree) const LEFT: u16 = 0;
 /// The row of the terminal, from 1, that holds the first line of a tree

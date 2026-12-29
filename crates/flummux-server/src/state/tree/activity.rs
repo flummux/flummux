@@ -7,18 +7,23 @@ use flummux_protocol::Style;
 
 use super::BoxTake;
 use crate::command::dropped_line;
-use crate::floating::tree::activity::{ActivityView, quits, wrapped};
+use crate::floating::BoxMouse;
+use crate::floating::tree::Press;
+use crate::floating::tree::activity::{ActivityLine, ActivityView, lines};
 use crate::format::Span;
 use crate::keys::Key;
 use crate::local_time::Zone;
 use crate::model::{ClientId, PaneId};
 use crate::render::{Panel, line_cells};
-use crate::state::{Effect, State};
+use crate::state::{AgentHistory, Effect, State};
 
 /// The footer on the view's frame.
 const FOOTER: &str = "d denied only, q back";
 /// What the view says when it has no entry to show.
 const NOTHING_KEPT: &str = "no agent activity is kept for this pane";
+
+/// Makes every line of a view.
+type MakeLines<'a> = &'a dyn Fn(&ActivityView) -> Vec<ActivityLine>;
 
 impl State {
     /// Shows what the agents of `pane` did in place of the list on `client`'s
@@ -33,18 +38,41 @@ impl State {
         self.redraw_client(client);
     }
 
-    /// The view on `client`'s screen, if it shows one.
-    pub(super) fn activity_on(&self, client: ClientId) -> Option<&ActivityView> {
-        self.tree_on(client)?.activity.as_ref()
-    }
-
     /// Acts on `key`, typed into the view on `client`'s screen, which takes
     /// every key; `None` if it shows none.
     pub(super) fn press_activity(&mut self, client: ClientId, key: Key) -> Option<BoxTake> {
-        let tree = self.clients.get_mut(&client)?.boxes.shown_tree_mut()?;
-        tree.activity.as_ref()?;
-        if quits(key) {
+        self.act_on_activity(client, |view, rows, lines| view.press(key, rows, lines))
+    }
+
+    /// Acts on `input`, the mouse in the view on `client`'s screen; `None` if
+    /// it shows none.
+    pub(super) fn point_in_activity(
+        &mut self,
+        client: ClientId,
+        input: BoxMouse,
+    ) -> Option<BoxTake> {
+        self.act_on_activity(client, |view, rows, lines| view.point(input, rows, lines))
+    }
+
+    /// Runs `act` on the view on `client`'s screen, given the rows of its body
+    /// and what makes its lines, and goes back to the list or has the client
+    /// redrawn, as `act` says. `None` if it shows no view.
+    fn act_on_activity(
+        &mut self,
+        client: ClientId,
+        act: impl FnOnce(&mut ActivityView, usize, MakeLines<'_>) -> Press,
+    ) -> Option<BoxTake> {
+        let boxes = &mut self.clients.get_mut(&client)?.boxes;
+        let body = boxes.shown_tree()?.panel.body_size();
+        let history = &self.agent_history;
+        let lines = |view: &ActivityView| activity_lines(history, view, body.cols);
+        let tree = boxes.shown_tree_mut()?;
+        let view = tree.activity.as_mut()?;
+        let done = act(view, usize::from(body.rows), &lines);
+        if done == Press::Quit {
             tree.activity = None;
+        }
+        if done != Press::Ignored {
             self.redraw_client(client);
         }
         Some(BoxTake::Taken)
@@ -64,7 +92,7 @@ impl State {
     /// Whether what agents did has changed since the view on `client`'s screen
     /// was drawn; `None` if it shows none.
     pub(in crate::state) fn activity_is_stale(&self, client: ClientId) -> Option<bool> {
-        let view = self.activity_on(client)?;
+        let view = self.tree_on(client)?.activity.as_ref()?;
         Some(view.drawn != self.agent_history.changes())
     }
 
@@ -76,25 +104,39 @@ impl State {
         let view = boxes.shown_tree_mut()?.activity.as_mut()?;
         let history = &self.agent_history;
         view.drawn = history.changes();
-        let cols = panel.body_size().cols;
+        let size = panel.body_size();
         let mut lines = Vec::new();
-        if let Some(zone) = &view.zone {
-            for row in history.pane_activity(view.pane, false) {
-                let entry = format!("{} {}", zone.date_and_time(row.time), row.text);
-                lines.extend(wrapped(&entry, cols));
-            }
-            if lines.is_empty() {
-                lines.extend(wrapped(NOTHING_KEPT, cols));
-            }
-            if let Some(dropped) = dropped_line(history.dropped()) {
-                lines.extend(wrapped(&dropped, cols));
-            }
+        if view.zone.is_some() {
+            lines = activity_lines(history, view, size.cols);
         }
-        let body = lines.into_iter().map(|text| {
+        let rows = usize::from(size.rows);
+        let top = view.top(&lines, rows);
+        let in_sight = lines.into_iter().skip(top).take(rows);
+        let body = in_sight.map(|ActivityLine { text, .. }| {
             let style = Style::DEFAULT;
-            line_cells("", vec![Span { style, text }], cols, false)
+            line_cells("", vec![Span { style, text }], size.cols, false)
         });
         let title = format!("agent activity in {}", view.pane);
         Some(panel.with_labels(&title, FOOTER).with_body(body.collect()))
     }
+}
+
+/// Every line of `view`, `cols` columns wide: the entries of its pane in
+/// `history`, or that there are none, then how many entries were dropped, if
+/// any were. Until the time zone has been read the times are in UTC, which
+/// takes as many columns as any other.
+fn activity_lines(history: &AgentHistory, view: &ActivityView, cols: u16) -> Vec<ActivityLine> {
+    let zone = view.zone.clone().unwrap_or_default();
+    let rows = history.pane_activity(view.pane, false).into_iter();
+    let mut entries: Vec<(u64, String)> = rows
+        .map(|(serial, row)| {
+            let time = zone.date_and_time(row.time);
+            (serial, format!("{time} {}", row.text))
+        })
+        .collect();
+    if entries.is_empty() {
+        entries.push((0, NOTHING_KEPT.to_owned()));
+    }
+    entries.extend(dropped_line(history.dropped()).map(|line| (0, line)));
+    lines(entries, cols)
 }

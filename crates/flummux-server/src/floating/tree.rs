@@ -183,6 +183,21 @@ enum Move {
     Last,
 }
 
+impl Move {
+    /// The line it goes to from line `at`, stopping at the first line and at
+    /// line `last`, where a page is `rows` lines.
+    fn stopping(self, at: usize, last: usize, rows: usize) -> usize {
+        match self {
+            Move::Up => at.saturating_sub(1),
+            Move::Down => (at + 1).min(last),
+            Move::PageUp => at.saturating_sub(rows),
+            Move::PageDown => (at + rows).min(last),
+            Move::First => 0,
+            Move::Last => last,
+        }
+    }
+}
+
 /// How many lines have a shortcut key.
 const SHORTCUTS: usize = 36;
 
@@ -456,13 +471,9 @@ impl TreeView {
     /// `last` and whose list has `rows` rows.
     fn line_at(&self, to: Move, last: usize, rows: usize) -> usize {
         match to {
-            Move::Up => self.at.checked_sub(1).unwrap_or(last),
+            Move::Up if self.at == 0 => last,
             Move::Down if self.at == last => 0,
-            Move::Down => self.at + 1,
-            Move::PageUp => self.at.saturating_sub(rows),
-            Move::PageDown => (self.at + rows).min(last),
-            Move::First => 0,
-            Move::Last => last,
+            _ => to.stopping(self.at, last, rows),
         }
     }
 

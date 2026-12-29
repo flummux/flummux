@@ -255,3 +255,16 @@ fn an_agent_that_leaves_keeps_its_entries() {
     ];
     assert_eq!(h.state.agent_history.of(0), expected);
 }
+
+#[test]
+fn serials_rise_through_the_history_and_a_repeat_gets_a_new_one() {
+    let mut h = connected(2);
+    h.did(1, 0, read(1));
+    let (first, changes) = (h.newest().serial, h.changes());
+    h.did(2, 1, read(1));
+    h.did(3, 0, read(1));
+    assert!(h.newest().serial > first && h.changes() == changes + 2);
+    let serials: Vec<u64> = h.entries().map(|entry| entry.serial).collect();
+    let rising = serials.windows(2).all(|pair| pair[0] < pair[1]);
+    assert!(serials[0] > 0 && rising, "{serials:?}");
+}

@@ -18,6 +18,7 @@ impl State {
         let history = &self.agent_history;
         let rows = history
             .rows(refused, |entry| agent.is_none() || entry.by.agent == agent)
+            .map(|(_, row)| row)
             .collect();
         Outcome::AgentActivityListed {
             rows,
@@ -28,25 +29,33 @@ impl State {
 
 impl AgentHistory {
     /// What the agents started in `pane` did, newest first, and with `refused`
-    /// only what was denied or refused.
-    pub(in crate::state) fn pane_activity(&self, pane: PaneId, refused: bool) -> Vec<ActivityRow> {
+    /// only what was denied or refused: a row for each entry, after its serial
+    /// number.
+    pub(in crate::state) fn pane_activity(
+        &self,
+        pane: PaneId,
+        refused: bool,
+    ) -> Vec<(u64, ActivityRow)> {
         self.rows(refused, |entry| entry.by.origin == Some(pane))
             .rev()
             .collect()
     }
 
-    /// A row for each entry that is `wanted`, oldest first, and with `refused`
-    /// only for what was denied or refused.
+    /// A row for each entry that is `wanted`, after its serial number, oldest
+    /// first, and with `refused` only for what was denied or refused.
     fn rows(
         &self,
         refused: bool,
         wanted: impl Fn(&Entry) -> bool,
-    ) -> impl DoubleEndedIterator<Item = ActivityRow> {
+    ) -> impl DoubleEndedIterator<Item = (u64, ActivityRow)> {
         self.entries()
             .filter(move |entry| wanted(entry) && (!refused || entry.event.is_refusal()))
-            .map(|entry| ActivityRow {
-                time: entry.time,
-                text: entry_text(entry),
+            .map(|entry| {
+                let row = ActivityRow {
+                    time: entry.time,
+                    text: entry_text(entry),
+                };
+                (entry.serial, row)
             })
     }
 }
@@ -142,6 +151,7 @@ mod tests {
             by,
             event,
             times,
+            serial: 1,
         })
     }
 
