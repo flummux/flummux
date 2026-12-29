@@ -119,6 +119,8 @@ pub(crate) struct AgentHistory {
     connected: BTreeMap<AgentId, Doer>,
     /// How many entries have been dropped to keep the bounds.
     dropped: u64,
+    /// How many times the entries have changed.
+    changes: u64,
 }
 
 impl AgentHistory {
@@ -151,6 +153,7 @@ impl AgentHistory {
     /// entry when that is the same event, and otherwise a new entry, for
     /// which an old one may give way.
     pub(crate) fn record(&mut self, time: u64, agent: Option<AgentId>, event: AgentEvent) {
+        self.changes += 1;
         let newest = self.entries.iter().rposition(|e| e.by.agent == agent);
         let repeated = newest.filter(|&at| self.entries[at].event == event);
         if let Some(mut entry) = repeated.and_then(|at| self.entries.remove(at)) {
@@ -180,6 +183,7 @@ impl AgentHistory {
         };
         if let Some(at) = self.entries.iter().rposition(waits) {
             self.entries.remove(at);
+            self.changes += 1;
         }
     }
 
@@ -241,6 +245,12 @@ impl AgentHistory {
     /// How many entries have been dropped to keep the bounds.
     pub(crate) fn dropped(&self) -> u64 {
         self.dropped
+    }
+
+    /// How many times the entries have changed: each time something was
+    /// recorded, and each time an entry was taken out.
+    pub(crate) fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// The events of `agent`, oldest first, each with its count.

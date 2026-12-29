@@ -15,8 +15,10 @@ use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::render::Glyphs;
 
+pub(crate) mod activity;
 pub(crate) mod preview;
 
+use activity::ActivityView;
 use preview::{Preview, Split, Strip};
 
 /// One thing the tree lists.
@@ -147,6 +149,8 @@ pub(crate) enum Press {
     Ignored,
     /// The person chose this item.
     Choose(Item),
+    /// The person asked what the agents of this item, the selected one, did.
+    Activity(Item),
     /// The person closed the tree without choosing.
     Quit,
 }
@@ -164,6 +168,7 @@ enum Action {
     Preview,
     ShiftLeft,
     ShiftRight,
+    Activity,
     Quit,
 }
 
@@ -232,6 +237,7 @@ fn action(key: Key) -> Option<Action> {
         KeyCode::Char('v') => Action::Preview,
         KeyCode::Char('<') => Action::ShiftLeft,
         KeyCode::Char('>') => Action::ShiftRight,
+        KeyCode::Char('a') => Action::Activity,
         KeyCode::Escape | KeyCode::Char('q' | '\x07') => Action::Quit,
         _ => return shortcut_index(key).map(Action::Shortcut),
     })
@@ -424,6 +430,7 @@ impl TreeView {
         match action {
             Action::Move(to) => self.select(self.line_at(to, last, rows), &lines),
             Action::Choose => return Press::Choose(self.selected),
+            Action::Activity => return Press::Activity(self.selected),
             Action::Shortcut(index) => {
                 return lines
                     .get(index)
@@ -553,6 +560,9 @@ pub(crate) struct Tree {
     /// The nodes a list of agents was last drawn from, or opened with; none
     /// for a tree.
     pub(crate) drawn: Vec<Node>,
+    /// The view of what the agents of a pane did, while it shows in place of
+    /// the list. The list below it keeps its selection.
+    pub(crate) activity: Option<ActivityView>,
 }
 
 impl Tree {
@@ -564,6 +574,7 @@ impl Tree {
             actor,
             previewed: Vec::new(),
             drawn: Vec::new(),
+            activity: None,
         }
     }
 }

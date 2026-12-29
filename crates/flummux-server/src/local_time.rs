@@ -49,6 +49,13 @@ pub(crate) fn date_and_time(unix: u64) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Zone(TimeZone);
 
+/// UTC, for where the system's zone is not known.
+impl Default for Zone {
+    fn default() -> Zone {
+        Zone(TimeZone::UTC)
+    }
+}
+
 impl Zone {
     /// The system's time zone, as [`now`] takes it. This may read files, so
     /// it never runs on the state task.

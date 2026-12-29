@@ -1150,7 +1150,7 @@ pub(super) fn type_bytes(bytes: &[u8]) -> Command {
 }
 
 /// Typing `bytes` into `%pane`, as a person types (`typed`).
-fn type_bytes_into(pane: u32, bytes: &[u8]) -> Command {
+pub(super) fn type_bytes_into(pane: u32, bytes: &[u8]) -> Command {
     Command::SendInput {
         pane: PaneId(pane),
         bytes: bytes.to_vec(),

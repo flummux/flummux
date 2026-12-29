@@ -26,7 +26,7 @@ fn painted_on(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str], item: Ite
 
 /// The row of the terminal that holds the divider of a tree on `screen`, and
 /// what the divider says.
-fn divider(screen: &Painted) -> Option<(u16, String)> {
+pub(super) fn divider(screen: &Painted) -> Option<(u16, String)> {
     let row = (0..screen.size.rows).find(|&row| screen.row(row)[0].ch == '├')?;
     let text = screen.row_text(row);
     let label = text.trim_matches(['├', '─', '┤']).trim();

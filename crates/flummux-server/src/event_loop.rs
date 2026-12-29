@@ -13,6 +13,7 @@ use tokio::sync::mpsc::{
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
+use crate::local_time::Zone;
 use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::peer::Lineage;
@@ -125,6 +126,13 @@ pub(crate) enum StateMsg {
         ticket: Ticket,
         /// The whole text, or why there is none.
         result: Result<String, String>,
+    },
+    /// The system's time zone was read for a view of what agents did.
+    ZoneRead {
+        /// The client whose screen shows the view.
+        client: ClientId,
+        /// The zone.
+        zone: Zone,
     },
     /// Status bar work ended.
     Status(StatusReport),

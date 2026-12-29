@@ -127,6 +127,10 @@ impl State {
                 self.activity_written(ticket, result);
                 Flow::Continue
             }
+            StateMsg::ZoneRead { client, zone } => {
+                self.zone_read(client, zone);
+                Flow::Continue
+            }
             StateMsg::Status(report) => {
                 self.status_report(report);
                 Flow::Continue

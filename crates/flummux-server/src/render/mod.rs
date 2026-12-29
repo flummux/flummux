@@ -38,7 +38,7 @@ pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row,
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
 pub(crate) use style::{StyleWord, apply_style, parse_style, parse_style_words, restyle};
-pub(crate) use text::{Cluster, Wrap, clusters, styled_cells, text_width};
+pub(crate) use text::{Cluster, Wrap, clusters, styled_cells, text_width, wrap};
 pub(crate) use tree::{Glyphs, line_cells};
 
 /// A client-sized picture of what that client's terminal should show.

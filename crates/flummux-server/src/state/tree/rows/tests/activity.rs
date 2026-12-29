@@ -1,0 +1,315 @@
+//! Tests of the view of what the agents of a pane did, over `choose-tree -A`.
+
+use flummux_protocol::ReportedState::Waiting;
+
+use super::agents::{IDS, SECOND, active_pane, is_open, joins, listed, two_agents};
+use super::preview::divider;
+use super::*;
+use crate::command::{CommandKind, CommandTarget};
+use crate::event_loop::StateMsg;
+use crate::floating::{ANSWER_GUARD, Renaming};
+use crate::local_time::Zone;
+use crate::model::AgentId;
+use crate::policy::Denied;
+use crate::state::harness::type_bytes_into;
+use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, report};
+use crate::state::{AgentEvent, AgentHistory, Effect, EntryResult};
+
+/// The time of the harness's clock at its start, in UTC.
+const TIME: &str = "2023-11-14 22:13:20";
+
+/// Answers each queued read of the time zone with UTC.
+fn zone_comes(h: &mut Harness) {
+    let reads = |effect: &Effect| matches!(effect, Effect::ReadZone(_));
+    for effect in h.state.take_queued(reads) {
+        let Effect::ReadZone(client) = effect else {
+            continue;
+        };
+        let zone = Zone::default();
+        h.state.handle(StateMsg::ZoneRead { client, zone });
+    }
+}
+
+/// Records that agent `n` split `%target`, which went as `result`.
+fn split(h: &mut Harness, n: u64, target: u32, result: EntryResult) {
+    let event = AgentEvent::Command {
+        kind: CommandKind::SplitPane,
+        target: Some(CommandTarget::Pane(PaneId(target))),
+        result,
+    };
+    h.state.note_agent(Some(AgentId(n)), event);
+}
+
+/// [`two_agents`] under a list opened with [`IDS`], whose first line is `%2`,
+/// then `keys` typed and the zone read, and the screen painted.
+fn after(toml: &str, keys: &[u8]) -> (Harness, OutboxReceiver, [OutboxReceiver; 2], Painted) {
+    let (mut h, mut rx, agents) = two_agents(toml);
+    open(&mut h, 1, &IDS);
+    h.input(1, keys);
+    zone_comes(&mut h);
+    let screen = paint(&mut h, &mut rx);
+    (h, rx, agents, screen)
+}
+
+#[test]
+fn a_shows_what_the_agents_of_the_selected_pane_did() {
+    let (mut h, mut rx, _agents, mut screen) = after("", b"a");
+    let first = [
+        format!("{TIME} agent 0: agent.state: allowed"),
+        format!("{TIME} agent 0: connected in %2"),
+    ];
+    assert_eq!(listed(&screen, 2), first);
+    assert!(screen.row_text(0).contains(" agent activity in %2 "));
+    assert!(screen.row_text(23).contains(" d denied only, q back "));
+    split(&mut h, 0, 2, EntryResult::Allowed);
+    split(&mut h, 1, 3, EntryResult::Allowed);
+    let _other = joins(&mut h, 14, 2, "x\": y");
+    screen.take(&mut rx, &mut h);
+    let lines = listed(&screen, 4);
+    assert_eq!(
+        lines[0],
+        format!("{TIME} agent 2 \"x\\\": y\": connected in %2")
+    );
+    assert_eq!(lines[1], format!("{TIME} agent 0: pane.split %2: allowed"));
+    assert_eq!(lines[2..], first);
+}
+
+#[test]
+fn an_entry_wraps_and_its_other_rows_are_indented() {
+    let (mut h, mut rx, _agents, mut screen) = after("", b"a");
+    let denied = Denied {
+        kind: CommandKind::SplitPane,
+        reason: "agents may not split a pane of the person's own here at all",
+    };
+    split(&mut h, 0, 2, EntryResult::Denied(denied));
+    screen.take(&mut rx, &mut h);
+    let lines = listed(&screen, 4);
+    assert!(lines[0].starts_with(&format!("{TIME} agent 0: pane.split %2: denied: agents")));
+    assert!(
+        lines[1].starts_with("  ") && lines[1].ends_with("here at all"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn going_back_shows_the_list_with_the_same_line_selected() {
+    for back in [&b"q"[..], b"\x07", b"\x1b"] {
+        let (mut h, mut rx, _agents, _) = after("", b"ja");
+        h.input(1, back);
+        h.clock.advance(Duration::from_secs(1));
+        h.state.act_on_due_keys();
+        let screen = paint(&mut h, &mut rx);
+        assert_eq!(body(&screen)[..2], ["(0) %2", "(1) %3"], "{back:?}");
+        assert!(
+            screen
+                .row_text(23)
+                .contains("Enter chooses, a activity, q quits")
+        );
+        assert_eq!(selected_at(&mut h), 1);
+        h.input(1, b"\r");
+        assert_eq!(active_pane(&h), PaneId(3));
+    }
+}
+
+#[test]
+fn the_preview_goes_with_the_list_and_comes_back_with_it() {
+    let (mut h, mut rx, _agents) = two_agents("");
+    h.state.pane_output(PaneId(2), b"hello");
+    open_showing(&mut h, 1, &IDS);
+    let list = paint(&mut h, &mut rx);
+    assert!(divider(&list).is_some() && body(&list).contains(&"hello".to_owned()));
+    h.input(1, b"a");
+    zone_comes(&mut h);
+    let screen = paint(&mut h, &mut rx);
+    assert!(listed(&screen, 2)[1].ends_with("connected in %2"));
+    assert_eq!(divider(&screen), None);
+    h.input(1, b"q");
+    assert_eq!(body(&paint(&mut h, &mut rx)), body(&list));
+}
+
+#[test]
+fn choosing_does_nothing_in_the_view() {
+    let (mut h, mut rx, _agents, screen) = after(MOUSE_ON, b"a");
+    for key in [
+        &b"\r"[..],
+        b"0",
+        b"1",
+        b"\x1ba",
+        b"v",
+        b"<",
+        b">",
+        b"l",
+        b"a",
+    ] {
+        h.input(1, key);
+    }
+    report(&mut h, LEFT, 5, 3);
+    assert!(is_open(&h));
+    assert_eq!(active_pane(&h), PaneId(0));
+    assert_eq!(body(&paint(&mut h, &mut rx)), body(&screen));
+}
+
+#[test]
+fn a_does_nothing_in_a_tree_or_an_empty_list() {
+    let (mut h, mut rx, _agents) = two_agents("");
+    let before = body(&painted(&mut h, &mut rx, &[]));
+    h.input(1, b"a");
+    assert_eq!(body(&paint(&mut h, &mut rx)), before);
+    open(&mut h, 1, &IDS);
+    for agent in [12, 13] {
+        h.state.remove_client(ClientId(agent));
+    }
+    h.state.render_dirty();
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"a");
+    let screen = paint(&mut h, &mut rx);
+    assert_eq!(listed(&screen, 1), ["no agent is running in a pane"]);
+}
+
+#[test]
+fn the_view_outlives_the_agent_and_the_pane() {
+    let (mut h, mut rx, _agents, mut screen) = after("", b"a");
+    h.state.remove_client(ClientId(12));
+    screen.take(&mut rx, &mut h);
+    assert_eq!(
+        listed(&screen, 3)[0],
+        format!("{TIME} agent 0: disconnected")
+    );
+    h.run(human(1), Command::KillPane { pane: PaneId(2) })
+        .unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(
+        listed(&screen, 3)[0],
+        format!("{TIME} agent 0: disconnected")
+    );
+    h.input(1, b"q");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(listed(&screen, 1), ["(0) %3"]);
+    h.input(1, b"\r");
+    assert_eq!(active_pane(&h), PaneId(0), "the list pauses");
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"\r");
+    assert_eq!(active_pane(&h), PaneId(3));
+}
+
+#[test]
+fn the_view_outlives_the_last_agent() {
+    let (mut h, mut rx, _agents, mut screen) = after("", b"a");
+    for agent in [12, 13] {
+        h.state.remove_client(ClientId(agent));
+    }
+    screen.take(&mut rx, &mut h);
+    assert_eq!(
+        listed(&screen, 3)[0],
+        format!("{TIME} agent 0: disconnected")
+    );
+    h.input(1, b"q");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(listed(&screen, 1), ["no agent is running in a pane"]);
+    assert!(is_open(&h));
+}
+
+#[test]
+fn output_and_time_draw_nothing_under_the_view() {
+    let (mut h, mut rx) = two_sessions();
+    let _agent = h.agent_in(12, 0, Waiting);
+    open_showing(&mut h, 1, &["-A", "-F", "#{history_size}"]);
+    h.input(1, b"a");
+    zone_comes(&mut h);
+    paint(&mut h, &mut rx);
+    h.state
+        .pane_output(PaneId(0), "line\r\n".repeat(50).as_bytes());
+    assert_no_frame(&mut h, &mut rx);
+    h.clock.advance(60 * SECOND);
+    assert_no_frame(&mut h, &mut rx);
+}
+
+#[test]
+fn nothing_shows_until_the_zone_is_there() {
+    let (mut h, mut rx, _agents) = two_agents("");
+    open(&mut h, 1, &IDS);
+    h.input(1, b"a");
+    let mut screen = paint(&mut h, &mut rx);
+    assert_eq!(listed(&screen, 0), [""; 0]);
+    zone_comes(&mut h);
+    screen.take(&mut rx, &mut h);
+    assert!(listed(&screen, 2)[1].ends_with("connected in %2"));
+}
+
+#[test]
+fn a_late_zone_does_nothing() {
+    let late = |h: &mut Harness, client| {
+        let zone = Zone::default();
+        h.state.handle(StateMsg::ZoneRead { client, zone });
+    };
+    let (mut h, mut rx, _agents) = two_agents("");
+    open(&mut h, 1, &IDS);
+    h.input(1, b"aq");
+    late(&mut h, ClientId(1));
+    assert_eq!(listed(&paint(&mut h, &mut rx), 2), ["(0) %2", "(1) %3"]);
+    h.input(1, b"aqq");
+    late(&mut h, ClientId(1));
+    assert!(!is_open(&h));
+    late(&mut h, ClientId(99));
+}
+
+#[test]
+fn a_prompt_shows_over_the_view() {
+    let (mut h, mut rx, _agents, screen) = after("", b"a");
+    let renaming = Renaming::Window(WindowId(0));
+    h.state.open_rename_prompt(ClientId(1), renaming).unwrap();
+    h.input(1, b"q\rq");
+    assert_eq!(h.window_of(0).name, "shq");
+    assert_eq!(
+        body(&paint(&mut h, &mut rx)),
+        body(&screen),
+        "the view pauses"
+    );
+    h.clock.advance(ANSWER_GUARD);
+    h.input(1, b"q");
+    assert_eq!(body(&paint(&mut h, &mut rx))[0], "(0) %2");
+}
+
+#[test]
+fn a_view_with_nothing_kept_says_so() {
+    let (mut h, mut rx, _agents) = two_agents("");
+    open(&mut h, 1, &IDS);
+    h.state.agent_history = AgentHistory::default();
+    h.input(1, b"a");
+    zone_comes(&mut h);
+    let screen = paint(&mut h, &mut rx);
+    assert_eq!(
+        listed(&screen, 1),
+        ["no agent activity is kept for this pane"]
+    );
+}
+
+#[test]
+fn an_agent_can_open_the_list_but_never_the_view() {
+    let (mut h, mut rx, _agents) =
+        two_agents("[agents]\nallow = [\"client.message\"]\ninput = \"any\"\n");
+    let agent = h.state.agent_actor(ClientId(12)).unwrap();
+    let list = |h: &mut Harness| {
+        let args = ["choose-tree", "-A", "-N", "-F", "#{pane_id}"].map(str::to_owned);
+        let Ok(Binding::ChooseTree(options)) = parse_args(&args) else {
+            panic!("a choose-tree");
+        };
+        let client = ClientId(1);
+        h.run(agent, Command::ChooseTree { client, options })
+            .unwrap();
+    };
+    list(&mut h);
+    for pane in 0..4 {
+        h.run(agent, type_bytes_into(pane, b"a")).unwrap();
+    }
+    assert_eq!(body(&paint(&mut h, &mut rx))[0], "(0) %2", "still the list");
+    h.input(1, b"a");
+    zone_comes(&mut h);
+    let title = |screen: Painted| screen.row_text(0);
+    assert!(title(paint(&mut h, &mut rx)).contains("agent activity in %2"));
+    list(&mut h);
+    assert!(
+        title(paint(&mut h, &mut rx)).contains("choose-tree"),
+        "a new list replaces it"
+    );
+}

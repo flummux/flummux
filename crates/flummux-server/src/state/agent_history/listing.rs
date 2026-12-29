@@ -3,7 +3,7 @@
 
 use super::{AgentEvent, AgentHistory, Doer, Entry, EntryResult};
 use crate::command::{ActivityRow, CommandKind, CommandTarget, Outcome};
-use crate::model::AgentId;
+use crate::model::{AgentId, PaneId};
 use crate::state::State;
 use crate::state::describe::quoted;
 
@@ -27,6 +27,14 @@ impl State {
 }
 
 impl AgentHistory {
+    /// What the agents started in `pane` did, newest first, and with `refused`
+    /// only what was denied or refused.
+    pub(in crate::state) fn pane_activity(&self, pane: PaneId, refused: bool) -> Vec<ActivityRow> {
+        self.rows(refused, |entry| entry.by.origin == Some(pane))
+            .rev()
+            .collect()
+    }
+
     /// A row for each entry that is `wanted`, oldest first, and with `refused`
     /// only for what was denied or refused.
     fn rows(
@@ -118,7 +126,6 @@ mod tests {
     use super::*;
     use crate::clock::MANUAL_START;
     use crate::command::Command;
-    use crate::model::PaneId;
     use crate::policy::{CommandLineRefused, Denied, Policy};
     use crate::state::harness::{Harness, P0, agent, human};
 

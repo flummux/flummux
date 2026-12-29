@@ -1,6 +1,6 @@
 //! Work the state task starts and never waits for: loads, pane starts,
-//! checks of directories, waits' searches and listings of what agents did on
-//! blocking threads, and pane events forwarded to its inbox.
+//! checks of directories, waits' searches, listings of what agents did and
+//! reads of the time zone on blocking threads, and pane events forwarded to its inbox.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use super::command_line::activity_listing;
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
 use crate::job::{JobLimits, Runs};
-use crate::local_time;
+use crate::local_time::{self, Zone};
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{ConfigLoader, LoadError, ServerConfig};
 use crate::start_dir;
@@ -29,9 +29,9 @@ pub(crate) struct Outlet {
 }
 
 /// Starts the work the state queued. Nothing here waits: each load, each
-/// pane's start, each check of a directory, each search and each listing of
-/// what agents did runs on a blocking thread, each status run as a task, and
-/// posts its result to the outlet's inbox.
+/// pane's start, each check of a directory, each search, each listing of what
+/// agents did and each read of the time zone runs on a blocking thread, each
+/// status run as a task, and posts its result to the outlet's inbox.
 pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
     for effect in state.take_effects() {
         if outlet.inbox.upgrade().is_none() {
@@ -86,6 +86,16 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
                 };
                 let write = move || activity_listing(&rows, dropped, local_time::date_and_time);
                 tokio::spawn(off_the_state_task(write, report, inbox));
+            }
+            Effect::ReadZone(client) => {
+                let report = move |read: Result<_, JoinError>| {
+                    let zone = read.unwrap_or_else(|err| {
+                        tracing::warn!(%err, "reading the time zone did not finish");
+                        Zone::default()
+                    });
+                    StateMsg::ZoneRead { client, zone }
+                };
+                tokio::spawn(off_the_state_task(Zone::system, report, inbox));
             }
             Effect::Status(work) => do_status_work(work, outlet),
         }

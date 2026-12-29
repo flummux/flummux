@@ -295,6 +295,16 @@ impl Panel {
         Panel { body, ..self }
     }
 
+    /// This panel with `title` and `footer` on its edges in place of its own.
+    pub(crate) fn with_labels(self, title: &str, footer: &str) -> Panel {
+        let cols = label_cols(self.rect);
+        Panel {
+            title: label(title, cols),
+            footer: label(footer, cols),
+            ..self
+        }
+    }
+
     /// This panel with a line across its frame on `row` of the body,
     /// counted from the first on screen, and `text` on it, cut as the title
     /// is. The body has nothing to show on that row.

@@ -9,11 +9,11 @@ use crate::state::tree::tests::mouse::{LEFT, MOUSE_ON, report};
 /// Binds `prefix A` to the list.
 const BOUND: &str = "[bindings]\nA = \"choose-tree -A\"\n";
 /// What a list whose lines are only pane ids opens with.
-const IDS: [&str; 3] = ["-A", "-F", "#{pane_id}"];
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const IDS: [&str; 3] = ["-A", "-F", "#{pane_id}"];
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 
 /// Connects client `n` as an agent called `name`, started in `%pane`.
-fn joins(h: &mut Harness, n: u64, pane: u32, name: &str) -> OutboxReceiver {
+pub(super) fn joins(h: &mut Harness, n: u64, pane: u32, name: &str) -> OutboxReceiver {
     let rx = h.client(n, 80, 24);
     h.state
         .register_agent(ClientId(n), Some(pane), Some(name.to_owned()))
@@ -24,7 +24,7 @@ fn joins(h: &mut Harness, n: u64, pane: u32, name: &str) -> OutboxReceiver {
 /// `toml` run on [`two_sessions_with`], with agent 12 waiting in `%2` and
 /// agent 13 working in `%3`. The receivers are client 1's outbox and the
 /// agents'.
-fn two_agents(toml: &str) -> (Harness, OutboxReceiver, [OutboxReceiver; 2]) {
+pub(super) fn two_agents(toml: &str) -> (Harness, OutboxReceiver, [OutboxReceiver; 2]) {
     let (mut h, rx) = two_sessions_with(toml);
     let agents = [h.agent_in(12, 2, Waiting), h.agent_in(13, 3, Working)];
     (h, rx, agents)
@@ -52,18 +52,18 @@ fn selected_agent_left() -> (Harness, OutboxReceiver, [OutboxReceiver; 2]) {
 }
 
 /// The pane client 1 is looking at.
-fn active_pane(h: &Harness) -> PaneId {
+pub(super) fn active_pane(h: &Harness) -> PaneId {
     h.state.focus(ClientId(1)).unwrap().pane
 }
 
 /// Whether client 1 has a tree or a list on its screen.
-fn is_open(h: &Harness) -> bool {
+pub(super) fn is_open(h: &Harness) -> bool {
     h.state.clients[&ClientId(1)].boxes.shows_tree()
 }
 
 /// The lines on `screen`, which `count` of its body rows hold.
 #[track_caller]
-fn listed(screen: &Painted, count: usize) -> Vec<String> {
+pub(super) fn listed(screen: &Painted, count: usize) -> Vec<String> {
     let mut lines = body(screen);
     let rest = lines.split_off(count);
     assert!(rest.iter().all(String::is_empty), "{rest:?}");

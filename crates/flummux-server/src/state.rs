@@ -161,6 +161,10 @@ pub(crate) enum Effect {
         /// How many entries were dropped from the history.
         dropped: u64,
     },
+    /// Read the system's time zone on a blocking task for the view of what
+    /// agents did on this client's screen, then report back with
+    /// `StateMsg::ZoneRead`.
+    ReadZone(ClientId),
     /// Do this status bar work on a task of its own, reporting back with
     /// `StateMsg::Status`.
     Status(StatusWork),

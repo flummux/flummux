@@ -142,18 +142,19 @@ impl State {
     /// show now have the rows `listings`: those whose session changed or who
     /// need a full redraw, those a pane on show printed for, unless a tree
     /// covers it, and those whose tree lists or previews something that
-    /// changed.
+    /// changed, or shows what agents did when they have done more.
     fn clients_to_draw(&self, listings: &Listings) -> Vec<(ClientId, SessionId)> {
         let drawn_from = &self.trees_drawn_from;
         self.clients
             .iter()
             .filter_map(|(&id, client)| {
                 let session = self.sessions.get(&client.attached?)?;
-                let tree = self.tree_reads(id).map(|shown| {
-                    self.trees_stale
-                        || listings.get(&shown) != drawn_from.get(&shown)
-                        || self.preview_is_stale(id)
+                let stale = self.activity_is_stale(id).or_else(|| {
+                    let shown = self.tree_reads(id)?;
+                    let moved = listings.get(&shown) != drawn_from.get(&shown);
+                    Some(moved || self.preview_is_stale(id))
                 });
+                let tree = stale.map(|stale| self.trees_stale || stale);
                 let changed = session.dirty || tree.unwrap_or(session.printed);
                 (changed || client.needs_full).then_some((id, session.id))
             })
@@ -194,9 +195,10 @@ impl State {
         let (look, picker) = (self.config.look, self.config.picker);
         for (id, session) in wanted {
             let numbers = self.numbers_shown(id, session);
-            let tree = self
-                .tree_reads(id)
-                .and_then(|shown| self.refresh_tree(id, listings.get(&shown)?));
+            let tree = self.refresh_activity(id).or_else(|| {
+                let shown = self.tree_reads(id)?;
+                self.refresh_tree(id, listings.get(&shown)?)
+            });
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let bar = bar_of(&self.status, &self.config.status, session);
             let active = self.sessions.get(&session).map(|s| s.active);
