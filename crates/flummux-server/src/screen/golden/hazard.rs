@@ -2,9 +2,9 @@
 //! that could reach a named divergence from whatever state the feeds
 //! before it left, so the rule holds for corpus cases added later.
 //! The divergences a composed stream reaches through state alone, with no
-//! single feed to blame (X21, X23 at one row, X24), are not read here: the
-//! seeds that reach them are listed in `golden.rs` instead. X42 (a tab, or a
-//! tab back, with a wrap pending or in the last column) is not read either,
+//! single feed to blame (X21, X23 at one row, X24, X51), are not read here:
+//! the seeds that reach them are listed in `golden.rs` instead. X42 (a tab, or
+//! a tab back, with a wrap pending or in the last column) is not read either,
 //! although feeds of the cases `cbt`, `tbc`, `tab stops` and `tabs past the
 //! last stop` reach it by themselves in a composed stream's 20 columns:
 //! keeping them out would change every stream, so the seeds whose answer it

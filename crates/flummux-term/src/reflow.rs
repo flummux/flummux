@@ -6,11 +6,13 @@
 //! comes back onto the screen with it (X27). Rows that narrowing adds take
 //! the blank rows under the cursor before lines go into history, where
 //! alacritty pushes lines into history first (X46). A view scrolled back
-//! keeps the line at its top as far as the history allows (X26). The
-//! alternate screen is cut or padded instead; widening it moves a cursor
-//! waiting to wrap to the column after the character it is on, as reflow
-//! does (X30), unless a wide character widened from one column fills the row
-//! (X2).
+//! keeps the line at its top as far as the history allows (X26). The saved
+//! cursor goes with its character too, or to the top left when that left the
+//! screen, and never changes where lines go (X50). The alternate screen is
+//! cut or padded instead: its saved cursor keeps its row and stops at the
+//! last column. Widening it moves a cursor waiting to wrap to the column
+//! after the character it is on, as reflow does (X30), unless a wide
+//! character widened from one column fills the row (X2).
 //! Both keep the cursor's row on screen as rows go, pushing lines into
 //! history or pulling them back. Only lines that left the screen after it
 //! was last cleared, by ED 2, a reset or ED 0 from the top left (X41), come
@@ -28,13 +30,15 @@ mod columns;
 pub(crate) struct Screen<'a> {
     pub(crate) grid: &'a mut Grid,
     pub(crate) cursor: &'a mut CursorState,
-    /// The cursor a restore brings back.
-    pub(crate) saved: &'a mut CursorState,
+    /// The cursor a restore brings back, or `None` when nothing was saved.
+    pub(crate) saved: &'a mut Option<CursorState>,
     /// The lines above the screen; the alternate screen's is empty and
     /// keeps nothing.
     pub(crate) history: &'a mut History,
     /// Whether rows joined by a wrap are rejoined at the new width.
     pub(crate) reflow: bool,
+    /// Whether wrap mode is on, so a saved cursor's pending wrap counts.
+    pub(crate) wrap: bool,
 }
 
 /// Changes `screen` to `size`.
@@ -79,7 +83,9 @@ fn grow_rows(screen: &mut Screen<'_>, rows: u16) {
     history.set_offset(history.offset().saturating_sub(pulled));
     let pulled = u16::try_from(pulled).unwrap_or(u16::MAX);
     screen.cursor.row += pulled;
-    screen.saved.row += pulled;
+    if let Some(saved) = screen.saved {
+        saved.row += pulled;
+    }
 }
 
 /// Removes rows. When the cursor would fall off the bottom, the top rows
@@ -109,7 +115,9 @@ fn shrink_rows(screen: &mut Screen<'_>, rows: u16) {
     }
     grid.set_rows(kept, grid.cols());
     cursor.row = cursor.row.min(rows - 1);
-    saved.row = saved.row.saturating_sub(lifted).min(rows - 1);
+    if let Some(saved) = saved {
+        saved.row = saved.row.saturating_sub(lifted).min(rows - 1);
+    }
 }
 
 /// A cell during reflow, with the row ends it carries: the end of a row

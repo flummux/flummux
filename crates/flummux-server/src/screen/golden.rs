@@ -369,6 +369,9 @@ const NO_FILE: &[&str] = &[
     // X47: SGR 5 and 6 set blink; the oracle ignored them.
     "sgr 5",
     "sgr 6",
+    // X50: widening puts a saved cursor waiting to wrap on the column after its
+    // character; the oracle kept the wrap.
+    "a saved cursor with a wrap pending",
 ];
 
 /// Runs `case`, which has no golden file, once per seed in `splits`, fed in
@@ -442,10 +445,13 @@ fn composed_file(seed: u64) -> String {
 /// - X24 (0): the stream saves the cursor, a row shrink lifts rows into
 ///   history, and a later restore lands on the row the saved line moved to;
 ///   the oracle kept the saved row and only clamped it.
+/// - X51 (22 and 33): with nothing saved, a restore after rows came back from
+///   history goes to the top left; the oracle had moved that place down with
+///   the lines.
 /// - X42 (the rest): they tab, or tab back, with a wrap pending or in the
 ///   last column; the oracle wrapped, kept the wrap or put a tab character in
 ///   the cell.
-const NO_FILE_COMPOSED: &[u64] = &[25, 48, 54, 0, 3, 9, 10, 29, 34, 35, 49];
+const NO_FILE_COMPOSED: &[u64] = &[25, 48, 54, 0, 22, 33, 3, 9, 10, 29, 34, 35, 49];
 
 /// Checks every composed stream, each split by its own seed and fed in
 /// turns of `budget` cells.

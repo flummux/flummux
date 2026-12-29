@@ -614,9 +614,9 @@ mod tests {
         }
     }
 
-    /// Widening leaves the wrap of a saved cursor pending, in what is then
-    /// the middle of the row. As in tmux, what is right of the character it
-    /// was printed after is still erased and moved, and that character stays.
+    /// Widening puts a cursor saved with a wrap pending on the column after
+    /// its character (X50). As in tmux, what is right of that character is
+    /// still erased and moved, and the character stays.
     #[test]
     fn x42_a_wrap_restored_after_widening_acts_on_what_is_right_of_it() {
         for (seq, row) in [
