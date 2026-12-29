@@ -1,6 +1,7 @@
 //! What agents did, kept in memory within fixed bounds: each command and how
 //! it went, one that needs a confirmation as one entry that is replaced when
-//! the confirmation is over, and agents coming and going. An entry holds ids, kinds, the
+//! the confirmation is over, how a question ended, and agents coming and
+//! going. An entry holds ids, kinds, the
 //! agent's label and the server's own words, never what an agent sent: a
 //! failure is kept without its error, since errors quote.
 
@@ -35,6 +36,11 @@ pub(crate) enum AgentEvent {
         target: Option<CommandTarget>,
         /// How it went.
         result: EntryResult,
+    },
+    /// A question it asked was over.
+    QuestionEnded {
+        /// How, in the server's own words, never the answer.
+        how: String,
     },
 }
 

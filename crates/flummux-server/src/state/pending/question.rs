@@ -29,6 +29,7 @@ use crate::command::{
 use crate::floating::{Asker, Ending, Float, Opener, Question};
 use crate::model::{AgentId, ClientId, PaneId};
 use crate::state::State;
+use crate::state::agent_history::AgentEvent;
 use crate::state::authorize::Confirmed;
 use crate::state::reload::SERVER_EXITED;
 
@@ -96,9 +97,21 @@ impl Awaiting for QuestionCall {
     }
 }
 
+/// How a question that was over before it could show ended, in words.
+fn over_text(end: &PromptEnd) -> &'static str {
+    match end {
+        PromptEnd::Withdrawn => "withdrawn",
+        PromptEnd::PaneVisible => "its pane is visible",
+        PromptEnd::CannotShow => "too long",
+        PromptEnd::TooMany => "too many questions",
+        PromptEnd::NoClient => "no client attached",
+        _ => "ended",
+    }
+}
+
 impl OpenQuestion {
     /// Takes down its box, or the prompt that asks the person to allow it, if
-    /// one is up, and logs that it ended as `how`.
+    /// one is up, and logs and notes that it ended as `how`.
     fn take_down(&self, state: &mut State, how: &dyn fmt::Display) {
         match self.stage {
             Stage::Confirming => state.withdraw_confirmation(self.number),
@@ -107,22 +120,36 @@ impl OpenQuestion {
                 float.opener == Opener::Question(self.number)
             }),
         }
-        self.log_ended(how);
-    }
-
-    /// Logs that it ended as `how`, which must not hold the answer.
-    fn log_ended(&self, how: &dyn fmt::Display) {
-        tracing::info!(
-            agent = self.asking.actor.agent().map(tracing::field::display),
-            id = %self.asking.id,
-            client = self.shown_on().map(tracing::field::display),
-            how = %how,
-            "question ended"
-        );
+        state.end_question(self, how);
     }
 }
 
 impl State {
+    /// Logs that `question` ended as `how`, which must not hold the answer,
+    /// and notes it in the history. One the person is still to allow has the
+    /// entry of its confirmation there, and gets no other.
+    fn end_question(&mut self, question: &OpenQuestion, how: &dyn fmt::Display) {
+        let agent = question.asking.actor.agent();
+        tracing::info!(
+            agent = agent.map(tracing::field::display),
+            id = %question.asking.id,
+            client = question.shown_on().map(tracing::field::display),
+            how = %how,
+            "question ended"
+        );
+        if question.stage != Stage::Confirming {
+            let how = how.to_string();
+            self.note_agent(agent, AgentEvent::QuestionEnded { how });
+        }
+    }
+
+    /// Notes in the history that a question of `actor`'s was over as `end`
+    /// before it could wait.
+    fn note_over(&mut self, actor: &Actor, end: &PromptEnd) {
+        let how = over_text(end).to_owned();
+        self.note_agent(actor.agent(), AgentEvent::QuestionEnded { how });
+    }
+
     /// Whether `actor` has a question `id` that has not ended, one the person
     /// is still asked to allow included, or whose result is kept.
     pub(crate) fn has_question(&self, actor: &Actor, id: &str) -> bool {
@@ -186,6 +213,7 @@ impl State {
     /// `until`. [`State::ask_next_question`] shows it.
     pub(crate) fn ask_question(&mut self, asking: Asking, until: Option<Instant>) -> Waited {
         if let Some(end) = self.cannot_wait(&asking) {
+            self.note_over(&asking.actor, &end);
             return Err(reply_of(Ok(end)));
         }
         let number = self.questions.open(asking, Stage::Waiting);
@@ -203,6 +231,7 @@ impl State {
     ) -> Waited {
         let actor = asking.actor;
         if let Some(end) = self.question_over_already(&actor, &asking.id, &asking.asks) {
+            self.note_over(&actor, &end);
             return Err(reply_of(Ok(end)));
         }
         let Some(client) = self.client_of(&actor) else {
@@ -227,7 +256,10 @@ impl State {
             return;
         };
         let over = match allowed {
-            Ok(_) => self.cannot_wait(&question.asking).map(Ok),
+            Ok(_) => self
+                .cannot_wait(&question.asking)
+                .inspect(|end| self.note_over(&question.asking.actor, end))
+                .map(Ok),
             Err(why) => Some(Err(why)),
         };
         if let Some(result) = over {
@@ -330,7 +362,7 @@ impl State {
     pub(crate) fn ask_next_question(&mut self) {
         while self.has_waiting_question() {
             let Some(client) = self.most_recent_client() else {
-                self.end_waiting_question(PromptEnd::NoClient, "no client attached");
+                self.end_waiting_question(PromptEnd::NoClient);
                 continue;
             };
             let in_gap = self
@@ -379,7 +411,7 @@ impl State {
         let Some(question) = self.questions.take(|q| q.number == number) else {
             return;
         };
-        question.log_ended(&ending);
+        self.end_question(&question, &ending);
         let result = match ending {
             Ending::Chosen(answer) => Ok(PromptEnd::Answered {
                 chosen: answer.chosen,
@@ -464,10 +496,10 @@ impl State {
         seat.withdrawn.len() < known
     }
 
-    /// Ends the oldest question waiting its turn as `end`, logged as `how`.
-    fn end_waiting_question(&mut self, end: PromptEnd, how: &str) {
+    /// Ends the oldest question waiting its turn as `end`.
+    fn end_waiting_question(&mut self, end: PromptEnd) {
         if let Some(question) = self.questions.take(|q| q.stage == Stage::Waiting) {
-            question.log_ended(&how);
+            self.end_question(&question, &over_text(&end));
             self.settle_question(question, Ok(end));
         }
     }
@@ -482,11 +514,11 @@ impl State {
         let (number, lasts, actor) = (waiting.number, waiting.asking.lasts, waiting.asking.actor);
         let question = Question::new(&waiting.asking.asks);
         if self.sees_asker(client, &actor) {
-            self.end_waiting_question(PromptEnd::PaneVisible, "its pane is visible");
+            self.end_waiting_question(PromptEnd::PaneVisible);
             return;
         }
         let Ok(question) = question else {
-            self.end_waiting_question(PromptEnd::CannotShow, "too long");
+            self.end_waiting_question(PromptEnd::CannotShow);
             return;
         };
         if let Some(waiting) = self.questions.find_mut(|q| q.number == number) {

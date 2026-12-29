@@ -2,6 +2,7 @@
 //! answered once however it ends, and taken down with whatever it was for.
 
 mod gap;
+mod history;
 mod outlive;
 mod summary;
 mod visible;
