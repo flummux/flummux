@@ -5,8 +5,6 @@
 //! but CHT cancels a pending wrap. Tab counts are clamped to the columns
 //! before looping.
 
-use flummux_protocol::CellWidth;
-
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::terminal::{CursorState, Emulator};
@@ -59,10 +57,7 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
 /// pending and wrap mode is on. In the last column that is past the end of the
 /// row, so, as in tmux and not in alacritty, they leave the row alone (X42).
 /// BS and CUB step back from there, so one step from a full row lands on the
-/// last column. A cursor restored after the pane was widened can have a wrap
-/// pending left of the last column: they then start right of the character
-/// printed there, which for a wide character printed in one column is after
-/// its spacer (X2).
+/// last column.
 ///
 /// With wrap mode off the cursor is on the cell it last printed, which the
 /// next character overwrites. Unlike in tmux, the wrap mode in force now
@@ -70,16 +65,9 @@ pub(crate) fn restore_modes(emu: &mut Emulator) {
 /// cursor brings back counts.
 pub(crate) fn effective_col(emu: &Emulator) -> u16 {
     let CursorState {
-        row,
-        col,
-        pending_wrap,
+        col, pending_wrap, ..
     } = emu.cursor;
-    if !pending_wrap || !emu.dec.wrap {
-        return col;
-    }
-    let next = emu.grid.cell(row, col + 1);
-    let on_wide = next.is_some_and(|cell| cell.width == CellWidth::WideSpacer);
-    col + 1 + u16::from(on_wide)
+    col + u16::from(pending_wrap && emu.dec.wrap)
 }
 
 /// BS: one column left of the [effective column](effective_col), stopping at
@@ -360,9 +348,9 @@ mod tests {
         assert_eq!(rows(&t), ["\t       \t  x", "z          y"]);
     }
 
-    /// Widening leaves the wrap of a saved cursor pending, in what is then
-    /// the middle of the row. As in tmux, HT and CBT count from the column
-    /// after it, and the next character stays on the row.
+    /// Widening puts a cursor saved with a wrap pending on the column after
+    /// its character (X50). As in tmux, HT and CBT count from there, and the
+    /// next character stays on the row.
     #[test]
     fn x42_a_tab_from_a_wrap_restored_after_widening_cancels_it() {
         for (cols, before, after, row) in [

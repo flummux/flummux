@@ -35,7 +35,7 @@ const LIMITS: [usize; 5] = [0, 1, 3, 10, 40];
 
 /// Output a program might write to a `cols` x `rows` screen: lines, wide
 /// characters that land on row ends and leave padding, coloured blanks,
-/// cursor moves, inserted and scrolled lines and erased line ends.
+/// cursor moves that save the cursor, inserted and scrolled lines and erased line ends.
 fn output(rng: &mut Rng, cols: usize, rows: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     for _ in 0..rng.range(0, 120) {
@@ -52,7 +52,7 @@ fn output(rng: &mut Rng, cols: usize, rows: usize) -> Vec<u8> {
             9 => bytes.extend_from_slice(b"\x1b[44m \x1b[0m"),
             10 => {
                 let (row, col) = (rng.range(1, rows), rng.range(1, cols));
-                bytes.extend_from_slice(format!("\x1b[{row};{col}H").as_bytes());
+                bytes.extend_from_slice(format!("\x1b[{row};{col}H\x1b7").as_bytes());
             }
             11 => bytes.extend_from_slice(b"\x1b[L"),
             12 => bytes.extend_from_slice(b"\x1b[T"),
@@ -102,6 +102,7 @@ fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
         saved: &mut saved,
         history: &mut history,
         reflow: true,
+        wrap: emu.dec.wrap,
     };
     prepare(&mut screen, to, top)
 }
@@ -134,6 +135,7 @@ fn skipping_lines_the_limit_drops_changes_nothing() {
         assert_eq!(a, b, "rows, case {case}");
         assert_eq!(bounded.cursor, reference.cursor, "cursor, case {case}");
         assert_eq!(bounded.offset, reference.offset, "offset, case {case}");
+        assert_eq!(bounded.restored, reference.restored, "saved, case {case}");
     }
     assert!(
         skipped * 5 >= cases,

@@ -137,12 +137,12 @@ fn x46_a_cursor_pushed_off_the_top_keeps_its_column_in_the_split_line() {
     assert_eq!(at(&t), (0, 1));
 }
 
-/// A width change keeps the saved cursor's row, whatever moves (#138).
+/// X50: the saved cursor goes down with its row, as the cursor does.
 #[test]
-fn x46_the_saved_cursor_keeps_its_row_when_blank_rows_make_room() {
+fn x50_the_saved_cursor_moves_down_when_blank_rows_make_room() {
     let mut t = term(10, 4, b"0123456789\r\n$ \x1b7");
     t.resize(Size::new(5, 4));
     assert_eq!(at(&t), (2, 2));
     t.feed(b"\x1b8");
-    assert_eq!(at(&t), (1, 2));
+    assert_eq!(at(&t), (2, 2));
 }

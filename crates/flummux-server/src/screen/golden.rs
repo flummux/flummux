@@ -369,6 +369,9 @@ const NO_FILE: &[&str] = &[
     // X47: SGR 5 and 6 set blink; the oracle ignored them.
     "sgr 5",
     "sgr 6",
+    // X50: widening puts a saved cursor waiting to wrap on the column after its
+    // character; the oracle kept the wrap.
+    "a saved cursor with a wrap pending",
 ];
 
 /// Runs `case`, which has no golden file, once per seed in `splits`, fed in

@@ -6,7 +6,10 @@
 //! comes back onto the screen with it (X27). Rows that narrowing adds take
 //! the blank rows under the cursor before lines go into history, where
 //! alacritty pushes lines into history first (X46). A view scrolled back
-//! keeps the line at its top as far as the history allows (X26). The
+//! keeps the line at its top as far as the history allows (X26). The saved
+//! cursor goes with its character too, or to the top left when that left the
+//! screen, and never changes where lines go (X50). On the alternate screen,
+//! which is cut, it keeps its row and stops at the last column. The
 //! alternate screen is cut or padded instead; widening it moves a cursor
 //! waiting to wrap to the column after the character it is on, as reflow
 //! does (X30), unless a wide character widened from one column fills the row
@@ -35,6 +38,8 @@ pub(crate) struct Screen<'a> {
     pub(crate) history: &'a mut History,
     /// Whether rows joined by a wrap are rejoined at the new width.
     pub(crate) reflow: bool,
+    /// Whether wrap mode is on, so a saved cursor's pending wrap counts.
+    pub(crate) wrap: bool,
 }
 
 /// Changes `screen` to `size`.

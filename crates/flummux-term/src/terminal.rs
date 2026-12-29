@@ -273,9 +273,10 @@ impl Emulator {
             saved: &mut self.saved.cursor,
             history: shown,
             reflow: !alt,
+            wrap: self.dec.wrap,
         };
         reflow::resize(&mut screen, size);
-        self.stash.resize(size, hidden, alt);
+        self.stash.resize(size, hidden, alt, self.dec.wrap);
         resize_tabs(&mut self.tabs, size.cols);
         self.region = Region::full(size.rows);
     }
@@ -404,13 +405,15 @@ impl Terminal {
     /// cleared, by ED 2, a reset or ED 0 from the top left (X41), come back;
     /// the lines in history by then stay there, and blank rows at the bottom
     /// fill the screen (X39).
-    /// When the rows change, a saved cursor moves with its row too; a width
-    /// change keeps its row and clamps only its column. A view scrolled back
-    /// keeps the line at its top on its top row as far as the history allows
-    /// (X26): it shows the oldest line kept if that line is dropped, and the
-    /// live screen when too few rows are left under it. A new size ends a
-    /// freeze of the view; a resize to the size it already has changes
-    /// nothing, so it leaves one open.
+    /// When the rows change, a saved cursor moves with its row too. When the
+    /// width changes it goes with its character, or to the top left when that
+    /// left the screen, and never changes where lines go (X50); on the
+    /// alternate screen, which is cut, it keeps its row and stops at the last
+    /// column. A view scrolled back keeps the line at its top on its top row
+    /// as far as the history allows (X26): it shows the oldest line kept if
+    /// that line is dropped, and the live screen when too few rows are left
+    /// under it. A new size ends a freeze of the view; a resize to the size it
+    /// already has changes nothing, so it leaves one open.
     ///
     /// Wide characters are kept in a screen of one column, each in a single
     /// cell, and get their second column back when the screen widens (X2).

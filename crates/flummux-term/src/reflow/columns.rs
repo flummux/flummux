@@ -11,7 +11,10 @@
 //! cursor's line onto the newest line of history, the cursor follows its
 //! character there and that line comes back onto the screen (X27). A view
 //! scrolled back keeps the row holding the first cell of its top row on
-//! top, as far as the history allows (X26). Lines in history when the
+//! top, as far as the history allows (X26). The saved cursor goes with its
+//! character too, or to the top left when that left the screen (X50); it
+//! never changes where lines go. On the alternate screen, which is cut, it
+//! keeps its row and stops at the last column. Lines in history when the
 //! screen was last cleared stay there: blank rows at the bottom make up for
 //! the rows a join frees (X39). Narrowing puts the rows it adds on the blank
 //! rows under the cursor, and only then pushes lines into history (X46).
@@ -52,6 +55,11 @@ struct Width {
     /// The first cell of the view's top row (X26), or `None` when the view
     /// is on the live screen.
     top: Option<Mark>,
+    /// The cell of the saved cursor (X50), or the one after it when a wrap
+    /// is pending and wrap mode is on. `None` when nothing was saved.
+    saved: Option<Mark>,
+    /// The new saved cursor, once the lines have moved.
+    restored: Option<CursorState>,
     /// The most lines of history kept.
     limit: usize,
     /// The input line after the settled ones: the first that may come onto
@@ -77,19 +85,33 @@ impl Width {
 
     /// The cells followed while lines move.
     fn marks(&mut self) -> impl Iterator<Item = &mut Mark> {
-        self.top.iter_mut()
+        self.top.iter_mut().chain(&mut self.saved)
     }
 
     /// Sets the new offset once the lines are `out_len` rows, after the
     /// oldest `drained` went: the row holding the view's top cell is on
     /// top, the oldest row kept when that row went, or the live screen when
     /// too few rows are left under it. A view at the live bottom stays
-    /// there.
+    /// there. Sets the new saved cursor too: in the cell it was followed to,
+    /// or at the top left when that is not on the screen. Just past the last
+    /// column it waits there to wrap, on blank space too; further right it
+    /// only stops there.
     fn settle_marks(&mut self, out_len: usize, drained: usize) {
         let history_len = out_len - self.rows;
         self.offset = self.top.map_or(0, |top| {
             let row = top.output_cell().map_or(0, |(row, _)| row);
             history_len.saturating_sub(row.saturating_sub(drained))
+        });
+        self.restored = self.saved.map(|saved| {
+            let on_screen = saved.output_cell().and_then(|(row, col)| {
+                let row = row.checked_sub(drained + history_len)?;
+                Some((row.min(self.rows - 1), col))
+            });
+            on_screen.map_or_else(CursorState::default, |(row, col)| CursorState {
+                row: to_u16(row),
+                col: to_u16(col.min(self.cols - 1)),
+                pending_wrap: col == self.cols,
+            })
         });
     }
 
@@ -178,16 +200,13 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
     screen.history.settle(state.floor);
     screen.grid.set_rows(lines.collect(), cols);
     *screen.cursor = cursor_state(state.cursor);
-    let last_col = cols - 1;
-    if let Some(saved) = screen.saved {
-        saved.col = saved.col.min(last_col);
-    }
+    *screen.saved = state.restored;
 }
 
 /// Takes `screen`'s history and grid as lines of slots, with what changing
 /// them to `cols` columns works on, the view's top on line `top`. On the way
 /// to one column wide characters lose their spacers first, and on the way
-/// from it they get them back (X2). The cursor stays on its character, and
+/// from it they get them back (X2). The cursors stay on their characters, and
 /// one waiting to wrap after a wide character waits after its spacer.
 fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Vec<Vec<Slot>>) {
     let rows = usize::from(screen.grid.rows());
@@ -198,8 +217,10 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
         .map(slots)
         .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
-    let cursor_line = lines.len() - rows + usize::from(screen.cursor.row);
+    let screen_start = lines.len() - rows;
+    let cursor_line = screen_start + usize::from(screen.cursor.row);
     let cursor_col = character_col(&lines[cursor_line], *screen.cursor, cols);
+    let saved = saved_mark(screen, &lines[screen_start..], screen_start, cols);
     if cols < 2 {
         lines.iter_mut().for_each(drop_spacers);
     } else if screen.grid.cols() < 2 {
@@ -216,6 +237,8 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
         },
         offset: 0,
         top: top.map(|line| Mark::Ahead { line, col: 0 }),
+        saved,
+        restored: None,
         limit: screen.history.limit(),
         settled,
         floor: 0,
@@ -224,10 +247,31 @@ fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Ve
     (state, lines)
 }
 
+/// Where to follow `screen`'s saved cursor from. `shown` are the screen's
+/// lines before their spacers change for `cols` columns, the first of them
+/// input line `start`. A wrap pending with wrap mode on puts it on the column
+/// after its character, so it moves with what it would print next.
+fn saved_mark(screen: &Screen<'_>, shown: &[Vec<Slot>], start: usize, cols: u16) -> Option<Mark> {
+    screen.saved.map(|at| {
+        let row = usize::from(at.row);
+        let mut col = character_col(&shown[row], at, cols);
+        if !screen.reflow {
+            col = col.min(usize::from(cols) - 1);
+        }
+        col += usize::from(at.pending_wrap && screen.wrap);
+        let line = start + row;
+        Mark::Ahead { line, col }
+    })
+}
+
+fn to_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
 fn cursor_state(point: Point) -> CursorState {
     CursorState {
         row: u16::try_from(point.row.max(0)).unwrap_or(u16::MAX),
-        col: u16::try_from(point.col).unwrap_or(u16::MAX),
+        col: to_u16(point.col),
         pending_wrap: point.pending_wrap,
     }
 }
