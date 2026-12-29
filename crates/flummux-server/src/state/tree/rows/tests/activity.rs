@@ -411,3 +411,40 @@ fn the_smallest_screen_scrolls_to_the_end() {
     h.resize(1, Size::new(11, 3)).unwrap();
     assert!(!is_open(&h));
 }
+
+#[test]
+fn d_shows_only_what_was_denied_or_refused_and_keeps_the_place() {
+    let (mut h, mut rx, _agents, mut screen) = after("", b"ad");
+    assert_eq!(listed(&screen, 1), ["nothing was denied or refused"]);
+    assert!(
+        screen
+            .row_text(0)
+            .contains(" agent activity in %2, denied only ")
+    );
+    assert!(screen.row_text(23).contains(" d everything, q back "));
+    for n in 100..160 {
+        let refused = n % 2 == 0;
+        let result = if refused {
+            EntryResult::Refused
+        } else {
+            EntryResult::Allowed
+        };
+        split(&mut h, 0, n, result);
+    }
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%158");
+    assert!(
+        body(&screen)
+            .iter()
+            .all(|line| line.ends_with("refused by the user"))
+    );
+    h.input(1, b"djjjj");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%155");
+    h.input(1, b"d");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%154", "the next older one that is shown");
+    h.input(1, b"d");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(top_of(&screen), "%155");
+}

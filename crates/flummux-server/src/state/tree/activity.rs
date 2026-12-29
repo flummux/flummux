@@ -17,10 +17,14 @@ use crate::model::{ClientId, PaneId};
 use crate::render::{Panel, line_cells};
 use crate::state::{AgentHistory, Effect, State};
 
-/// The footer on the view's frame.
+/// The footer on the view's frame while it shows everything.
 const FOOTER: &str = "d denied only, q back";
+/// The footer while it shows only what was denied or refused.
+const REFUSED_FOOTER: &str = "d everything, q back";
 /// What the view says when it has no entry to show.
 const NOTHING_KEPT: &str = "no agent activity is kept for this pane";
+/// What it says when nothing was denied or refused, and it shows only that.
+const NOTHING_REFUSED: &str = "nothing was denied or refused";
 
 /// Makes every line of a view.
 type MakeLines<'a> = &'a dyn Fn(&ActivityView) -> Vec<ActivityLine>;
@@ -116,8 +120,13 @@ impl State {
             let style = Style::DEFAULT;
             line_cells("", vec![Span { style, text }], size.cols, false)
         });
-        let title = format!("agent activity in {}", view.pane);
-        Some(panel.with_labels(&title, FOOTER).with_body(body.collect()))
+        let (only, footer) = if view.refused {
+            (", denied only", REFUSED_FOOTER)
+        } else {
+            ("", FOOTER)
+        };
+        let title = format!("agent activity in {}{only}", view.pane);
+        Some(panel.with_labels(&title, footer).with_body(body.collect()))
     }
 }
 
@@ -127,7 +136,7 @@ impl State {
 /// takes as many columns as any other.
 fn activity_lines(history: &AgentHistory, view: &ActivityView, cols: u16) -> Vec<ActivityLine> {
     let zone = view.zone.clone().unwrap_or_default();
-    let rows = history.pane_activity(view.pane, false).into_iter();
+    let rows = history.pane_activity(view.pane, view.refused).into_iter();
     let mut entries: Vec<(u64, String)> = rows
         .map(|(serial, row)| {
             let time = zone.date_and_time(row.time);
@@ -135,7 +144,12 @@ fn activity_lines(history: &AgentHistory, view: &ActivityView, cols: u16) -> Vec
         })
         .collect();
     if entries.is_empty() {
-        entries.push((0, NOTHING_KEPT.to_owned()));
+        let nothing = if view.refused {
+            NOTHING_REFUSED
+        } else {
+            NOTHING_KEPT
+        };
+        entries.push((0, nothing.to_owned()));
     }
     entries.extend(dropped_line(history.dropped()).map(|line| (0, line)));
     lines(entries, cols)

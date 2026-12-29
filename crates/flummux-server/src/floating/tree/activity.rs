@@ -3,7 +3,7 @@
 
 use super::{Action, Move, Press, action};
 use crate::floating::BoxMouse;
-use crate::keys::Key;
+use crate::keys::{Key, KeyCode, Mods};
 use crate::local_time::Zone;
 use crate::model::PaneId;
 use crate::render::{Wrap, wrap};
@@ -19,6 +19,8 @@ pub(crate) struct ActivityView {
     pub(crate) pane: PaneId,
     /// The time zone its times are written in; `None` until it has been read.
     pub(crate) zone: Option<Zone>,
+    /// Whether it shows only what was denied or refused.
+    pub(crate) refused: bool,
     /// What [`AgentHistory::changes`](crate::state::AgentHistory::changes) was
     /// when the view was last drawn.
     pub(crate) drawn: u64,
@@ -33,6 +35,7 @@ impl ActivityView {
         ActivityView {
             pane,
             zone: None,
+            refused: false,
             drawn: 0,
             place: None,
         }
@@ -40,7 +43,8 @@ impl ActivityView {
 
     /// Acts on `key`, typed into the view in a body of `rows` rows. `lines`
     /// makes every line of the view; it is called only to scroll, since an
-    /// agent's entries can be many.
+    /// agent's entries can be many. Changing what the view shows leaves its
+    /// place alone, so that changing it back shows what was there.
     pub(crate) fn press(
         &mut self,
         key: Key,
@@ -48,6 +52,10 @@ impl ActivityView {
         lines: impl FnOnce(&ActivityView) -> Vec<ActivityLine>,
     ) -> Press {
         match action(key) {
+            _ if key.code == KeyCode::Char('d') && key.mods == Mods::default() => {
+                self.refused = !self.refused;
+                Press::Redraw
+            }
             Some(Action::Quit) => Press::Quit,
             Some(Action::Move(to)) => self.scroll(to, rows, &lines(self)),
             _ => Press::Ignored,
