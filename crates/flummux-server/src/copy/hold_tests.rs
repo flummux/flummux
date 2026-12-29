@@ -3,7 +3,7 @@
 use flummux_config::ModeKeys::{self, Emacs, Vi};
 
 use super::tests::{PERSON, copy_of, ctx};
-use super::{AtCell, CopyAction, CopyMode, Pos};
+use super::{AtCell, CopyAction, CopyMode, Pos, RectChange};
 
 const KEYS: [ModeKeys; 2] = [Vi, Emacs];
 const TEXT: &[u8] = b"abcdefghij\r\nklmnopqrst\r\nuvwxyz\r\n0123456789";
@@ -220,5 +220,42 @@ fn the_end_a_selection_began_at_is_remembered_through_a_drag() {
         dragged(&mut c, keys, at(0, 2), at(0, 4));
         let ends = dragged(&mut c, keys, at(0, 5), at(1, 8));
         assert_eq!(ends, (at(0, 6), at(1, 8)), "{keys:?}");
+    }
+}
+
+#[test]
+fn selected_lines_keep_their_newline_when_their_start_is_dragged() {
+    for (keys, end) in [(Vi, "\n"), (Emacs, "")] {
+        let mut c = copy_after(TEXT, keys, at(1, 4), &["select-line"]);
+        for (press, to, text) in [
+            (at(1, 0), at(1, 4), "opqrst"),
+            (at(1, 4), at(0, 8), "ij\nklmnopqrst"),
+        ] {
+            dragged(&mut c, keys, press, to);
+            let copied = c.selection_text(keys, usize::MAX);
+            assert_eq!(copied, format!("{text}{end}"), "{keys:?}");
+        }
+    }
+}
+
+#[test]
+fn a_rectangle_turned_off_past_the_text_copies_the_newline_under_vi_keys() {
+    for (keys, end) in [(Vi, "\n"), (Emacs, "")] {
+        let k = ctx(4, keys);
+        let mut c = copy_after(TEXT, keys, at(0, 0), &["rectangle-on"]);
+        dragged(&mut c, keys, at(2, 9), at(1, 0));
+        c.act(CopyAction::Rect(RectChange::Off), 1, &k, PERSON);
+        let copied = c.selection_text(keys, usize::MAX);
+        assert_eq!(copied, format!("klmnopqrst\nuvwxyz{end}"), "{keys:?}");
+    }
+}
+
+#[test]
+fn the_newline_of_a_blank_last_line_stays_too() {
+    for (keys, text) in [(Vi, "wo\n\n"), (Emacs, "wo\n")] {
+        let steps = ["select-line", "cursor-down"];
+        let mut c = copy_after(b"one\r\ntwo\r\n\r\nend", keys, at(1, 0), &steps);
+        dragged(&mut c, keys, at(1, 0), at(1, 1));
+        assert_eq!(c.selection_text(keys, usize::MAX), text, "{keys:?}");
     }
 }

@@ -77,7 +77,9 @@ fn shows_as_space(cell: &Cell) -> bool {
 
 impl CopyMode {
     /// The selected text under `keys`, built only until it is longer than
-    /// `limit` bytes; empty with no selection.
+    /// `limit` bytes; empty with no selection. As in tmux, under vi keys a
+    /// selection by character that ends past its line's text ends with a
+    /// newline, unless that newline is all there is.
     pub(crate) fn selection_text(&self, keys: ModeKeys, limit: usize) -> String {
         let Some(span) = self.span(keys) else {
             return String::new();
@@ -90,6 +92,10 @@ impl CopyMode {
                     col: span.end_col(),
                 };
                 self.push_range(&mut text, span.start, end);
+                let past_text = span.end.col >= self.row_end(span.end.line);
+                if keys == ModeKeys::Vi && past_text && !text.out.is_empty() {
+                    text.push('\n');
+                }
             }
             Shape::Lines => {
                 self.push_lines(&mut text, span.start.line, span.end.line);
