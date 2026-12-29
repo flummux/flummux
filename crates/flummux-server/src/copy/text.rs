@@ -92,7 +92,8 @@ impl CopyMode {
                     col: span.end_col(),
                 };
                 self.push_range(&mut text, span.start, end);
-                let past_text = span.end.col >= self.row_end(span.end.line);
+                let past_text = !self.lines.wraps(span.end.line)
+                    && span.end.col >= self.text_len(span.end.line);
                 if keys == ModeKeys::Vi && past_text && !text.out.is_empty() {
                     text.push('\n');
                 }

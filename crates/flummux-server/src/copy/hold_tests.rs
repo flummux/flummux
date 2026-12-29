@@ -251,6 +251,21 @@ fn a_rectangle_turned_off_past_the_text_copies_the_newline_under_vi_keys() {
 }
 
 #[test]
+fn a_rectangle_turned_off_at_the_edge_of_a_wrapped_row_copies_no_newline() {
+    let output = b"aaaa bbbbbbbbbbbbbbbbbbbbcccc";
+    for keys in KEYS {
+        let mut c = selected(output, keys, &["rectangle-on"], at(0, 0), at(0, 20));
+        assert_eq!(c.cursor(), at(0, 20), "{keys:?}");
+        for step in ["other-end", "rectangle-off"] {
+            let action = CopyAction::from_name(step).unwrap();
+            c.act(action, 1, &ctx(4, keys), PERSON);
+        }
+        let copied = c.selection_text(keys, usize::MAX);
+        assert_eq!(copied, "aaaa bbbbbbbbbbbbbbb", "{keys:?}");
+    }
+}
+
+#[test]
 fn the_newline_of_a_blank_last_line_stays_too() {
     for (keys, text) in [(Vi, "wo\n\n"), (Emacs, "wo\n")] {
         let steps = ["select-line", "cursor-down"];
