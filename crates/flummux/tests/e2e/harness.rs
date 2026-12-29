@@ -503,6 +503,10 @@ pub(crate) struct Terminal {
 
 impl Terminal {
     /// Reads until the output so far contains `needle`.
+    ///
+    /// The client draws only the cells that change, so text drawn over blanks
+    /// that were already there comes a word at a time, with cursor moves in
+    /// between. Wait for such text with [`Terminal::read_until_screen`].
     pub(crate) async fn read_until(&mut self, needle: &str) {
         self.read_until_from(0, needle).await;
     }
