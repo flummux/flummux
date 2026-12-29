@@ -252,6 +252,7 @@ async fn cli_commands_on_a_client_fail_without_an_attached_one() {
     for line in [
         &["display-message", "hello"][..],
         &["display-panes"],
+        &["next-agent"],
         &["choose-tree"],
     ] {
         let (rig, _viewer, _pane, mut cli) = solo().await;
