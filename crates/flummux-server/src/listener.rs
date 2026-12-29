@@ -3,6 +3,7 @@
 
 use std::fs::{File, OpenOptions, Permissions};
 use std::io;
+use std::os::fd::AsFd;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,6 +12,7 @@ use flummux_protocol::{
     ClientMessage, CodecError, HandshakeError, SERVER_VAR, SocketError, SocketPaths,
     ensure_private_dir, read_message, server_handshake, server_var, write_message,
 };
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -53,6 +55,9 @@ pub struct ServeOptions {
     pub config: ServerConfig,
     /// What `config` came from, and what `source-file` loads with.
     pub loader: ConfigLoader,
+    /// Whether stdin is a pipe that the client that started this server
+    /// closes once it is connected to a server, this one or another.
+    pub starter_on_stdin: bool,
 }
 
 impl ServeOptions {
@@ -68,6 +73,7 @@ impl ServeOptions {
             paths,
             config,
             loader,
+            starter_on_stdin: false,
         })
     }
 }
@@ -79,6 +85,9 @@ pub enum ServeOutcome {
     Finished,
     /// Another server holds the lock for these paths; nothing was changed.
     AlreadyRunning,
+    /// The client that started this server needs it no more; nothing was
+    /// served.
+    NotNeeded,
 }
 
 /// Why [`serve`] could not run.
@@ -101,7 +110,8 @@ pub enum ServeError {
 /// be reaped and its status commands' process groups to be killed.
 ///
 /// Only one server runs per set of paths: the lock file decides which, and
-/// only its holder touches the socket.
+/// only its holder touches the socket. With `opts.starter_on_stdin`, the
+/// holder serves only if the client that started it still needs a server.
 ///
 /// # Latency
 ///
@@ -123,12 +133,19 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
         paths,
         config,
         loader,
+        starter_on_stdin,
     } = opts;
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     let Some(lock) = take_lock(&paths.lock)? else {
         tracing::info!(socket = %paths.socket.display(), "a server is already running");
         return Ok(ServeOutcome::AlreadyRunning);
     };
+    // Only under the lock: a server that served the starter may hold it until
+    // just before, so an earlier look could find the pipe still open.
+    if starter_on_stdin && hung_up(rustix::stdio::stdin()) {
+        tracing::info!("the client that started this server is served or gone");
+        return Ok(ServeOutcome::NotNeeded);
+    }
     let handlers = SignalHandlers::install();
     let (listener, claim) = listen(&paths.socket, lock)?;
     tracing::info!(socket = %paths.socket.display(), "listening");
@@ -245,6 +262,19 @@ fn take_lock(path: &Path) -> Result<Option<File>, ServeError> {
         Ok(()) => Ok(Some(file)),
         Err(Errno::WOULDBLOCK) => Ok(None),
         Err(err) => Err(ServeError::Lock(err.into())),
+    }
+}
+
+/// Whether the other end of `pipe` is closed.
+fn hung_up(pipe: impl AsFd) -> bool {
+    // macOS reports a hang-up only when some event is asked for.
+    let mut fds = [PollFd::new(&pipe, PollFlags::IN)];
+    match poll(&mut fds, Some(&Timespec::default())) {
+        Ok(_) => fds[0].revents().contains(PollFlags::HUP),
+        Err(err) => {
+            tracing::warn!(%err, "cannot tell whether the starting client is there");
+            false
+        }
     }
 }
 

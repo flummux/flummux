@@ -121,8 +121,9 @@ fn check_config(config: &ConfigLoader) -> anyhow::Result<()> {
 }
 
 /// Starts `flummux server` in the background. The server makes itself a
-/// session leader, so it outlives this process and its terminal; the handle
-/// only tells how the start went.
+/// session leader, so it outlives this process and its terminal. The handle
+/// tells how the start went, and holds the pipe that tells the server it is
+/// still needed: keep it until the start is over.
 fn start_server(name: &str, config: &ConfigLoader) -> anyhow::Result<Child> {
     server_command(name, config)?
         .spawn()
@@ -130,9 +131,9 @@ fn start_server(name: &str, config: &ConfigLoader) -> anyhow::Result<Child> {
 }
 
 /// The command that runs the server called `name` with the config file
-/// `config` was given, connected to nothing. It does not pass on the
-/// variables that name the pane this process runs in, which is no pane of
-/// that server.
+/// `config` was given, connected to this process by its stdin alone. It does
+/// not pass on the variables that name the pane this process runs in, which
+/// is no pane of that server.
 fn server_command(name: &str, config: &ConfigLoader) -> anyhow::Result<Command> {
     let exe = std::env::current_exe().context("cannot find the flummux executable")?;
     let mut command = Command::new(exe);
@@ -141,10 +142,12 @@ fn server_command(name: &str, config: &ConfigLoader) -> anyhow::Result<Command> 
         command.arg("-f").arg(path);
     }
     command
-        .arg("server")
+        .args(["server", "--starter-on-stdin"])
         .env_remove(SERVER_VAR)
         .env_remove(PANE_VAR)
-        .stdin(Stdio::null())
+        // Closed when the handle is dropped, so with the start over: a server
+        // that takes the name only then must not serve, as nobody will come.
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     Ok(command)
@@ -250,7 +253,17 @@ mod tests {
         };
         let command = server_command("work", &config).expect("a command");
         let args: Vec<_> = command.get_args().collect();
-        assert_eq!(args, ["-L", "work", "-f", "/x.toml", "server"]);
+        assert_eq!(
+            args,
+            [
+                "-L",
+                "work",
+                "-f",
+                "/x.toml",
+                "server",
+                "--starter-on-stdin"
+            ]
+        );
     }
 
     #[tokio::test]

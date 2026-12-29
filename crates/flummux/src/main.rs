@@ -77,7 +77,11 @@ enum Command {
     },
     /// Run the server in the foreground. Started automatically when needed.
     #[command(hide = true)]
-    Server,
+    Server {
+        /// Stdin is a pipe held by the client that starts this server.
+        #[arg(long, hide = true)]
+        starter_on_stdin: bool,
+    },
     /// Serve flummux's agent tools over MCP on stdin and stdout
     ///
     /// For an agent host to launch. Starts the server if needed. A server that is
@@ -188,9 +192,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Mcp => mcp::run(&server()?, &config()?),
         #[cfg(not(feature = "mcp"))]
         Command::Mcp => bail!(NO_MCP),
-        Command::Server => {
+        Command::Server { starter_on_stdin } => {
             let paths = NamedServer::new(cli.socket_name.as_deref())?.paths;
-            run_server(paths, config()?)
+            run_server(paths, config()?, starter_on_stdin)
         }
         Command::AttachSession { target } => {
             let server = server()?;
@@ -233,7 +237,11 @@ fn non_empty(command: Vec<String>) -> Option<Vec<String>> {
 
 /// The server role: log to the file, panics included, detach from the starting
 /// terminal, serve.
-fn run_server(paths: SocketPaths, config: ConfigLoader) -> anyhow::Result<ExitCode> {
+fn run_server(
+    paths: SocketPaths,
+    config: ConfigLoader,
+    starter_on_stdin: bool,
+) -> anyhow::Result<ExitCode> {
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     logging::init_server_logging(&paths.log, "info").context("cannot set up the log")?;
     // Without its own session the server would die with the terminal that
@@ -252,7 +260,10 @@ fn run_server(paths: SocketPaths, config: ConfigLoader) -> anyhow::Result<ExitCo
         tracing::warn!(%err, "cannot leave the starting directory");
     }
     let options = match ServeOptions::load(paths, config) {
-        Ok(options) => options,
+        Ok(options) => ServeOptions {
+            starter_on_stdin,
+            ..options
+        },
         Err(err) => {
             tracing::error!("{err}");
             return Err(err.into());
@@ -264,8 +275,11 @@ fn run_server(paths: SocketPaths, config: ConfigLoader) -> anyhow::Result<ExitCo
     // Another server already running is the expected result of a start-up
     // race between two clients, and while an old server shuts down, not a
     // failure: the client that started this one relies on success to try again.
+    // Nor is not being needed: that client is connected elsewhere, or gone.
     match outcome {
-        ServeOutcome::Finished | ServeOutcome::AlreadyRunning => Ok(ExitCode::SUCCESS),
+        ServeOutcome::Finished | ServeOutcome::AlreadyRunning | ServeOutcome::NotNeeded => {
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
