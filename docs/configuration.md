@@ -2643,7 +2643,8 @@ has one). `switch-client -t` looks in the session the command runs in (the
 session of `$FLUMMUX_PANE`, else the one you created or attached to last),
 whichever session `-t` names, and so does `next-agent`. These five,
 `display-message` with `-p` excepted, fail with `no client attached` if the
-session they look in has no client. A key always acts on the client that pressed it. `flummux kill-server` stops the server even
+session they look in has no client. A key always acts on the client that pressed
+it. `flummux kill-server` stops the server even
 when it has no session, and exits 0 once the server has answered.
 
 `flummux --help` lists every command. `flummux help COMMAND` and
