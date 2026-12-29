@@ -1192,9 +1192,10 @@ takes its row. `d` keeps the place too, unless the newest denial is then on the
 first row: the view follows, and the place is set aside for a second `d`, which
 brings back what was there unless the person has scrolled. A resize that brings
 the newest entry to the first row has the view follow as well. The view is drawn
-again when the history has changed, a command ran or something else redraws the
-client, not when a pane under it prints or time passes. The time zone is read off the state task when the view opens
-(`Effect::ReadZone`), and the view is empty until it arrives.
+again when the history has changed or something else redraws the client, not
+when a pane under it prints, a command runs or time passes. The time zone is
+read off the state task when the view opens (`Effect::ReadZone`), and the view
+is empty until it arrives.
 
 The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's

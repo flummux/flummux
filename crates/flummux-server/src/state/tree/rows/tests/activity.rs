@@ -240,6 +240,13 @@ fn output_and_time_draw_nothing_under_the_view() {
 }
 
 #[test]
+fn a_command_elsewhere_draws_nothing_under_the_view() {
+    let (mut h, mut rx, _agents, _) = after("", b"a");
+    h.run(human(2), type_bytes_into(0, b"x")).unwrap();
+    assert_no_frame(&mut h, &mut rx);
+}
+
+#[test]
 fn nothing_shows_until_the_zone_is_there() {
     let (mut h, mut rx, _agents) = two_agents("");
     open(&mut h, 1, &IDS);

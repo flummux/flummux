@@ -149,12 +149,11 @@ impl State {
             .iter()
             .filter_map(|(&id, client)| {
                 let session = self.sessions.get(&client.attached?)?;
-                let stale = self.activity_is_stale(id).or_else(|| {
+                let tree = self.activity_is_stale(id).or_else(|| {
                     let shown = self.tree_reads(id)?;
                     let moved = listings.get(&shown) != drawn_from.get(&shown);
-                    Some(moved || self.preview_is_stale(id))
+                    Some(self.trees_stale || moved || self.preview_is_stale(id))
                 });
-                let tree = stale.map(|stale| self.trees_stale || stale);
                 let changed = session.dirty || tree.unwrap_or(session.printed);
                 (changed || client.needs_full).then_some((id, session.id))
             })

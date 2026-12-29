@@ -258,7 +258,7 @@ pub(crate) struct State {
     /// Whether a command ran since the last render, so every tree on show
     /// is drawn again, even when its rows are as they were: a command can
     /// change what a tree draws beyond its rows, such as a user option its
-    /// format reads.
+    /// format reads. The view of what agents did, over a tree, reads none.
     pub(crate) trees_stale: bool,
     /// The rows the trees on show were last drawn from. A tree is drawn again
     /// when its own rows differ, whatever changed them, as it is when a pane
