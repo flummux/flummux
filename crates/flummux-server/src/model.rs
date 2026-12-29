@@ -508,7 +508,7 @@ pub(crate) struct Window {
     pub(crate) name_due: Option<(Instant, PaneId)>,
     /// The panes `highlight-pane` named while they were not on show and no
     /// client has shown since, which flag the window. One that closed or
-    /// moved away stays until a client shows the window.
+    /// moved away stays until the next is added or a client shows the window.
     pub(crate) unseen_highlights: BTreeSet<PaneId>,
 }
 
@@ -564,6 +564,14 @@ impl Window {
         self.unseen_highlights
             .iter()
             .any(|&pane| !active || self.covers(pane))
+    }
+
+    /// Notes that `pane`, one of the window's, was highlighted while not on
+    /// show. It takes the place of any pane that is gone.
+    pub(crate) fn flag_for(&mut self, pane: PaneId) {
+        self.unseen_highlights
+            .retain(|unseen| self.panes.contains_key(unseen));
+        self.unseen_highlights.insert(pane);
     }
 
     /// Notes that a client shows the window: only the highlights of panes

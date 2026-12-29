@@ -96,7 +96,7 @@ impl State {
             return;
         }
         if let Some(window) = session.windows.get_mut(&loc.window) {
-            window.unseen_highlights.insert(pane);
+            window.flag_for(pane);
             session.dirty = true;
         }
     }
@@ -684,6 +684,23 @@ mod tests {
             assert!(listed_flag(&h), "the flag is the window's");
             assert_showing_unflags(&mut h);
         }
+    }
+
+    #[test]
+    fn a_window_nobody_views_forgets_highlighted_panes_that_are_gone() {
+        let mut h = Harness::with_session();
+        for _ in 0..3 {
+            let pane = h.split(0, Axis::LeftRight, false);
+            h.new_window(0, true);
+            h.run(human(0), highlight(pane, None)).unwrap();
+            h.run(human(0), Command::KillPane { pane }).unwrap();
+            assert!(flagged(&h, WindowId(0)), "the flag is the window's");
+            h.run(human(0), select_window(WindowId(0))).unwrap();
+        }
+        assert_eq!(
+            h.session(0).windows[&WindowId(0)].unseen_highlights.len(),
+            1
+        );
     }
 
     #[test]
