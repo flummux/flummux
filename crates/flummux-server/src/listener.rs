@@ -1010,9 +1010,12 @@ mod tests {
             assert!(matches!(msg, Some(StateMsg::StarterGone)), "{msg:?}");
             assert_eq!(pending.count(), 3);
         };
+        // The message is looked at first: were `accept_loop` polled again before
+        // it, connections accepted too late would be counted as well.
         tokio::select! {
-            () = accept_loop(&listener, inbox, &pending, &live, async {}) => {}
+            biased;
             told = timeout(Duration::from_secs(10), told) => told.expect("told in time"),
+            () = accept_loop(&listener, inbox, &pending, &live, async {}) => {}
         }
     }
 
