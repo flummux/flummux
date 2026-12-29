@@ -583,10 +583,10 @@ impl Window {
         }
     }
 
-    /// Whether ticks move a highlight on show at state tick `tick`: activity
-    /// pulses only on a border, while a requested highlight can ripple on a
-    /// pane without one.
-    pub(crate) fn pulses(&self, tick: u64) -> bool {
+    /// Whether ticks move a highlight on show at state tick `tick`: any while
+    /// a border is on show, and without one only a requested highlight that
+    /// ripples `inward`.
+    pub(crate) fn pulses(&self, tick: u64, inward: bool) -> bool {
         let runs = |mark: fn(&Pane) -> Option<Highlight>| {
             self.panes
                 .values()
@@ -594,8 +594,9 @@ impl Window {
                 .filter_map(mark)
                 .any(|mark| mark.running(tick))
         };
-        runs(|pane| pane.asked)
-            || (runs(|pane| pane.highlight) && !self.visible_separators().is_empty())
+        let asked = runs(|pane| pane.asked);
+        (asked && inward)
+            || ((asked || runs(|pane| pane.highlight)) && !self.visible_separators().is_empty())
     }
 
     /// Each pane in layout order with its number: its position in that

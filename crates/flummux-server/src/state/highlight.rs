@@ -136,7 +136,7 @@ impl State {
 mod tests {
     use flummux_protocol::Color;
 
-    use flummux_config::InputMode;
+    use flummux_config::{InputMode, Options, PulseEffect, RippleDirection};
     use flummux_protocol::Size;
 
     use super::super::harness::{
@@ -483,14 +483,19 @@ mod tests {
     }
 
     #[test]
-    fn a_typing_pulse_without_a_border_shows_on_one_until_its_time_is_up() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.state.restart_pulse(P0);
-        pass(&mut h, 2_000);
-        h.split(0, Axis::LeftRight, false);
-        assert!(h.state.is_animating());
-        assert_eq!(h.border(P0).map(|pulse| pulse.cue), Some(Cue::Mark));
-        assert_ends_drawn(&mut h, P0, 1_000);
+    fn a_pulse_with_nothing_to_draw_on_shows_on_a_split_until_its_time_is_up() {
+        let (mut typed, _rx) = Harness::viewing(INPUT_BACKLOG);
+        typed.state.restart_pulse(P0);
+        let (mut asked, _rx) = Harness::viewing_options(outward);
+        asked.run(human(1), highlight(P0, None)).unwrap();
+        for (mut h, cue) in [(typed, Cue::Mark), (asked, Cue::Request)] {
+            pass(&mut h, 2_000);
+            h.split(0, Axis::LeftRight, false);
+            assert!(h.state.is_animating());
+            let shown = h.border(P0).map(|pulse| (pulse.cue, pulse.age));
+            assert_eq!(shown, Some((cue, 0)), "from its beginning");
+            assert_ends_drawn(&mut h, P0, 1_000);
+        }
     }
 
     #[test]
@@ -692,6 +697,65 @@ mod tests {
         h.attach(1, None).unwrap();
         h.state.render_dirty();
         assert!(listed_flag(&h), "the client sees only the zoomed pane");
+    }
+
+    /// The ripple moves only outward.
+    fn outward(options: &mut Options) {
+        options.highlight_ripple_direction = RippleDirection::Out;
+    }
+
+    /// The pulse only fades the border.
+    fn no_ripple(options: &mut Options) {
+        options.pane_highlight_pulse = vec![PulseEffect::Colour];
+    }
+
+    /// Highlights `%0` for the default time and asserts that it asks for no
+    /// ticks.
+    fn assert_asks_for_no_ticks(h: &mut Harness) {
+        h.run(human(1), highlight(P0, None)).unwrap();
+        h.take_dirty(0);
+        assert!(!h.state.is_animating());
+        h.state.tick();
+        assert!(!h.take_dirty(0), "a tick draws nothing");
+    }
+
+    #[test]
+    fn a_request_with_nothing_to_draw_asks_for_no_ticks_and_ends_by_the_clock() {
+        for options in [outward, no_ripple] {
+            let (mut h, _rx) = Harness::viewing_options(options);
+            assert_asks_for_no_ticks(&mut h);
+            pass(&mut h, 3_000);
+            assert_eq!(h.pane(0).asked, None);
+        }
+    }
+
+    #[test]
+    fn a_request_on_a_zoomed_pane_with_nothing_to_draw_asks_for_no_ticks() {
+        for options in [outward, no_ripple] {
+            let (mut h, _rx) = Harness::viewing_options(options);
+            h.split(0, Axis::LeftRight, false);
+            h.zoom();
+            assert_asks_for_no_ticks(&mut h);
+            h.zoom();
+            assert!(h.state.is_animating(), "a border is on show");
+        }
+    }
+
+    #[test]
+    fn a_request_that_ripples_inward_too_keeps_its_ticks_without_a_border() {
+        let (mut h, _rx) = Harness::viewing_options(|options| {
+            options.highlight_ripple_direction = RippleDirection::Both;
+        });
+        h.run(human(1), highlight(P0, None)).unwrap();
+        assert!(h.state.is_animating());
+    }
+
+    #[test]
+    fn a_reload_that_turns_the_ripple_inward_brings_the_ticks_back() {
+        let (mut h, _rx) = Harness::viewing_options(outward);
+        assert_asks_for_no_ticks(&mut h);
+        h.state.apply_config(config_from(""));
+        assert!(h.state.is_animating());
     }
 
     #[test]
