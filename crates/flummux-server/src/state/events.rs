@@ -291,15 +291,7 @@ impl State {
             tracing::debug!(%pane, "pulse for an unknown pane dropped");
             return;
         };
-        let expires = match cause {
-            Cause::Activity => None,
-            Cause::Asked => Some(self.clock.now() + Duration::from_millis(ticks * TICK_MS)),
-        };
-        let mark = Highlight {
-            started: self.tick,
-            ticks,
-            expires,
-        };
+        let mark = self.new_mark(ticks);
         if let Some(target) = self.pane_mut(pane) {
             match cause {
                 Cause::Activity => target.highlight = Some(mark),
@@ -308,6 +300,16 @@ impl State {
         }
         if self.sessions.get(&loc.session).map(|s| s.active) == Some(loc.window) {
             self.mark_dirty(loc.session);
+        }
+    }
+
+    /// A highlight that starts now and pulses for `ticks` ticks, or for as
+    /// long as they should take if some of them never come.
+    pub(super) fn new_mark(&self, ticks: u64) -> Highlight {
+        Highlight {
+            started: self.tick,
+            ticks,
+            expires: Some(self.clock.now() + Duration::from_millis(ticks * TICK_MS)),
         }
     }
 
