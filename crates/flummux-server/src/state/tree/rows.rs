@@ -105,13 +105,15 @@ pub(crate) fn tree_nodes(rows: &[TreeRow]) -> Vec<Node> {
 
 /// Which values that change on their own a tree's format may read. The others
 /// are left out of the tree's rows, so that they do not have it drawn again.
-/// The default reads neither.
+/// The default reads none of them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(in crate::state) struct Shown {
     /// The panes' history sizes.
     history: bool,
     /// The time each session was last used.
     activity: bool,
+    /// The agents in the panes and their states.
+    agents: bool,
 }
 
 impl Shown {
@@ -120,6 +122,9 @@ impl Shown {
         Shown {
             history: format.uses(Variable::HistorySize),
             activity: format.uses(Variable::SessionActivity),
+            agents: Variable::OF_AN_AGENT
+                .iter()
+                .any(|&variable| format.uses(variable)),
         }
     }
 }
@@ -176,9 +181,10 @@ impl State {
     /// Every session, by name, each followed by its windows, by index, each
     /// followed by its panes, in layout order: a tree's rows. No pane's
     /// foreground process or directory is read. A pane's history size and the
-    /// time a session was last used are 0 unless `shown` has them, so that a
-    /// pane's output scrolling and a client's input change the rows only for a
-    /// tree that shows it.
+    /// time a session was last used are 0, and the agents of the panes and the
+    /// windows are left out, unless `shown` has them, so that a pane's output
+    /// scrolling, a client's input and an agent's state change the rows only
+    /// for a tree that shows it.
     pub(in crate::state) fn tree_rows(&self, shown: Shown) -> Vec<TreeRow> {
         let attached = self.attached_counts();
         let base = self.config.windows.pane_base_index;
@@ -191,11 +197,17 @@ impl State {
             let windows: Vec<_> = by_index(session).collect();
             rows.push(TreeRow::Session(session_row.clone()));
             for window in windows {
-                let window_row = window_row(&session_row, session, window);
+                let mut window_row = window_row(&session_row, session, window);
+                if !shown.agents {
+                    window_row.agent_state = None;
+                }
                 let mut panes = pane_rows(&window_row, window, base, PaneFields::NONE, None);
-                if !shown.history {
-                    for pane in &mut panes {
+                for pane in &mut panes {
+                    if !shown.history {
                         pane.history = 0;
+                    }
+                    if !shown.agents {
+                        pane.agent = None;
                     }
                 }
                 rows.push(TreeRow::Window(window_row));

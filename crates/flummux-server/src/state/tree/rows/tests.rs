@@ -7,7 +7,7 @@ use flummux_protocol::{Attrs, CellWidth, ServerMessage, Size};
 use crate::bindings::{Binding, parse_args};
 use crate::command::{Axis, Command};
 use crate::floating::tree::{Collapsed, Item, TreeView};
-use crate::model::{ClientId, PaneExit, PaneId, SessionId, WindowId};
+use crate::model::{ClientId, PaneAgent, PaneExit, PaneId, SessionId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, drain, human};
@@ -360,6 +360,11 @@ fn a_tree_that_reads_more_has_no_other_tree_drawn_again() {
         h.state
             .pane_output(PaneId(3), "x\r\n".repeat(30).as_bytes());
     });
+    for format in ["#{pane_agent_state}", "#{window_agent_state}"] {
+        assert_only_the_tree_that_reads_it_is_drawn(format, |h| {
+            h.state.pane_mut(PaneId(3)).unwrap().agent = Some(PaneAgent::new(0));
+        });
+    }
 }
 
 #[test]
