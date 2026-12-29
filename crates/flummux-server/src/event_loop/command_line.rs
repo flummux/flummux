@@ -160,7 +160,7 @@ impl State {
             Binding::Launch(_)
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)
-            | Binding::SelectPane(_)
+            | Binding::SelectPane { .. }
             | Binding::ResizePane(..)
             | Binding::ZoomPane
             | Binding::Arrange(_)

@@ -162,14 +162,18 @@ pub(in crate::bindings) const RESPAWN_PANE: HelpText = HelpText {
 
 pub(in crate::bindings) const SELECT_PANE: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Select another pane of the window",
-    usage: &["-U|-D|-L|-R|-l", "-t :.+|:.-"],
+    summary: "Select a pane",
+    usage: &["[-t PANE] -U|-D|-L|-R|-l", "-t PANE", "-t :.+|:.-"],
     arguments: &[
         ("-U", "The pane above"),
         ("-D", "The pane below"),
         ("-L", "The pane to the left"),
         ("-R", "The pane to the right"),
         ("-l", "The pane active before this one"),
+        (
+            "-t PANE",
+            "Select this pane, or start from it (default: the active pane)",
+        ),
         (
             "-t :.+|:.-",
             "The next pane (:.+) or the previous one (:.-)",

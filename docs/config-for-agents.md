@@ -353,7 +353,8 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `next-window`, `previous-window`, `last-window`, `last-pane` | |
 | `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` (`splitw`) | Splits `PANE` or the active pane. `-v` is the default. `-h` is side by side. `-d` leaves the focus where it is. No word runs `default-command`, one word runs through `default-shell -c`, several run as they are. `DIR` as in `respawn-pane`, a format of the pane split |
 | `select-window -t WINDOW` | `WINDOW` is a window target: see Targets in `docs/configuration.md`. `:=N` is window `N` of the current session |
-| `select-pane -U\|-D\|-L\|-R\|-l` | `-l` is the last pane |
+| `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` | From `PANE`, a pane target, or the active pane; `-l` is the last pane |
+| `select-pane -t PANE` | makes `PANE` its window's active pane; the window shown stays the same |
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |

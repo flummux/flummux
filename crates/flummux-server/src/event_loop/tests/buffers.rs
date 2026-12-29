@@ -9,7 +9,7 @@ use crate::testing::config_from;
 
 /// Command-line client 1 and the detached sessions `names`, each with its
 /// pane started, `%0` first.
-fn detached(config: ServerConfig, names: &[&str]) -> Wire {
+pub(super) fn detached(config: ServerConfig, names: &[&str]) -> Wire {
     let mut wire = Wire::connect(config, INPUT_BACKLOG, 1);
     for name in names {
         wire.request(1, new_detached(name));

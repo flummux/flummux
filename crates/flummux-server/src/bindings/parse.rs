@@ -333,7 +333,10 @@ const SPECS: [Spec; 35] = [
     aliased(
         "lastp",
         fixed("last-pane", &help::panes::LAST_PANE, |_| {
-            Binding::SelectPane(PaneTarget::Last)
+            Binding::SelectPane {
+                target: None,
+                step: Some(PaneTarget::Last),
+            }
         }),
     ),
     aliased(
@@ -681,21 +684,25 @@ fn rename_arguments<T: FromStr<Err = TargetError>>(
     Ok((target(scanned)?, scanned.positional.first().cloned()))
 }
 
-/// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
+/// `select-pane [-t PANE] -U|-D|-L|-R|-l`, `select-pane -t PANE` or
+/// `select-pane -t :.+|:.-`.
 fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let target = match scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-l", "-t"])? {
-        Some("-l") => PaneTarget::Last,
-        Some("-t") => match scanned.value("-t").unwrap_or_default() {
-            ":.+" => PaneTarget::Next,
-            ":.-" => PaneTarget::Previous,
-            other => return Err(spec.bad(other)),
-        },
-        Some(flag) => direction_of(flag)
-            .map(PaneTarget::Towards)
-            .ok_or_else(|| spec.bad(flag))?,
-        None => return Err(spec.needs("-U|-D|-L|-R|-l|-t")),
+    let flag = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-l"])?;
+    let (named, step) = match (flag, scanned.value("-t")) {
+        (None, None) => return Err(spec.needs("-U|-D|-L|-R|-l|-t")),
+        (None, Some(":.+")) => (None, Some(PaneTarget::Next)),
+        (None, Some(":.-")) => (None, Some(PaneTarget::Previous)),
+        (None, Some(_)) => (target(scanned)?, None),
+        (Some("-l"), _) => (target(scanned)?, Some(PaneTarget::Last)),
+        (Some(flag), _) => {
+            let direction = direction_of(flag).ok_or_else(|| spec.bad(flag))?;
+            (target(scanned)?, Some(PaneTarget::Towards(direction)))
+        }
     };
-    Ok(Binding::SelectPane(target))
+    Ok(Binding::SelectPane {
+        target: named,
+        step,
+    })
 }
 
 /// `resize-pane -U|-D|-L|-R [N]` or `resize-pane -Z`.
@@ -1016,7 +1023,7 @@ mod tests {
 
     #[test]
     fn parses_every_form() {
-        use Binding::{Detach, SelectPane, SelectWindow, SelectWindowAt, ZoomPane};
+        use Binding::{Detach, SelectWindow, SelectWindowAt, ZoomPane};
         let table = [
             ("split-window", Binding::split(Axis::TopBottom)),
             ("split-window -v", Binding::split(Axis::TopBottom)),
@@ -1028,17 +1035,20 @@ mod tests {
             ("next-window", SelectWindow(WindowTarget::Next)),
             ("previous-window", SelectWindow(WindowTarget::Previous)),
             ("last-window", SelectWindow(WindowTarget::Last)),
-            ("last-pane", SelectPane(PaneTarget::Last)),
-            ("select-pane -t :.+", SelectPane(PaneTarget::Next)),
-            ("select-pane -t :.-", SelectPane(PaneTarget::Previous)),
-            ("select-pane -l", SelectPane(PaneTarget::Last)),
+            ("last-pane", Binding::stepping(PaneTarget::Last)),
+            ("select-pane -t :.+", Binding::stepping(PaneTarget::Next)),
+            (
+                "select-pane -t :.-",
+                Binding::stepping(PaneTarget::Previous),
+            ),
+            ("select-pane -l", Binding::stepping(PaneTarget::Last)),
             (
                 "select-pane -U",
-                SelectPane(PaneTarget::Towards(Direction::Up)),
+                Binding::stepping(PaneTarget::Towards(Direction::Up)),
             ),
             (
                 "select-pane -R",
-                SelectPane(PaneTarget::Towards(Direction::Right)),
+                Binding::stepping(PaneTarget::Towards(Direction::Right)),
             ),
             ("resize-pane -L", Binding::ResizePane(Direction::Left, 1)),
             ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
@@ -1072,6 +1082,32 @@ mod tests {
             ("display-panes", Binding::DisplayPanes),
         ];
         for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+    }
+
+    /// The pane target `%id`.
+    fn by_id(id: u32) -> PaneRef {
+        PaneRef::Id(PaneId(id))
+    }
+
+    #[test]
+    fn parses_select_pane_targets() {
+        let table = [
+            ("select-pane -t %3", Some(by_id(3)), None),
+            (
+                "select-pane -t %3 -L",
+                Some(by_id(3)),
+                Some(PaneTarget::Towards(Direction::Left)),
+            ),
+            (
+                "select-pane -l -t :2",
+                Some(PaneRef::Window(current_index(2))),
+                Some(PaneTarget::Last),
+            ),
+        ];
+        for (line, target, step) in table {
+            let binding = Binding::SelectPane { target, step };
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
         }
     }
@@ -1126,23 +1162,25 @@ mod tests {
                 focus,
             })
         };
-        let by_id = |id| Some(PaneRef::Id(PaneId(id)));
         let table = [
             ("join-pane", join(None, None, Axis::TopBottom, true)),
             (
                 "joinp -dh -s :2 -t %1",
                 join(
                     Some(PaneRef::Window(current_index(2))),
-                    by_id(1),
+                    Some(by_id(1)),
                     Axis::LeftRight,
                     false,
                 ),
             ),
             (
                 "move-pane -v -s %3",
-                join(by_id(3), None, Axis::TopBottom, true),
+                join(Some(by_id(3)), None, Axis::TopBottom, true),
             ),
-            ("movep -s %3", join(by_id(3), None, Axis::TopBottom, true)),
+            (
+                "movep -s %3",
+                join(Some(by_id(3)), None, Axis::TopBottom, true),
+            ),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
@@ -1226,8 +1264,8 @@ mod tests {
         );
         assert_eq!(message("kill-pane -t %x"), "invalid id in target \"%x\"");
         assert_eq!(
-            parse_command("select-pane -t :.x"),
-            Err(bad("select-pane", ":.x"))
+            message("select-pane -t :.x"),
+            "invalid window index in target \":.x\""
         );
         assert_eq!(
             parse_command("rename-window a b"),
@@ -1402,8 +1440,8 @@ mod tests {
     #[test]
     fn if_pane_command_parses_nested_branches() {
         let line = r#"if-pane-command '^vim$' 'send-keys C-h' 'if-pane-command fzf "select-pane -L" "select-pane -R"'"#;
-        let left = Binding::SelectPane(PaneTarget::Towards(Direction::Left));
-        let right = Binding::SelectPane(PaneTarget::Towards(Direction::Right));
+        let left = Binding::stepping(PaneTarget::Towards(Direction::Left));
+        let right = Binding::stepping(PaneTarget::Towards(Direction::Right));
         let key = SendKey::Key("C-h".parse().expect("a valid key name"));
         assert_eq!(
             parse_command(line),

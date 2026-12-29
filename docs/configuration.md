@@ -491,7 +491,8 @@ a command line:
 | `last-pane` | Select the pane active before this one; once that one has closed or left the window, the one active before it |
 | `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` | Split `PANE`, or the active pane; `-v` (the default) stacks panes, `-h` puts them side by side. The new pane becomes its window's active pane unless `-d`; the current window stays the same, also when `PANE` is in another one. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `select-window -t WINDOW` | Select the window `WINDOW` names: see [Targets](#targets). `-t :=N` (or `-t N`) is window number `N` of the current session |
-| `select-pane -U\|-D\|-L\|-R\|-l` | Select the pane above, below, left, right, or the last one |
+| `select-pane [-t PANE] -U\|-D\|-L\|-R\|-l` (`selectp`) | Select the pane above, below, left or right of `PANE` (see [Targets](#targets)), or of the active pane, or the last pane of its window |
+| `select-pane -t PANE` | Make `PANE` the active pane of its window. The window shown stays the same |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
 | `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
 | `resize-pane -Z` | Toggle zoom |

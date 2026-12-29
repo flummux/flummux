@@ -7,7 +7,7 @@
 use super::State;
 use super::prompt::rename_command;
 use crate::bindings::{Binding, BindingAction, BindingTarget, SendKey, send_keys_command};
-use crate::command::{Command, CommandError, DisplayText, Requester, WindowTarget};
+use crate::command::{Command, CommandError, DisplayText, PaneTarget, Requester, WindowTarget};
 use crate::floating::Renaming;
 use crate::model::{Focus, PaneId};
 
@@ -122,10 +122,10 @@ impl State {
                 session,
                 target: WindowTarget::Id(window),
             },
-            Binding::SelectPane(target) => Command::SelectPane {
+            Binding::SelectPane { step, .. } => Command::SelectPane {
                 window,
                 origin: Some(pane),
-                target: *target,
+                target: step.unwrap_or(PaneTarget::Id(pane)),
             },
             Binding::ResizePane(direction, cells) => Command::ResizePane {
                 pane,

@@ -676,7 +676,7 @@ mod tests {
         let binding = Binding::IfPaneCommand {
             pattern: PanePattern::new("^nvim$").unwrap(),
             then: Box::new(Binding::KillPane(None)),
-            otherwise: Some(Box::new(Binding::SelectPane(PaneTarget::Next))),
+            otherwise: Some(Box::new(Binding::stepping(PaneTarget::Next))),
         };
         let focus = h.state.focus(ClientId(1)).unwrap();
         let run_as_agent = |h: &mut Harness, process: &str| {

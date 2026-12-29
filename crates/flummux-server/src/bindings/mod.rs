@@ -71,8 +71,14 @@ pub(crate) enum Binding {
     SelectWindow(WindowTarget),
     /// Select the window a `-t` target names.
     SelectWindowAt(WindowRef),
-    /// Select a pane of the client's active window.
-    SelectPane(PaneTarget),
+    /// Select a pane of its window.
+    SelectPane {
+        /// The pane to select, or the one `step` starts from; the current
+        /// pane when `None`.
+        target: Option<PaneRef>,
+        /// Which pane to select from there; `None`: the target itself.
+        step: Option<PaneTarget>,
+    },
     /// Move the active pane's border by this many cells.
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
@@ -201,6 +207,7 @@ impl Binding {
             Binding::Launch(
                 LaunchBinding::RespawnPane { target, .. } | LaunchBinding::SplitPane { target, .. },
             )
+            | Binding::SelectPane { target, .. }
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Paste(PasteBinding { target, .. })
@@ -222,7 +229,6 @@ impl Binding {
             Binding::Detach
             | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
             | Binding::SelectWindow(_)
-            | Binding::SelectPane(_)
             | Binding::ResizePane(_, _)
             | Binding::ZoomPane
             | Binding::Arrange(_)
@@ -270,7 +276,7 @@ impl Binding {
             | Binding::Launch(_)
             | Binding::SelectWindow(_)
             | Binding::SelectWindowAt(_)
-            | Binding::SelectPane(_)
+            | Binding::SelectPane { .. }
             | Binding::ResizePane(..)
             | Binding::ZoomPane
             | Binding::Arrange(_)

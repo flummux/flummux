@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::lex::quote;
 use super::parse::{CommandLineError, parse_args, parse_command, words as strings};
-use super::{Binding, PanePattern, SendKey, ServerBinding, display};
+use super::{Binding, PanePattern, SendKey, ServerBinding, TargetError, display};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -26,7 +26,7 @@ fn source(path: &str) -> Binding {
 }
 
 fn towards(direction: Direction) -> Binding {
-    Binding::SelectPane(PaneTarget::Towards(direction))
+    Binding::stepping(PaneTarget::Towards(direction))
 }
 
 fn if_pane(pattern: &str, then: Binding, otherwise: Binding) -> Binding {
@@ -56,7 +56,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         ("resize-pane -U", Binding::ResizePane(Direction::Up, 1)),
         ("break-pane -d", Binding::BreakPane { focus: false }),
         ("killp", Binding::KillPane(None)),
-        ("select-pane -l", Binding::SelectPane(PaneTarget::Last)),
+        ("select-pane -l", Binding::stepping(PaneTarget::Last)),
         ("send-prefix -2", Binding::SendPrefix { second: true }),
         ("send-keys C-w s", keys(&["C-w", "s"])),
         ("send-keys C-w v", keys(&["C-w", "v"])),
@@ -67,7 +67,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
             if_pane(
                 "^(nvim|fzf)$",
                 keys(&[r"C-\"]),
-                Binding::SelectPane(PaneTarget::Last),
+                Binding::stepping(PaneTarget::Last),
             ),
         ),
     ];
@@ -99,7 +99,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         Ok(if_pane(
             "^g?(view|l?n?vim?x?|fzf)(diff)?$",
             keys(&[r"C-\"]),
-            Binding::SelectPane(PaneTarget::Last)
+            Binding::stepping(PaneTarget::Last)
         ))
     );
 }
@@ -111,10 +111,7 @@ fn argument_lists_keep_their_meaning() {
         (&["select-pane", "-D"], towards(Direction::Down)),
         (&["select-pane", "-U"], towards(Direction::Up)),
         (&["select-pane", "-R"], towards(Direction::Right)),
-        (
-            &["select-pane", "-l"],
-            Binding::SelectPane(PaneTarget::Last),
-        ),
+        (&["select-pane", "-l"], Binding::stepping(PaneTarget::Last)),
         (
             &["split-window", "-h"],
             Binding::split(crate::command::Axis::LeftRight),
@@ -192,20 +189,16 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
                 with: "-h",
             }),
         ),
-        // Was a bad argument `-L`.
+        // Was a bad argument `-L`: a direction starts from a pane target,
+        // which `:.+` is not.
         (
             "select-pane -t :.+ -L",
-            Err(CommandLineError::ConflictingFlags {
-                command: "select-pane",
-                flag: "-L",
-                with: "-t",
-            }),
+            Err(CommandLineError::Target(TargetError::BadIndex(
+                ":.+".into(),
+            ))),
         ),
         // Was the unknown flag `-t:.+`.
-        (
-            "select-pane -t:.+",
-            Ok(Binding::SelectPane(PaneTarget::Next)),
-        ),
+        ("select-pane -t:.+", Ok(Binding::stepping(PaneTarget::Next))),
         // Was the unknown flag `-hx`.
         (
             "split-window -hx",

@@ -529,7 +529,7 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             },
         ),
         (
-            Binding::SelectPane(PaneTarget::Next),
+            Binding::stepping(PaneTarget::Next),
             Command::SelectPane {
                 window,
                 origin: Some(pane),
