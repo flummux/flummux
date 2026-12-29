@@ -15,12 +15,19 @@ pub(super) fn is_help_word(word: &str) -> bool {
     HELP_WORDS.contains(&word)
 }
 
+/// Whether `word`, where a value may be left out, is the next flag or `--`
+/// and not the value: `-` and then `-` or an ASCII letter, as in tmux.
+fn reads_as_flag(word: &str) -> bool {
+    word.strip_prefix('-')
+        .is_some_and(|rest| rest.starts_with(|c: char| c == '-' || c.is_ascii_alphabetic()))
+}
+
 /// The arguments of one command line: its flags, in the order given and each
 /// at most once unless the command lets it repeat ([`Spec::repeats`]), then its
 /// positionals.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Scanned {
-    /// Each flag given and its value, if it takes one.
+    /// Each flag given and its value, if it was given one.
     flags: Vec<(&'static str, Option<String>)>,
     /// The non-flag arguments, in order.
     pub(super) positional: Vec<String>,
@@ -78,8 +85,9 @@ impl Spec {
     /// Splits `args` into flags and positionals. Flags come first, in any
     /// order and clustered (`-hd`), each at most once unless it is one of
     /// [`Spec::repeats`]; a flag's value is the rest of its word or else the
-    /// next word. They end at the first word
-    /// that is not a flag, or at `--`, which is dropped.
+    /// next word, unless it may be left out ([`Spec::optional`]) and that word
+    /// reads as a flag. They end at the first word that is not a flag, or at
+    /// `--`, which is dropped.
     pub(super) fn scan(&self, args: &[String]) -> Result<Scanned, CommandLineError> {
         let mut scanned = Scanned::default();
         let mut words = args.iter();
@@ -126,7 +134,8 @@ impl Spec {
 
     /// Reads the flags of one word, its `-` stripped, into `scanned`. A flag
     /// that takes a value ends the word: the value is the rest of it, or else
-    /// the next of `words`.
+    /// the next of `words`. Where the value may be left out, it is when there
+    /// is no next word or that word reads as a flag.
     fn scan_cluster(
         &self,
         cluster: &str,
@@ -147,17 +156,23 @@ impl Spec {
                     flag,
                 });
             }
-            if !self.valued.contains(&flag) {
+            let needed = self.valued.contains(&flag);
+            if !needed && !self.optional.contains(&flag) {
                 scanned.flags.push((flag, None));
                 continue;
             }
             let rest = &cluster[at + letter.len_utf8()..];
-            let value = if rest.is_empty() {
-                words.next().ok_or_else(|| self.needs(flag))?.clone()
+            let value = if !rest.is_empty() {
+                Some(rest.to_owned())
+            } else if needed {
+                Some(words.next().ok_or_else(|| self.needs(flag))?.clone())
             } else {
-                rest.to_owned()
+                match words.as_slice().first() {
+                    Some(word) if !reads_as_flag(word) => words.next().cloned(),
+                    _ => None,
+                }
             };
-            scanned.flags.push((flag, Some(value)));
+            scanned.flags.push((flag, value));
             return Ok(());
         }
         Ok(())
@@ -185,7 +200,7 @@ mod tests {
         switches: &["-d", "-h"],
         valued: &["-t", "-F"],
         repeats: &[],
-        directions: false,
+        optional: &["-R"],
         positionals: 2,
         help: &PROBE_HELP,
         build: Build::Infallible(|_| Binding::KillPane(None)),
@@ -234,6 +249,28 @@ mod tests {
         assert_eq!(scan(&["-ht", "%3"]), expected);
         assert_eq!(scan(&["-ht%3"]), expected);
         assert_eq!(scan(&["-t", "-d"]), Ok(scanned(&[("-t", Some("-d"))], &[])));
+    }
+
+    #[test]
+    fn an_optional_value_is_the_next_word_unless_that_is_a_flag() {
+        let table: [(&[&str], Option<&str>, &[&str]); 10] = [
+            (&["-R5"], Some("5"), &[]),
+            (&["-R", "5"], Some("5"), &[]),
+            (&["-R", "-5"], Some("-5"), &[]),
+            (&["-R", "-"], Some("-"), &[]),
+            (&["-R", ""], Some(""), &[]),
+            (&["-hR", "5", "x"], Some("5"), &["x"]),
+            (&["-R"], None, &[]),
+            (&["-R", "-h"], None, &[]),
+            (&["-R", "--", "5"], None, &["5"]),
+            (&["-R", "-t", "%3", "5"], None, &["5"]),
+        ];
+        for (words, value, positional) in table {
+            let scanned = scan(words).expect("the words scan");
+            assert!(scanned.has("-R"), "{words:?}");
+            assert_eq!(scanned.value("-R"), value, "{words:?}");
+            assert_eq!(scanned.positional, positional, "{words:?}");
+        }
     }
 
     #[test]

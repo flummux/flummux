@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::parse::{DIRECTIONS, Spec, parse_command, specs, words};
+use super::super::parse::{Spec, parse_command, specs, words};
 use super::{HelpText, asks_for_help, command_help, command_helps};
 
 /// The flags named in `usage`, a form of a command's usage.
@@ -23,11 +23,10 @@ fn valued_in(form: &str) -> BTreeSet<&str> {
 
 /// The flags the parser takes for `spec`'s command.
 fn accepted(spec: &Spec) -> BTreeSet<String> {
-    let directions = DIRECTIONS.iter().map(|(flag, _)| flag);
     spec.switches
         .iter()
         .chain(spec.valued)
-        .chain(directions.filter(|_| spec.directions))
+        .chain(spec.optional)
         .map(|flag| (*flag).to_owned())
         .collect()
 }
@@ -199,6 +198,8 @@ fn a_help_word_asks_for_help_where_a_flag_is_read() {
         &["split-window", "--help"],
         &["split-window", "-h", "--help"],
         &["send-keys", "--help"],
+        &["resize-pane", "-R", "--help"],
+        &["resize-pane", "-R", "-h"],
         &["kill-server", "-h"],
         &["nonsense", "--help"],
         &["nonsense", "-h"],

@@ -188,6 +188,38 @@ mod tests {
     }
 
     #[test]
+    fn a_flag_after_the_command_is_the_programs() {
+        assert_eq!(
+            parse_command("split-window less -d"),
+            Ok(Binding::Launch(LaunchBinding::SplitPane {
+                target: None,
+                axis: Axis::TopBottom,
+                focus: true,
+                cwd: None,
+                words: words(&["less", "-d"]),
+            }))
+        );
+        assert_eq!(
+            parse_command("new-window less -d"),
+            Ok(Binding::Launch(LaunchBinding::NewWindow {
+                target: None,
+                focus: true,
+                cwd: None,
+                words: words(&["less", "-d"]),
+            }))
+        );
+        assert_eq!(
+            parse_command("respawn-pane less -k"),
+            Ok(Binding::Launch(LaunchBinding::RespawnPane {
+                target: None,
+                kill: false,
+                cwd: None,
+                words: words(&["less", "-k"]),
+            }))
+        );
+    }
+
+    #[test]
     fn a_start_directory_is_a_format_read_with_the_line() {
         for command in COMMANDS {
             for good in [

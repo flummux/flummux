@@ -63,9 +63,13 @@ fn resize_pane_moves_the_border_of_the_pane_it_names() {
         shows(wire, "%0", "#{pane_width}").parse().unwrap()
     };
     let (before, panes) = (width(&mut wire), listed(&mut wire));
-    let line = ["resize-pane", "-t", "%0", "-R", "1"];
-    assert_eq!(wire.run(1, &line, Some(1)), None);
-    assert_eq!(width(&mut wire), before + 1);
+    for (line, wider) in [
+        (["resize-pane", "-t", "%0", "-R", "1"], 1),
+        (["resize-pane", "-R", "1", "-t", "%0"], 2),
+    ] {
+        assert_eq!(wire.run(1, &line, Some(1)), None, "{line:?}");
+        assert_eq!(width(&mut wire), before + wider, "{line:?}");
+    }
     assert_eq!(listed(&mut wire), panes, "nothing was selected");
 }
 

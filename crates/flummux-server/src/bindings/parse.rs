@@ -32,7 +32,7 @@ mod message;
 mod option;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
-pub(super) const DIRECTIONS: [(&str, Direction); 4] = [
+const DIRECTIONS: [(&str, Direction); 4] = [
     ("-U", Direction::Up),
     ("-D", Direction::Down),
     ("-L", Direction::Left),
@@ -190,8 +190,8 @@ pub(super) struct Spec {
     pub(super) valued: &'static [&'static str],
     /// The switches that may be given more than once.
     pub(super) repeats: &'static [&'static str],
-    /// Whether the four direction flags are accepted.
-    pub(super) directions: bool,
+    /// Flags followed by a value that may be left out.
+    pub(super) optional: &'static [&'static str],
     /// How many non-flag arguments follow.
     pub(super) positionals: usize,
     /// What it does and how it is used, for a person.
@@ -211,13 +211,11 @@ pub(super) enum Build {
 impl Spec {
     /// The canonical spelling of `arg` if this command takes it as a flag.
     pub(super) fn flag_name(&self, arg: &str) -> Option<&'static str> {
-        let direction = DIRECTIONS.iter().map(|(flag, _)| *flag);
-        let directions = direction.filter(|_| self.directions);
         self.switches
             .iter()
             .chain(self.valued)
+            .chain(self.optional)
             .copied()
-            .chain(directions)
             .find(|flag| *flag == arg)
     }
 
@@ -286,7 +284,7 @@ const fn plain(name: &'static str, help: &'static HelpText, build: Build) -> Spe
         switches: &[],
         valued: &[],
         repeats: &[],
-        directions: false,
+        optional: &[],
         positionals: 0,
         help,
         build,
@@ -399,9 +397,8 @@ const SPECS: [Spec; 36] = [
     aliased(
         "selectp",
         Spec {
-            switches: &["-l"],
+            switches: &["-l", "-U", "-D", "-L", "-R"],
             valued: &["-t"],
-            directions: true,
             ..plain(
                 "select-pane",
                 &help::panes::SELECT_PANE,
@@ -414,7 +411,7 @@ const SPECS: [Spec; 36] = [
         Spec {
             switches: &["-Z"],
             valued: &["-t"],
-            directions: true,
+            optional: &["-U", "-D", "-L", "-R"],
             positionals: 1,
             ..plain(
                 "resize-pane",
@@ -761,19 +758,22 @@ fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
     })
 }
 
-/// `resize-pane [-t PANE] -U|-D|-L|-R [N]` or `resize-pane [-t PANE] -Z`.
+/// `resize-pane [-t PANE] -U|-D|-L|-R [N]` or `resize-pane [-t PANE] -Z`. The
+/// count is the direction flag's value or, when it has none, the argument.
 fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let count = scanned.positional.first();
     let Some(flag) = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-Z"])? else {
         return Err(spec.needs("-U|-D|-L|-R|-Z"));
     };
+    let count = scanned
+        .value(flag)
+        .or(scanned.positional.first().map(String::as_str));
     let Some(direction) = direction_of(flag) else {
         return match count {
             Some(count) => Err(spec.bad(count)),
             None => Ok(Binding::ZoomPane(target(scanned)?)),
         };
     };
-    let cells = count_up_to(spec, "N", count.map(String::as_str), MAX_RESIZE)?;
+    let cells = count_up_to(spec, "N", count, MAX_RESIZE)?;
     Ok(Binding::ResizePane {
         target: target(scanned)?,
         direction,
@@ -1212,11 +1212,43 @@ mod tests {
             ("resize-pane -t %3 -R 5", resize(Direction::Right, 5)),
             ("resize-pane -U -t %3", resize(Direction::Up, 1)),
             ("resize-pane -Z -t %3", Binding::ZoomPane(Some(by_id(3)))),
+            ("resize-pane -R 5 -t %3", resize(Direction::Right, 5)),
+            ("resize-pane -U 5 -t %3", resize(Direction::Up, 5)),
+            ("resize-pane -D 5 -t %3", resize(Direction::Down, 5)),
+            ("resizep -L5 -t%3", resize(Direction::Left, 5)),
+            ("resize-pane -R -t %3", resize(Direction::Right, 1)),
+            ("resize-pane -R -t %3 5", resize(Direction::Right, 5)),
+            ("resize-pane -t %3 -R -- 5", resize(Direction::Right, 5)),
+            ("resize-pane -t %3 -R 5 3", resize(Direction::Right, 5)),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
         }
-        assert!(parse_command("resize-pane -R 5 -t %3").is_err());
+    }
+
+    #[test]
+    fn a_word_attached_to_a_resize_direction_is_its_count() {
+        let error = parse_command("resize-pane -Rt %3").unwrap_err().to_string();
+        assert!(
+            error.starts_with("invalid argument \"t\" for resize-pane N: expected a number"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn other_commands_take_no_flag_after_an_argument() {
+        for (line, argument) in [
+            ("rename-window w -t @2", "-t"),
+            ("select-layout tiled -t %1", "-t"),
+            ("set-buffer data -b n", "-b"),
+            ("resize-pane -t %3 5 -R", "-R"),
+        ] {
+            let error = parse_command(line).unwrap_err().to_string();
+            assert!(
+                error.starts_with(&format!("invalid argument {argument:?} for")),
+                "{error}"
+            );
+        }
     }
 
     #[test]
