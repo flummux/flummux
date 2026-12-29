@@ -29,10 +29,8 @@ impl State {
         if let Some(template) = &choice.options.template {
             return self.run_template(&actor, client, template, choice.item);
         }
-        for cmd in self.steps_to(client, choice.item)? {
-            self.dispatch(&actor, cmd)?;
-        }
-        Ok(())
+        let steps = self.steps_to(client, choice.item)?;
+        self.dispatch_all(&actor, steps).map(drop)
     }
 
     /// Runs `template`'s command line for `item` as `actor`, typed on
@@ -40,8 +38,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of the command, or of its `-t` target, or
-    /// [`CommandError::NeedsArgument`] for one that asks for an argument.
+    /// The [`CommandError`] of the first command that fails or of a `-t`
+    /// target, or [`CommandError::NeedsArgument`] for a binding that asks for
+    /// an argument.
     fn run_template(
         &mut self,
         actor: &Actor,
@@ -63,9 +62,6 @@ impl State {
             return Ok(());
         };
         let action = self.action_for(&binding, Requester::Attached(client), focus)?;
-        match action.without_asking()? {
-            Some(cmd) => self.dispatch(actor, cmd).map(drop),
-            None => Ok(()),
-        }
+        self.dispatch_all(actor, action.without_asking()?).map(drop)
     }
 }

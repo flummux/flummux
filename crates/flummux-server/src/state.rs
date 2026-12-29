@@ -334,6 +334,24 @@ impl State {
         self.dispatch_granted(actor, cmd, None)
     }
 
+    /// [`Self::dispatch`]es `commands` in order on behalf of `actor`, and
+    /// gives the outcome of the last, or `None` when there are none.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of the first that fails, after which none runs.
+    pub(crate) fn dispatch_all(
+        &mut self,
+        actor: &Actor,
+        commands: Vec<Command>,
+    ) -> Result<Option<Outcome>, CommandError> {
+        let mut last = None;
+        for cmd in commands {
+            last = Some(self.dispatch(actor, cmd)?);
+        }
+        Ok(last)
+    }
+
     /// [`Self::dispatch`], with the asks `grant` covers let through.
     fn dispatch_granted(
         &mut self,

@@ -100,11 +100,8 @@ impl State {
         let aimed = self.aim(binding, focus)?;
         let requester = self.command_line_requester(binding, client, focus, aimed)?;
         let action = self.aimed_action(binding, requester, aimed)?;
-        let Some(cmd) = action.without_asking()? else {
-            return Ok(None);
-        };
-        let outcome = self.dispatch(&human(client), cmd)?;
-        Ok(Some((outcome, binding.format().cloned())))
+        let outcome = self.dispatch_all(&human(client), action.without_asking()?)?;
+        Ok(outcome.map(|outcome| (outcome, binding.format().cloned())))
     }
 
     /// Who asks for `binding` when the command-line client `client` runs it

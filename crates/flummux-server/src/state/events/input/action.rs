@@ -64,20 +64,21 @@ impl State {
         }
     }
 
-    /// Does `action` for `client`: runs the command or opens the prompt.
+    /// Does `action` for `client`: runs its commands or opens the prompt.
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of the command, or of a prompt for a window or
-    /// session that is gone.
+    /// The [`CommandError`] of the first command that fails, or of a prompt
+    /// for a window or session that is gone.
     fn run_key_action(
         &mut self,
         client: ClientId,
         action: BindingAction,
     ) -> Result<(), CommandError> {
         match action {
-            BindingAction::Nothing => Ok(()),
-            BindingAction::Run(cmd) => self.dispatch(&Actor::Human { client }, cmd).map(|_| ()),
+            BindingAction::Nothing | BindingAction::Run(_) | BindingAction::Steps(_) => self
+                .dispatch_all(&Actor::Human { client }, action.without_asking()?)
+                .map(drop),
             BindingAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
             BindingAction::Search(searching) => self.open_search_prompt(client, searching),
         }
