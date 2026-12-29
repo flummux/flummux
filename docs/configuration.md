@@ -692,7 +692,9 @@ repeats a movement; a selection or copy ignores it. The names are tmux's:
   `history-top`, `history-bottom`. `top-line`, `middle-line` and
   `bottom-line` go to the first column of the view's top, middle and bottom
   row. `start-of-line` and `end-of-line` cross wrapped rows, and words are
-  runs of characters that are not blank, split where `word-separators` say;
+  runs of characters that are not blank, split where `word-separators` say.
+  Under vi keys, `next-word-end` and `next-space-end` at the end of a line's
+  last word go on to the next line, as in vi; in tmux they stay there;
 - selecting: `begin-selection`, `clear-selection`, `select-line`,
   `select-word`, `rectangle-toggle`, `rectangle-on`, `rectangle-off`,
   `other-end`, `cancel`;

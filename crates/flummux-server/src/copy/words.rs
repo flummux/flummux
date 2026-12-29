@@ -335,6 +335,17 @@ mod tests {
     }
 
     #[test]
+    fn vi_word_ends_go_on_past_a_lines_last_word() {
+        let vi = ctx(3, ModeKeys::Vi);
+        for motion in [Motion::NextWordEnd, Motion::NextSpaceEnd] {
+            let mut c = copy_of(10, 3, 0, b"ab cd\r\nef");
+            c.move_to(Pos { line: 0, col: 4 }, &vi);
+            c.motion(motion, &vi);
+            assert_eq!(c.cursor(), Pos { line: 1, col: 1 }, "{motion:?}");
+        }
+    }
+
+    #[test]
     fn vi_next_word_end_moves_off_a_wide_character() {
         let e = Motion::NextWordEnd;
         assert_eq!(stops("中 cat".as_bytes(), 0, e, ModeKeys::Vi, 1), [5]);
