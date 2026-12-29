@@ -1,5 +1,5 @@
-//! The bindings that arrange the panes of a window or join a pane to one,
-//! with the panes they name not yet resolved.
+//! The bindings that arrange the panes of a window, break a pane out of one
+//! or join a pane to one, with the panes they name not yet resolved.
 
 use super::{PaneRef, WindowRef};
 use crate::command::{Axis, LayoutChoice};
