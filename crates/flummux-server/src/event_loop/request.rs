@@ -43,7 +43,8 @@ impl State {
     /// prompt is up, the next waiting is put up: an answer, a timeout, a
     /// cancel or a client going is followed by the next prompt once the
     /// message is done, never from inside the ending. So is the next question
-    /// an agent asks, if the client now used most recently shows none.
+    /// an agent asks, if the client now used most recently shows none. Last,
+    /// the state shown of each agent is worked out from all of that.
     ///
     /// [`Flow::Stop`] once the state is stopping, whatever stopped it: a
     /// signal, or a `kill-server` from a command line, a key press or an
@@ -54,6 +55,7 @@ impl State {
         self.settle_closed_panes();
         self.ask_next_confirmation();
         self.ask_next_question();
+        self.settle_agent_states();
         if self.is_stopping() { Flow::Stop } else { flow }
     }
 

@@ -129,6 +129,7 @@ impl State {
         Ok(Pane {
             id,
             owner,
+            agent: None,
             handle,
             screen: new_screen(size, self.config.panes.history),
             revision: 0,

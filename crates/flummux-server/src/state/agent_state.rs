@@ -1,7 +1,11 @@
-//! What an agent says it is doing, kept for the pane it runs in.
+//! What the agent in a pane is doing. It is kept on the pane and not on the
+//! connection that reported it: some hosts open a connection for each report.
 
 use super::State;
 use crate::command::{Actor, Command, CommandError, Outcome};
+#[cfg(test)]
+use crate::model::AgentState;
+use crate::model::{PaneAgent, PaneId};
 
 impl State {
     /// Carries out `cmd`, a command only an agent has a use for: the question
@@ -17,12 +21,59 @@ impl State {
         actor: &Actor,
         cmd: &Command,
     ) -> Result<Outcome, CommandError> {
-        let Command::ReportState { .. } = cmd else {
+        let Command::ReportState { state } = cmd else {
             return Ok(Outcome::QuestionAllowed);
         };
         let origin = actor.origin_pane().ok_or(CommandError::NoAgentPane)?;
-        self.pane(origin)
+        let pane = self
+            .pane_mut(origin)
             .ok_or(CommandError::PaneNotFound(origin))?;
+        if let Some(agent) = &mut pane.agent {
+            agent.report(*state);
+        }
         Ok(Outcome::StateReported)
+    }
+
+    /// Gives `pane` an agent, unless it has one already.
+    pub(super) fn agent_came(&mut self, pane: PaneId) {
+        let now = self.clock.unix_seconds();
+        if let Some(pane) = self.pane_mut(pane) {
+            pane.agent.get_or_insert_with(|| PaneAgent::new(now));
+        }
+    }
+
+    /// Takes the agent of `pane` away, with its state, if no agent that is
+    /// still connected was started there.
+    pub(super) fn agent_left(&mut self, pane: PaneId) {
+        if self.seats().any(|seat| seat.origin_pane == Some(pane)) {
+            return;
+        }
+        if let Some(pane) = self.pane_mut(pane) {
+            pane.agent = None;
+        }
+    }
+
+    /// Works out the state shown of the agent in each pane that has one, and
+    /// logs those that changed.
+    pub(crate) fn settle_agent_states(&mut self) {
+        let now = self.clock.unix_seconds();
+        let origins: Vec<PaneId> = self.seats().filter_map(|seat| seat.origin_pane).collect();
+        for origin in origins {
+            let Some(agent) = self.pane_mut(origin).and_then(|pane| pane.agent.as_mut()) else {
+                continue;
+            };
+            if let Some((before, lasted)) = agent.settle(now) {
+                let state = agent.shown();
+                tracing::debug!(pane = %origin, ?before, ?state, lasted, "agent state changed");
+            }
+        }
+    }
+
+    /// The state shown of the agent in `pane` and when it last changed, in
+    /// Unix seconds, if the pane has an agent.
+    #[cfg(test)]
+    pub(crate) fn agent_state(&self, pane: PaneId) -> Option<(AgentState, u64)> {
+        let agent = self.pane(pane)?.agent.as_ref()?;
+        Some((agent.shown(), agent.since()))
     }
 }

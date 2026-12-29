@@ -492,7 +492,8 @@ impl State {
     /// Forgets a client, detaching it first so its session's size is
     /// recomputed without it, then ends every reply still pending for it,
     /// which can no longer be sent. Panes it is owed a reply for carry on,
-    /// and the panes an agent created stay its own.
+    /// and the panes an agent created stay its own. The pane it ran in has an
+    /// agent no longer, unless another connection of one is there.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(
@@ -509,8 +510,12 @@ impl State {
             self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
             self.drop_questions(seat.id);
+            if let Some(pane) = seat.origin_pane {
+                self.agent_left(pane);
+            }
         }
         self.settle_gone(id);
+        self.settle_agent_states();
     }
 
     /// The work queued since the last call, for the event loop to carry out.
