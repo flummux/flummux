@@ -241,6 +241,14 @@ mod tests {
             path: None,
             requester: Some(Requester::Cli(client)),
         };
+        let activity = ServerBinding::ListAgentActivity {
+            agent: None,
+            refused: true,
+        };
+        let all_activity = Command::ListAgentActivity {
+            agent: None,
+            refused: true,
+        };
         let table = [
             (server(ServerBinding::SourceFile(None)), Some(reload)),
             (server(ServerBinding::KillServer), Some(Command::KillServer)),
@@ -251,6 +259,7 @@ mod tests {
             (server(ServerBinding::ListWindows(None)), Some(all_windows)),
             (windows, None),
             (server(ServerBinding::ListPanes(None)), Some(all_panes)),
+            (server(activity), Some(all_activity)),
             (panes(true), None),
             (panes(false), None),
             (Binding::Read(ReadBinding::HasSession(None)), None),

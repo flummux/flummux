@@ -22,7 +22,7 @@ pub use outcome::{Ask, CommandError, Outcome};
 pub use question::{Choice, QuestionText};
 pub(crate) use question::{QuestionError, check_question_id, question_lasts, question_wait};
 pub(crate) use rows::InSession;
-pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
+pub use rows::{ActivityRow, BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use tree::TreeOptions;
 #[cfg(test)]
@@ -495,6 +495,13 @@ pub enum Command {
 
     /// List every session, by name.
     ListSessions,
+    /// List what agents did, oldest first, as far as it is kept.
+    ListAgentActivity {
+        /// Only what this agent did; what every one did when `None`.
+        agent: Option<AgentId>,
+        /// Whether to list only what was denied or refused.
+        refused: bool,
+    },
     /// List windows, ordered by session name, then by index.
     ListWindows {
         /// Which windows.

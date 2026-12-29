@@ -12,6 +12,7 @@ use crate::command::{Command, CommandKind, CommandTarget};
 use crate::model::{AgentId, PaneId};
 use crate::policy::{CommandLineRefused, Denied};
 
+mod listing;
 #[cfg(test)]
 mod tests;
 
@@ -233,13 +234,11 @@ impl AgentHistory {
     }
 
     /// The entries, oldest first.
-    #[cfg(test)]
     pub(crate) fn entries(&self) -> impl DoubleEndedIterator<Item = &Entry> {
         self.entries.iter()
     }
 
     /// How many entries have been dropped to keep the bounds.
-    #[cfg(test)]
     pub(crate) fn dropped(&self) -> u64 {
         self.dropped
     }

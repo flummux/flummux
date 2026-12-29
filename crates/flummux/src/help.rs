@@ -200,7 +200,7 @@ Arguments:
                 .alias
                 .map(|a| format!(" [alias: {a}]"))
                 .unwrap_or_default();
-            let line = format!("  {:<15}  {}{alias}", command.name, command.text.summary);
+            let line = format!("  {:<19}  {}{alias}", command.name, command.text.summary);
             assert!(help.lines().any(|l| l == line), "{line}");
         }
         for own in [
@@ -237,7 +237,7 @@ Arguments:
             ]
         );
         let buffers = "Paste buffers:\n  \
-            delete-buffer    Delete a paste buffer [alias: deleteb]\n  list-buffers ";
+            delete-buffer        Delete a paste buffer [alias: deleteb]\n  list-buffers ";
         assert!(help.contains(buffers), "{help}");
         let heading = "Server commands, which need a running server and do not start one:\n\n";
         assert!(help.starts_with(heading), "{help}");

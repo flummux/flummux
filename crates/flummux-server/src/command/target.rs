@@ -33,8 +33,9 @@ impl fmt::Display for CommandTarget {
 impl Command {
     /// The object this command acts on; `None` for a command that makes a
     /// new session, reloads the configuration, stops the server, lists
-    /// everything or acts on paste buffers alone. A listing names the session
-    /// or window whose contents it lists, and a paste the pane it types into.
+    /// everything or what agents did, or acts on paste buffers alone. A
+    /// listing names the session or window whose contents it lists, and a
+    /// paste the pane it types into.
     /// The policy does not go by it: `Command::checks` says what a command is
     /// judged on.
     #[must_use]
@@ -82,6 +83,7 @@ impl Command {
             | Self::SourceFile { .. }
             | Self::KillServer
             | Self::ListSessions
+            | Self::ListAgentActivity { .. }
             | Self::SetBuffer { .. }
             | Self::RenameBuffer { .. }
             | Self::DeleteBuffer { .. }
@@ -438,6 +440,13 @@ mod tests {
             ),
             (Command::ListBuffers, None),
             (
+                Command::ListAgentActivity {
+                    agent: None,
+                    refused: false,
+                },
+                None,
+            ),
+            (
                 Command::PasteBuffer {
                     pane: PaneId(2),
                     name: None,
@@ -466,7 +475,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 50, "one case per command and scope");
+        assert_eq!(cases.len(), 51, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

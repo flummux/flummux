@@ -759,6 +759,7 @@ fn a_batch_of_turns_stops_when_a_frame_is_due() {
 mod activity;
 mod agent;
 mod agent_actions;
+mod agent_activity;
 mod agent_buffers;
 mod agent_input;
 mod agent_read;

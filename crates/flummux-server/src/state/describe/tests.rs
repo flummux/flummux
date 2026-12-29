@@ -713,6 +713,14 @@ fn rows_using_buffers() -> Vec<Row> {
         ),
         (Command::ListBuffers, vec![], "list-buffers"),
         (
+            Command::ListAgentActivity {
+                agent: None,
+                refused: false,
+            },
+            vec![],
+            "list-agent-activity",
+        ),
+        (
             paste(P1, Some("n"), (true, true), "\r", Some("ls\n")),
             vec![CommandKind::BufferRead, CommandKind::BufferWrite],
             "paste-buffer %1 (vim): \"n\", holding \"ls^J\", each newline as \"^M\", bracketed if the program asks, then deletes it, and needs buffer.read, and needs buffer.write",

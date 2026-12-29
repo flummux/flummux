@@ -650,6 +650,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::HighlightPane => "highlight-pane",
         CommandKind::SetOption => "set-option",
         CommandKind::PromptUser => "prompt-user",
+        CommandKind::AgentActivity => "list-agent-activity",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",
@@ -739,7 +740,7 @@ fn also(cmd: &Command, ask: CommandKind) -> String {
 }
 
 /// `text` [`escaped`], in quotes.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     format!("\"{}\"", escaped(text))
 }
 

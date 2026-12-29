@@ -168,3 +168,12 @@ pub struct BufferRow {
     /// Its first 50 characters, as they are.
     pub sample: String,
 }
+
+/// One thing an agent did, as a listing describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityRow {
+    /// When it last happened, in whole seconds since the Unix epoch.
+    pub time: u64,
+    /// Who did it, what it was, how it went and how many times in a row.
+    pub text: String,
+}

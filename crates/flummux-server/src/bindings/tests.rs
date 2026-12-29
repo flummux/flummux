@@ -643,6 +643,7 @@ fn a_read_cannot_be_bound_to_a_key() {
         ("has-session -t x", "has-session"),
         ("capture-pane -p", "capture-pane"),
         ("display-message -p '#S'", "display-message -p"),
+        ("list-agent-activity -d", "list-agent-activity"),
     ];
     for (line, name) in reads {
         let message = format!("{name} prints to the command line, so it cannot be bound to a key");

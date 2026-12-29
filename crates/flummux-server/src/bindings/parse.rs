@@ -9,7 +9,7 @@ mod copy;
 
 use super::help::{self, HelpText};
 use super::scan::Scanned;
-use super::target::TargetError;
+use super::target::{TargetError, decimal};
 use super::{
     Arrange, Binding, BufferBinding, PanePattern, ReadBinding, SendKey, ServerBinding, Template,
     lex,
@@ -21,6 +21,7 @@ use crate::floating::tree::Collapsed;
 use crate::floating::tree::preview::Preview;
 use crate::format::{Environment, Format, FormatError, Scope};
 use crate::keys::Key;
+use crate::model::AgentId;
 use crate::session_options::OptionError;
 
 mod arrange;
@@ -301,7 +302,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 35] = [
+const SPECS: [Spec; 36] = [
     aliased(
         "detach",
         fixed("detach-client", &help::sessions::DETACH_CLIENT, |_| {
@@ -424,6 +425,15 @@ const SPECS: [Spec; 35] = [
     fixed("kill-server", &help::server::KILL_SERVER, |_| {
         Binding::Server(ServerBinding::KillServer)
     }),
+    Spec {
+        switches: &["-d"],
+        valued: &["-a"],
+        ..plain(
+            "list-agent-activity",
+            &help::server::LIST_AGENT_ACTIVITY,
+            Build::Fallible(build_list_agent_activity),
+        )
+    },
     aliased(
         "breakp",
         Spec {
@@ -926,6 +936,25 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
     }))
 }
 
+/// `list-agent-activity [-d] [-a AGENT]`.
+fn build_list_agent_activity(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let agent = scanned
+        .value("-a")
+        .map(|id| {
+            decimal(id).ok_or_else(|| CommandLineError::BadValue {
+                command: spec.name,
+                flag: "-a",
+                argument: id.to_owned(),
+                expected: "an agent's id, such as 3".to_owned(),
+            })
+        })
+        .transpose()?;
+    Ok(Binding::Server(ServerBinding::ListAgentActivity {
+        agent: agent.map(|id| AgentId(id.into())),
+        refused: scanned.has("-d"),
+    }))
+}
+
 /// The line a `-S` or `-E` value names: `-` for the edge, or a decimal
 /// number with an optional leading `-`.
 fn line_bound(spec: &Spec, text: &str) -> Result<LineBound, CommandLineError> {
@@ -1070,9 +1099,32 @@ mod tests {
             ("  detach-client  ", Detach),
             ("kill-server", Binding::Server(ServerBinding::KillServer)),
             ("display-panes", Binding::DisplayPanes),
+            ("list-agent-activity", activity(None, false)),
+            (
+                "list-agent-activity -d -a 3",
+                activity(Some(AgentId(3)), true),
+            ),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+    }
+
+    /// The binding of a `list-agent-activity`.
+    fn activity(agent: Option<AgentId>, refused: bool) -> Binding {
+        Binding::Server(ServerBinding::ListAgentActivity { agent, refused })
+    }
+
+    #[test]
+    fn an_agent_is_named_by_its_id_alone() {
+        for value in ["x", "+3", "-1", "", "agent 3", "4294967296"] {
+            let line = words(&["list-agent-activity", "-a", value]);
+            assert_eq!(
+                parse_args(&line).unwrap_err().to_string(),
+                format!(
+                    "invalid argument {value:?} for list-agent-activity -a: expected an agent's id, such as 3"
+                )
+            );
         }
     }
 

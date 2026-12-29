@@ -439,14 +439,13 @@ impl State {
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
             Command::PromptUser(_) => Ok(Outcome::QuestionAllowed),
 
-            Command::ListSessions => self.list_sessions(),
-            Command::ListWindows { scope } => self.list_windows(scope),
-            Command::ListPanes { scope, fields } => self.list_panes(scope, fields),
-            Command::HasSession { session } => self.has_session(session),
-
-            Command::CapturePane { pane, .. } | Command::WaitPane { pane, .. } => {
-                self.read_pane(pane, cmd)
-            }
+            Command::ListSessions
+            | Command::ListWindows { .. }
+            | Command::ListPanes { .. }
+            | Command::HasSession { .. }
+            | Command::ListAgentActivity { .. }
+            | Command::CapturePane { .. }
+            | Command::WaitPane { .. } => self.execute_read(cmd),
 
             Command::SetBuffer { .. }
             | Command::RenameBuffer { .. }

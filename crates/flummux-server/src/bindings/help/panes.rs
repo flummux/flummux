@@ -45,7 +45,7 @@ pub(in crate::bindings) const COPY_MODE: HelpText = HelpText {
 
 pub(in crate::bindings) const DISPLAY_PANES: HelpText = HelpText {
     group: CommandGroup::Panes,
-    summary: "Show the panes' numbers, to select one by",
+    summary: "Show the panes' numbers, to pick one",
     usage: &[""],
     arguments: &[],
     details: "The numbers show on an attached client, until a key or display-panes-time.",
