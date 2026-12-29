@@ -1134,6 +1134,19 @@ opened the tree: the person on that client, or the agent, through the policy, so
 a tree never lends an agent a person's authority. Keys after the key that closes
 the tree act on what is there then.
 
+`choose-tree -A` is the same box, view, keys and drawing over other rows: only
+the panes with an agent (`TreeRow::Agent`), each a root, sorted by `agent_rows`.
+It always reads the agents, since its order depends on them, so a change of
+state draws it again whatever its format names. The age of a state is as of the
+last frame, with no timer, so an idle list costs nothing. Its lines move by
+themselves, so a key could meet another line than the one the person saw: the
+list keeps the nodes it was last drawn from (`Tree::drawn`), and keys and clicks
+act on those. A tree without `-A` still acts on the nodes of the moment. When
+the selected line goes, the one that takes its place is drawn selected, and the
+list does nothing with keys for the 0.5 s a tree also makes after a prompt over
+it goes (`Boxes::pause_tree`). It does not open without an agent, but stays when
+the last one leaves: closing would send the next key to the pane under it.
+
 The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's
 windows. The server composes it into the box's cells, so the client and the
@@ -1282,9 +1295,10 @@ connected longest, which has the lowest id, so a connection opened for one
 report does not change it (`State::seats_changed`). The listing rows carry the
 label, the state and its moment (`PaneRow::agent`) and the most urgent state of
 a window's panes (`WindowRow::agent_state`, by the order of `AgentState`'s
-variants), and formats read them there. Agents do not get them: their
-`list-panes` would tell each agent what every other one is doing, which nothing
-needs.
+variants: waiting, finished, working, idle, unknown), and formats read them
+there. Agents do not get them: their `list-panes` would tell each agent what
+every other one is doing, which nothing needs. `choose-tree -A` sorts its lines
+by the same order of states.
 
 `next-agent` has no `Command` of its own. `State::steps_to_next_agent` picks the
 pane, by the moment its agent began to wait and then by pane id, and
@@ -2055,9 +2069,9 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   a scope (session, window or pane) and builds a tree, when the format is read:
   a bad format in a binding is a config error, not a failure at each key
   press. The tree is expanded as often as needed against a `Context`: a row
-  that answers variables (anything that implements `Fields`) and the user
+  that answers variables (anything that implements `Fields`), the user
   options of the row's session, its own before those of `[user-options]` (see
-  [Session options](#session-options)). A new consumer implements `Fields` for its row.
+  [Session options](#session-options)), and the current time. A new consumer implements `Fields` for its row.
 - **Two sinks.** `expand_text` writes text for a terminal or a script: values
   are escaped (control characters and `\` as `\ooo`) and a style run is
   written back as `#[STYLE]`. `expand_styled` gives runs of text, each in its
@@ -2093,6 +2107,10 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   environment can hold secrets, so a format from a command line or an agent
   never reaches it, and the `Debug` output of the snapshot (`Environment`)
   shows only how many variables it holds.
+- **An age is worked out in the expansion.** `t/r` makes a time how long ago it
+  was, by the current time in the `Context` (`Context::now`). No row holds an
+  age: rows are compared to tell whether a tree is drawn again, and one with an
+  age would differ every second.
 - **Bounds by count, not time.** A format is at most 1024 bytes and nests at
   most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
   16,384 steps (each piece of the format it visits, each condition it tests

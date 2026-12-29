@@ -584,6 +584,17 @@ a = "next-agent"
 
 Press it again for the next one. It has no default key.
 
+To see all of them at once, with how long each has been in its state, and go to
+one:
+
+```toml
+[bindings]
+A = "choose-tree -A"
+```
+
+Agents that wait for you come first, then those that have finished. `-F` changes
+the text of a line: see [Formats](configuration.md#formats).
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -969,8 +980,8 @@ These are deliberately not built yet.
 - The status bar has one row; `status-justify`, the `*-style` options but
   `status-style`, and the bell and activity flags
   are not built.
-- Formats have no modifiers but `E:`, `s/…/…/:`, `=N:` and `pN:` (`t:`, `m:`,
-  `e|…|:`, …), and commands (`#()`) only in the status formats.
+- Formats have no modifiers but `E:`, `s/…/…/:`, `=N:`, `pN:` and `t/r:`
+  (`t/p:`, `m:`, `e|…|:`, …), and commands (`#()`) only in the status formats.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
   `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
   is never answered.

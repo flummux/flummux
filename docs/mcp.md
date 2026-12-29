@@ -707,12 +707,14 @@ gets `no pane to report a state for: this agent was not started inside a pane`.
 The [format variables](configuration.md#formats) `pane_agent`,
 `pane_agent_state`, `pane_agent_since` and `window_agent_state` show you the
 agent, its state and since when, in the status bar, in `choose-tree` and in
-scripts. The default formats name none of them; the config guide has
+scripts. Of the default formats, only that of `choose-tree -A` names any of
+them; the config guide has
 [an example](config-guide.md#a-status-bar-of-your-own). Agents do not see them.
 The server's log has each change at debug level, as `agent state changed`.
 
 [`next-agent`](configuration.md#bindings) takes you to the next pane whose agent
-is waiting. There is no tool for it.
+is waiting. [`choose-tree -A`](configuration.md#bindings) lists every pane with
+an agent, the most urgent first, to go to one. There is no tool for either.
 
 To refuse reports, put `agent.state` in `deny`. Under
 `request` each report asks you first, and the pane is waiting until you answer.
