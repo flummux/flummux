@@ -693,6 +693,7 @@ fn cut(rest: &mut VecDeque<Slot>, cols: usize) -> Vec<Slot> {
 fn settle_cursor(state: &mut Width, out: &[Vec<Slot>]) {
     let cols = state.cols;
     if !state.reflow {
+        state.cursor.pending_wrap |= state.cursor.col >= cols;
         state.cursor.col = state.cursor.col.min(cols - 1);
         return;
     }

@@ -434,21 +434,32 @@ fn x30_the_wrap_mode_the_row_was_printed_with_decides() {
     }
 }
 
-/// X30 is widening only: narrowing the alternate screen clamps the cursor
-/// to the new last column and keeps its wrap as it was, as alacritty and
-/// xterm do. Pending, the next character wraps; not pending, it
-/// overwrites the last cell (X9's rule).
+/// X30, narrowing: a cursor past the new last column waits there to wrap, on
+/// the alternate screen too, as in tmux. alacritty clamps it onto the last
+/// cell there, which the next character then overwrites.
 #[test]
-fn x30_narrowing_the_alternate_screen_keeps_the_wrap_as_it_was() {
-    let mut t = term(5, 3, b"\x1b[?1049habcde");
+fn x30_narrowing_past_the_cursor_leaves_it_waiting_to_wrap() {
+    for mut t in x30_on_both_screens(5, b"abc", Size::new(3, 3)) {
+        assert_eq!(at(&t), (0, 2));
+        t.feed(b"f");
+        assert_eq!(rows(&t), ["abc", "f", ""]);
+    }
+    for text in ["abcd", "abcde", "\x1b[?7labcde\x1b[?7h"] {
+        let mut t = term(5, 3, format!("\x1b[?1049h{text}").as_bytes());
+        t.resize(Size::new(3, 3));
+        assert_eq!(at(&t), (0, 2));
+        t.feed(b"f");
+        assert_eq!(rows(&t), ["abc", "f", ""], "{text:?}");
+    }
+}
+
+#[test]
+fn x30_the_alternate_screen_narrowed_to_its_text_and_widened_prints_after_it() {
+    let mut t = term(5, 3, b"\x1b[?1049h\x1b[?7labc");
     t.resize(Size::new(3, 3));
-    assert_eq!(at(&t), (0, 2));
-    t.feed(b"f");
-    assert_eq!(rows(&t), ["abc", "f", ""]);
-    let mut t = term(5, 3, b"\x1b[?1049habc");
-    t.resize(Size::new(3, 3));
-    t.feed(b"f");
-    assert_eq!(rows(&t), ["abf", "", ""]);
+    t.resize(Size::new(5, 3));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["abcX", "", ""]);
 }
 
 /// X30 needs the width to change: a resize of the rows alone keeps a

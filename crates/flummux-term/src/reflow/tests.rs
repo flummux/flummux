@@ -334,9 +334,10 @@ fn x18_entering_the_alternate_screen_after_widening_clears_every_cell() {
 fn x9_a_wide_char_cut_by_narrowing_the_alternate_screen_leaves_no_orphan() {
     let mut t = term(20, 3, "\x1b[?1049habc中".as_bytes());
     t.resize(Size::new(4, 3));
+    assert_eq!(rows(&t)[0], "abc");
+    assert_eq!(cell(&t, 0, 3).width, CellWidth::Normal);
     t.feed(b"x");
-    assert_eq!(rows(&t)[0], "abcx");
-    assert_eq!(cell(&t, 0, 2).ch, 'c');
+    assert_eq!(rows(&t)[..2], ["abc", "x"]);
 }
 
 /// Asserts that `abcde`, wrapped at 4 columns and then lowered a row by
