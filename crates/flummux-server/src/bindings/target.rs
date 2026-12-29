@@ -9,8 +9,9 @@
 //! session, then a session, as in tmux. In a window target, `=NAME` is also
 //! needed for a name that starts with `@`, and in a pane target for a name
 //! that starts with `@` or `%`. The window target of `new-window` names a
-//! place, which need not have a window ([`WindowRef::place`]). Parsing a target reads only its text, and
-//! resolving one only reads the state: neither changes anything.
+//! place, which need not have a window ([`WindowRef::place`]). Parsing a
+//! target reads only its text, and resolving one only reads the state: neither
+//! changes anything.
 
 use std::collections::BTreeMap;
 use std::str::FromStr;

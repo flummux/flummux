@@ -16,8 +16,9 @@ impl State {
     ///
     /// # Errors
     ///
-    /// Those of a `-c` directory ([`State::start_directory`]) and of the
-    /// target of a `new-window` ([`WindowRef::place`](crate::bindings::WindowRef::place)).
+    /// Those of a `-c` directory ([`State::start_directory`]) and of the target
+    /// of a `new-window`
+    /// ([`WindowRef::place`](crate::bindings::WindowRef::place)).
     pub(crate) fn launch_command(
         &self,
         launch: &LaunchBinding,
