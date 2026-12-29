@@ -47,8 +47,9 @@ impl State {
     }
 
     /// Where `binding` acts when it is run from `current`: the focus its
-    /// `-t` target names, or `current` for a binding without one and for an
-    /// [`Arrange`](crate::bindings::Arrange) one ([`State::aimed_action`]).
+    /// `-t` target names, or `current` for a binding without one, for an
+    /// [`Arrange`](crate::bindings::Arrange) one and for a `new-window`
+    /// ([`State::aimed_action`]).
     ///
     /// # Errors
     ///
@@ -87,16 +88,17 @@ impl State {
     /// What `binding` does when `requester` runs it. `focus` is what
     /// [`State::aim`] gave for it: where its `-t` target is, except for an
     /// [`Arrange`](crate::bindings::Arrange) binding, which can name two
-    /// panes. For that one it is where the command runs, and
-    /// [`State::arrange_command`] resolves its targets.
+    /// panes, and for a `new-window`, whose target need not exist yet. For
+    /// those it is where the command runs, and [`State::arrange_command`] and
+    /// [`State::launch_command`] resolve their targets.
     ///
     /// Every binding has an arm of its own, so that one left out does not
     /// compile.
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a target of an `Arrange` binding, or of the
-    /// branch an `if-pane-command` takes, that names nothing, of a `-c`
+    /// The [`CommandError`] of a target of an `Arrange` binding or of a
+    /// `new-window`, or of the branch an `if-pane-command` takes, that names nothing, of a `-c`
     /// directory that cannot be told or is relative
     /// ([`State::launch_command`]), or of a pane typed into that is gone.
     pub(crate) fn aimed_action(

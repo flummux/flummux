@@ -8,7 +8,8 @@
 //! or pane target with no `:` is first a window index of the current
 //! session, then a session, as in tmux. In a window target, `=NAME` is also
 //! needed for a name that starts with `@`, and in a pane target for a name
-//! that starts with `@` or `%`. Parsing a target reads only its text, and
+//! that starts with `@` or `%`. The window target of `new-window` names a
+//! place, which need not have a window ([`WindowRef::place`]). Parsing a target reads only its text, and
 //! resolving one only reads the state: neither changes anything.
 
 use std::collections::BTreeMap;
@@ -193,6 +194,44 @@ impl WindowRef {
                     .map_err(|err| index.map_or(err, CommandError::WindowIndexNotFound))
             }
         }
+    }
+
+    /// Where this target says a new window goes, when the command runs in the
+    /// session `current`: the session, as the focus on its active window and
+    /// pane, and the index named, if one is, whether or not a window has it.
+    /// A bare number is always an index of `current`, and a window's id is
+    /// that window's own place.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::WindowNotFound`] for an id no window has, and the
+    /// session's error for a session that does not exist.
+    pub(crate) fn place(
+        &self,
+        sessions: &Sessions,
+        current: SessionId,
+    ) -> Result<(Focus, Option<u32>), CommandError> {
+        let (id, index) = match self {
+            WindowRef::Id(id) => sessions
+                .values()
+                .find_map(|session| Some((session.id, Some(session.windows.get(id)?.index))))
+                .ok_or(CommandError::WindowNotFound(*id))?,
+            WindowRef::In {
+                session: None,
+                index,
+            }
+            | WindowRef::Bare {
+                index: index @ Some(_),
+                ..
+            } => (current, *index),
+            WindowRef::In {
+                session: Some(session),
+                index,
+            }
+            | WindowRef::Bare { index, session } => (session.resolve(sessions)?, *index),
+        };
+        let session = sessions.get(&id).ok_or(CommandError::UnknownSession(id))?;
+        Ok((active(session)?, index))
     }
 }
 

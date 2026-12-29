@@ -14,7 +14,9 @@ pub(super) const SPECS: [Spec; 3] = [
     aliased(
         "neww",
         Spec {
-            valued: &["-c"],
+            switches: &["-d"],
+            valued: &["-c", "-t"],
+            positionals: usize::MAX,
             ..plain(
                 "new-window",
                 &help::windows::NEW_WINDOW,
@@ -67,10 +69,24 @@ fn start_directory(spec: &Spec, scanned: &Scanned) -> Result<Option<Format>, Com
     relative.map_or(Ok(format), Err)
 }
 
-/// `new-window [-c DIR]`.
+/// The words `spec`'s command runs in the pane it makes. One empty word, which
+/// in tmux asks for a pane with no process, is refused: every pane here has
+/// one.
+fn new_pane_words(spec: &Spec, scanned: &Scanned) -> Result<Vec<String>, CommandLineError> {
+    match scanned.positional.as_slice() {
+        [word] if word.is_empty() => Err(spec.bad(word)),
+        words => Ok(words.to_vec()),
+    }
+}
+
+/// `new-window [-d] [-c DIR] [-t WINDOW] [COMMAND...]`.
 fn build_new_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let cwd = start_directory(spec, scanned)?;
-    Ok(Binding::Launch(LaunchBinding::NewWindow { cwd }))
+    Ok(Binding::Launch(LaunchBinding::NewWindow {
+        words: new_pane_words(spec, scanned)?,
+        target: target(scanned)?,
+        focus: !scanned.has("-d"),
+        cwd: start_directory(spec, scanned)?,
+    }))
 }
 
 /// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`.
@@ -83,28 +99,21 @@ fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineE
     }))
 }
 
-/// `split-window [-h|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]`. One empty
-/// word, which in tmux asks for a pane with no process, is refused: every
-/// pane here has one.
+/// `split-window [-h|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]`.
 fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    if let [word] = scanned.positional.as_slice()
-        && word.is_empty()
-    {
-        return Err(spec.bad(word));
-    }
     Ok(Binding::Launch(LaunchBinding::SplitPane {
+        words: new_pane_words(spec, scanned)?,
         target: target(scanned)?,
         axis: axis_of(spec, scanned)?,
         focus: !scanned.has("-d"),
         cwd: start_directory(spec, scanned)?,
-        words: scanned.positional.clone(),
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::super::target::PaneRef;
-    use super::super::{CommandLineError, parse_args, parse_command, words};
+    use super::super::{parse_args, parse_command, words};
     use crate::bindings::{Binding, LaunchBinding};
     use crate::command::Axis;
     use crate::format::{Format, Scope};
@@ -114,24 +123,28 @@ mod tests {
     const COMMANDS: [&str; 3] = ["new-window", "respawn-pane", "split-window"];
 
     #[test]
-    fn new_window_takes_a_directory() {
-        let new_window = |cwd| Ok(Binding::Launch(LaunchBinding::NewWindow { cwd }));
+    fn new_window_takes_a_place_a_directory_and_a_command() {
         for plain in ["new-window", "neww"] {
-            assert_eq!(parse_command(plain), new_window(None));
+            assert_eq!(parse_command(plain), Ok(Binding::opening_a_window()));
         }
-        let srv = Format::parse("/srv", Scope::Pane, "new-window").unwrap();
-        assert_eq!(parse_command("neww -c /srv"), new_window(Some(srv)));
         assert_eq!(
-            parse_command("new-window x"),
-            Err(CommandLineError::BadArgument {
-                command: "new-window",
-                argument: "x".to_owned(),
-            })
+            parse_command("neww -d -c /srv -t work:3 less -h"),
+            Ok(Binding::Launch(LaunchBinding::NewWindow {
+                target: Some("work:3".parse().unwrap()),
+                focus: false,
+                cwd: Some(Format::parse("/srv", Scope::Pane, "new-window").unwrap()),
+                words: words(&["less", "-h"]),
+            }))
         );
-        assert_eq!(
-            parse_command("new-window -d").unwrap_err().to_string(),
-            "unknown flag -d for new-window"
-        );
+    }
+
+    #[test]
+    fn a_new_pane_always_has_a_command() {
+        for command in ["new-window", "split-window"] {
+            let empty = parse_args(&words(&[command, ""])).unwrap_err();
+            let refused = format!("invalid argument \"\" for {command}");
+            assert_eq!(empty.to_string(), refused);
+        }
     }
 
     #[test]
@@ -150,8 +163,6 @@ mod tests {
                 words: words(&["less", "-h"]),
             }))
         );
-        let empty = parse_args(&words(&["split-window", ""])).unwrap_err();
-        assert_eq!(empty.to_string(), "invalid argument \"\" for split-window");
     }
 
     #[test]

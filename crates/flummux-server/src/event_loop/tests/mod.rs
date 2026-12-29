@@ -784,6 +784,7 @@ mod lifecycle;
 mod message;
 mod naming;
 mod new_session;
+mod new_window;
 mod options;
 mod pane_targets;
 mod paste;

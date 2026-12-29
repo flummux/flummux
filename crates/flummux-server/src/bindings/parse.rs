@@ -1063,7 +1063,7 @@ pub(super) fn words(line: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::super::target::{PaneRef, SessionRef, WindowRef};
-    use super::super::{CopyBinding, LaunchBinding, SearchBinding, display};
+    use super::super::{CopyBinding, SearchBinding, display};
     use super::*;
     use crate::copy::{CopyAction, SearchDirection, SearchText};
     use crate::model::{PaneId, SessionId, WindowId};
@@ -1126,10 +1126,7 @@ mod tests {
                 Binding::resizing(Direction::Down, 1000),
             ),
             ("resize-pane -Z", Binding::ZoomPane(None)),
-            (
-                "new-window",
-                Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
-            ),
+            ("new-window", Binding::opening_a_window()),
             ("kill-pane", Binding::KillPane(None)),
             (
                 "kill-pane -t %3",

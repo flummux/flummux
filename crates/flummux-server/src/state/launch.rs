@@ -10,11 +10,14 @@ use crate::format::{Context, Format};
 use crate::model::{Focus, PaneId};
 
 impl State {
-    /// The command `launch` stands for when it is aimed at `focus`.
+    /// The command `launch` stands for when it is aimed at `focus`, or, for a
+    /// `new-window`, when it runs there: the place its target names is
+    /// resolved here.
     ///
     /// # Errors
     ///
-    /// Those of a `-c` directory: see [`State::start_directory`].
+    /// Those of a `-c` directory ([`State::start_directory`]) and of the
+    /// target of a `new-window` ([`WindowRef::place`](crate::bindings::WindowRef::place)).
     pub(crate) fn launch_command(
         &self,
         launch: &LaunchBinding,
@@ -22,13 +25,24 @@ impl State {
     ) -> Result<Command, CommandError> {
         let directory = |cwd: &Option<Format>| self.start_directory(cwd.as_ref(), focus.pane);
         Ok(match launch {
-            LaunchBinding::NewWindow { cwd } => Command::NewWindow {
-                session: focus.session,
-                index: None,
-                command: None,
-                cwd: directory(cwd)?,
-                focus: true,
-            },
+            LaunchBinding::NewWindow {
+                target,
+                focus: select,
+                cwd,
+                words,
+            } => {
+                let (at, index) = match target {
+                    Some(target) => target.place(&self.sessions, focus.session)?,
+                    None => (focus, None),
+                };
+                Command::NewWindow {
+                    session: at.session,
+                    index,
+                    command: self.program(words),
+                    cwd: self.start_directory(cwd.as_ref(), at.pane)?,
+                    focus: *select,
+                }
+            }
             LaunchBinding::RespawnPane {
                 kill, cwd, words, ..
             } => Command::RespawnPane {

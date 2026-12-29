@@ -172,7 +172,7 @@ fn a_binding_without_a_target_keeps_its_focus() {
     for binding in [
         Binding::KillPane(None),
         Binding::ZoomPane(None),
-        Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
+        Binding::opening_a_window(),
         respawn(None),
     ] {
         let aimed = h.state.aim(&binding, current);
@@ -483,7 +483,7 @@ fn family_rows(session: SessionId, window: WindowId, pane: PaneId) -> Vec<(Bindi
             Command::RotateWindow { window, down: true },
         ),
         (
-            Binding::Launch(LaunchBinding::NewWindow { cwd: None }),
+            Binding::opening_a_window(),
             Command::NewWindow {
                 session,
                 index: None,

@@ -483,7 +483,7 @@ a command line:
 | Command line | Meaning |
 |---|---|
 | `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
-| `new-window [-c DIR]` | Open a window. `-c DIR` sets the directory it starts in (see below) |
+| `new-window [-d] [-c DIR] [-t WINDOW] [COMMAND...]` (`neww`) | Open a window and select it; `-d` does not select it. `-t` says where it goes (see [Targets](#targets)): a session, for its lowest free index, or an index, which no window may have yet. Without it, the current session. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
 | `send-keys -X [-N COUNT] [-t PANE] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on `PANE` (see [Targets](#targets)), or the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] [-t PANE] KEY…` (`send`) | Type into `PANE`, or the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |

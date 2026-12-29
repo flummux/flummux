@@ -271,6 +271,16 @@ impl Wire {
             .collect()
     }
 
+    /// The program and arguments each pane the fake spawner started runs, in
+    /// the order they started.
+    pub(super) fn start_argvs(&self) -> Vec<Vec<String>> {
+        let spawned = self.spawned.lock().unwrap();
+        spawned
+            .iter()
+            .map(|(_, spec, _)| spec.argv.clone())
+            .collect()
+    }
+
     /// Connects client `n`, which must be the next one, from outside every
     /// pane.
     fn join(&mut self, n: u64) {

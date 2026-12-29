@@ -193,7 +193,7 @@ impl Binding {
             Binding::DisplayMessage { message, .. } => Some(message),
             Binding::ChooseTree(options) => Some(&options.format),
             Binding::Launch(
-                LaunchBinding::NewWindow { cwd }
+                LaunchBinding::NewWindow { cwd, .. }
                 | LaunchBinding::RespawnPane { cwd, .. }
                 | LaunchBinding::SplitPane { cwd, .. },
             ) => cwd.as_ref(),
@@ -202,7 +202,9 @@ impl Binding {
     }
 
     /// The `-t` target the binding names, if it names one, but not that of an
-    /// [`Arrange`], which `State::arrange_command` resolves itself.
+    /// [`Arrange`], which `State::arrange_command` resolves itself, nor that
+    /// of a `new-window`, a place rather than a window that exists, which
+    /// `State::launch_command` resolves.
     ///
     /// Every binding is named here, and so is every field of a variant
     /// without a target, so that a new binding, or a field added to such a
@@ -240,7 +242,7 @@ impl Binding {
             Binding::Read(read) => read.target(),
             Binding::Buffer(buffer) => buffer.target(),
             Binding::Detach
-            | Binding::Launch(LaunchBinding::NewWindow { cwd: _ })
+            | Binding::Launch(LaunchBinding::NewWindow { .. })
             | Binding::SelectWindow(_)
             | Binding::Arrange(_)
             | Binding::SendPrefix { second: _ }
