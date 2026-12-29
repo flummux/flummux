@@ -1182,20 +1182,22 @@ is a state of the tree (`Tree::activity`), not a box of its own: it has the
 tree's layer, pause, size and mouse, and the list under it keeps its selection.
 While it is up, keys, the wheel and the drawing are its own, and the list's rows
 are not built. Opening it is no `Command`, so no policy check: like folding, it
-changes only what one person's box shows, an agent has no way to press a key in
-that box, and nothing in the view reaches one. `ActivityView` is pure and knows
-only wrapped lines, each with the serial number of its entry. At the newest entry
-it follows new ones. Once scrolled, its place is the serial of the entry on the
-first row and which of its rows that is, so new entries move nothing; when that
-entry is counted again (it gets a new serial) or dropped, the next older one
-takes its row. `d` keeps the place too, unless the newest denial is then on the
-first row: the view follows, and the place is set aside for a second `d`, which
-brings back what was there unless the person has scrolled. A resize that brings
-the newest entry to the first row has the view follow as well. The view is drawn
-again when the history has changed or something else redraws the client, not
-when a pane under it prints, a command runs or time passes. The time zone is
-read off the state task when the view opens (`Effect::ReadZone`), and the view
-is empty until it arrives.
+changes only what one client's box shows, and no agent tool presses a key in a
+client's box or returns what it shows. (A process that gets through to the
+command line can attach a client of its own, and read the view there as it can
+run `list-agent-activity`.) `ActivityView` is pure and knows only wrapped lines,
+each with the serial number of its entry. At the newest entry it follows new
+ones. Once scrolled, its place is the serial of the entry on the first row and
+which of its rows that is, so new entries move nothing; when that entry is
+counted again (it gets a new serial) or dropped, the next older one takes its
+row. `d` keeps the place too, unless the newest denial is then on the first row:
+the view follows, and the place is set aside for a second `d`, which brings back
+what was there unless the person has scrolled. A resize that brings the newest
+entry to the first row has the view follow as well. The view is drawn again when
+the history has changed or something else redraws the client, not when a pane
+under it prints, a command runs or time passes. The time zone is read off the
+state task when the view opens (`Effect::ReadZone`), and the view is empty until
+it arrives.
 
 The tree's box holds its list and, under a divider, a preview of the selected
 item: a pane's screen, a window's panes or the active panes of a session's
