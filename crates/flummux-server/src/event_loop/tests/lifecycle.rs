@@ -159,3 +159,44 @@ async fn registration_queued_behind_the_last_removal_keeps_the_server_alive() {
     rig.request(2, new_session(false)).await;
     assert_eq!(recv(&mut rx).await, created("w"));
 }
+
+/// A running state whose starter has gone while a connection is pending, and
+/// that connection.
+async fn starter_gone_while_one_is_pending() -> (Rig, PendingGuard) {
+    let rig = Rig::start();
+    let guard = rig.pending.enter(&rig.tx);
+    rig.send(StateMsg::StarterGone).await;
+    rig.settle().await;
+    (rig, guard)
+}
+
+#[tokio::test]
+async fn a_server_nobody_came_to_ends_once_its_starter_is_gone() {
+    let rig = Rig::start();
+    rig.send(StateMsg::StarterGone).await;
+    rig.ends().await;
+}
+
+#[tokio::test]
+async fn a_greeting_on_its_way_keeps_a_server_whose_starter_is_gone() {
+    let (rig, guard) = starter_gone_while_one_is_pending().await;
+    let _rx = rig.create_detached(1).await;
+    drop(guard);
+    rig.settle().await;
+    assert_running(&rig, 2).await;
+}
+
+#[tokio::test]
+async fn a_connection_that_ends_ungreeted_ends_a_server_whose_starter_is_gone() {
+    let (rig, guard) = starter_gone_while_one_is_pending().await;
+    drop(guard);
+    rig.ends().await;
+}
+
+#[tokio::test]
+async fn a_session_without_a_client_outlives_the_starter() {
+    let rig = Rig::with_session_left_alone().await;
+    rig.send(StateMsg::StarterGone).await;
+    rig.settle().await;
+    assert_running(&rig, 2).await;
+}

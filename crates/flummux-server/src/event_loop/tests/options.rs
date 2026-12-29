@@ -134,10 +134,7 @@ async fn the_server_exits_when_a_client_that_reads_nothing_is_dropped() {
 
 #[tokio::test]
 async fn the_server_exits_when_its_last_session_is_set_while_detached() {
-    let rig = Rig::start();
-    let _rx = rig.create_detached(1).await;
-    let client = ClientId(1);
-    rig.send(StateMsg::ClientGone { client }).await;
+    let rig = Rig::with_session_left_alone().await;
     set_from_a_shell(&rig).await;
     rig.ends().await;
 }

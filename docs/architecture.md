@@ -78,8 +78,12 @@ A client that starts a server holds the other end of a pipe that is that
 server's stdin, and closes it once it is connected to any server, or by ending.
 A server started so checks the pipe when it has the lock, before it listens, and
 exits with success if it is closed. So one that lost a race and gets the lock
-only once the winner has gone does not serve: nobody would come, and a server
-that starts empty never exits. A server started by hand checks nothing.
+only once the winner has gone does not serve: nobody would come. While it serves
+it watches the pipe. Once that closes, the server accepts every connection made
+until then, one of which may be the starter's with its `Hello` still to come,
+and exits if it has no session and no client and none of those connections
+becomes one. So a client killed while it starts a server leaves none behind. A
+server started by hand watches nothing, and runs on while it is empty.
 
 Before it starts a server, the client loads the configuration as the server
 will, so that an error in the file, or what the file warns about, reaches the
