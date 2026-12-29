@@ -99,7 +99,8 @@ pub(crate) enum CommandLineError {
         command: &'static str,
         /// The flag, or the argument's name in the command's usage.
         flag: &'static str,
-        /// The value as written.
+        /// The value as written, but for the blanks before a `resize-pane`
+        /// count.
         argument: String,
         /// The values it takes, in words.
         expected: String,
