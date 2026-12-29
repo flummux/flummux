@@ -3,7 +3,9 @@
 //! waiting to wrap to the column after the character it is on, on both
 //! screens (X30). It goes on waiting where that character ends a full row:
 //! on a line rejoined to exactly the new width, or after a wide character
-//! that fills two columns (X2).
+//! that fills two columns (X2). Narrowing leaves a cursor past the new last
+//! column waiting there on both. A cursor that printed in the last column
+//! with wrap mode off is on that character, not after it, and stays on it.
 //!
 //! The lines are walked from the oldest line of history down to the bottom
 //! of the screen. A line's `below` is its distance from the bottom row, so
@@ -17,7 +19,11 @@
 //! keeps its row and stops at the last column. Lines in history when the
 //! screen was last cleared stay there: blank rows at the bottom make up for
 //! the rows a join frees (X39). Narrowing puts the rows it adds on the blank
-//! rows under the cursor, and only then pushes lines into history (X46).
+//! rows under the cursor, and only then pushes lines into history (X46),
+//! but never the start of the cursor's own line while a row under the
+//! cursor can go instead (X53). What it takes that way is lent: the history
+//! remembers how many blank rows, and which cell was the first on the
+//! screen, and widening puts the screen back from that (X52).
 //!
 //! In one column a wide character is a cell with no spacer after it. The
 //! spacer comes back when the screen widens (X2).
@@ -395,13 +401,12 @@ fn takes_more(state: &Width, line: &[Slot]) -> bool {
 /// Widens `lines`, pulling the start of each wrapped continuation up onto
 /// the line before it.
 ///
-/// On either screen, and with autowrap on or off, a wrap pending after the
-/// character the cursor is on becomes the column after it, which on the
-/// alternate screen, not reflowed, is on the same row (X30). alacritty takes
-/// it back only when it reflows. The wrap stays pending where no column is
-/// left: after a wide character that fills a row of two columns, widened
-/// from one (X2), and after a line the join makes exactly as wide as the
-/// screen.
+/// On either screen a wrap pending after the character the cursor is on
+/// becomes the column after it, which on the alternate screen, not
+/// reflowed, is on the same row (X30). alacritty takes it back only when it
+/// reflows. The wrap stays pending where no column is left: after a wide
+/// character that fills a row of two columns, widened from one (X2), and
+/// after a line the join makes exactly as wide as the screen.
 fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     if state.cursor.col + 1 < state.cols {
         state.take_pending_wrap();
@@ -524,7 +529,8 @@ fn line_gone(state: &mut Width, below: usize) {
 
 /// Narrows `lines`, moving what no longer fits onto the next line when it
 /// continues there and onto a new line otherwise. Blank lines under the
-/// cursor make room for the lines the screen gains (X46). The oldest lines,
+/// cursor make room for the lines the screen gains (X46), and other lines under
+/// it where the cursor's own would go into history (X53). The oldest lines,
 /// whose rows the history limit would all drop, are skipped rather than split.
 fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     let first = first_kept(state, &lines);
@@ -711,7 +717,8 @@ fn cut(rest: &mut VecDeque<Slot>, cols: usize) -> Vec<Slot> {
 }
 
 /// Puts the cursor back on the screen after narrowing: a cursor just past
-/// the last column of a line that does not wrap waits there to wrap.
+/// the last column of a line that does not wrap waits there to wrap, as does
+/// one anywhere past it on the alternate screen (X30).
 fn settle_cursor(state: &mut Width, out: &[Vec<Slot>]) {
     let cols = state.cols;
     if !state.reflow {

@@ -164,9 +164,9 @@ fn x50_the_primary_saved_cursor_moves_behind_the_alternate_screen() {
     }
 }
 
-/// The alternate screen is cut, so its saved cursor keeps its row, and a
-/// narrower width keeps its wrap as it was, as for the cursor (X30), but only
-/// with wrap mode on.
+/// The alternate screen is cut, so its saved cursor keeps its row. A narrower
+/// width keeps its wrap as it was, but only with wrap mode on. A saved cursor
+/// that is not waiting to wrap stops at the last column, as DECRC does in tmux.
 #[test]
 fn x50_narrowing_the_alternate_screen_only_clamps_its_saved_cursor() {
     for (text, end) in [
