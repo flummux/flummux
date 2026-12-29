@@ -362,10 +362,13 @@ async fn a_script_arranges_and_swaps_panes() {
 async fn a_dead_pane_shows_why_and_respawns() {
     let h = Harness::new("rp");
     h.write_default_config("[options]\nremain-on-exit = \"on\"\n");
-    h.new_detached_session("work", "printf 'bye\\n'; exit 3")
+    h.new_detached_session("work", "printf 'bye\\n'; read _; exit 3")
         .await;
     let mut term = h.run_held(&["attach-session", "-t", "work"]);
-    term.read_until("Pane is dead (status 3)").await;
+    term.read_until("bye").await;
+    term.write(b"\r").await;
+    term.read_until_screen(|rows| rows[22] == "Pane is dead (status 3)")
+        .await;
     let respawn = ["respawn-pane", "-t", "work", "printf 'again\\n'; exec cat"];
     assert_eq!(h.script_ok(&respawn).await, "");
     term.read_until("again").await;
