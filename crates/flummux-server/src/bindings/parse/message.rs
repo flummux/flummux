@@ -38,34 +38,14 @@ fn setting<T: Named>(
     scanned: &Scanned,
     flag: &'static str,
 ) -> Result<Option<T>, CommandLineError> {
-    let read = |text| T::from_name(text).ok_or_else(|| bad_value(spec, flag, text, names::<T>()));
+    let read = |text| T::from_name(text).ok_or_else(|| spec.bad_value(flag, text, names::<T>()));
     scanned.value(flag).map(read).transpose()
 }
 
 /// The milliseconds `-d` gives, if it is given.
 fn display_time(spec: &Spec, scanned: &Scanned) -> Result<Option<u32>, CommandLineError> {
-    let read = |text: &str| {
-        text.parse().map_err(|_| {
-            let expected = format!("a number of milliseconds from 0 to {}", u32::MAX);
-            bad_value(spec, "-d", text, expected)
-        })
-    };
+    let read = |text: &str| spec.number_in("-d", text, "a number of milliseconds", &(0..=u32::MAX));
     scanned.value("-d").map(read).transpose()
-}
-
-/// The error for the value `argument` of `flag`, which takes `expected`.
-fn bad_value(
-    spec: &Spec,
-    flag: &'static str,
-    argument: &str,
-    expected: String,
-) -> CommandLineError {
-    CommandLineError::BadValue {
-        command: spec.name,
-        flag,
-        argument: argument.to_owned(),
-        expected,
-    }
 }
 
 /// The names of every value of `T`, as `a, b or c`.

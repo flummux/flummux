@@ -27,7 +27,7 @@ pub(super) fn build_copy_command(
         .positional
         .split_first()
         .ok_or_else(|| spec.needs("NAME"))?;
-    let count = count_up_to(spec, scanned.value("-N"), MAX_COUNT)?;
+    let count = count_up_to(spec, "-N", scanned.value("-N"), MAX_COUNT)?;
     let target = target(scanned)?;
     if let Some(search) = search_named(spec, name, rest)? {
         return Ok(Binding::Copy(CopyBinding::Search {
@@ -218,13 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn send_keys_x_rejects_unknown_names_commands_and_bad_counts() {
+    fn send_keys_x_rejects_unknown_names_and_commands() {
         for (line, argument) in [
             ("send-keys -X nope", "nope"),
             ("send-keys -X copy-pipe-and-cancel pbcopy", "pbcopy"),
-            ("send-keys -X -N 0 cursor-up", "0"),
-            ("send-keys -X -N 65536 cursor-up", "65536"),
-            ("send-keys -X -N x cursor-up", "x"),
         ] {
             assert_eq!(
                 parse_command(line),
@@ -253,6 +250,19 @@ mod tests {
             parse_command("send-keys -l -X cancel"),
             Err(CommandLineError::ConflictingFlags { .. })
         ));
+    }
+
+    #[test]
+    fn a_bad_copy_command_count_is_refused_with_the_range() {
+        for bad in ["0", "65536", "x"] {
+            let error = parse_command(&format!("send-keys -X -N {bad} cursor-up")).expect_err(bad);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "invalid argument {bad:?} for send-keys -N: expected a number from 1 to 65535"
+                )
+            );
+        }
     }
 
     #[test]
