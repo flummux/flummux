@@ -552,8 +552,9 @@ directory. `PWD` in a pane is the directory it really started in.
 `-c DIR` of `new-window`, `split-window` and `respawn-pane` is a
 [format](#formats), expanded when the command runs: `-c "#{pane_current_path}"`
 starts in the directory the pane is in now. It is expanded against the pane that
-is split or respawned, and for `new-window` against the active pane; tmux uses
-the active pane for all three. The result must be an absolute path, since the
+is split or respawned, and for `new-window` against the active pane, with `-t`
+that of the session the window opens in; tmux uses the active pane for all
+three. The result must be an absolute path, since the
 server does not know the directory you typed the command in. If it is empty, as
 when the pane's directory cannot be read, the command starts where it would
 without `-c`. Values are used as they are, without the escapes a listing prints.
@@ -801,6 +802,13 @@ number (`3`, `=3`) in a window or pane target is first a window index of the
 current session, then a session name. So `select-window -t 3` selects window 3,
 though sessions are named `0`, `1`, `2` by default. `flummux attach -t` takes a
 session target only.
+
+`new-window -t` takes a window target too, but as the place for a new window
+rather than a window that exists. `SESSION` and `SESSION:` mean the lowest free
+index of that session. `INDEX`, `:INDEX` and `SESSION:INDEX` mean that index,
+which must be free: if a window has it, the command fails with `create window
+failed: index 3 in use`. A bare number is always an index of the current
+session here, never a session's name.
 
 Differences from tmux:
 

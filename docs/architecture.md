@@ -151,8 +151,6 @@ Consequences:
   `if-pane-command`). These differences remain.
 
   Only an agent can:
-  - open a window in a session it names, with a command, without selecting it
-    (#314): a person's `new-window` takes only `-c`;
   - get back the id of the pane or window that `split-window`, `new-window` or
     `break-pane` creates: a person's commands print nothing;
   - detach every client of a session: a person's `detach-client` is for keys
@@ -168,6 +166,7 @@ Consequences:
   - move a client to another session (`switch-client -t`);
   - move a pane into a new window of another session (`break-pane -s`): an
     agent's `break-pane` keeps the pane's session;
+  - choose the index a new window gets (`new-window -t SESSION:INDEX`);
   - use a session if it exists and create it if not, in one step (`new -A`);
   - go back to the window used before (`last-window`): an agent's listing does
     not say which it was;
