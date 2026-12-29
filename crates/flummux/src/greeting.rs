@@ -28,8 +28,9 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 ///
 /// Only a connection closed before any reply byte is retried:
 /// [`HandshakeError::Closed`], or an I/O error of kind `ConnectionReset`,
-/// `ConnectionAborted` or `BrokenPipe`. A failure of `connect` itself and every
-/// other handshake failure is returned at once. The result of the second
+/// `ConnectionAborted`, `BrokenPipe` or `NotConnected`. macOS gives the last for
+/// some writes to a peer that has just closed. A failure of `connect` itself and
+/// every other handshake failure is returned at once. The result of the second
 /// attempt is returned as it is.
 ///
 /// Each handshake has [`ANSWER_LIMIT`] to itself; the time `connect` takes
@@ -86,6 +87,7 @@ fn dropped_unanswered(err: &HandshakeError) -> bool {
             io::ErrorKind::ConnectionReset
                 | io::ErrorKind::ConnectionAborted
                 | io::ErrorKind::BrokenPipe
+                | io::ErrorKind::NotConnected
         ),
         _ => false,
     }
@@ -355,6 +357,22 @@ mod tests {
         ));
         assert_eq!(err.to_string(), "connection closed during handshake");
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn every_error_of_a_dropped_connection_is_known() {
+        let failed = |kind: io::ErrorKind| HandshakeError::Codec(CodecError::Io(kind.into()));
+        for kind in [
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::ConnectionAborted,
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::NotConnected,
+        ] {
+            assert!(dropped_unanswered(&failed(kind)), "{kind}");
+        }
+        assert!(!dropped_unanswered(&failed(
+            io::ErrorKind::PermissionDenied
+        )));
     }
 
     async fn encoded(message: &ServerMessage) -> Vec<u8> {
