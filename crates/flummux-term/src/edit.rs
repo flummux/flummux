@@ -861,4 +861,21 @@ mod tests {
         let t = term(4, 5, bytes);
         assert_eq!(lines(&t)[..5], ["abcd", "ef", "ef", "hd", "g"]);
     }
+
+    /// X49: a clear ends a half-scrolled line for good, even one that moves no
+    /// row into history. The rest of `abcd` is a space, which reads like the
+    /// row printed after the clear.
+    #[test]
+    fn x49_a_clear_ends_a_line_half_scrolled_out_of_a_region() {
+        for clear in ["\x1b[2J", "\x1b[H\x1b[J", "\x1bc"] {
+            let bytes = format!(
+                "\x1b[2;1Habcd \x1b[2;4r\x1b[S{clear}\x1b[2;4r\x1b[2;1H    zz\x1b[2S\x1b[r"
+            );
+            let mut t = term(4, 4, bytes.as_bytes());
+            for cols in [4, 12] {
+                t.resize(Size::new(cols, 4));
+                assert_eq!(lines(&t)[..2], ["abcd", "    zz"], "{clear:?} at {cols}");
+            }
+        }
+    }
 }

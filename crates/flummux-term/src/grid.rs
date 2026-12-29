@@ -479,7 +479,9 @@ impl History {
     }
 
     /// Settles the oldest `lines` lines, at most all of them, and no others.
+    /// A line that [`History::part`] ended has then ended for good (X49).
     pub(crate) fn settle(&mut self, lines: usize) {
+        self.parted = None;
         self.settled = lines.min(self.rows.len());
     }
 

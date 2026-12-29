@@ -468,9 +468,9 @@ top, such as a header, as in tmux. A long line may leave a row at a time. It is
 one line in history once all of it is there. Until then the part in history ends
 where it is, where tmux joins it to the header. It ends there for good if, before
 the rest follows, the pane gets taller or changes its width, the program changes
-the text of the rest, or another row goes into history first. A line of history
-that went on on the top row ends as well when a line from the region comes
-between.
+the text of the rest or clears the screen, or another row goes into history
+first. A line of history that went on on the top row ends as well when a line
+from the region comes between.
 
 When a pane gets narrower, the rows that wrapping adds take the blank rows
 under the cursor first, and only then do the top rows go into history. tmux
