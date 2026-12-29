@@ -2,7 +2,7 @@
 
 use flummux_protocol::KeyInput;
 
-use super::withdraw::withdrawal;
+use super::withdraw::{withdrawal, withdrawn_beforehand};
 use super::*;
 use crate::command::CommandKind;
 use crate::state::{AgentEvent, EntryResult};
@@ -63,6 +63,18 @@ fn a_question_over_before_it_waits_says_why() {
     let mut busy = Scene::questioned();
     busy.ask_to_the_limit();
     assert_eq!(busy.events().last(), Some(&over("too many questions")));
+
+    let withdrawn = withdrawn_beforehand(ALLOW);
+    let entries = [asked(EntryResult::Allowed), over("withdrawn")];
+    assert_eq!(withdrawn.events(), entries);
+    let mut long = Scene::outside(ALLOW);
+    let asks = Ask {
+        text: "x".repeat(2_001),
+        ..Ask::new("a")
+    };
+    long.send(AGENT, 1, asks.request());
+    let entries = [asked(EntryResult::Allowed), over("too long")];
+    assert_eq!(long.events(), entries);
 }
 
 #[test]
