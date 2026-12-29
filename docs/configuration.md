@@ -621,7 +621,12 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `select-line` selects whole lines, a wrapped line counting as one, and
   `rectangle-toggle` makes the selection the rectangle between the anchor and
   the cursor; that setting lasts until copy mode ends, or until `select-line`,
-  `select-word`, a double or a triple click turns it off. Under emacs keys a
+  `select-word`, a double or a triple click turns it off. As in tmux, selected
+  lines are highlighted across the pane on every row but the last, and on the
+  last to the end of its text, one cell further under vi keys or when it is
+  blank. With the rectangle setting on they are highlighted as a rectangle, on
+  every row to the cell after the last row's text; unlike in tmux, a copy still
+  takes the lines whole. Under emacs keys a
   rectangle leaves out the cursor's column only when the cursor is to the right
   of the anchor, as in tmux, so one made leftward keeps the column it began in.
   While a rectangle is selected the cursor can go past the end of a line's

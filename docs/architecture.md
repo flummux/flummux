@@ -876,6 +876,11 @@ A drag pressed on a selection that is already there starts none.
 `CopyMode::take_hold` makes the end nearer the pressed cell the cursor and the
 other the anchor, by tmux's rule, and it stays the same selection: another
 viewer's drag or waiting copy bound to it goes on.
+The cells drawn as selected and those that take hold come from one `Span`, so
+they differ only as tmux's do: an end's own cell takes hold also where it is
+not drawn, and the right half of a wide character on the last column is drawn
+but does not take hold. Selected lines end in it just past the text of the
+last row; a copy of them reads the lines whole.
 `CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
