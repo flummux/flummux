@@ -1,4 +1,5 @@
 use super::reload::frames;
+use super::wire::Wire;
 use super::*;
 use flummux_protocol::Cell;
 
@@ -527,4 +528,35 @@ async fn assert_failed_key_shows(command: &str, message: &str) {
     assert!(row.starts_with(message), "{row:?}");
     rig.input(1, b"x").await;
     assert_eq!(next_write(&mut pane).await, b"x");
+}
+
+/// `msg`, a request that attaches, from a terminal whose erase character is
+/// `erase`.
+fn erasing(mut msg: ClientMessage, erase: u8) -> ClientMessage {
+    match &mut msg {
+        ClientMessage::NewSession(NewSession {
+            attach: Some(terminal),
+            ..
+        })
+        | ClientMessage::AttachSession { terminal, .. } => terminal.erase = erase,
+        other => panic!("{other:?} attaches no terminal"),
+    }
+    msg
+}
+
+/// Regression for #145: `^H` from a terminal that erases with it is
+/// Backspace, and stays `^H` from any other.
+#[test]
+fn each_clients_erase_byte_is_its_own() {
+    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 2);
+    wire.request(1, erasing(new_session(true), 0x08));
+    wire.state.start_queued_panes();
+    wire.request(2, attach_session("w", SIZE));
+    wire.request(1, ClientMessage::Input(b"a\x08".to_vec()));
+    wire.request(2, ClientMessage::Input(b"b\x08".to_vec()));
+    assert_eq!(wire.typed(0), b"a\x7fb\x08");
+
+    wire.request(2, erasing(attach_session("w", SIZE), 0x08));
+    wire.request(2, ClientMessage::Input(b"\x08".to_vec()));
+    assert_eq!(wire.typed(0), b"\x7f");
 }

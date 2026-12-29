@@ -28,6 +28,10 @@ pub enum MouseReport {
 pub struct HostTerminal {
     /// The size of the terminal.
     pub size: Size,
+    /// The terminal's erase character (`VERASE`) as its termios gives it,
+    /// which the server reads as the Backspace key. One that is turned off is
+    /// the platform's value for that.
+    pub erase: u8,
 }
 
 /// What a [`ClientMessage::NewSession`] asks for. The default is a new
@@ -239,6 +243,7 @@ mod tests {
     /// The terminal of the attaching requests below.
     const TERMINAL: HostTerminal = HostTerminal {
         size: Size { cols: 80, rows: 24 },
+        erase: 0x7f,
     };
 
     #[test]
@@ -252,11 +257,11 @@ mod tests {
             ..NewSession::default()
         };
         let plain = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x00, 0x00,
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x00, 0x00,
         ];
         assert_eq!(encoded(asked.clone()), plain);
         let reused = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x01, 0x00,
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x01, 0x00,
         ];
         assert_eq!(
             encoded(NewSession {
@@ -266,7 +271,7 @@ mod tests {
             reused
         );
         let printed = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x00, 0x01, 0x01, b'a',
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x00, 0x01, 0x01, b'a',
         ];
         assert_eq!(
             encoded(NewSession {
@@ -283,7 +288,7 @@ mod tests {
             target: None,
             terminal: TERMINAL,
         };
-        let expected = [0x02, 0x00, 0x50, 0x18];
+        let expected = [0x02, 0x00, 0x50, 0x18, 0x7f];
         assert_eq!(postcard::to_stdvec(&attach).unwrap(), expected);
     }
 

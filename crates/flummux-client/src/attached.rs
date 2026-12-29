@@ -120,7 +120,9 @@ fn request(target: AttachTarget, terminal: HostTerminal) -> ClientMessage {
 /// Attaches the host terminal to a session over `stream`, whose handshake
 /// must already be done, and runs until the attachment ends. The caller has
 /// checked the terminal with [`require_terminal`](crate::require_terminal):
-/// by the time there is a `stream`, a server is running.
+/// by the time there is a `stream`, a server is running. The server is told
+/// `erase`, the terminal's erase character (`VERASE`), and reads it as the
+/// Backspace key.
 ///
 /// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
 /// and [`AttachOutcome::LostTty`] rather than killing the process; the end
@@ -143,6 +145,7 @@ fn request(target: AttachTarget, terminal: HostTerminal) -> ClientMessage {
 pub async fn attach(
     stream: UnixStream,
     target: AttachTarget,
+    erase: u8,
 ) -> Result<AttachOutcome, ClientError> {
     // Registered before the first size read so a resize in between is not
     // lost, and before raw mode so SIGTERM and SIGHUP end the loop instead of
@@ -155,7 +158,7 @@ pub async fn attach(
     let (events, watcher) = signals.spawn(size);
     let result = run_attached(
         stream,
-        request(target, HostTerminal { size }),
+        request(target, HostTerminal { size, erase }),
         tokio::io::stdin(),
         io::stdout(),
         events,
@@ -525,7 +528,7 @@ mod tests {
         let size = Size::new(80, 24);
         request(
             AttachTarget::Existing { target: None },
-            HostTerminal { size },
+            HostTerminal { size, erase: 0x7f },
         )
     }
 
@@ -539,6 +542,7 @@ mod tests {
         };
         let terminal = HostTerminal {
             size: Size::new(132, 50),
+            erase: 0x08,
         };
         let sent = request(AttachTarget::New(asked.clone()), terminal);
         let expected = NewSession {

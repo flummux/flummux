@@ -226,8 +226,8 @@ impl State {
         })
     }
 
-    /// Records the client's real size, then attaches it, so the session is
-    /// sized for it before its first frame.
+    /// Records the size and the erase character of the client's terminal, then
+    /// attaches it, so the session is sized for it before its first frame.
     pub(super) fn attach_request(
         &mut self,
         client: ClientId,
@@ -236,6 +236,7 @@ impl State {
     ) -> Result<Option<ServerMessage>, CommandError> {
         let size = terminal.size;
         self.dispatch(&human(client), Command::ResizeClient { client, size })?;
+        self.set_erase(client, terminal.erase);
         let session = self.find_session(target)?;
         let outcome = self.dispatch(&human(client), Command::show_session(client, session))?;
         Ok(reply(outcome))

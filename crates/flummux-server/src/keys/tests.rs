@@ -9,6 +9,7 @@ use crate::keys::encode::encode_key;
 use crate::testing::key_table;
 
 mod base;
+mod erase;
 mod focus;
 mod mouse;
 mod paste;

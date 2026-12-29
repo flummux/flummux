@@ -493,9 +493,12 @@ fn attach_session(target: &str, size: Size) -> ClientMessage {
     }
 }
 
-/// A client's terminal of `size`.
+/// A client's terminal of `size`, whose erase character is DEL.
 fn terminal(size: Size) -> HostTerminal {
-    HostTerminal { size }
+    HostTerminal {
+        size,
+        erase: flummux_pty::ERASE,
+    }
 }
 
 async fn recv(rx: &mut OutboxReceiver) -> ServerMessage {

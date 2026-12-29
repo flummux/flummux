@@ -158,6 +158,13 @@ impl Harness {
         self.run_under_shell(&format!("\"$@\" {redirect}; status=$?"), args, &[])
     }
 
+    /// Like [`Harness::run_held`], on a terminal whose erase character is
+    /// `erase`, written as `stty` takes it.
+    pub(crate) fn run_held_erasing(&self, erase: &str, args: &[&str]) -> Terminal {
+        let start = format!("stty erase '{erase}'; \"$@\"; status=$?");
+        self.run_under_shell(&start, args, &[])
+    }
+
     /// Like [`Harness::run_held`], but `flummux` runs beside the shell, not
     /// in its place in the foreground, and the shell first prints its
     /// process id, then [`BESIDE`]: [`Terminal::beside_pid`] reads it, so a

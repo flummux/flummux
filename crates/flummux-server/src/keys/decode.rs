@@ -16,7 +16,7 @@ mod sequence;
 
 use output::Output;
 pub(super) use sequence::{ESC, FINAL_KEYS, TILDE_KEYS};
-use sequence::{char_key, csi_key, lookup, utf8_need, with_meta};
+use sequence::{byte_code, char_key, csi_key, lookup, utf8_need, with_meta};
 
 /// Most parameter bytes a control sequence may carry before it is abandoned.
 const MAX_CSI_LEN: usize = 16;
@@ -151,7 +151,7 @@ pub(crate) struct PrefixDecoder {
     owed_from: Option<usize>,
     /// The bytes of a key typed in repeat mode or without the prefix, kept so
     /// that a key that is not a binding can still reach the pane as it was
-    /// typed.
+    /// typed, except that DEL has taken the place of the erase byte.
     typed: Option<Vec<u8>>,
     /// What the key being decoded cut into.
     pending: Option<Pending>,
@@ -161,6 +161,9 @@ pub(crate) struct PrefixDecoder {
     /// Whether the client's terminal may send mouse reports, whatever the
     /// key table says: see [`PrefixDecoder::expect_mouse`].
     expects_mouse: bool,
+    /// The byte that is the Backspace key besides DEL: see
+    /// [`PrefixDecoder::set_erase`].
+    erase: Option<u8>,
     /// When each read arrived whose bytes the decoder holds undecided, as
     /// they may be a report's: they turn out typed or not with the rest.
     undecided: Vec<Instant>,
@@ -248,6 +251,7 @@ impl Default for PrefixDecoder {
             pending: None,
             replay: VecDeque::new(),
             expects_mouse: false,
+            erase: None,
             undecided: Vec::new(),
             reported: false,
             taker: Taker::default(),
@@ -317,10 +321,11 @@ impl PrefixDecoder {
     /// were typed when the bytes they came from arrived, not at `now`.
     ///
     /// Every byte is decoded into keys, whatever `keys` say, once mouse
-    /// reports are expected ([`PrefixDecoder::expect_mouse`]), and while
-    /// anything but a live pane takes them: that is then given only whole
-    /// keys and whole characters, and never part of a paste, however the
-    /// input is split across reads.
+    /// reports are expected ([`PrefixDecoder::expect_mouse`]), while the
+    /// client's terminal has an erase byte other than DEL
+    /// ([`PrefixDecoder::set_erase`]), and while anything but a live pane
+    /// takes them: that is then given only whole keys and whole characters,
+    /// and never part of a paste, however the input is split across reads.
     pub(crate) fn decode_next(
         &mut self,
         bytes: &[u8],
@@ -331,7 +336,10 @@ impl PrefixDecoder {
         self.set_base(under.base);
         self.set_taker(under.taker);
         self.take_next_base();
-        let decodes_all = keys.decodes_all() || self.expects_mouse || self.taker.decodes_all();
+        let decodes_all = keys.decodes_all()
+            || self.expects_mouse
+            || self.erase.is_some()
+            || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
         let held_at = self.fed_at.unwrap_or(now);
         let mut typed = Vec::new();
@@ -475,6 +483,25 @@ impl PrefixDecoder {
     /// that it was to stop are still on their way, and must not be typed.
     pub(crate) fn expect_mouse(&mut self) {
         self.expects_mouse = true;
+    }
+
+    /// Has `erase`, the erase character of the client's terminal, read as the
+    /// Backspace key: typed alone it is `BSpace`, after an Escape `M-BSpace`,
+    /// and the pane is given DEL for it. DEL is Backspace whatever `erase` is.
+    /// A byte that is no key of its own, or that stands for a character
+    /// turned off, changes nothing.
+    pub(crate) fn set_erase(&mut self, erase: u8) {
+        let mapped =
+            erase.is_ascii() && ![flummux_pty::ERASE, flummux_pty::DISABLED].contains(&erase);
+        self.erase = mapped.then_some(erase);
+    }
+
+    /// Puts DEL in place of the erase byte, the last byte typed of the key
+    /// being decoded, if its bytes are kept.
+    fn type_erase(&mut self) {
+        if let Some(last) = self.typed.as_mut().and_then(|typed| typed.last_mut()) {
+            *last = flummux_pty::ERASE;
+        }
     }
 
     /// Notes that `key`, just decoded for `table`, is run at `now`: a key
@@ -697,7 +724,7 @@ impl PrefixDecoder {
     /// reset. A table that waited for the owed bytes is forgotten. Mouse
     /// reports are still expected if they were, and a key that may yet be one
     /// is then not forgotten but held for its rest, which would be typed
-    /// without its start.
+    /// without its start. The erase byte is kept: it is the terminal's.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let kept_report = self.take_possible_report();
@@ -720,6 +747,7 @@ impl PrefixDecoder {
             partial_due: self.partial_due,
             replay: std::mem::take(&mut self.replay),
             expects_mouse: self.expects_mouse,
+            erase: self.erase,
             undecided: std::mem::take(&mut self.undecided),
             paste_start: self.paste_start,
             start_held,
@@ -932,7 +960,14 @@ impl PrefixDecoder {
     /// Whether `byte`, where a key may begin, is the prefix and not a key
     /// like any other to what takes the keys.
     fn presses_prefix(&self, byte: u8, out: &Output<'_>) -> bool {
-        out.keys.is_prefix(byte) && !self.taker.takes_prefix()
+        self.is_prefix(byte, out) && !self.taker.takes_prefix()
+    }
+
+    /// Whether `byte` is a prefix key, the erase byte being Backspace.
+    fn is_prefix(&self, byte: u8, out: &Output<'_>) -> bool {
+        let erases = self.erase == Some(byte);
+        out.keys
+            .is_prefix(if erases { flummux_pty::ERASE } else { byte })
     }
 
     /// A byte of a paste, which goes to the pane as pasted. The end
@@ -1004,13 +1039,19 @@ impl PrefixDecoder {
     /// in tmux. A key of the base table that is not bound is typed text,
     /// whatever it decoded to, when the base is the root table, and is
     /// dropped under any other base. Every key finished here is a use of
-    /// the client, bound or not, even one a copy-mode base drops.
-    fn emit(&mut self, key: Key, out: &mut Output<'_>) {
+    /// the client, bound or not, even one a copy-mode base drops. The erase
+    /// byte of the client's terminal is the Backspace key here, and reaches
+    /// the pane as DEL.
+    fn emit(&mut self, mut key: Key, out: &mut Output<'_>) {
         if matches!(self.pending, Some(Pending::Swallowed)) {
             self.end_key();
             return;
         }
         out.activity.used = true;
+        if self.erase.is_some_and(|erase| key.code == byte_code(erase)) {
+            key.code = byte_code(flummux_pty::ERASE);
+            self.type_erase();
+        }
         let table = self.table;
         let base = self.base;
         self.key_base = base;
@@ -1159,7 +1200,7 @@ impl PrefixDecoder {
             }
             b'O' => self.state = State::Ss3 { meta },
             ESC => self.state = Self::held_escape(true, out),
-            _ if out.keys.is_prefix(byte) => self.abort(byte, out),
+            _ if self.is_prefix(byte, out) => self.abort(byte, out),
             _ if meta => self.skip_character(byte, out),
             _ => self.character(byte, true, out),
         }
@@ -1169,6 +1210,9 @@ impl PrefixDecoder {
         if let Some(need) = utf8_need(byte) {
             self.state = State::Skip { need };
         } else {
+            if self.erase == Some(byte) {
+                self.type_erase();
+            }
             self.dropped(out);
         }
     }

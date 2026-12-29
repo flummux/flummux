@@ -25,6 +25,7 @@ use flummux_protocol::{
     write_message,
 };
 use flummux_server::{ConfigLoader, ServeOptions, ServeOutcome, serve};
+use rustix::termios::{SpecialCodeIndex, tcgetattr};
 use tokio::runtime::Runtime;
 
 use crate::server::{NamedServer, Server};
@@ -310,7 +311,7 @@ fn run_client(server: &Server, config: &ConfigLoader, action: Action) -> anyhow:
         let stream = server.connect(Some(config)).await?;
         match action {
             Action::Attach(target) => {
-                let outcome = flummux_client::attach(stream, target).await?;
+                let outcome = flummux_client::attach(stream, target, erase_character()?).await?;
                 Ok(exit_code(&outcome))
             }
             Action::CreateDetached(new) => {
@@ -319,6 +320,12 @@ fn run_client(server: &Server, config: &ConfigLoader, action: Action) -> anyhow:
             }
         }
     })
+}
+
+/// The erase character of the terminal on stdin (`stty erase`).
+fn erase_character() -> anyhow::Result<u8> {
+    let termios = tcgetattr(io::stdin()).context("cannot read the terminal's settings")?;
+    Ok(termios.special_codes[SpecialCodeIndex::VERASE])
 }
 
 /// Runs `future` to completion, then shuts the runtime down without waiting

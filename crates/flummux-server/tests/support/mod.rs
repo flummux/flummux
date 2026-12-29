@@ -22,7 +22,10 @@ pub(crate) const GUARD: Duration = Duration::from_secs(10);
 /// The terminal size every test client reports.
 pub(crate) const SIZE: Size = Size { cols: 80, rows: 24 };
 /// The terminal every test client attaches.
-const TERMINAL: HostTerminal = HostTerminal { size: SIZE };
+const TERMINAL: HostTerminal = HostTerminal {
+    size: SIZE,
+    erase: flummux_pty::ERASE,
+};
 /// Unix socket paths are limited to about 104 bytes on macOS.
 const MAX_SOCKET_PATH: usize = 100;
 

@@ -503,6 +503,14 @@ impl State {
         }
     }
 
+    /// Records the erase character of a client's terminal, which is read as
+    /// the Backspace key from the next key on.
+    pub(crate) fn set_erase(&mut self, client: ClientId, erase: u8) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.set_erase(erase);
+        }
+    }
+
     /// Forgets a client, detaching it first so its session's size is
     /// recomputed without it, then ends every reply still pending for it,
     /// which can no longer be sent. Panes it is owed a reply for carry on,
