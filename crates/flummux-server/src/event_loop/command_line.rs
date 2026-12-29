@@ -112,7 +112,7 @@ impl State {
     /// for a command that acts on one, or `client` itself.
     ///
     /// A message, the pane numbers and a tree go to a client of the session
-    /// they are aimed at. `switch-client -t` moves a client of the session
+    /// they are aimed at, and so does what a copy sends to the clipboard. `switch-client -t` moves a client of the session
     /// the command runs in, as the one it names is where that client goes.
     ///
     /// Every binding is named here, so that a new one does not compile until
@@ -155,7 +155,7 @@ impl State {
                 .latest_client_of(focus.session)
                 .map_or(Requester::Cli(client), Requester::Attached),
             Binding::Copy(copy) if copy.copies() => self
-                .latest_client_of(focus.session)
+                .latest_client_of(aimed.session)
                 .map_or(Requester::Cli(client), Requester::Attached),
             Binding::Launch(_)
             | Binding::SelectWindow(_)
@@ -171,7 +171,7 @@ impl State {
             | Binding::KillWindow(_)
             | Binding::RenameSession { .. }
             | Binding::RenameWindow { .. }
-            | Binding::SendKeys(_)
+            | Binding::SendKeys { .. }
             | Binding::IfPaneCommand { .. }
             | Binding::Server(_)
             | Binding::Read(_)

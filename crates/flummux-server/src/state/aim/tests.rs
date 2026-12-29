@@ -621,6 +621,19 @@ fn a_binding_without_its_argument_asks_where_it_is_aimed() {
 }
 
 #[test]
+fn send_keys_search_without_a_pattern_asks_about_the_pane_it_names() {
+    let (h, current, _) = targets();
+    let search = parse_command("send-keys -t %2 -X search-forward").unwrap();
+    let asking = BindingAction::Search(Searching {
+        pane: P2,
+        direction: SearchDirection::Down,
+        count: 1,
+    });
+    let action = h.state.action_for(&search, ATTACHED, current);
+    assert_eq!(action.unwrap(), asking);
+}
+
+#[test]
 fn nothing_to_do_is_said_as_such() {
     let h = Harness::with_session();
     let focus = h.state.focus_of_pane(P0).unwrap();

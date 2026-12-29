@@ -159,7 +159,7 @@ impl State {
                 overrides: *overrides,
             },
             Binding::DisplayPanes => Command::DisplayPanes { client },
-            Binding::SendKeys(keys) => return self.typing_action(keys, pane),
+            Binding::SendKeys { keys, .. } => return self.typing_action(keys, pane),
             Binding::IfPaneCommand { .. } => return self.action_for(binding, requester, focus),
             Binding::SwitchClient(table) => Command::SwitchClient {
                 client,

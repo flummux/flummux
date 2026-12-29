@@ -59,6 +59,11 @@ impl Binding {
         }
     }
 
+    /// A `send-keys` that types into the current pane.
+    pub(crate) fn typing(keys: Vec<SendKey>) -> Binding {
+        Binding::SendKeys { target: None, keys }
+    }
+
     /// A `resize-pane` that moves the current pane's border.
     pub(crate) fn resizing(direction: Direction, cells: u16) -> Binding {
         Binding::ResizePane {
@@ -1055,6 +1060,7 @@ fn every_command_given_a_target_names_it() {
             "capture-pane" => " -p",
             "display-message" => " text",
             "resize-pane" => " -Z",
+            "send-keys" => " x",
             _ => "",
         };
         let line = format!("{} -t 0{rest}", spec.name);

@@ -446,7 +446,7 @@ const SPECS: [Spec; 35] = [
         "send",
         Spec {
             switches: &["-l", "-X"],
-            valued: &["-N"],
+            valued: &["-N", "-t"],
             positionals: usize::MAX,
             ..plain(
                 "send-keys",
@@ -746,8 +746,9 @@ where
         .ok_or_else(|| spec.bad(text))
 }
 
-/// `send-keys [-l] KEY...`: arguments that name keys are keys unless `-l`.
-/// With `-X`, it is `send-keys -X [-N COUNT] NAME`, a copy-mode command.
+/// `send-keys [-l] [-t PANE] KEY...`: arguments that name keys are keys unless
+/// `-l`. With `-X`, it is `send-keys -X [-N COUNT] [-t PANE] NAME`, a copy-mode
+/// command.
 fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     if scanned.has("-X") {
         return copy::build_copy_command(spec, scanned);
@@ -767,7 +768,10 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
             _ => SendKey::Text(arg.clone()),
         })
         .collect();
-    Ok(Binding::SendKeys(keys))
+    Ok(Binding::SendKeys {
+        target: target(scanned)?,
+        keys,
+    })
 }
 
 /// `if-pane-command PATTERN THEN [ELSE]`: the branches are command lines.
@@ -1014,8 +1018,9 @@ pub(super) fn words(line: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::super::target::{PaneRef, SessionRef, WindowRef};
-    use super::super::{LaunchBinding, display};
+    use super::super::{CopyBinding, LaunchBinding, SearchBinding, display};
     use super::*;
+    use crate::copy::{CopyAction, SearchDirection, SearchText};
     use crate::model::{PaneId, SessionId, WindowId};
 
     /// `source-file`, with `path` when there is one.
@@ -1417,7 +1422,7 @@ mod tests {
             ),
         ];
         for (line, keys) in table {
-            assert_eq!(parse_command(line), Ok(Binding::SendKeys(keys)), "{line:?}");
+            assert_eq!(parse_command(line), Ok(Binding::typing(keys)), "{line:?}");
         }
         assert_eq!(
             parse_command("display-message"),
@@ -1433,6 +1438,48 @@ mod tests {
                 flag: "KEY"
             })
         );
+    }
+
+    #[test]
+    fn parses_send_keys_targets() {
+        let key = |name: &str| SendKey::Key(name.parse().expect("a valid key name"));
+        let text = |text: &str| SendKey::Text(text.to_owned());
+        let typing = |keys| Binding::SendKeys {
+            target: Some(by_id(3)),
+            keys,
+        };
+        let table = [
+            ("send-keys -t %3 C-w", typing(vec![key("C-w")])),
+            ("send -l -t %3 C-h", typing(vec![text("C-h")])),
+            (
+                "send-keys x -t %3",
+                Binding::typing(vec![key("x"), text("-t"), text("%3")]),
+            ),
+            (
+                "send-keys -X -N 5 -t %3 scroll-up",
+                Binding::Copy(CopyBinding::Action {
+                    target: Some(by_id(3)),
+                    action: CopyAction::from_name("scroll-up").unwrap(),
+                    count: 5,
+                }),
+            ),
+            (
+                "send-keys -t %3 -X search-forward foo",
+                Binding::Copy(CopyBinding::Search {
+                    target: Some(by_id(3)),
+                    search: SearchBinding::New {
+                        text: SearchText::new("foo"),
+                        direction: SearchDirection::Down,
+                    },
+                    count: 1,
+                }),
+            ),
+        ];
+        for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+        let missing = parse_command("send-keys -t %3").unwrap_err();
+        assert_eq!(missing.to_string(), "send-keys needs KEY");
     }
 
     #[test]
@@ -1464,11 +1511,11 @@ mod tests {
         let text = |text: &str| SendKey::Text(text.to_owned());
         assert_eq!(
             parse_command("send-keys -l -- -n"),
-            Ok(Binding::SendKeys(vec![text("-n")]))
+            Ok(Binding::typing(vec![text("-n")]))
         );
         assert_eq!(
             parse_command("send-keys -- -- Up"),
-            Ok(Binding::SendKeys(vec![
+            Ok(Binding::typing(vec![
                 text("--"),
                 SendKey::Key("Up".parse().expect("a valid key name"))
             ]))
@@ -1497,7 +1544,7 @@ mod tests {
             parse_command(line),
             Ok(Binding::IfPaneCommand {
                 pattern: pattern("^vim$"),
-                then: Box::new(Binding::SendKeys(vec![key])),
+                then: Box::new(Binding::typing(vec![key])),
                 otherwise: Some(Box::new(Binding::IfPaneCommand {
                     pattern: pattern("fzf"),
                     then: Box::new(left.clone()),

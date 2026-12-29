@@ -137,8 +137,13 @@ pub(crate) enum Binding {
     },
     /// Show each pane's number over it on the client's screen.
     DisplayPanes,
-    /// Type these keys and text into the active pane.
-    SendKeys(Vec<SendKey>),
+    /// Type keys and text into a pane.
+    SendKeys {
+        /// The pane; the current pane when `None`.
+        target: Option<PaneRef>,
+        /// What to type.
+        keys: Vec<SendKey>,
+    },
     /// Run `then` when the active pane's command matches `pattern`, else
     /// `otherwise`, if there is one.
     IfPaneCommand {
@@ -216,9 +221,12 @@ impl Binding {
             | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Paste(PasteBinding { target, .. })
-            | Binding::Copy(CopyBinding::Enter { target, .. }) => {
-                target.as_ref().map(BindingTarget::Pane)
-            }
+            | Binding::SendKeys { target, .. }
+            | Binding::Copy(
+                CopyBinding::Enter { target, .. }
+                | CopyBinding::Action { target, .. }
+                | CopyBinding::Search { target, .. },
+            ) => target.as_ref().map(BindingTarget::Pane),
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
             Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
             Binding::RenameWindow { target, .. } => target.as_ref().map(BindingTarget::Window),
@@ -237,24 +245,13 @@ impl Binding {
             | Binding::Arrange(_)
             | Binding::SendPrefix { second: _ }
             | Binding::DisplayPanes
-            | Binding::SendKeys(_)
             | Binding::IfPaneCommand {
                 pattern: _,
                 then: _,
                 otherwise: _,
             }
             | Binding::SwitchClient(_)
-            | Binding::ChooseTree(_)
-            | Binding::Copy(
-                CopyBinding::Action {
-                    action: _,
-                    count: _,
-                }
-                | CopyBinding::Search {
-                    search: _,
-                    count: _,
-                },
-            ) => None,
+            | Binding::ChooseTree(_) => None,
         }
     }
 
@@ -292,7 +289,7 @@ impl Binding {
             | Binding::SendPrefix { .. }
             | Binding::DisplayMessage { .. }
             | Binding::DisplayPanes
-            | Binding::SendKeys(_)
+            | Binding::SendKeys { .. }
             | Binding::IfPaneCommand { .. }
             | Binding::SwitchClient(_)
             | Binding::SwitchSession(_)

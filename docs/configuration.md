@@ -485,8 +485,8 @@ a command line:
 | `detach-client` | Detach this client, which prints `[detached (from session NAME)]`, the session it was in, by its name then |
 | `new-window [-c DIR]` | Open a window. `-c DIR` sets the directory it starts in (see below) |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
-| `send-keys -X [-N COUNT] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
-| `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
+| `send-keys -X [-N COUNT] [-t PANE] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on `PANE` (see [Targets](#targets)), or the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
+| `send-keys [-l] [-t PANE] KEY…` (`send`) | Type into `PANE`, or the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows. `last-window` goes to the window used before this one; once that one has closed, to the one used before it |
 | `last-pane` | Select the pane active before this one; once that one has closed or left the window, the one active before it |
 | `split-window [-h\|-v] [-d] [-c DIR] [-t PANE] [COMMAND...]` | Split `PANE`, or the active pane; `-v` (the default) stacks panes, `-h` puts them side by side. The new pane becomes its window's active pane unless `-d`; the current window stays the same, also when `PANE` is in another one. Without `COMMAND` it runs `default-command`; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` sets the directory it starts in (see below) |
@@ -631,7 +631,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `other-end` swaps the anchor and the cursor.
 - **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
   pastes next, and sends it to the host clipboard of the client that typed the
-  key (from the command line, the client `display-message` would show on),
+  key (from the command line, the client `display-message` with the same `-t`
+  would show on),
   unless `set-clipboard = "off"`. Rows joined by wrapping are joined without a
   newline, blanks past the end of a line are left out, and a wide character is
   written once, as itself even where a pane one column wide shows `?`.
@@ -681,9 +682,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   the pane closing and `respawn-pane` starting a new program in it. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
 
-`send-keys -X [-N COUNT] NAME` runs the copy-mode command `NAME` on the active
-pane, or fails with `pane %N is not in copy mode`. `-N`, from 1 to 65535,
-repeats a movement; a selection or copy ignores it. The names are tmux's:
+`send-keys -X [-N COUNT] [-t PANE] NAME` runs the copy-mode command `NAME` on
+`PANE`, or the active pane, or fails with `pane %N is not in copy mode`. `-N`,
+from 1 to 65535, repeats a movement; a selection or copy ignores it. The names
+are tmux's:
 
 - moving: `cursor-left`, `cursor-right`, `cursor-up`, `cursor-down`,
   `start-of-line`, `end-of-line`, `back-to-indentation`, `next-word`,
@@ -2701,7 +2703,7 @@ sends nothing.
   marks, brackets, paragraphs, `goto-line`, `scroll-middle`, `scroll-top`,
   `scroll-bottom`, digit counts (`5j`; use `-N`), `refresh-from-pane`,
   `stop-selection`, `pipe`, `copy-pipe` with a command, `copy-mode -q`,
-  `-H`, `-M`, `-S`, `-d` and `-s`, `send-keys -t`,
+  `-H`, `-M`, `-S`, `-d` and `-s`,
   `copy-mode-mark-style`, line numbers and the position indicator's format.
   A resize does not reflow the copy. Searching is plain text only: no
   regular expressions, no incremental search

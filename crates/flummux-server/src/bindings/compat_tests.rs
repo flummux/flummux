@@ -14,11 +14,11 @@ fn key(name: &str) -> Key {
 }
 
 fn keys(names: &[&str]) -> Binding {
-    Binding::SendKeys(names.iter().map(|n| SendKey::Key(key(n))).collect())
+    Binding::typing(names.iter().map(|n| SendKey::Key(key(n))).collect())
 }
 
 fn text(words: &[&str]) -> Binding {
-    Binding::SendKeys(words.iter().map(|w| SendKey::Text((*w).into())).collect())
+    Binding::typing(words.iter().map(|w| SendKey::Text((*w).into())).collect())
 }
 
 fn source(path: &str) -> Binding {
@@ -125,7 +125,7 @@ fn argument_lists_keep_their_meaning() {
         (&["kill-pane"], Binding::KillPane(None)),
         (&["send-keys", "x"], keys(&["x"])),
         (&["send-keys", "zz", "Enter"], {
-            Binding::SendKeys(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
+            Binding::typing(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
         }),
         (&["display-message", "hello"], display("hello")),
         (&["source-file", "/a b.toml"], source("/a b.toml")),
@@ -162,7 +162,7 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
         // Was the text `Up`, sent literally.
         (
             "send-keys Up -l",
-            Ok(Binding::SendKeys(vec![
+            Ok(Binding::typing(vec![
                 SendKey::Key(key("Up")),
                 SendKey::Text("-l".into()),
             ])),
@@ -172,7 +172,7 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
         // Was the unknown flag `-la`.
         (
             "send-keys ls -la Enter",
-            Ok(Binding::SendKeys(vec![
+            Ok(Binding::typing(vec![
                 SendKey::Text("ls".into()),
                 SendKey::Text("-la".into()),
                 SendKey::Key(key("Enter")),

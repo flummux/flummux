@@ -5,6 +5,7 @@ use super::buffers::detached;
 use super::scripting::split;
 use super::wire::Wire;
 use super::*;
+use crate::model::SessionId;
 
 /// Detached sessions `a`, whose window holds `%0`, `%3` and `%2` from left to
 /// right with `%3` active, and `b`, whose window holds `%1`. Client 1 runs
@@ -110,6 +111,51 @@ fn only_a_break_that_names_its_pane_moves_a_whole_window() {
 }
 
 #[test]
+fn send_keys_types_into_the_pane_it_names_in_that_panes_modes() {
+    let mut wire = scene();
+    let before = listed(&mut wire);
+    wire.state.pane_output(PaneId(0), b"\x1b[?1h");
+    for (target, typed) in [("%0", &b"\x1bOA"[..]), ("%2", b"\x1b[A")] {
+        assert_eq!(
+            wire.run(1, &["send-keys", "-t", target, "Up"], Some(1)),
+            None
+        );
+        let pane = target[1..].parse().unwrap();
+        assert_eq!(wire.typed(pane), typed, "{target}");
+    }
+    assert_eq!(
+        wire.run(1, &["send", "-l", "-t", "%0", "Up"], Some(1)),
+        None
+    );
+    assert_eq!(wire.typed(0), b"Up");
+    for other in [1, 3] {
+        assert_eq!(wire.typed(other), b"", "%{other}");
+    }
+    assert_eq!(listed(&mut wire), before, "nothing was selected");
+}
+
+#[test]
+fn a_script_scrolls_a_pane_that_is_not_active() {
+    let mut wire = scene();
+    wire.state
+        .pane_output(PaneId(0), "line\r\n".repeat(100).as_bytes());
+    let scroll = ["send-keys", "-t", "%0", "-N", "50", "-X", "scroll-up"];
+    let refused = wire.run(1, &scroll, Some(1));
+    assert_eq!(refused.as_deref(), Some("pane %0 is not in copy mode"));
+    let before = listed(&mut wire);
+    assert_eq!(wire.run(1, &["copy-mode", "-t", "%0"], Some(1)), None);
+    assert_eq!(wire.run(1, &scroll, Some(1)), None);
+    let view = wire.state.view(SessionId(0)).unwrap();
+    let back: Vec<_> = view
+        .panes
+        .iter()
+        .map(|p| p.scroll.map(|(back, _)| back))
+        .collect();
+    assert_eq!(back, [Some(50), None, None]);
+    assert_eq!(listed(&mut wire), before, "nothing was selected");
+}
+
+#[test]
 fn a_branch_names_a_pane() {
     let mut wire = scene();
     wire.run_in_every_pane("sh");
@@ -133,6 +179,8 @@ fn a_target_that_names_nothing_changes_nothing() {
         &["resize-pane", "-t", "%99", "-L"],
         &["resize-pane", "-t", "%99", "-Z"],
         &["break-pane", "-s", "%99"],
+        &["send-keys", "-t", "%99", "x"],
+        &["send-keys", "-t", "%99", "-X", "cancel"],
     ] {
         let error = wire.run(1, line, Some(1));
         assert_eq!(error.as_deref(), Some("can't find pane: %99"), "{line:?}");

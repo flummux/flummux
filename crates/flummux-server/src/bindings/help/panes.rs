@@ -195,15 +195,19 @@ pub(in crate::bindings) const SELECT_PANE: HelpText = HelpText {
 pub(in crate::bindings) const SEND_KEYS: HelpText = HelpText {
     group: CommandGroup::Panes,
     summary: "Type into a pane, or drive its copy mode",
-    usage: &["[-l] KEY...", "-X [-N COUNT] NAME [PATTERN]"],
+    usage: &[
+        "[-l] [-t PANE] KEY...",
+        "-X [-N COUNT] [-t PANE] NAME [PATTERN]",
+    ],
     arguments: &[
         ("-l", "Type every KEY as text, even one that names a key"),
         ("KEY...", "A key, such as C-w or Enter, or text to type"),
-        ("-X", "Run a copy-mode command on the active pane"),
+        ("-X", "Run a copy-mode command, on a pane in copy mode"),
         (
             "-N COUNT",
             "How many times to run it: 1 to 65535 (default: 1)",
         ),
+        ("-t PANE", "The pane to act on (default: the active pane)"),
         ("NAME", "The copy-mode command, such as page-up"),
         (
             "PATTERN",
