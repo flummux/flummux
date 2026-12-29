@@ -268,8 +268,8 @@ fn agents_config(agents: &str) -> String {
 fn session(name: &str, attach: bool) -> ClientMessage {
     ClientMessage::NewSession(NewSession {
         name: Some(name.into()),
-        attach,
-        ..NewSession::new(BIG)
+        attach: attach.then(|| terminal(BIG)),
+        ..NewSession::default()
     })
 }
 

@@ -23,8 +23,17 @@ pub enum MouseReport {
     Motion,
 }
 
-/// What a [`ClientMessage::NewSession`] asks for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The terminal a client attaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostTerminal {
+    /// The size of the terminal.
+    pub size: Size,
+}
+
+/// What a [`ClientMessage::NewSession`] asks for. The default is a new
+/// session that runs the default shell under a name the server picks, without
+/// attaching to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewSession {
     /// Session name; the server picks one if absent.
     pub name: Option<String>,
@@ -33,11 +42,10 @@ pub struct NewSession {
     /// Working directory for the command. The user's home directory stands in
     /// for it when it is `None` or cannot be used.
     pub cwd: Option<PathBuf>,
-    /// The client's terminal size. Ignored when `attach` is false: the
-    /// session then starts at the server's `default-size`.
-    pub size: Size,
-    /// Whether to attach the sending client.
-    pub attach: bool,
+    /// The terminal of the sending client, to attach it to the session, or
+    /// `None` to leave the session detached: a new one then starts at the
+    /// server's `default-size`.
+    pub attach: Option<HostTerminal>,
     /// Whether a session that is already there is used instead of creating
     /// one: the one called `name`, compared whole, or the one a person created
     /// or attached to last if `name` is absent. `command` and `cwd` are then
@@ -45,22 +53,6 @@ pub struct NewSession {
     pub reuse: bool,
     /// The format of a line that describes the session, if one is wanted.
     pub print: Option<String>,
-}
-
-impl NewSession {
-    /// Asks for a new session that runs the default shell under a name the
-    /// server picks, without attaching to it, from a terminal of `size`.
-    pub const fn new(size: Size) -> NewSession {
-        NewSession {
-            name: None,
-            command: None,
-            cwd: None,
-            size,
-            attach: false,
-            reuse: false,
-            print: None,
-        }
-    }
 }
 
 /// Messages sent by a client.
@@ -78,8 +70,8 @@ pub enum ClientMessage {
         /// Session target (`$N`, `NAME` or `=NAME`); the session a person
         /// created or attached to last if absent.
         target: Option<String>,
-        /// The client's terminal size.
-        size: Size,
+        /// The terminal to attach.
+        terminal: HostTerminal,
     },
     /// Raw bytes typed at the client's terminal. The server acts on its own
     /// key bindings and forwards the rest to the attached pane.
@@ -244,20 +236,27 @@ mod tests {
         assert_eq!(bytes, [0x00, 0x01]);
     }
 
+    /// The terminal of the attaching requests below.
+    const TERMINAL: HostTerminal = HostTerminal {
+        size: Size { cols: 80, rows: 24 },
+    };
+
     #[test]
     fn new_session_encoding_is_frozen() {
+        let encoded = |asked| postcard::to_stdvec(&ClientMessage::NewSession(asked)).unwrap();
+        let detached = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        assert_eq!(encoded(NewSession::default()), detached);
         let asked = NewSession {
             name: Some("w".into()),
-            attach: true,
-            ..NewSession::new(Size::new(80, 24))
+            attach: Some(TERMINAL),
+            ..NewSession::default()
         };
-        let encoded = |asked| postcard::to_stdvec(&ClientMessage::NewSession(asked)).unwrap();
         let plain = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x00, 0x00,
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x00, 0x00,
         ];
         assert_eq!(encoded(asked.clone()), plain);
         let reused = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x01, 0x00,
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x01, 0x00,
         ];
         assert_eq!(
             encoded(NewSession {
@@ -267,7 +266,7 @@ mod tests {
             reused
         );
         let printed = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x00, 0x01, 0x01, b'a',
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x00, 0x01, 0x01, b'a',
         ];
         assert_eq!(
             encoded(NewSession {
@@ -276,6 +275,16 @@ mod tests {
             }),
             printed
         );
+    }
+
+    #[test]
+    fn attach_session_encoding_is_frozen() {
+        let attach = ClientMessage::AttachSession {
+            target: None,
+            terminal: TERMINAL,
+        };
+        let expected = [0x02, 0x00, 0x50, 0x18];
+        assert_eq!(postcard::to_stdvec(&attach).unwrap(), expected);
     }
 
     #[test]

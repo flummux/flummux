@@ -21,7 +21,7 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use flummux_client::{AttachOutcome, AttachTarget};
 use flummux_protocol::{
-    ClientMessage, SERVER_VAR, ServerMessage, Size, SocketPaths, ensure_private_dir, read_message,
+    ClientMessage, SERVER_VAR, ServerMessage, SocketPaths, ensure_private_dir, read_message,
     write_message,
 };
 use flummux_server::{ConfigLoader, ServeOptions, ServeOutcome, serve};
@@ -32,9 +32,6 @@ use crate::server::{NamedServer, Server};
 /// What `flummux mcp` says in a build without the `mcp` feature.
 #[cfg(not(feature = "mcp"))]
 const NO_MCP: &str = "this build has no MCP support; rebuild flummux with its default features (or --features mcp) to get it";
-/// The size `new -d` sends, which the server ignores for a session it does
-/// not attach: that starts at `default-size`.
-const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 /// What `new -P` prints without `-F`.
 const DEFAULT_PRINT_FORMAT: &str = "#{session_name}:";
 
@@ -149,7 +146,7 @@ impl NewSession {
             reuse: self.reuse,
             command: non_empty(self.command),
             cwd: std::env::current_dir().ok(),
-            ..flummux_protocol::NewSession::new(DETACHED_SIZE)
+            ..flummux_protocol::NewSession::default()
         }
     }
 }

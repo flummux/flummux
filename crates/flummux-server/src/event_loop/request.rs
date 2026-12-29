@@ -2,10 +2,10 @@
 //! run as the human. Agents' requests are mapped in `agent.rs`, and what a
 //! person types in `state/events/input.rs`.
 
-use flummux_protocol::{ClientMessage, ServerMessage, Size};
+use flummux_protocol::{ClientMessage, HostTerminal, ServerMessage};
 
 use super::agent::AGENT_ONLY;
-use super::{Flow, StateMsg, UNATTACHED_SIZE};
+use super::{Flow, StateMsg};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::ClientId;
 use crate::outbox;
@@ -64,7 +64,7 @@ impl State {
     fn handle_message(&mut self, msg: StateMsg) -> Flow {
         match msg {
             StateMsg::ClientConnected { client, tx, peer } => {
-                self.add_client(client, tx, UNATTACHED_SIZE);
+                self.add_client(client, tx, self.default_size());
                 self.set_peer(client, peer);
                 Flow::Continue
             }
@@ -165,8 +165,8 @@ impl State {
                 message: "unexpected hello: the handshake is already done".to_owned(),
             })),
             ClientMessage::NewSession(asked) => self.new_session_request(client, asked),
-            ClientMessage::AttachSession { target, size } => {
-                self.attach_request(client, target, size)
+            ClientMessage::AttachSession { target, terminal } => {
+                self.attach_request(client, target, terminal)
             }
             ClientMessage::Input(bytes) => {
                 self.client_input(client, &bytes);
@@ -232,8 +232,9 @@ impl State {
         &mut self,
         client: ClientId,
         target: Option<String>,
-        size: Size,
+        terminal: HostTerminal,
     ) -> Result<Option<ServerMessage>, CommandError> {
+        let size = terminal.size;
         self.dispatch(&human(client), Command::ResizeClient { client, size })?;
         let session = self.find_session(target)?;
         let outcome = self.dispatch(&human(client), Command::show_session(client, session))?;

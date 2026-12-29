@@ -56,7 +56,7 @@ fn a_listing_says_when_each_session_was_last_used() {
     let found = NewSession {
         name: Some("b".into()),
         reuse: true,
-        ..NewSession::new(SIZE)
+        ..NewSession::default()
     };
     wire.request(2, ClientMessage::NewSession(found));
     wire.queued(2);

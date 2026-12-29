@@ -461,8 +461,9 @@ impl State {
         }
     }
 
-    /// Registers a connected client. The event loop passes a placeholder
-    /// size and sends `ResizeClient` with the real one before attaching it.
+    /// Registers a connected client. The event loop passes
+    /// `default-size` and sends `ResizeClient` with the size of the client's
+    /// terminal before attaching it.
     pub(crate) fn add_client(&mut self, id: ClientId, tx: OutboxSender, size: Size) {
         self.clients.insert(
             id,
