@@ -20,7 +20,7 @@
 //! screen was last cleared stay there: blank rows at the bottom make up for
 //! the rows a join frees (X39). Narrowing puts the rows it adds on the blank
 //! rows under the cursor, and only then pushes text into history that was on
-//! the screen at the wider width (X46), but never the start of the cursor's
+//! the screen at the wider width (X46), but none of that from the cursor's
 //! own line while a row under the cursor can go instead (X53). What it
 //! takes that way is lent: the history remembers how many rows, with text
 //! or not, and which cell was the first on the screen, and widening puts
@@ -531,8 +531,9 @@ fn line_gone(state: &mut Width, below: usize) {
 /// Narrows `lines`, moving what no longer fits onto the next line when it
 /// continues there and onto a new line otherwise. Blank lines under the
 /// cursor make room for the lines the screen gains (X46), and other lines under
-/// it where the cursor's own would go into history (X53). The oldest lines,
-/// whose rows the history limit would all drop, are skipped rather than split.
+/// it where text of the cursor's own that was on the screen at the wider width
+/// would go into history (X53). The oldest lines, whose rows the history limit
+/// would all drop, are skipped rather than split.
 fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     let first = first_kept(state, &lines);
     shrink_from(state, lines, first)

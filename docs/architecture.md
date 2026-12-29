@@ -516,10 +516,10 @@ resize can clear only what is on the screen, so half of a wrapped prompt left
 in history would come back as a stale line when the pane grows.
 
 When the pane gets wider again, the lines that narrowing moved into history come
-back first and then those blank rows, so the screen is as it was. Blank rows
-do not hold back text that was in history at the wider width: it can go back
-there when the pane gets narrower still, even with some left. Older lines come
-down only for rows that are free after that, as in tmux. A line that
+back first and then those blank rows, so the screen is as it was. Rows under
+the cursor do not hold back text that was in history at the wider width: it can
+go back there when the pane gets narrower still, even with some left. Older lines
+come down only for rows that are free after that, as in tmux. A line that
 scrolls off in between uses up one of the blank rows, since the wider pane would
 have had room for it. Rows that the program frees while the pane is narrow are
 not used for the lines that narrowing moved into history. Widening takes a blank
@@ -530,10 +530,10 @@ wider screen.
 When there are no blank rows left to take, the rows above the cursor's line go
 into history. If that is still not enough, rows are cut from the bottom of the
 screen, as when a pane gets shorter, so that the cursor's own line stays: its
-start goes into history only when no row under the cursor is left. The text cut
-is gone. tmux keeps it, moves the cursor's line into history and leaves the cursor
-at the top left, on other text; a shell then draws its prompt there and half of
-the old one stays behind.
+start goes into history only when no row under the cursor is left, or when it was
+there at the wider width. The text cut is gone. tmux keeps it, moves the cursor's
+line into history and leaves the cursor at the top left, on other text; a shell
+then draws its prompt there and half of the old one stays behind.
 
 A change of width moves the cursor that DECSC saved with its character, so DECRC
 comes back to the same text. tmux keeps the saved row and column, which hold

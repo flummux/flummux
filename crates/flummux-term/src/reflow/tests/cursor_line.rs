@@ -90,6 +90,20 @@ fn x53_rows_are_cut_only_to_keep_the_cursors_line() {
     }
 }
 
+/// The start of the cursor's line that was in history at the wider width goes
+/// back there at a narrower one (X52), so no row is cut to keep it.
+#[test]
+fn x53_narrowing_in_steps_cuts_no_more_than_narrowing_at_once() {
+    for widths in [&[2][..], &[3, 2], &[4, 3, 2]] {
+        let mut t = term(5, 3, b"abcdefg\r\nX\r\nY\x1b[1;2H");
+        for &cols in widths {
+            t.resize(Size::new(cols, 3));
+        }
+        assert_eq!(rows(&t), ["ef", "g", "X"], "{widths:?}");
+        assert_eq!((at(&t), t.scroll_position()), ((1, 0), (0, 2)));
+    }
+}
+
 /// The rows that were cut leave blank ones when the pane gets wider, in one
 /// step or in several (X52).
 #[test]

@@ -8,11 +8,12 @@
 //! wider width goes into history, where alacritty pushes lines into history
 //! first (X46). Widening gives those blank rows back before it fills the
 //! screen from history (X52). Where no blank row is left, rows with text go
-//! from the bottom rather than the start of the cursor's own line into
-//! history (X53). A view scrolled back keeps the line at its top as far as
-//! the history allows (X26). The saved cursor goes with its character too,
-//! or to the top left when that left the screen, and never changes where
-//! lines go (X50). The alternate screen is cut or padded instead: its saved
+//! from the bottom rather than text of the cursor's own line that was on that
+//! wider screen into history (X53). A view scrolled back keeps the line at
+//! its top as far as the history allows (X26). The saved cursor goes with
+//! its character too, or to the top left when that left the screen, and
+//! never changes where lines go (X50). The alternate screen is cut or
+//! padded instead: its saved
 //! cursor keeps its row and stops at the last column. Widening it moves a
 //! cursor waiting to wrap to the column after the character it is on, as
 //! reflow does (X30), unless a wide character widened from one column fills

@@ -44,14 +44,17 @@ pub(super) fn blank_under_cursor(state: &Width, out: &[Vec<Slot>]) -> usize {
 /// rows that splitting the screen's own lines added. Blank ones go first, so
 /// that only the rows left without one push lines into history (X46). Lines
 /// with content go only where the start of the cursor's own line would be
-/// pushed out otherwise (X53). All of them are lent until widening gives them
-/// back as blank rows (X52). `screen_start` is the output row where the screen's
-/// first line begins. A cursor still above the screen goes to the top row.
+/// pushed out otherwise (X53), and not for the part of it that was in history
+/// at the wider width: [`fill_screen`] puts that back there. All of them are
+/// lent until widening gives them back as blank rows (X52). `screen_start` is
+/// the output row where the screen's first line begins. A cursor still above the
+/// screen goes to the top row.
 pub(super) fn make_room(state: &mut Width, out: &mut Vec<Vec<Slot>>, screen_start: usize) {
     let above = out.len() - state.rows;
     let blank = blank_under_cursor(state, out).min(above.saturating_sub(screen_start));
     let under = usize::try_from(state.cursor_below()).unwrap_or(0);
-    let line = line_start(out, screen_start, out.len() - 1 - under);
+    let top = screen_start.max(state.home_row());
+    let line = line_start(out, top, out.len() - 1 - under);
     let dropped = blank.max(above.saturating_sub(line).min(under));
     if let Some(saved) = &mut state.saved {
         saved.cut_from(out.len() - dropped, |row| is_clear(&out[row]));

@@ -404,13 +404,14 @@ impl Terminal {
     /// take the blank rows under the cursor before text that was on the screen
     /// at the wider width goes into history (X46), and widening gives them back
     /// before older lines come down (X52). Where no blank row is left, rows
-    /// with text go from the bottom, as when the rows shrink, if the start of
-    /// the cursor's own line would otherwise go into history (X53). When
-    /// widening joins the cursor's line onto the newest line of history, that
-    /// line comes back onto the screen with the cursor (X27). If the rest of
-    /// the cursor's line keeps cells and there is no blank row at the bottom of
-    /// the screen to make room, its character stays in history and the cursor
-    /// goes to the top left instead. The alternate screen is cut or padded at
+    /// with text go from the bottom, as when the rows shrink, if text of the
+    /// cursor's own line that was on the wider screen would otherwise go into
+    /// history (X53). When widening joins the cursor's line onto the newest line
+    /// of history, that line comes back onto the screen with the cursor (X27).
+    /// If the rest of the cursor's line keeps cells and there is no blank row
+    /// at the bottom of the screen to make room, its character stays in history
+    /// and the cursor goes to the top left instead. The alternate screen is cut
+    /// or padded at
     /// the right; widening it moves a cursor waiting to wrap to the column
     /// after the character it is on, so the next character lands there as on
     /// the primary screen (X30), unless a wide character widened from one
