@@ -784,7 +784,7 @@ and stops the server.
 
 A script can act on a pane without selecting it, by the id a listing prints.
 This scrolls the pane `%3` back 50 lines, types into it once it is out of copy
-mode, and makes it wider:
+mode, and moves its border 10 cells to the right:
 
 ```sh
 flummux copy-mode -t %3
