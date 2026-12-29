@@ -80,6 +80,18 @@ impl Harness {
         self.dir.path().join("flummux").join(&self.socket)
     }
 
+    /// A listener on the socket `flummux -L <socket>` connects to, standing
+    /// in for a server.
+    pub(crate) fn fake_server(&self) -> tokio::net::UnixListener {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = self.dir.path().join("flummux");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .expect("create the socket directory");
+        tokio::net::UnixListener::bind(self.socket_path()).expect("bind the fake server")
+    }
+
     /// The file a server locks while it has its name, in a directory that
     /// this makes sure exists.
     pub(crate) fn lock_path(&self) -> PathBuf {
