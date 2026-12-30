@@ -16,6 +16,6 @@ mod screen;
 pub use arrange::{PaneDirection, PresetLayout, SplitAxis};
 pub use cursor_style::{CursorShape, CursorStyle};
 pub use screen::{
-    Attrs, Cell, CellWidth, Color, Cursor, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH, Marks, MouseReport,
-    Size, Style,
+    Attrs, Cell, CellWidth, Color, Cursor, HostColors, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH, Marks,
+    MouseReport, Size, Style,
 };

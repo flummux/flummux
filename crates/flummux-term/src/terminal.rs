@@ -1,6 +1,6 @@
 //! The public face of the emulator.
 
-use flummux_types::{Cell, Cursor, CursorStyle, MouseReport};
+use flummux_types::{Cell, Cursor, CursorStyle, HostColors, MouseReport};
 
 use crate::alt::{self, Stash, Switch};
 use crate::cell::Pen;
@@ -195,6 +195,8 @@ pub(crate) struct Emulator {
     pub(crate) naming: Option<NameString>,
     /// The latest name string that ended, until it is taken.
     pub(crate) window_name: Option<String>,
+    /// What the program is told of the colours it is drawn in.
+    pub(crate) host_colors: HostColors,
 }
 
 /// Columns between the default tab stops.
@@ -239,6 +241,7 @@ impl Emulator {
             clipboard: None,
             naming: None,
             window_name: None,
+            host_colors: HostColors::default(),
         }
     }
 
@@ -316,10 +319,10 @@ impl Emulator {
     /// is kept, as in tmux (X37), and the view returns to the live screen.
     /// The lines in history then stay there when the pane grows (X39).
     /// Everything else but the character REP repeats, the title, the
-    /// cursor's shape (X40), the replies, clipboard and window name not yet
-    /// taken and the counts of freezes, bells and cell writes goes back to
-    /// how a new terminal starts, so the primary screen is on show. It is
-    /// charged a screen of cell writes.
+    /// cursor's shape (X40), the host's colours, the replies, clipboard and
+    /// window name not yet taken and the counts of freezes, bells and cell
+    /// writes goes back to how a new terminal starts, so the primary screen is
+    /// on show. It is charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         alt::leave(self, Switch::Plain);
         edit::retire_screen(self);
@@ -338,6 +341,7 @@ impl Emulator {
             title: std::mem::take(&mut self.title),
             clipboard: self.clipboard.take(),
             window_name: std::mem::take(&mut self.window_name),
+            host_colors: self.host_colors,
             cursor_style: self.style_after_reset(),
             ..fresh
         };
@@ -388,6 +392,12 @@ impl Terminal {
         let mut fresh = Terminal::new(size, config);
         fresh.emu.cursor_style = self.emu.style_after_reset();
         fresh
+    }
+
+    /// Sets the colours OSC 10 and 11 queries in later feeds are answered with.
+    /// A new terminal knows none and answers neither.
+    pub fn set_host_colors(&mut self, colors: HostColors) {
+        self.emu.host_colors = colors;
     }
 
     /// Applies all of a program's output. Returns the bytes the terminal

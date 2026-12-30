@@ -373,6 +373,16 @@ pub struct Cursor {
     pub style: CursorStyle,
 }
 
+/// The colours a client's terminal draws text and background in when a
+/// program asks for none, each as red, green and blue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostColors {
+    /// The colour of text, `None` while it is not known.
+    pub fg: Option<[u8; 3]>,
+    /// The colour of the background, `None` while it is not known.
+    pub bg: Option<[u8; 3]>,
+}
+
 /// How much of the mouse a terminal is to report, each level adding to the
 /// one before it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -69,10 +69,11 @@ impl vte::Perform for Performer<'_> {
         }
     }
 
-    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         rename::end(self.emu);
         title::osc(self.emu, params);
         clipboard::osc(self.emu, params);
+        reply::host_color(self.emu, params, bell_terminated);
     }
 
     fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
