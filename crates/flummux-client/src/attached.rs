@@ -1,5 +1,7 @@
-//! The attached loop: raw input goes to the server, frames come back.
+//! The attached loop: raw input goes to the server, without the terminal's own
+//! answers to what the client asked it; frames come back.
 
+use crate::host_colors::ColorAnswers;
 use crate::renderer::{CloseWait, Renderer};
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
@@ -9,7 +11,7 @@ use flummux_protocol::{
 };
 use std::fmt;
 use std::io::{self, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, watch};
@@ -238,6 +240,20 @@ async fn send<W: AsyncWrite + Unpin>(
     }
 }
 
+/// Sends `messages` in order; `false` means the connection is closed, and the
+/// rest are dropped.
+async fn send_all<W: AsyncWrite + Unpin>(
+    write: &mut W,
+    messages: &[ClientMessage],
+) -> Result<bool, ClientError> {
+    for msg in messages {
+        if !send(write, msg).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Handles one server message; `Some` ends the attachment.
 ///
 /// `last_error` holds the latest error no later message has followed: an
@@ -396,6 +412,7 @@ where
         return Ok(AttachOutcome::LostServer);
     }
     let mut last_error = None;
+    let mut answers = ColorAnswers::default();
     let mut buf = [0u8; 4096];
     let mut resizes_open = true;
     let mut sending = true;
@@ -412,10 +429,10 @@ where
             },
             n = input.read(&mut buf), if sending => match n? {
                 0 => return Ok(AttachOutcome::LostTty),
-                n => ClientMessage::Input(buf[..n].to_vec()),
+                n => answers.take(&buf[..n], Instant::now()).messages(),
             },
             changed = size.changed(), if sending && resizes_open => if changed.is_ok() {
-                ClientMessage::Resize(*size.borrow_and_update())
+                vec![ClientMessage::Resize(*size.borrow_and_update())]
             } else {
                 resizes_open = false;
                 continue;
@@ -423,7 +440,7 @@ where
             () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
         sending = tokio::select! {
-            sent = send(&mut write, &outgoing) => sent?,
+            sent = send_all(&mut write, &outgoing) => sent?,
             () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
     }
@@ -434,8 +451,8 @@ mod tests {
     use super::*;
     use crate::renderer::test_terminal::{Probe, TestTerminal};
     use flummux_protocol::{
-        Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, MouseReport, TermModes,
-        read_message, write_message,
+        Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, HostColors, MouseReport,
+        TermModes, read_message, write_message,
     };
     use std::future::Future;
     use std::pin::Pin;
@@ -1122,6 +1139,22 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(bytes, b"\x02d\x1b[A");
+    }
+
+    #[tokio::test]
+    async fn the_terminals_colours_go_to_the_server_before_what_is_typed_after_them() {
+        let run = drive(
+            b"\x1b]11;rgb:12/34/56\x07x",
+            &[],
+            |mut s, _stop| async move { serve_until(&mut s, |m| input_len(m) >= 1).await },
+        )
+        .await;
+        let colors = HostColors {
+            fg: None,
+            bg: Some([0x12, 0x34, 0x56]),
+        };
+        let typed = ClientMessage::Input(b"x".to_vec());
+        assert_eq!(run.seen, [ClientMessage::HostColors(colors), typed]);
     }
 
     fn input_len(msgs: &[ClientMessage]) -> usize {
