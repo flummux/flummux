@@ -1934,7 +1934,8 @@ two, because some terminals would show the notification twice.
 | `"osc99"` | kitty, foot |
 | `"osc777"` | WezTerm, foot, Ghostty |
 
-Alacritty shows none of them: use `command`. In `osc9` and `osc777` a `;` in the
+Alacritty shows none of them: use `command`. Inside tmux none of them reaches
+your terminal: use `command` or the bell. In `osc9` and `osc777` a `;` in the
 title or the text is written as `,`, because terminals cut the text at it. A
 client whose terminal has stopped reading keeps the latest 8 notifications.
 
@@ -1968,6 +1969,11 @@ notification, even if you are in another application. flummux
 [answers it `pane-visible`](mcp.md#asking-you-a-question) at once and no box
 opens: the agent is told to ask in its own session, and you are told that it
 waits only if it then reports `waiting`.
+
+A question or a confirmation that comes while no client is attached, or is too
+long to show, gives no notification either: it ends at once, and the agent is
+told why. So while you are detached, `command` runs only when an agent reports
+that it waits or has finished.
 
 With `when = "unfocused"`, nothing is sent in any way while the terminal of an
 attached client, whatever session it shows, has said that it has focus. What was
