@@ -137,6 +137,18 @@ fn a_terminal_is_asked_for_its_focus_while_that_decides() {
 }
 
 #[test]
+fn a_focus_report_that_comes_once_none_is_asked_for_holds_nothing_back() {
+    let mut s = Scene::new("");
+    assert_eq!(s.asked_for_focus(), Some(true));
+    s.reload_notifications("when = \"always\"");
+    s.says_focus(PERSON, true);
+    s.reload_notifications("");
+    s.told(PERSON);
+    s.reports(AGENT, Waiting);
+    assert_eq!(s.told(PERSON), [ServerMessage::Bell]);
+}
+
+#[test]
 fn a_terminal_is_not_asked_for_its_focus_before_an_agent_connects() {
     let mut wire = Wire::in_session();
     wire.state.render_dirty();

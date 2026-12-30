@@ -62,11 +62,14 @@ impl State {
             .collect()
     }
 
-    /// Records that the terminal of `client` gained or lost focus.
+    /// Records that the terminal of `client` gained or lost focus. A gain
+    /// that arrives once terminals are no longer asked leaves the focus
+    /// unknown, since nothing would say that it was lost again.
     pub(crate) fn host_focus(&mut self, client: ClientId, gained: bool) {
+        let known = !gained || self.host_reports_focus();
         self.tracking_focus(|state| {
             if let Some(entry) = state.clients.get_mut(&client) {
-                entry.host_focused = Some(gained);
+                entry.host_focused = known.then_some(gained);
             }
         });
     }
