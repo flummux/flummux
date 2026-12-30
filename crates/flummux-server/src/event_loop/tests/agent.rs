@@ -1,7 +1,7 @@
 //! Agents on the wire: the seat a hello opens, the requests it may send and
 //! the one reply each of them gets.
 
-use flummux_protocol::{AgentReply, AgentRequest, SplitAxis};
+use flummux_protocol::{AgentReply, AgentRequest, HostColors, SplitAxis};
 
 use super::wire::Wire;
 use super::*;
@@ -270,6 +270,7 @@ async fn human_requests_from_an_agent_are_refused() {
         attach_session("w", SIZE),
         ClientMessage::Input(b"x".to_vec()),
         ClientMessage::Resize(SIZE),
+        ClientMessage::HostColors(HostColors::default()),
         command(&["split-window"], None),
     ];
     for msg in human_requests {

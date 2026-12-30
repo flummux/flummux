@@ -1,5 +1,5 @@
 //! What the terminal writes back to the program: status and attribute
-//! reports, and the answer to the window size query.
+//! reports, and the answers to the version, window size and colour queries.
 
 use crate::cursor;
 use crate::terminal::Emulator;
@@ -14,6 +14,9 @@ const PRIMARY_ATTRIBUTES: &str = "\x1b[?6c";
 /// programs that compare the version with xterm patch levels see the same
 /// value in every release; alacritty answers with its crate version (X34).
 const SECONDARY_ATTRIBUTES: &str = "\x1b[>84;0;0c";
+/// XTVERSION's answer: flummux's name and version, in the form tmux gives its
+/// own. alacritty gives none (X54).
+const VERSION: &str = concat!("\x1bP>|flummux ", env!("CARGO_PKG_VERSION"), "\x1b\\");
 
 /// The device status request that asks whether the terminal is working.
 const DEVICE_STATUS: u16 = 5;
@@ -59,6 +62,14 @@ pub(crate) fn device_attributes(emu: &mut Emulator, request: u16, mark: Option<u
     }
 }
 
+/// XTVERSION: answers `CSI > q` with the name and version, when the request
+/// is 0 or absent. Other requests get no answer.
+pub(crate) fn version(emu: &mut Emulator, request: u16) {
+    if request == 0 {
+        send(emu, VERSION);
+    }
+}
+
 /// ESC Z: the same as `CSI c`.
 pub(crate) fn identify(emu: &mut Emulator) {
     send(emu, PRIMARY_ATTRIBUTES);
@@ -73,9 +84,41 @@ pub(crate) fn window_operation(emu: &mut Emulator, operation: u16) {
     }
 }
 
+/// OSC 10 and 11: answers a query, `?` alone, with the host terminal's
+/// foreground or background, each byte written twice, as tmux does. The answer
+/// ends as the query did: in BEL if `bell`, in `ESC \` otherwise. A colour not
+/// known gets no answer, and setting one is ignored.
+pub(crate) fn host_color(emu: &mut Emulator, params: &[&[u8]], bell: bool) {
+    let (code, color) = match params {
+        [b"10", b"?"] => (10, emu.host_colors.fg),
+        [b"11", b"?"] => (11, emu.host_colors.bg),
+        _ => return,
+    };
+    if let Some([r, g, b]) = color {
+        let end = if bell { "\x07" } else { "\x1b\\" };
+        let answer = format!("\x1b]{code};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}{end}");
+        send(emu, &answer);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::testing::{at, replies, term};
+    use flummux_types::HostColors;
+
+    use crate::testing::{CONFIG, at, replies, term};
+    use crate::{Size, Terminal};
+
+    const COLORS: HostColors = HostColors {
+        fg: Some([0x12, 0x56, 0x9a]),
+        bg: Some([0, 0xff, 0x0a]),
+    };
+
+    /// What a terminal told `colors` writes back when fed `bytes`.
+    fn told(colors: HostColors, bytes: &[u8]) -> String {
+        let mut t = Terminal::new(Size::new(10, 4), CONFIG);
+        t.set_host_colors(colors);
+        String::from_utf8(t.feed(bytes)).unwrap()
+    }
 
     #[test]
     fn device_status_answers_5_with_the_all_clear() {
@@ -218,9 +261,18 @@ mod tests {
             replies(10, 4, b"\x1b[5n\x1b[>c\x1b[c"),
             "\x1b[0n\x1b[>84;0;0c\x1b[?6c"
         );
-        let mut t = crate::Terminal::new(crate::Size::new(10, 4), crate::testing::CONFIG);
+        let mut t = Terminal::new(Size::new(10, 4), CONFIG);
         assert_eq!(t.feed(b"\x1b[>"), b"");
         assert_eq!(t.feed(b"c"), b"\x1b[>84;0;0c");
+    }
+
+    /// X54: alacritty leaves XTVERSION unanswered.
+    #[test]
+    fn x54_the_version_query_gives_the_name_and_version() {
+        let answer = concat!("\x1bP>|flummux ", env!("CARGO_PKG_VERSION"), "\x1b\\");
+        assert_eq!(replies(10, 4, b"\x1b[>q"), answer);
+        assert_eq!(replies(10, 4, b"\x1b[>0q"), answer);
+        assert_eq!(replies(10, 4, b"\x1b[>1q\x1b[>2q\x1b[2 q"), "");
     }
 
     #[test]
@@ -253,7 +305,6 @@ mod tests {
             "\x1bP$qm\x1b\\",
             "\x1b[?u",
             "\x1b[>1u",
-            "\x1b[>0q",
             "\x1b[1 q",
         ];
         for query in queries {
@@ -262,8 +313,61 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_query_gets_the_hosts_colour_and_its_own_terminator() {
+        for (query, answer) in [
+            ("\x1b]10;?\x1b\\", "\x1b]10;rgb:1212/5656/9a9a\x1b\\"),
+            ("\x1b]10;?\x07", "\x1b]10;rgb:1212/5656/9a9a\x07"),
+            ("\x1b]11;?\x1b\\", "\x1b]11;rgb:0000/ffff/0a0a\x1b\\"),
+            (
+                "\x1b[5n\x1b]11;?\x07\x1b[6n",
+                "\x1b[0n\x1b]11;rgb:0000/ffff/0a0a\x07\x1b[1;1R",
+            ),
+        ] {
+            assert_eq!(told(COLORS, query.as_bytes()), answer, "{query:?}");
+        }
+    }
+
+    #[test]
+    fn other_colour_strings_get_no_answer() {
+        for bytes in [
+            "\x1b]10;?;?\x07",
+            "\x1b]11;?;?\x07",
+            "\x1b]10\x07",
+            "\x1b]12;?\x07",
+            "\x1b]4;1;?\x07",
+            "\x1b]10;rgb:00/00/00\x07",
+            "\x1b]11;#ffffff\x07",
+            "\x1b]110\x07",
+        ] {
+            assert_eq!(told(COLORS, bytes.as_bytes()), "", "{bytes:?}");
+        }
+        let set_then_asked = b"\x1b]10;#000000\x07\x1b]10;?\x07";
+        assert_eq!(
+            told(COLORS, set_then_asked),
+            "\x1b]10;rgb:1212/5656/9a9a\x07"
+        );
+    }
+
+    #[test]
+    fn a_colour_not_known_is_not_answered() {
+        let only_bg = HostColors { fg: None, ..COLORS };
+        assert_eq!(
+            told(only_bg, b"\x1b]10;?\x07\x1b]11;?\x07"),
+            "\x1b]11;rgb:0000/ffff/0a0a\x07"
+        );
+    }
+
+    #[test]
+    fn a_reset_keeps_the_hosts_colours() {
+        assert_eq!(
+            told(COLORS, b"\x1bc\x1b]10;?\x07"),
+            "\x1b]10;rgb:1212/5656/9a9a\x07"
+        );
+    }
+
+    #[test]
     fn a_query_split_across_feeds_is_answered_when_it_ends() {
-        let mut t = crate::Terminal::new(crate::Size::new(10, 4), crate::testing::CONFIG);
+        let mut t = Terminal::new(Size::new(10, 4), CONFIG);
         assert_eq!(t.feed(b"\x1b["), b"");
         assert_eq!(t.feed(b"6"), b"");
         assert_eq!(t.feed(b"n\x1b[5"), b"\x1b[1;1R");

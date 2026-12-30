@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-use flummux_protocol::{Cell, Size};
+use flummux_protocol::{Cell, HostColors, Size};
 
 use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
@@ -941,6 +941,8 @@ pub(crate) struct ClientEntry {
     pub(crate) tx: OutboxSender,
     /// The client's terminal size.
     pub(crate) size: Size,
+    /// The colours of the client's terminal, as far as it has told them.
+    pub(crate) host_colors: HostColors,
     /// The session it shows, if any.
     pub(crate) attached: Option<SessionId>,
     /// Whether its next frame must be a full one rather than a diff: set

@@ -5,7 +5,7 @@
 
 use crate::agent::{AgentReply, AgentRequest};
 use crate::frame::FrameUpdate;
-use flummux_types::{MouseReport, Size};
+use flummux_types::{HostColors, MouseReport, Size};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -96,6 +96,9 @@ pub enum ClientMessage {
         /// What the agent asks for.
         request: AgentRequest,
     },
+    /// What the client's terminal answered when asked for its colours: all the
+    /// client knows so far. Sent when it changes, at any time after attaching.
+    HostColors(HostColors),
 }
 
 /// Messages sent by the server.
@@ -224,6 +227,16 @@ mod tests {
     fn hello_encoding_is_frozen() {
         let bytes = postcard::to_stdvec(&ClientMessage::Hello { version: 1 }).unwrap();
         assert_eq!(bytes, [0x00, 0x01]);
+    }
+
+    #[test]
+    fn host_colors_encoding_is_frozen() {
+        let colors = HostColors {
+            fg: Some([1, 2, 3]),
+            bg: None,
+        };
+        let bytes = postcard::to_stdvec(&ClientMessage::HostColors(colors)).unwrap();
+        assert_eq!(bytes, [0x08, 0x01, 1, 2, 3, 0x00]);
     }
 
     /// The terminal of the attaching requests below.

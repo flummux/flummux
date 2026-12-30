@@ -181,10 +181,11 @@ impl State {
     }
 
     /// Feeds `bytes` to `pane`'s screen within the feed budget, writes the
-    /// terminal's replies (such as cursor position reports) back to the
-    /// pane, takes what the pane's program put on the clipboard, and counts
-    /// them in the pane's output cursor. Returns how many bytes were fed and
-    /// the output cursor of the first, or `None` if the pane is gone.
+    /// terminal's replies (such as cursor position reports, and the colours of
+    /// its session's clients) back to the pane, takes what the pane's program
+    /// put on the clipboard, and counts them in the pane's output cursor.
+    /// Returns how many bytes were fed and the output cursor of the first, or
+    /// `None` if the pane is gone.
     ///
     /// Output of a pane on show marks its session printed. Output of any
     /// pane, on show or not, counts as a change to its screen, for the trees
@@ -197,6 +198,7 @@ impl State {
     /// the bar of its session when the bar shows that title.
     fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<Fed> {
         let loc = self.locate(pane)?;
+        let colors = self.session_colors(loc.session);
         let budget = self.limits.feed_budget;
         let session = self.sessions.get_mut(&loc.session)?;
         let active = session.active == loc.window;
@@ -206,6 +208,7 @@ impl State {
         let listed = !active && pane == window.active && self.config.status.window_titles;
         let target = window.panes.get_mut(&pane)?;
         let title = listed.then(|| target.screen.title().to_owned());
+        target.screen.set_host_colors(colors);
         let fed = target.screen.feed_within(bytes, budget);
         if title.is_some_and(|title| title != target.screen.title()) {
             self.status.retitled.insert(loc.session);

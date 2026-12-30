@@ -63,15 +63,17 @@ impl vte::Perform for Performer<'_> {
             ([b'?'], _) => private(emu, params, action),
             ([b'$'], 'p') => modes::report_ansi(emu, param(params, 0, 0)),
             ([b'?', b'$'], 'p') => modes::report_private(emu, param(params, 0, 0)),
+            ([b'>'], 'q') => reply::version(emu, param(params, 0, 0)),
             ([b' '], 'q') => modes::cursor_style(emu, param(params, 0, 0)),
             _ => {}
         }
     }
 
-    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         rename::end(self.emu);
         title::osc(self.emu, params);
         clipboard::osc(self.emu, params);
+        reply::host_color(self.emu, params, bell_terminated);
     }
 
     fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
