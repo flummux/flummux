@@ -103,7 +103,8 @@ impl PaneAgent {
 
     /// Whether it has finished since the last call: it went from working or
     /// waiting to idle, whether or not the person has the pane on show. While
-    /// it is shown as waiting, for a question still open, it has not yet.
+    /// it is shown as waiting, for a question or a confirmation still open, it
+    /// has not yet.
     pub(crate) fn take_finish(&mut self) -> bool {
         matches!(self.shown, AgentState::Finished | AgentState::Idle)
             && std::mem::take(&mut self.finishing)

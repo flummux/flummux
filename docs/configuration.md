@@ -1959,9 +1959,9 @@ is U+FFFD.
 [question](mcp.md#asking-you-a-question), you have to confirm what it does, or it
 [reports](mcp.md#what-an-agent-is-doing) `waiting`. An agent that waits already
 gives no second notification. You are also notified when it reports `idle` after
-`working` or `waiting`, whether or not you can see its pane, or, if a question of
-it is still open then, when that ends. An agent that disconnects has not
-finished.
+`working` or `waiting`, whether or not you can see its pane, or, if a question or
+a confirmation of it is still open then, when that ends. An agent that
+disconnects has not finished.
 
 A question asked while you can see the agent's pane in flummux gives no
 notification, even if you are in another application. flummux
