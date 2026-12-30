@@ -146,8 +146,8 @@ pub enum ServerMessage {
         output: String,
     },
     /// Which reporting modes the host terminal should have on. Sent after
-    /// attaching, whenever the configuration is reloaded, and whenever
-    /// `mouse` changes.
+    /// attaching, whenever the configuration is reloaded, and whenever either
+    /// value changes.
     HostModes {
         /// How much of the mouse to report, in SGR form.
         mouse: MouseReport,

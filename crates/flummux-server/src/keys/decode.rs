@@ -340,8 +340,9 @@ impl PrefixDecoder {
     /// focus reports are expected ([`PrefixDecoder::expect_mouse`],
     /// [`PrefixDecoder::expect_focus`]), while the client's terminal has an
     /// erase byte other than DEL ([`PrefixDecoder::set_erase`]), and while
-    /// anything but a live pane takes them: that is then given only whole keys and whole characters,
-    /// and never part of a paste, however the input is split across reads.
+    /// anything but a live pane takes them: that is then given only whole keys
+    /// and whole characters, and never part of a paste, however the input is
+    /// split across reads.
     pub(crate) fn decode_next(
         &mut self,
         bytes: &[u8],
@@ -746,9 +747,9 @@ impl PrefixDecoder {
     /// does not complete by the deadline it had, which the reset keeps. Bytes
     /// to replay are kept too: they come after the key that asked for the
     /// reset. A table that waited for the owed bytes is forgotten. Mouse and
-    /// focus reports are still expected if they were, and a key that may yet be one
-    /// is then not forgotten but held for its rest, which would be typed
-    /// without its start. The erase byte is kept: it is the terminal's.
+    /// focus reports are still expected if they were, and a key that may yet
+    /// be one is then not forgotten but held for its rest, which would be
+    /// typed without its start. The erase byte is kept: it is the terminal's.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let kept_report = self.take_possible_report();
@@ -792,10 +793,10 @@ impl PrefixDecoder {
     }
 
     /// Takes a sequence that stopped part way and may be a mouse or focus
-    /// report out of the decoder, if reports are expected and it holds one: a decoder
-    /// that holds the sequence alone, as a key of the base table, without the
-    /// prefix or repeat window it cut into. If it was typed after the prefix
-    /// and turns out to be a key, it is swallowed.
+    /// report out of the decoder, if reports are expected and it holds one: a
+    /// decoder that holds the sequence alone, as a key of the base table,
+    /// without the prefix or repeat window it cut into. If it was typed after
+    /// the prefix and turns out to be a key, it is swallowed.
     fn take_possible_report(&mut self) -> Option<PrefixDecoder> {
         let may_be_report = match &self.state {
             State::Esc { .. } => true,
@@ -826,8 +827,8 @@ impl PrefixDecoder {
     /// until they are decoded or forgotten.
     /// A key that asked for the switch has ended by now. A command from
     /// elsewhere may come while one is half typed: it is dropped, unless
-    /// [`PrefixDecoder::reset`] holds it as a possible mouse or focus report, which
-    /// then leaves `table` waiting as one typed after the switch does.
+    /// [`PrefixDecoder::reset`] holds it as a possible mouse or focus report,
+    /// which then leaves `table` waiting as one typed after the switch does.
     pub(crate) fn switch_table(&mut self, table: TableId) {
         if matches!(self.state, State::Paste { .. }) {
             return;

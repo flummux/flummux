@@ -45,7 +45,8 @@ pub struct Options {
     /// either way.
     pub mouse: bool,
     /// Whether the host terminal reports gaining and losing focus, and panes
-    /// that ask are told.
+    /// that ask are told. The terminal may be asked to report it without this,
+    /// for [`NotificationWhen::Unfocused`], but then no pane is told.
     pub focus_events: bool,
     /// Lines of scrollback each new pane keeps. At most 1000000.
     pub history_limit: u32,
@@ -171,6 +172,8 @@ pub struct Options {
     pub message: MessageOptions,
     /// The `[options.prompt]` table.
     pub prompt: PromptOptions,
+    /// The `[options.notifications]` table.
+    pub notifications: NotificationOptions,
 }
 
 impl Default for Options {
@@ -239,6 +242,7 @@ impl Default for Options {
             copy_mode_current_match_style: "bg=magenta,fg=black".into(),
             message: MessageOptions::default(),
             prompt: PromptOptions::default(),
+            notifications: NotificationOptions::default(),
         }
     }
 }
@@ -299,6 +303,58 @@ impl Default for PromptOptions {
             position: BoxPosition::Center,
         }
     }
+}
+
+/// The `[options.notifications]` table: how the person is told that an agent
+/// waits for them or has finished. The ways out are independent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct NotificationOptions {
+    /// The escape sequence each attached client writes to its terminal.
+    pub terminal: NotificationTerminal,
+    /// A program and its first arguments, which the server runs once for each
+    /// notification, with the title and the text as two more arguments. Empty
+    /// runs nothing.
+    pub command: Vec<String>,
+    /// Whether the terminal of each attached client rings its bell.
+    pub bell: bool,
+    /// When notifications are sent.
+    pub when: NotificationWhen,
+}
+
+impl Default for NotificationOptions {
+    fn default() -> Self {
+        Self {
+            terminal: NotificationTerminal::Off,
+            command: Vec::new(),
+            bell: true,
+            when: NotificationWhen::Unfocused,
+        }
+    }
+}
+
+/// The escape sequence that shows a notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NotificationTerminal {
+    /// None: the terminal shows no notification.
+    Off,
+    /// OSC 9, which has no title of its own.
+    Osc9,
+    /// OSC 99.
+    Osc99,
+    /// OSC 777.
+    Osc777,
+}
+
+/// When notifications are sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationWhen {
+    /// While no attached client's terminal has said that it has focus.
+    Unfocused,
+    /// Whatever has focus.
+    Always,
 }
 
 /// Where a floating box goes on a client's terminal. Every position but

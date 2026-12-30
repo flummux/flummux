@@ -204,7 +204,7 @@ pub(in crate::state) mod tests {
         h.input(1, b"\x15x\r\x1b[O");
         assert_eq!(titles(&h), NO_TITLES);
         assert_eq!(h.window_of(0).name, "x");
-        assert!(!h.state.clients[&ClientId(1)].host_focused);
+        assert_eq!(h.state.clients[&ClientId(1)].host_focused, Some(false));
     }
 
     #[test]

@@ -855,6 +855,9 @@ pub(crate) enum HostModesSent {
         /// How much of the mouse its terminal was last told to report in
         /// `HostModes`, `Off` before any.
         mouse: MouseReport,
+        /// Whether its terminal was last told to report its focus, `false`
+        /// before any.
+        focus_events: bool,
     },
 }
 
@@ -976,8 +979,9 @@ pub(crate) struct ClientEntry {
     pub(crate) clicks: Option<Clicks>,
     /// Its double or triple click's copy, while it waits.
     pub(crate) waiting_copy: Option<WaitingCopy>,
-    /// Whether its terminal has focus, as far as it has said.
-    pub(crate) host_focused: bool,
+    /// Whether its terminal has focus, or `None` while it has not said: since
+    /// it was attached, or since it was last told not to report it.
+    pub(crate) host_focused: Option<bool>,
     /// What took its keys when the paste in progress began, which takes all
     /// of that paste, whatever comes or goes meanwhile.
     pub(crate) paste_taker: Taker,

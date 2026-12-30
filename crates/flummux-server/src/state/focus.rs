@@ -43,13 +43,13 @@ impl State {
     }
 
     /// The active pane of the active window of each session that has an
-    /// attached client whose terminal has focus, with the client that connected
-    /// last (the highest [`ClientId`]).
+    /// attached client whose terminal has focus or has not said, with the
+    /// client that connected last (the highest [`ClientId`]).
     fn focused_panes(&self) -> Focused {
         let mut clients: Vec<_> = self
             .clients
             .iter()
-            .filter(|(_, entry)| entry.host_focused)
+            .filter(|(_, entry)| entry.host_focused != Some(false))
             .filter_map(|(&id, entry)| Some((id, entry.attached?)))
             .collect();
         clients.sort_unstable();
@@ -66,7 +66,7 @@ impl State {
     pub(crate) fn host_focus(&mut self, client: ClientId, gained: bool) {
         self.tracking_focus(|state| {
             if let Some(entry) = state.clients.get_mut(&client) {
-                entry.host_focused = gained;
+                entry.host_focused = Some(gained);
             }
         });
     }

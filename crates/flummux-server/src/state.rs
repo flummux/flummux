@@ -81,6 +81,7 @@ mod layouts;
 mod mouse;
 mod naming;
 mod notices;
+mod notifications;
 mod options;
 mod output;
 mod panes;
@@ -506,6 +507,7 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current {
                     mouse: MouseReport::Off,
+                    focus_events: false,
                 },
                 last_frame: None,
                 offsets: FrameOffsets::default(),
@@ -518,7 +520,7 @@ impl State {
                 grab: None,
                 clicks: None,
                 waiting_copy: None,
-                host_focused: true,
+                host_focused: None,
                 paste_taker: Taker::default(),
                 agent: None,
                 peer: None,

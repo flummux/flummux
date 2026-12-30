@@ -11,7 +11,7 @@ use std::path::Path;
 use fifo::{closed, fifo, reading_end};
 use flummux_config::{RemainOnExit, Status};
 use flummux_protocol::{
-    AgentReply, AgentRequest, ClientMessage, DetachReason, PROTOCOL_VERSION, PanesOf,
+    AgentReply, AgentRequest, ClientMessage, DetachReason, MouseReport, PROTOCOL_VERSION, PanesOf,
     ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
 };
 use flummux_server::{ServeOutcome, serve};
@@ -578,6 +578,12 @@ async fn an_agent_that_does_not_read_its_replies_holds_one_at_a_time() {
     let server = TestServer::start();
     let mut person = TestClient::create(&server.paths, sh("read _")).await;
     let mut reader = agent(&server, Some(0), 0).await;
+    person
+        .expect(ServerMessage::HostModes {
+            mouse: MouseReport::Off,
+            focus_events: true,
+        })
+        .await;
     let split = AgentRequest::SplitPane {
         pane: Some(0),
         axis: SplitAxis::TopBottom,

@@ -514,6 +514,14 @@ fn host_modes(mouse: MouseReport) -> ServerMessage {
     }
 }
 
+/// What a person's terminal is told when the first agent connects.
+fn focus_asked() -> ServerMessage {
+    ServerMessage::HostModes {
+        mouse: MouseReport::Off,
+        focus_events: true,
+    }
+}
+
 async fn frame(rx: &mut OutboxReceiver) -> FrameUpdate {
     match recv(rx).await {
         ServerMessage::Frame(update) => update,

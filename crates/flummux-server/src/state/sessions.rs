@@ -138,7 +138,9 @@ impl State {
                 c.picker = None;
                 c.needs_full = true;
             }
-            c.host_focused |= old.is_none();
+            if old.is_none() {
+                c.host_focused = None;
+            }
             old
         });
         if let Some(old) = old.filter(|old| *old != session) {
