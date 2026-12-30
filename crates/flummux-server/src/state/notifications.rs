@@ -8,7 +8,7 @@ use crate::command::Actor;
 use crate::floating::safe;
 use crate::job::JobStart;
 use crate::model::{AgentId, ClientId, PaneId};
-use crate::same_variant::same_variant;
+use crate::same_variants::same_variants;
 
 /// The most characters of a notification's text.
 const MAX_TEXT: usize = 256;
@@ -153,12 +153,9 @@ impl State {
     }
 }
 
-/// The sequence `terminal` names, if it names one.
-fn sequence_of(terminal: NotificationTerminal) -> Option<NotificationSequence> {
-    same_variant!(
-        terminal,
-        NotificationTerminal => NotificationSequence,
-        [Osc9, Osc99, Osc777],
-        none: Off
-    )
+same_variants! {
+    /// The sequence a terminal's kind names, if it names one.
+    fn sequence_of(NotificationTerminal => Option<NotificationSequence>) {
+        Off => None, Osc9, Osc99, Osc777
+    }
 }

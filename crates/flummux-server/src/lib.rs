@@ -24,7 +24,7 @@ mod plain;
 mod policy;
 mod pty;
 mod render;
-mod same_variant;
+mod same_variants;
 mod screen;
 mod session_options;
 mod settings;

@@ -3,7 +3,6 @@
 
 use super::{CopyMode, Ctx, Motion, Pos};
 use crate::model::AgentId;
-use crate::same_variant::same_variant;
 
 /// One copy-mode command, as `send-keys -X NAME` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,12 +44,12 @@ pub enum AtCell {
 impl AtCell {
     /// The copy-mode command run once the cursor is on the cell, if any.
     pub(crate) fn action(self) -> Option<CopyAction> {
-        same_variant!(
-            self,
-            AtCell => CopyAction,
-            [BeginSelection, SelectWord, SelectLine],
-            none: Move
-        )
+        match self {
+            AtCell::Move => None,
+            AtCell::BeginSelection => Some(CopyAction::BeginSelection),
+            AtCell::SelectWord => Some(CopyAction::SelectWord),
+            AtCell::SelectLine => Some(CopyAction::SelectLine),
+        }
     }
 }
 

@@ -62,23 +62,6 @@ macro_rules! no_action {
     };
 }
 
-/// A function `$name` that maps each variant of `$from` to the variant of
-/// `$to` with the same name, for the variants listed.
-macro_rules! same_variants {
-    (
-        $(#[$doc:meta])*
-        fn $name:ident($from:ident => $to:ident) { $($variant:ident),+ $(,)? }
-    ) => {
-        $(#[$doc])*
-        fn $name(value: $from) -> $to {
-            match value {
-                $($from::$variant => $to::$variant,)+
-            }
-        }
-    };
-}
-pub(super) use same_variants;
-
 /// The reply to `request`, an action from `actor`, whose origin pane is
 /// `origin`.
 pub(super) fn answer(

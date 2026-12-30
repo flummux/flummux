@@ -9,12 +9,12 @@ use flummux_protocol::{
 };
 
 use super::super::{Confirming, Reply, replied};
-use super::same_variants;
 use crate::command::{
     Actor, Ask, Choice, Command, CommandError, DisplayText, MessageOverrides, QuestionError,
     QuestionText, check_question_id, question_lasts, question_wait,
 };
 use crate::model::{ClientId, PaneId, SessionId};
+use crate::same_variants::same_variants;
 use crate::settings::lasting;
 use crate::state::{Asking, State, Waited};
 
