@@ -1,4 +1,4 @@
-use flummux_protocol::{CellWidth, Color};
+use flummux_types::{CellWidth, Color};
 
 use crate::testing::{at, cell, pads, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};

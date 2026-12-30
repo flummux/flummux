@@ -120,7 +120,7 @@ fn swap(emu: &mut Emulator) {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Cell, Color};
+    use flummux_types::{Cell, Color};
 
     use crate::testing::{at, cell, rows, term, text};
 

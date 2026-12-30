@@ -25,7 +25,7 @@
 //! back; where there are too few, blank rows at the bottom fill the screen
 //! (X39).
 
-use flummux_protocol::{Cell, CellWidth};
+use flummux_types::{Cell, CellWidth};
 
 use crate::grid::{End, Grid, History, Row, shows_nothing};
 use crate::terminal::{CursorState, Size};

@@ -32,7 +32,7 @@
 use std::collections::VecDeque;
 use std::{iter, mem};
 
-use flummux_protocol::CellWidth;
+use flummux_types::CellWidth;
 
 use super::{Screen, Slot, row, slots};
 use crate::cell::spacer_after;

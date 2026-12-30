@@ -1,8 +1,8 @@
 //! The terminal emulator behind flummux panes.
 //!
 //! [`Terminal`] parses the bytes a program writes to its pseudoterminal and
-//! keeps the screen they draw: a grid of [`flummux_protocol::Cell`]s, a
-//! [`flummux_protocol::Cursor`] and the [`Modes`] the program asked for. It
+//! keeps the screen they draw: a grid of [`flummux_types::Cell`]s, a
+//! [`flummux_types::Cursor`] and the [`Modes`] the program asked for. It
 //! owns the meaning of every sequence it understands; `vte` only splits the
 //! byte stream into them.
 #![forbid(unsafe_code)]

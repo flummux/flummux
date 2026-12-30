@@ -7,7 +7,7 @@
 //! Colours come in the semicolon form (`38;5;n`, `38;2;r;g;b`) and the colon
 //! form (`38:5:n`, `38:2:r:g:b`, `38:2::r:g:b`).
 
-use flummux_protocol::{Attrs, Color};
+use flummux_types::{Attrs, Color};
 use vte::Params;
 
 use crate::cell::Pen;
@@ -127,7 +127,7 @@ fn colour(values: &mut dyn Iterator<Item = u16>) -> Option<Color> {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Attrs, Color};
+    use flummux_types::{Attrs, Color};
 
     use crate::cell::Pen;
     use crate::testing::{cell, term};

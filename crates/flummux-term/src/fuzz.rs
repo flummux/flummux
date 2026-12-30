@@ -7,8 +7,8 @@
 //! so after every step it checks the terminal from the inside; [`feed`] lists
 //! the checks.
 
-use flummux_protocol::fuzz::FuzzInput;
-use flummux_protocol::{Cell, CellWidth};
+use flummux_types::fuzz::FuzzInput;
+use flummux_types::{Cell, CellWidth};
 
 use crate::grid::{Grid, orphan_at};
 use crate::rename::NameString;
@@ -203,7 +203,7 @@ fn check_pairs(cells: &[Cell], cols: u16, what: &str) {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::fuzz::check_seeds;
+    use flummux_types::fuzz::check_seeds;
 
     use super::feed;
 

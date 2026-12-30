@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Color, Style};
+use flummux_types::{Attrs, Cell, CellWidth, Color, Style};
 
 use super::Terminal;
 use crate::grid::Row;

@@ -5,7 +5,7 @@ use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Color};
+use flummux_types::{Attrs, Cell, CellWidth, Color};
 
 use crate::cell::blank_with_bg;
 
@@ -657,7 +657,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{Grid, orphan_at};
-    use flummux_protocol::{Cell, CellWidth, Color};
+    use flummux_types::{Cell, CellWidth, Color};
 
     use crate::cell::blank_with_bg;
     use crate::testing::{cell, rows, term, text};

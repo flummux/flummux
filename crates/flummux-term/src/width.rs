@@ -1,6 +1,6 @@
 //! How many columns a character takes, and which characters share a cell.
 
-use flummux_protocol::MAX_ZEROWIDTH;
+use flummux_types::MAX_ZEROWIDTH;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The variation selector that asks for the emoji form of the character

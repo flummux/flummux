@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod cursor_style;
+pub mod fuzz;
 mod screen;
 
 pub use cursor_style::{CursorShape, CursorStyle};

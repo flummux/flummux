@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-flummux-protocol = { path = "../flummux-protocol" }
+flummux-types = { path = "../flummux-types" }
 unicode-width = { workspace = true }
 vte = { workspace = true }
 

@@ -1,6 +1,6 @@
-//! Operations on the protocol's [`Cell`] that the emulator needs.
+//! Operations on the shared [`Cell`] that the emulator needs.
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Color, MAX_ZEROWIDTH, Marks};
+use flummux_types::{Attrs, Cell, CellWidth, Color, MAX_ZEROWIDTH, Marks};
 
 /// Appends `mark` to `cell` unless it already holds [`MAX_ZEROWIDTH`] marks.
 pub(crate) fn push_mark(cell: &mut Cell, mark: char) {

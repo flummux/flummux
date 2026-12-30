@@ -1,6 +1,6 @@
 //! Printing characters: wrapping, wide characters, and repeating.
 
-use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
+use flummux_types::{Cell, CellWidth, MAX_ZEROWIDTH};
 
 use crate::cell::{clear_wide, printed, push_mark};
 use crate::cursor::last_reachable_row;
@@ -287,7 +287,7 @@ pub(crate) fn write_cell(emu: &mut Emulator, cell: Cell) {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Cell, CellWidth, Color, MAX_ZEROWIDTH};
+    use flummux_types::{Cell, CellWidth, Color, MAX_ZEROWIDTH};
 
     use crate::testing::{at, cell, pads, rows, term, text};
     use crate::{Config, Size, Terminal};
