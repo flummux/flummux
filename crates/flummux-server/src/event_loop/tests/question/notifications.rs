@@ -283,6 +283,13 @@ fn by_default_the_bell_rings_and_nothing_else_happens() {
 }
 
 #[test]
+fn the_options_of_window_bells_do_not_decide_whether_it_rings() {
+    let mut s = Scene::configured("[options]\nbell-action = \"none\"\nvisual-bell = \"on\"");
+    s.reports(AGENT, Waiting);
+    assert_eq!(s.told(PERSON), [ServerMessage::Bell]);
+}
+
+#[test]
 fn the_bell_can_be_turned_off() {
     let mut s = Scene::notifying("bell = false");
     s.reports(AGENT, Waiting);
