@@ -1951,7 +1951,9 @@ The number is the one the server gave the agent, and the name and the question
 are the agent's own words. The second line is a
 [confirmation](#agent-policy), which names the [kinds](#kinds-and-their-defaults)
 only. An agent that said that it waits, or has finished, is named with nothing
-after it. The text is one line of at most 256 characters: a longer one is cut
+after it. With several agents in a pane, such a report names the one connected
+longest, as [`pane_agent`](#formats) does, even if another of them made
+it; a question or a confirmation names the agent that asks. The text is one line of at most 256 characters: a longer one is cut
 and ends in `…`, a control character is a space, and any other hidden character
 is U+FFFD.
 
