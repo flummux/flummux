@@ -17,15 +17,15 @@ mod socket;
 pub use agent::{
     AgentReply, AgentRequest, BufferInfo, DEFAULT_HIGHLIGHT_MS, DEFAULT_WAIT_TIMEOUT_MS,
     HIGHLIGHT_MS_RANGE, KeyInput, LayoutStep, MAX_MESSAGE_MS, MAX_PROMPT_ID, MAX_PROMPT_OPTIONS,
-    MAX_WAIT_PATTERN, MAX_WAIT_TEXT, MessageKind, MessagePosition, PROMPT_MS_RANGE, PaneDirection,
-    PaneInfo, PaneStep, PanesOf, PresetLayout, PromptEnd, PromptOption, ReportedState, SessionInfo,
-    SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
+    MAX_WAIT_PATTERN, MAX_WAIT_TEXT, MessageKind, MessagePosition, PROMPT_MS_RANGE, PaneInfo,
+    PaneStep, PanesOf, PromptEnd, PromptOption, ReportedState, SessionInfo, SwapWith,
+    WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, encode_message, read_message, write_message};
 pub use excerpt::excerpt;
 pub use flummux_types::{
     Attrs, Cell, CellWidth, Color, Cursor, CursorShape, CursorStyle, MAX_COLS, MAX_ROWS,
-    MAX_ZEROWIDTH, Marks, MouseReport, Size, Style,
+    MAX_ZEROWIDTH, Marks, MouseReport, PaneDirection, PresetLayout, Size, SplitAxis, Style,
 };
 pub use frame::{CellRun, FrameUpdate, TermModes};
 pub use handshake::{HandshakeError, client_handshake, server_handshake};

@@ -565,7 +565,7 @@ fn empties(cmd: &Command) -> Option<String> {
 /// The layout a `select-layout` of `choice` applies, in words.
 fn layout_choice(choice: LayoutChoice) -> String {
     match choice {
-        LayoutChoice::Preset(preset) => preset.to_string(),
+        LayoutChoice::Preset(preset) => preset.name().to_owned(),
         LayoutChoice::Next => "the next layout".to_owned(),
         LayoutChoice::Previous => "the previous layout".to_owned(),
         LayoutChoice::Reapply => "its last layout again".to_owned(),

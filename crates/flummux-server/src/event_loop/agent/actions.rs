@@ -6,10 +6,10 @@
 //! and sourcing a file. Each maps to the [`Command`] it stands for, and its
 //! outcome to the reply the agent gets.
 
-use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
+use flummux_protocol::{AgentReply, AgentRequest, PaneStep};
 
 use super::Reply;
-use crate::command::{Actor, Command, CommandError, Direction, Outcome, PaneTarget, WindowTarget};
+use crate::command::{Actor, Axis, Command, CommandError, Outcome, PaneTarget, WindowTarget};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::state::{Reload, Start, State};
 use flummux_protocol::excerpt;
@@ -119,6 +119,8 @@ fn command(
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
             HighlightPane => pane_id(pane), duration_ms;
+            SplitPane => pane_id(pane), axis, command, cwd, focus;
+            ResizePane => pane_id(pane), direction, cells;
             SetOption => session_id(session), name, value;
             KillSession => session_id(session);
             KillWindow => window_id(window);
@@ -128,13 +130,6 @@ fn command(
         }
         and {
             AgentRequest::ZoomPane { window } => window_id(window).map(zoom),
-            AgentRequest::SplitPane {
-                pane,
-                axis,
-                command,
-                cwd,
-                focus,
-            } => pane_id(pane).map(|pane| create::split(pane, axis, command, cwd, focus)),
             AgentRequest::NewWindow {
                 session,
                 command,
@@ -150,11 +145,6 @@ fn command(
             AgentRequest::SelectWindow { window } => {
                 window_id(window).and_then(|window| select_window(state, window))
             }
-            AgentRequest::ResizePane {
-                pane,
-                direction,
-                cells,
-            } => pane_id(pane).map(|pane| resize(pane, direction, cells)),
             AgentRequest::BreakPane { pane, focus } => {
                 pane_id(pane).map(|pane| break_out(pane, focus))
             }
@@ -206,15 +196,6 @@ fn relative_cwd(request: &AgentRequest) -> Option<Reply> {
     Some(Reply::Now(Err(relative)))
 }
 
-/// The command that moves `pane`'s border `cells` cells `direction`.
-fn resize(pane: PaneId, direction: PaneDirection, cells: u16) -> Command {
-    Command::ResizePane {
-        pane,
-        direction: towards(direction),
-        cells,
-    }
-}
-
 /// The command that zooms `window` on its active pane, or unzooms it.
 fn zoom(window: WindowId) -> Command {
     Command::ZoomPane { window, pane: None }
@@ -231,11 +212,11 @@ fn break_out(pane: PaneId, focus: bool) -> Command {
 
 /// The command that moves `pane` beside the pane with id `beside`, right of
 /// it or below it as `axis` says.
-fn join(pane: PaneId, beside: u32, axis: SplitAxis, focus: bool) -> Command {
+fn join(pane: PaneId, beside: u32, axis: Axis, focus: bool) -> Command {
     Command::JoinPane {
         pane,
         beside: PaneId(beside),
-        axis: create::along(axis),
+        axis,
         focus,
     }
 }
@@ -252,7 +233,7 @@ fn select_pane(
         .ok_or(CommandError::PaneNotFound(pane))?;
     let target = match step {
         None => PaneTarget::Id(pane),
-        Some(PaneStep::Towards(direction)) => PaneTarget::Towards(towards(direction)),
+        Some(PaneStep::Towards(direction)) => PaneTarget::Towards(direction),
         Some(PaneStep::Next) => PaneTarget::Next,
         Some(PaneStep::Previous) => PaneTarget::Previous,
         Some(PaneStep::Last) => PaneTarget::Last,
@@ -273,11 +254,6 @@ fn select_window(state: &State, window: WindowId) -> Result<Command, CommandErro
         session,
         target: WindowTarget::Id(window),
     })
-}
-
-same_variants! {
-    /// The direction `direction` names.
-    fn towards(PaneDirection => Direction) { Up, Down, Left, Right }
 }
 
 /// The reply to an action's `outcome`.

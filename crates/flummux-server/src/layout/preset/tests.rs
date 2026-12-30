@@ -211,6 +211,17 @@ fn a_preset_survives_a_resize_round_trip() {
 }
 
 #[test]
+fn presets_step_through_the_cycle_and_wrap() {
+    assert_eq!(step(Preset::Tiled, true), Preset::EvenHorizontal);
+    assert_eq!(step(Preset::EvenHorizontal, false), Preset::Tiled);
+    assert_eq!(step(Preset::EvenVertical, true), Preset::MainHorizontal);
+    assert_eq!(
+        step(Preset::MainVertical, false),
+        Preset::MainHorizontalMirrored
+    );
+}
+
+#[test]
 fn next_and_previous_start_at_the_ends() {
     let mut layout = panes(3, 80, 24);
     layout.select(LayoutChoice::Next, DEFAULT);
@@ -258,7 +269,7 @@ fn presets_keep_pane_order_and_one_pane_is_left_alone() {
         if mirrored {
             expected.rotate_left(1);
         }
-        assert_eq!(layout.panes(), expected, "{preset}");
+        assert_eq!(layout.panes(), expected, "{preset:?}");
     }
     let mut alone = panes(1, 80, 24);
     let before = alone.rects();
@@ -286,7 +297,7 @@ fn a_mirrored_layout_keeps_its_main_pane_through_the_cycle() {
                     | Preset::MainVertical
                     | Preset::MainVerticalMirrored
             ) {
-                assert_eq!(Some(main.cols * main.rows), biggest, "{preset}");
+                assert_eq!(Some(main.cols * main.rows), biggest, "{preset:?}");
             }
         }
     }

@@ -1,4 +1,5 @@
-//! The types that flummux's crates share: what a screen is made of.
+//! The types that flummux's crates share: what a screen is made of and how
+//! panes are arranged.
 //!
 //! `flummux-protocol` re-exports them, so a crate that speaks the protocol
 //! names them through it. Many are sent over the socket, where postcard
@@ -7,10 +8,12 @@
 //! protocol's `PROTOCOL_VERSION`.
 #![forbid(unsafe_code)]
 
+mod arrange;
 mod cursor_style;
 pub mod fuzz;
 mod screen;
 
+pub use arrange::{PaneDirection, PresetLayout, SplitAxis};
 pub use cursor_style::{CursorShape, CursorStyle};
 pub use screen::{
     Attrs, Cell, CellWidth, Color, Cursor, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH, Marks, MouseReport,

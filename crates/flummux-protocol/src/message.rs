@@ -205,7 +205,7 @@ pub enum DetachReason {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::SplitAxis;
+    use crate::SplitAxis;
 
     #[test]
     fn size_encoding_is_frozen() {
