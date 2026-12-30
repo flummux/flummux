@@ -188,6 +188,28 @@ pub enum ServerMessage {
         /// What the command warns about.
         message: String,
     },
+    /// Show a desktop notification through the host terminal. Sent only to
+    /// attached clients. The client writes the escape sequence itself: the
+    /// server never sends one.
+    Notification {
+        /// Which escape sequence the terminal understands.
+        sequence: NotificationSequence,
+        /// The title: one line without control characters.
+        title: String,
+        /// The text: one line without control characters.
+        text: String,
+    },
+}
+
+/// The escape sequence that shows a desktop notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotificationSequence {
+    /// OSC 9, which has no title of its own.
+    Osc9,
+    /// OSC 99, with the title and the text as two parts.
+    Osc99,
+    /// OSC 777.
+    Osc777,
 }
 
 /// Why a client was detached.
@@ -467,6 +489,25 @@ mod tests {
             postcard::to_stdvec(&warning).unwrap(),
             [0x0e, 0x02, b'h', b'i']
         );
+    }
+
+    #[test]
+    fn notification_encodings_are_frozen() {
+        for (sequence, tag) in [
+            (NotificationSequence::Osc9, 0),
+            (NotificationSequence::Osc99, 1),
+            (NotificationSequence::Osc777, 2),
+        ] {
+            let notification = ServerMessage::Notification {
+                sequence,
+                title: "t".into(),
+                text: "hi".into(),
+            };
+            assert_eq!(
+                postcard::to_stdvec(&notification).unwrap(),
+                [0x0f, tag, 0x01, b't', 0x02, b'h', b'i']
+            );
+        }
     }
 
     #[test]

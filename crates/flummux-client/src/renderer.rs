@@ -3,22 +3,27 @@
 //! Writes to a terminal block while it is not reading, so they happen on their
 //! own OS thread and the async loop only ever takes a lock that the thread
 //! never holds while writing. The loop's pending work is six slots, never a
-//! queue: the unpainted frame, into which newer frames are folded, the latest
-//! host modes, the latest title, the latest clipboard text, whether a bell is
-//! owed and whether the terminal is to be asked for its colours. Each is a
-//! state the terminal only needs the latest of, so however long the terminal
-//! stalls, the client holds at most two screens of cells, one mode value, one
-//! title, one clipboard text, one bell and one query.
+//! queue, and one short list. The slots are the unpainted frame, into which
+//! newer frames are folded, the latest host modes, the latest title, the
+//! latest clipboard text, whether a bell is owed and whether the terminal is
+//! to be asked for its colours. Each is a state the terminal only needs the
+//! latest of. Desktop notifications are the one exception, since each says
+//! something else: the latest [`MAX_NOTIFICATIONS`] are kept. So however long
+//! the terminal stalls, the client holds at most two screens of cells, one
+//! mode value, one title, one clipboard text, one bell, one query and that
+//! many notifications.
 
 use crate::AttachOutcome;
 use crate::clipboard::osc52;
 use crate::fold::fold;
+use crate::notification::notification;
 use crate::paint::Painter;
 use crossterm::cursor::Show;
 use crossterm::queue;
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
-use flummux_protocol::{FrameUpdate, MouseReport};
+use flummux_protocol::{FrameUpdate, MouseReport, NotificationSequence};
 use std::any::Any;
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -28,6 +33,9 @@ use tokio::sync::oneshot;
 
 /// The byte that rings the host terminal's bell.
 const BEL: u8 = 0x07;
+
+/// How many notifications wait for a terminal that is not reading.
+const MAX_NOTIFICATIONS: usize = 8;
 
 /// Asks the host terminal for its foreground and its background (OSC 10 and
 /// 11). The answers come among what is typed.
@@ -57,6 +65,11 @@ struct Slots {
     /// Whether the host terminal is owed a bell: every bell not yet rung
     /// rings once.
     bell: bool,
+    /// The escape sequences of the notifications not yet written, oldest
+    /// first; at most [`MAX_NOTIFICATIONS`].
+    notifications: VecDeque<String>,
+    /// How many notifications there have been, which numbers their ids.
+    notified: u64,
     /// Whether the next write asks the terminal for its colours. It is no work
     /// by itself: the query waits for some.
     ask_colors: bool,
@@ -82,6 +95,7 @@ impl Slots {
             || self.frame.is_some()
             || self.clipboard.is_some()
             || self.bell
+            || !self.notifications.is_empty()
     }
 
     /// Whether a close has been asked for and is still
@@ -172,6 +186,7 @@ impl Shared {
                 title: slots.title.take(),
                 frame: slots.frame.take(),
                 bell: std::mem::take(&mut slots.bell),
+                notifications: std::mem::take(&mut slots.notifications),
                 ask_colors: std::mem::take(&mut slots.ask_colors),
             },
         }
@@ -182,13 +197,15 @@ impl Shared {
 enum Work {
     /// Ask the terminal for its colours, if that is wanted, then write the
     /// clipboard text, if any, then the host modes, if any, then the title, if
-    /// any, then paint the frame, if any, then ring the bell if it is owed.
+    /// any, then paint the frame, if any, then ring the bell if it is owed,
+    /// then write the notifications.
     Paint {
         clipboard: Option<String>,
         host_modes: Option<HostModes>,
         title: Option<String>,
         frame: Option<FrameUpdate>,
         bell: bool,
+        notifications: VecDeque<String>,
         ask_colors: bool,
     },
     /// Write the teardown, then, for an unbounded close, the clipboard text,
@@ -305,15 +322,31 @@ impl Renderer {
         self.put(|slots| slots.bell = true);
     }
 
+    /// Has the host terminal show a desktop notification after the next
+    /// paint. Past [`MAX_NOTIFICATIONS`] not yet written, the oldest is
+    /// dropped. Does nothing once closed.
+    pub(crate) fn notification(&self, sequence: NotificationSequence, title: &str, text: &str) {
+        self.put(|slots| {
+            slots.notified += 1;
+            let id = format!("flummux-{}-{}", std::process::id(), slots.notified);
+            if slots.notifications.len() == MAX_NOTIFICATIONS {
+                slots.notifications.pop_front();
+            }
+            slots
+                .notifications
+                .push_back(notification(sequence, title, text, &id));
+        });
+    }
+
     /// Has the thread ask the host terminal for its colours with its next
     /// write. Does nothing once closed.
     pub(crate) fn ask_colors(&self) {
         self.put(|slots| slots.ask_colors = true);
     }
 
-    /// Drops the frame, host modes, title, bell and colour query not yet
-    /// written and has the thread write the teardown, after any write it has
-    /// already started:
+    /// Drops the frame, host modes, title, bell, notifications and colour
+    /// query not yet written and has the thread write the teardown, after any
+    /// write it has already started:
     /// every mode off, leave the alternate screen, show the cursor, then
     /// `exit_line` if given. Under [`CloseWait::Unbounded`] the clipboard text
     /// not yet written follows in a write of its own; under
@@ -339,6 +372,7 @@ impl Renderer {
             slots.title = None;
             slots.frame = None;
             slots.bell = false;
+            slots.notifications.clear();
             slots.ask_colors = false;
         });
     }
@@ -495,6 +529,7 @@ fn serve<W: Write>(
                 title,
                 frame,
                 bell,
+                notifications,
                 ask_colors,
             } => {
                 if ask_colors {
@@ -514,6 +549,9 @@ fn serve<W: Write>(
                 }
                 if bell {
                     buf.push(BEL);
+                }
+                for sequence in notifications {
+                    buf.extend_from_slice(sequence.as_bytes());
                 }
                 write_out(out, buf)?;
                 painter.paint_written();
@@ -858,7 +896,8 @@ mod tests {
     use super::*;
     use crate::AttachOutcome;
     use flummux_protocol::{
-        Cell, CellRun, Cursor, CursorStyle, FrameUpdate, MouseReport, Size, TermModes,
+        Cell, CellRun, Cursor, CursorStyle, FrameUpdate, MouseReport, NotificationSequence, Size,
+        TermModes,
     };
     use std::io;
     use std::time::Duration;
@@ -991,6 +1030,56 @@ mod tests {
         for cell in ["\x1b[1;1Ha", "\x1b[1;2Hb", "\x1b[1;3Hc"] {
             assert!(out.contains(cell), "{cell:?} missing in {out:?}");
         }
+    }
+
+    fn notify(r: &Renderer, text: &str) {
+        r.notification(NotificationSequence::Osc9, "t", text);
+    }
+
+    #[tokio::test]
+    async fn notifications_sent_while_the_writer_is_blocked_are_all_written_after_the_frame() {
+        let out = two_then_a_frame_written(|r, text| notify(r, &text)).await;
+        let painted = out.find("\x1b[?2026l");
+        let first = out.find("\x1b]9;t: one\x1b\\");
+        let second = out.find("\x1b]9;t: two\x1b\\");
+        assert!(painted.is_some() && first > painted, "{out:?}");
+        assert!(second > first, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_blocked_writer_holds_the_latest_notifications_only() {
+        let (mut r, mut probe) = blocked().await;
+        for n in 0..=MAX_NOTIFICATIONS {
+            notify(&r, &n.to_string());
+        }
+        let written = (1..=MAX_NOTIFICATIONS).map(|n| format!("\x1b]9;t: {n}\x1b\\"));
+        let written = written.collect::<Vec<_>>().concat();
+        assert_one_wake_writes(&mut r, &mut probe, &written).await;
+    }
+
+    #[tokio::test]
+    async fn each_osc_99_notification_has_an_id_of_its_own() {
+        let (mut r, mut probe) = blocked().await;
+        r.notification(NotificationSequence::Osc99, "t", "one");
+        release_one_wake(&mut probe).await;
+        r.notification(NotificationSequence::Osc99, "t", "two");
+        probe.written(3).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        let ids: Vec<_> = out
+            .split("\x1b]99;i=")
+            .skip(1)
+            .filter_map(|part| part.split(':').next())
+            .collect();
+        assert_eq!(ids.len(), 4, "{out:?}");
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(ids[2], ids[3]);
+        assert_ne!(ids[0], ids[2]);
+    }
+
+    #[tokio::test]
+    async fn a_notification_pending_at_close_is_not_written() {
+        let out = closed_before_writing(|r| notify(r, "late")).await;
+        assert!(!out.contains("late"), "{out:?}");
     }
 
     #[tokio::test]

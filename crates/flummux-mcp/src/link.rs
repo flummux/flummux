@@ -239,6 +239,7 @@ fn kind(message: &ServerMessage) -> &'static str {
         ServerMessage::Title { .. } => "title",
         ServerMessage::Bell => "bell",
         ServerMessage::Warning { .. } => "warning",
+        ServerMessage::Notification { .. } => "notification",
     }
 }
 
