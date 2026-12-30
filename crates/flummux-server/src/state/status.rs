@@ -362,6 +362,7 @@ impl State {
             let run = self.status.next_work();
             let start = JobStart {
                 command: job.command.clone(),
+                args: None,
                 dir: job.dir.clone(),
                 home: self.reload.home.clone(),
                 env: self.pane_env.clone(),
