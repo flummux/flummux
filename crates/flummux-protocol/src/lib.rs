@@ -24,8 +24,9 @@ pub use agent::{
 pub use codec::{CodecError, encode_message, read_message, write_message};
 pub use excerpt::excerpt;
 pub use flummux_types::{
-    Attrs, Cell, CellWidth, Color, Cursor, CursorShape, CursorStyle, MAX_COLS, MAX_ROWS,
-    MAX_ZEROWIDTH, Marks, MouseReport, PaneDirection, PresetLayout, Size, SplitAxis, Style,
+    Attrs, Cell, CellWidth, Color, Cursor, CursorShape, CursorStyle, HostColors, MAX_COLS,
+    MAX_ROWS, MAX_ZEROWIDTH, Marks, MouseReport, PaneDirection, PresetLayout, Size, SplitAxis,
+    Style,
 };
 pub use frame::{CellRun, FrameUpdate, TermModes};
 pub use handshake::{HandshakeError, client_handshake, server_handshake};
@@ -36,7 +37,7 @@ pub use socket::{
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 27;
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

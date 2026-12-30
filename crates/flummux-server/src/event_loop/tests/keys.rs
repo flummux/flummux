@@ -1,7 +1,7 @@
 use super::reload::frames;
 use super::wire::Wire;
 use super::*;
-use flummux_protocol::Cell;
+use flummux_protocol::{Cell, HostColors};
 
 use crate::clock::Clock;
 use crate::testing::{PaneRequest, config_from, fake_state};
@@ -559,4 +559,17 @@ fn each_clients_erase_byte_is_its_own() {
     wire.request(2, erasing(attach_session("w", SIZE), 0x08));
     wire.request(2, ClientMessage::Input(b"\x08".to_vec()));
     assert_eq!(wire.typed(0), b"\x7f");
+}
+
+/// The colours a client sends count for output read after them.
+#[test]
+fn a_clients_colours_answer_its_panes_query() {
+    let mut wire = Wire::in_session();
+    let colors = HostColors {
+        fg: None,
+        bg: Some([0x12, 0x34, 0x56]),
+    };
+    wire.request(1, ClientMessage::HostColors(colors));
+    wire.state.pane_output(PANE, b"\x1b]11;?\x1b\\");
+    assert_eq!(wire.typed(0), b"\x1b]11;rgb:1212/3434/5656\x1b\\");
 }

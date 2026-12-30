@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, Cursor, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, HostColors, Size, TermModes};
 use flummux_term as term;
 
 use super::{Fed, FrozenLines, MouseEncoding, OverLimit, PaneModes, Screen, Snapshot, push_row};
@@ -57,6 +57,10 @@ impl Screen for TermScreen {
         Box::new(TermScreen {
             term: self.term.renewed(term_size(size), config),
         })
+    }
+
+    fn set_host_colors(&mut self, colors: HostColors) {
+        self.term.set_host_colors(colors);
     }
 
     fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed {

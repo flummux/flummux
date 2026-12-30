@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use flummux_config::WindowSize;
-use flummux_protocol::Size;
+use flummux_protocol::{HostColors, Size};
 
 use crate::buffers::Buffers;
 use crate::clock::Clock;
@@ -73,6 +73,7 @@ mod focus;
 #[cfg(test)]
 mod harness;
 mod highlight;
+mod host_colors;
 mod join;
 mod kill;
 mod launch;
@@ -500,6 +501,7 @@ impl State {
             ClientEntry {
                 tx,
                 size: Size::new(size.cols, size.rows),
+                host_colors: HostColors::default(),
                 attached: None,
                 needs_full: true,
                 host_modes: HostModesSent::Current {

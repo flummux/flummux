@@ -11,7 +11,7 @@ mod term;
 use std::ops::Range;
 
 pub(crate) use flummux_protocol::MouseReport;
-use flummux_protocol::{Cell, CellWidth, Cursor, Marks, Size, TermModes};
+use flummux_protocol::{Cell, CellWidth, Cursor, HostColors, Marks, Size, TermModes};
 #[cfg(test)]
 pub(crate) use flummux_term::MAX_TITLE_BYTES;
 pub(crate) use flummux_term::{char_width, joined_width};
@@ -74,8 +74,8 @@ pub(crate) struct Fed {
     /// How many bytes of the input were taken. The rest is for the next
     /// call.
     pub(crate) consumed: usize,
-    /// The bytes the terminal wants written back to the PTY (cursor-position
-    /// and device-attribute replies).
+    /// The bytes the terminal wants written back to the PTY: its answers to
+    /// what the program asked of it, such as the cursor's position.
     pub(crate) replies: Vec<u8>,
     /// The text the pane's program put on the clipboard (OSC 52), the newest
     /// if it set it more than once.
@@ -100,6 +100,9 @@ pub(crate) trait Screen: Send {
     /// the same pane. It takes nothing from this one but the shape of the
     /// cursor, not blinking.
     fn renewed(&self, size: Size, history: usize) -> Box<dyn Screen>;
+    /// Sets the colours the program is told when it asks for its terminal's. A
+    /// new screen knows none and gives no answer.
+    fn set_host_colors(&mut self, colors: HostColors);
     /// Parses PTY output until the step that brings the cells written to
     /// `budget`; a budget of 0 acts as 1. A step is one escape sequence,
     /// or a run of up to 1 KiB of text and the C0 controls within it, and a

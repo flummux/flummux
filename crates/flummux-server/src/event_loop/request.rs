@@ -180,6 +180,10 @@ impl State {
                 self.client_input(client, &bytes);
                 Ok(None)
             }
+            ClientMessage::HostColors(colors) => {
+                self.set_host_colors(client, colors);
+                Ok(None)
+            }
             ClientMessage::Resize(size) => {
                 let cmd = Command::ResizeClient { client, size };
                 self.dispatch(&human(client), cmd).map(reply)
