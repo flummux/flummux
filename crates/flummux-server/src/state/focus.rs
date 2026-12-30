@@ -157,6 +157,12 @@ mod tests {
             assert_eq!(self.typed(0), [OUT.to_vec()]);
         }
 
+        /// Client 1's terminal gains focus, and `%0` is told.
+        fn regain_host_focus(&mut self) {
+            self.state.host_focus(CLIENT, true);
+            assert_eq!(self.typed(0), [IN.to_vec()]);
+        }
+
         fn select(&mut self, pane: crate::model::PaneId) {
             let select = Command::SelectPane {
                 window: WindowId(0),
@@ -172,8 +178,7 @@ mod tests {
         let (mut h, _rx) = viewing(true);
         h.state.pane_output(P0, WANTS_FOCUS);
         h.lose_host_focus();
-        h.state.host_focus(CLIENT, true);
-        assert_eq!(h.typed(0), [IN.to_vec()]);
+        h.regain_host_focus();
         assert_eq!(h.typed(1), nothing());
     }
 
@@ -272,8 +277,7 @@ mod tests {
             let toml = format!("[options]\nfocus-events = {on}\n");
             h.state.apply_config(crate::testing::config_from(&toml));
         }
-        h.state.host_focus(CLIENT, true);
-        assert_eq!(h.typed(0), [IN.to_vec()]);
+        h.regain_host_focus();
     }
 
     #[test]
