@@ -9,6 +9,7 @@ members = [
     "crates/flummux-pty",
     "crates/flummux-server",
     "crates/flummux-term",
+    "crates/flummux-types",
 ]
 
 [workspace.package]
