@@ -3,7 +3,7 @@
 
 use std::iter::once;
 
-use flummux_protocol::CellWidth;
+use flummux_types::CellWidth;
 
 use crate::cell::{push_mark, spacer_after};
 use crate::print::{advance, make_room, write_cell};
@@ -85,7 +85,7 @@ fn widen(emu: &mut Emulator, col: u16) {
 mod tests {
     use std::iter::once;
 
-    use flummux_protocol::{Cell, CellWidth, Color};
+    use flummux_types::{Cell, CellWidth, Color};
 
     use crate::testing::{CONFIG, at, cell, rows, term, text};
     use crate::{Size, Terminal};

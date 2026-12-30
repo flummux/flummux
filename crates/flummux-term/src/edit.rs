@@ -7,7 +7,7 @@
 //! the pen's background. An edit that cuts a wide character in half blanks
 //! the other half.
 
-use flummux_protocol::Cell;
+use flummux_types::Cell;
 
 use crate::cell::blank_with_bg;
 use crate::cursor;
@@ -382,7 +382,7 @@ fn blank(emu: &Emulator) -> Cell {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::CellWidth;
+    use flummux_types::CellWidth;
 
     use crate::testing::{at, cell, pads, restored_after_widening, rows, term, text};
     use crate::{Size, Terminal};

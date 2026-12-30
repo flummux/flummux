@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use flummux_protocol::Cell;
+use flummux_types::Cell;
 
 use crate::grid::{End, Row};
 
@@ -108,7 +108,7 @@ mod tests {
         let line: String = s
             .cells(line)
             .iter()
-            .filter(|c| c.width != flummux_protocol::CellWidth::WideSpacer)
+            .filter(|c| c.width != flummux_types::CellWidth::WideSpacer)
             .map(|c| c.ch)
             .collect();
         line.trim_end_matches(' ').to_owned()

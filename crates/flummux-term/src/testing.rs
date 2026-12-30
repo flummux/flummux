@@ -1,6 +1,6 @@
 //! Helpers shared by the unit tests.
 
-use flummux_protocol::Cell;
+use flummux_types::Cell;
 
 use crate::grid::Row;
 use crate::{Config, Size, Terminal};

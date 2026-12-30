@@ -1,17 +1,16 @@
 //! The commands of the action requests that arrange the panes of a window:
 //! a layout and a swap.
 
-use flummux_protocol::{LayoutStep, PresetLayout, SwapWith};
+use flummux_protocol::{LayoutStep, SwapWith};
 
-use super::same_variants;
-use crate::command::{Command, LayoutChoice, Preset};
+use crate::command::{Command, LayoutChoice};
 use crate::model::{PaneId, WindowId};
 use crate::state::State;
 
 /// The command that arranges `window` as `step` says.
 pub(super) fn layout(window: WindowId, step: LayoutStep) -> Command {
     let choice = match step {
-        LayoutStep::Preset(preset) => LayoutChoice::Preset(preset_of(preset)),
+        LayoutStep::Preset(preset) => LayoutChoice::Preset(preset),
         LayoutStep::Next => LayoutChoice::Next,
         LayoutStep::Previous => LayoutChoice::Previous,
     };
@@ -30,17 +29,4 @@ pub(super) fn swap(state: &State, pane: PaneId, with: SwapWith, focus: bool) -> 
         SwapWith::Previous => state.pane_beside(pane, false).unwrap_or(pane),
     };
     Command::SwapPane { pane, with, focus }
-}
-
-same_variants! {
-    /// The preset `preset` names.
-    fn preset_of(PresetLayout => Preset) {
-        EvenHorizontal,
-        EvenVertical,
-        MainHorizontal,
-        MainHorizontalMirrored,
-        MainVertical,
-        MainVerticalMirrored,
-        Tiled,
-    }
 }

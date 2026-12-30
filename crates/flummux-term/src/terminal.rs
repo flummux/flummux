@@ -1,6 +1,6 @@
 //! The public face of the emulator.
 
-use flummux_protocol::{Cell, Cursor, CursorStyle, MouseReport};
+use flummux_types::{Cell, Cursor, CursorStyle, MouseReport};
 
 use crate::alt::{self, Stash, Switch};
 use crate::cell::Pen;
@@ -649,7 +649,7 @@ impl Terminal {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Cell, Color};
+    use flummux_types::{Cell, Color};
 
     use super::CursorState;
     use crate::cell::Pen;

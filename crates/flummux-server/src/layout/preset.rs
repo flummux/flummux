@@ -6,9 +6,9 @@
 
 use flummux_protocol::Size;
 
-use super::navigate::other;
+use super::navigate::{cycle, other};
 use super::{Layout, Node, SEPARATOR, extent};
-use crate::command::{Axis, LayoutChoice, Preset};
+use crate::command::{Axis, LayoutChoice, Named, Preset};
 use crate::model::PaneId;
 
 /// The size of the main pane of the `main-*` layouts, in cells.
@@ -41,8 +41,10 @@ impl Layout {
         let last = self.last_preset();
         let preset = match choice {
             LayoutChoice::Preset(preset) => Some(preset),
-            LayoutChoice::Next => Some(last.map_or(Preset::EvenHorizontal, Preset::next)),
-            LayoutChoice::Previous => Some(last.map_or(Preset::Tiled, Preset::previous)),
+            LayoutChoice::Next => {
+                Some(last.map_or(Preset::EvenHorizontal, |last| step(last, true)))
+            }
+            LayoutChoice::Previous => Some(last.map_or(Preset::Tiled, |last| step(last, false))),
             LayoutChoice::Reapply => last,
         };
         if let Some(preset) = preset {
@@ -75,6 +77,11 @@ impl Layout {
             self.last_preset = Some(preset);
         }
     }
+}
+
+/// The preset after `preset`, or before it if not `forward`, wrapping.
+fn step(preset: Preset, forward: bool) -> Preset {
+    cycle(Preset::ALL, preset, forward).unwrap_or(preset)
 }
 
 fn is_mirrored(preset: Preset) -> bool {

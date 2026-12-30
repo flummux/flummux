@@ -320,13 +320,14 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 
 | Crate | Responsibility |
 |---|---|
-| `flummux-protocol` | IPC message types, version handshake, framing, where a server's socket is and the format of `$FLUMMUX`. Small and stable. |
+| `flummux-types` | The types that several crates share: what a screen is made of (cells, colours, the cursor, sizes) and how panes are arranged (split axis, direction, preset layout). Depends on no other workspace crate. |
+| `flummux-protocol` | IPC message types, version handshake, framing, where a server's socket is and the format of `$FLUMMUX`. Re-exports `flummux-types`. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. Each command's help text is part of its entry in the command-line parser's table. |
 | `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in eight blocks (see below). |
-| `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
+| `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of the shared cells with scrollback, reflow on resize and synchronized updates. |
 | `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment, and the erase character of the terminal it attaches. It lays out the help of every command. |
 
 Dependency direction:
@@ -336,19 +337,24 @@ Dependency direction:
                /        |          \
    flummux-client  flummux-server  flummux-mcp     ← independent of each other
                \        |          /
-   flummux-protocol  flummux-config  flummux-pty    ← leaves
+   flummux-protocol  flummux-config  flummux-pty
 
-   flummux-server ──► flummux-term ──► flummux-protocol   (the server's emulator)
+   flummux-server ──► flummux-term ──► flummux-types    (the server's emulator)
+   flummux-protocol ──► flummux-types                   (re-exports it)
+
+   leaves: flummux-types, flummux-config, flummux-pty
 ```
 
 The client and MCP bridge depend only on `flummux-protocol`. The server also
 depends on `flummux-config`, `flummux-pty` and `flummux-term`. `flummux-term`
-depends only on `flummux-protocol`, whose cell types it uses. The front ends
-never call into the server's code or each other's: they talk to the server
-over the socket. The front ends here are the client and the MCP bridge. The
-binary, as the composition root, also reads two things from the server crate
-without a running server: the config check before it starts one, and the table
-of commands with their help. These rules, plus the confinement of `vte` and
+depends only on `flummux-types`, whose cell types it uses. `flummux-protocol`
+depends only on `flummux-types` and re-exports it, so the server and the front
+ends name the shared types through the protocol. The front ends never call
+into the server's code or each other's: they talk to the server over the
+socket. The front ends here are the client and the MCP bridge. The binary, as
+the composition root, also reads two things from the server crate without a
+running server: the config check before it starts one, and the table of
+commands with their help. These rules, plus the confinement of `vte` and
 `unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
 crates, are checked in review: CI does not check them, and a reviewer reads
 each crate's `Cargo.toml` against them.
@@ -357,8 +363,9 @@ each crate's `Cargo.toml` against them.
 lockfile, so `cargo deny` does not cover it. Each target
 calls the `fuzz` module of its subject crate, which is test support and not
 supported API, and which `cargo test` also runs over the committed seeds. The
-emulator target sits on `flummux-term` itself because its invariants live
-below the public API.
+input reader and the seed runner that the targets share are the `fuzz` module
+of `flummux-types`. The emulator target sits on `flummux-term` itself because
+its invariants live below the public API.
 
 ### The `mcp` feature
 
@@ -392,7 +399,7 @@ go through `Screen`, and so does copy mode, through `Screen::freeze`: a frozen
 copy of the history and screen (`FrozenLines`, wrapping `flummux-term`'s
 `Scrollback`) whose rows are shared with the terminal through `Arc` until the
 terminal writes to one. Copy mode's own logic, in the server's `copy` module,
-sees only `FrozenLines` and protocol cells. Positions in it are lines of the
+sees only `FrozenLines` and the shared cells. Positions in it are lines of the
 copy, so a selection stays on its text whatever the pane prints, evicts or
 clears, and a resize does not reflow it.
 

@@ -1,4 +1,4 @@
-use flummux_protocol::{Attrs, Cell, Color, Marks};
+use flummux_types::{Attrs, Cell, Color, Marks};
 
 use super::*;
 use crate::reflow::view_top;

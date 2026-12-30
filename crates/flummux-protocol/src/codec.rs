@@ -119,6 +119,7 @@ async fn read_exact_or_truncated<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame::fully_marked;
     use crate::{
         Cell, CellRun, CellWidth, Cursor, CursorShape, CursorStyle, FrameUpdate, ServerMessage,
         Size, TermModes,
@@ -187,7 +188,7 @@ mod tests {
                 .map(|row| CellRun {
                     row,
                     col: 0,
-                    cells: vec![Cell::fully_marked('漢'); usize::from(cols)],
+                    cells: vec![fully_marked('漢'); usize::from(cols)],
                 })
                 .collect(),
             cursor: Cursor {
@@ -232,7 +233,7 @@ mod tests {
 
     #[tokio::test]
     async fn round_trips_frame_update() {
-        let wide = Cell::fully_marked('漢');
+        let wide = fully_marked('漢');
         let spacer = Cell {
             width: CellWidth::WideSpacer,
             ..Cell::blank()

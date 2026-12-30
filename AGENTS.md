@@ -31,15 +31,15 @@ by tweaking code until the detector stops matching, by raising thresholds or by
 adding ignores without the user's explicit approval.
 
 **Architecture boundaries.** The TUI client, the MCP bridge and the server are
-independent: each depends only on shared leaf crates (`flummux-protocol`,
-`flummux-config`) and crates of its own (the server's `flummux-pty` and
-`flummux-term`), and only the `flummux` binary knows about all of them. If a
-change needs one of them to call another, move the shared logic down into a
-leaf crate or send it over the protocol. Third-party crates stay confined to
-the crate that wraps them, and every crate inherits the workspace lints. CI
-does not check them; they are checked in review. Adding a crate or a
-dependency between crates is a design decision: raise it, don't make it
-silently.
+independent: each depends only on shared crates (`flummux-protocol`,
+`flummux-config`, and `flummux-types`, which the protocol re-exports) and
+crates of its own (the server's `flummux-pty` and `flummux-term`), and only
+the `flummux` binary knows about all of them. If a change needs one of them to
+call another, move the shared logic down into a leaf crate or send it over the
+protocol. Third-party crates stay confined to the crate that wraps them, and
+every crate inherits the workspace lints. CI does not check them; they are
+checked in review. Adding a crate or a dependency between crates is a design
+decision: raise it, don't make it silently.
 
 **No suppressing failures.** Do not add `#[allow(...)]`, raise lint
 thresholds, mark tests `#[ignore]`, or use `--no-verify` to get a change

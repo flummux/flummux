@@ -3,7 +3,7 @@
 //! Postcard encodes enum variants by index, so the order of variants is part
 //! of the wire format: variants are only ever appended.
 
-use crate::Size;
+use flummux_types::{PaneDirection, PresetLayout, Size, SplitAxis};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
@@ -532,25 +532,6 @@ pub enum MessagePosition {
     BottomRight,
 }
 
-/// One of tmux's preset layouts, in the order `next-layout` visits them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PresetLayout {
-    /// Every pane side by side, full height.
-    EvenHorizontal,
-    /// Every pane stacked, full width.
-    EvenVertical,
-    /// The first pane on top, the others side by side below it.
-    MainHorizontal,
-    /// The others side by side on top, the first pane below them.
-    MainHorizontalMirrored,
-    /// The first pane on the left, the others stacked to its right.
-    MainVertical,
-    /// The others stacked on the left, the first pane to their right.
-    MainVerticalMirrored,
-    /// Rows of equal columns.
-    Tiled,
-}
-
 /// Which arrangement [`AgentRequest::SelectLayout`] applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LayoutStep {
@@ -621,19 +602,6 @@ pub enum WaitEnd {
     PaneClosed,
 }
 
-/// A direction in a window's layout.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PaneDirection {
-    /// Towards the top.
-    Up,
-    /// Towards the bottom.
-    Down,
-    /// Towards the left.
-    Left,
-    /// Towards the right.
-    Right,
-}
-
 /// A move of the selection from a pane, for [`AgentRequest::SelectPane`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaneStep {
@@ -678,15 +646,6 @@ pub enum PanesOf {
     Session(Option<u32>),
     /// Every session's panes (tmux `-a`).
     All,
-}
-
-/// How the two panes of a split are arranged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SplitAxis {
-    /// Side by side (tmux `split-window -h`).
-    LeftRight,
-    /// One above the other (tmux `split-window -v`).
-    TopBottom,
 }
 
 /// What a successful [`AgentRequest`] produced, carried by

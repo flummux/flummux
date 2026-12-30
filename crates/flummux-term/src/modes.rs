@@ -5,7 +5,7 @@
 //! [`Modes`](crate::Modes). The rest are here, whether or not they change
 //! anything the emulator does, because a program can ask after any of them.
 
-use flummux_protocol::{CursorStyle, MouseReport};
+use flummux_types::{CursorStyle, MouseReport};
 use vte::Params;
 
 use crate::alt::{self, Switch};
@@ -238,7 +238,7 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{CellWidth, Cursor, CursorShape, CursorStyle, MouseReport};
+    use flummux_types::{CellWidth, Cursor, CursorShape, CursorStyle, MouseReport};
 
     use crate::Size;
     use crate::testing::{CONFIG, at, cell, rows, term, text};

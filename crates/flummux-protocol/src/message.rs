@@ -4,24 +4,10 @@
 //! of the wire format. The handshake variants are frozen at the front.
 
 use crate::agent::{AgentReply, AgentRequest};
-use crate::frame::{FrameUpdate, Size};
+use crate::frame::FrameUpdate;
+use flummux_types::{MouseReport, Size};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-
-/// How much of the mouse a terminal is to report, each level adding to the
-/// one before it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MouseReport {
-    /// Nothing.
-    #[default]
-    Off,
-    /// Presses, releases and the wheel (mode 1000).
-    Click,
-    /// Those, and movement while a button is held (mode 1002).
-    Drag,
-    /// Those, and all movement (mode 1003).
-    Motion,
-}
 
 /// The terminal a client attaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,7 +205,7 @@ pub enum DetachReason {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::SplitAxis;
+    use crate::SplitAxis;
 
     #[test]
     fn size_encoding_is_frozen() {

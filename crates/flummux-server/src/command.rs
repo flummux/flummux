@@ -14,6 +14,7 @@ pub use arrange::{LayoutChoice, Preset};
 pub(crate) use checks::{Check, Subject};
 pub use display::DisplayText;
 pub(crate) use display::Shown;
+pub use flummux_protocol::{PaneDirection as Direction, SplitAxis as Axis};
 pub use kind::CommandKind;
 pub use message::MessageOverrides;
 pub(crate) use message::Named;
@@ -40,50 +41,6 @@ mod rows;
 mod target;
 mod tree;
 mod wait;
-
-/// How a split arranges its two panes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Axis {
-    /// Side by side, divided by a vertical separator (tmux `split-window -h`).
-    LeftRight,
-    /// One above the other, divided by a horizontal separator.
-    TopBottom,
-}
-
-/// A direction to move in from a pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Direction {
-    /// Towards the top of the window.
-    Up,
-    /// Towards the bottom of the window.
-    Down,
-    /// Towards the left edge of the window.
-    Left,
-    /// Towards the right edge of the window.
-    Right,
-}
-
-impl Direction {
-    /// The axis along which this direction moves.
-    #[must_use]
-    pub fn axis(self) -> Axis {
-        match self {
-            Self::Left | Self::Right => Axis::LeftRight,
-            Self::Up | Self::Down => Axis::TopBottom,
-        }
-    }
-
-    /// The other direction along the same axis.
-    #[must_use]
-    pub fn opposite(self) -> Direction {
-        match self {
-            Self::Up => Self::Down,
-            Self::Down => Self::Up,
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-        }
-    }
-}
 
 /// Which window of a session to select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

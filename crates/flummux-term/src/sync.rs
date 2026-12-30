@@ -6,7 +6,7 @@
 //! copies a row before writing to it while it is shared, so a freeze costs a
 //! pointer per row and a copy per row written.
 
-use flummux_protocol::Cursor;
+use flummux_types::Cursor;
 
 use crate::grid::{Grid, History};
 use crate::terminal::Emulator;

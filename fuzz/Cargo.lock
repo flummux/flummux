@@ -111,6 +111,7 @@ dependencies = [
 name = "flummux-protocol"
 version = "0.1.0"
 dependencies = [
+ "flummux-types",
  "postcard",
  "rustix",
  "serde",
@@ -148,9 +149,16 @@ dependencies = [
 name = "flummux-term"
 version = "0.1.0"
 dependencies = [
- "flummux-protocol",
+ "flummux-types",
  "unicode-width",
  "vte",
+]
+
+[[package]]
+name = "flummux-types"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
