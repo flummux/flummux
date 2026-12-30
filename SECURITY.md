@@ -410,3 +410,14 @@ background, its output sent elsewhere, is not killed. At most 64 KiB of the
 output is read and 1,024 bytes of its last line kept. It is drawn as text,
 never read as a format or a style. See [Commands in the status
 bar](docs/configuration.md#commands-in-the-status-bar).
+
+The server also runs the notification command, if the config file sets one, when
+an agent waits for you or has finished. Only the config file sets it. What it is
+told, an agent's question included, is passed as two separate arguments, after
+those in the config: flummux gives them to no shell, so an agent's words run
+nothing unless the configured program itself runs them. The title is always
+flummux's, and the text begins with the id flummux gave the agent, before
+anything the agent says. The command has the same limits of 10 s and 64 KiB of
+output, and its process group is killed with the server, but there is no limit on
+how many run at once. Other users of the machine may be able to see the arguments
+while it runs. See [Notifications](docs/configuration.md#notifications).

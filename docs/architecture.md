@@ -1441,6 +1441,32 @@ pane, by the moment its agent began to wait and then by pane id, and
 judged by its own kind. Nothing is remembered between two presses: the client's
 active pane is the position.
 
+**Notifications.** `State::settle_agent_states` also finds what the person is
+notified of outside flummux (`state/notifications.rs`): an agent whose shown
+state becomes waiting, an agent outside any pane that begins to ask, and one that
+has finished. Finished comes from the report, not from the state of that name,
+which exists only while the pane is hidden: a person in another application with
+the agent's pane on their screen is the very one to tell. A notification goes to
+every attached client, as a bell and as `Notification { sequence, title, text }`,
+and once to the configured command, which is an `Effect` run by the status bar's
+job runner with a program and arguments in place of a shell line. The server
+sends plain text and the client writes the escape sequence, the same rule as for
+the clipboard: a server that wrote the bytes could write anything to a terminal.
+
+Under `when = "unfocused"` one client whose terminal has focus holds a
+notification back. The server knows that only from a focus report, so
+`ClientEntry::host_focused` has three values: focus that was not reported is
+unknown. Unknown counts as focused for what panes are told, as it always did, but
+holds no notification back, since a terminal that never reports would otherwise
+silence them all. Terminals are asked for the reports
+(`State::host_reports_focus`) while `focus-events` is on, and also once an agent
+has connected, if there is a way to notify and focus decides. Asking has every
+byte the client types decoded into keys and a lone Escape held, which flummux
+otherwise avoids. Asking always would change the input of people without agents,
+and asking only with `focus-events` would leave the default without effect for
+most. So the cost falls on those who gain from it, and `focus-events` alone still
+decides whether panes are told.
+
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the
 text (a pane's title, a `#()` command's output), but it is only shown, never
@@ -1634,7 +1660,9 @@ after a failed write where the restore is left out.
 The client paints on a dedicated thread that is the only writer to the host
 terminal. The loop that forwards input hands it work in slots (`Slots` in
 the client's `renderer.rs`), never a queue: each slot keeps only the latest
-value, and newer frames are folded into the unpainted one. A terminal that stops reading
+value, and newer frames are folded into the unpainted one. The one exception is
+a list of up to 8 notifications not yet written, the oldest dropped past that:
+each says something else, so the latest cannot stand for the others. A terminal that stops reading
 never holds up input or a detach, and the client's pending output stays
 bounded however long the stall lasts. One path is left as it is: after a stop
 signal or the end of the input, if the terminal never reads again, the paint thread stays blocked in

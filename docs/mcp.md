@@ -725,6 +725,11 @@ is waiting. [`choose-tree -A`](configuration.md#bindings) lists every pane with
 an agent, the most urgent first, to go to one, or with `a` to read what the
 agents of a pane did. There is no tool for either.
 
+When an agent begins to wait or reports `idle` after `working` or `waiting`,
+flummux can tell you outside its own screen, by the bell, a desktop notification
+or a command: see [Notifications](configuration.md#notifications). There is no
+tool that sends one.
+
 To refuse reports, put `agent.state` in `deny`. Under
 `request` each report asks you first, and the pane is waiting until you answer.
 

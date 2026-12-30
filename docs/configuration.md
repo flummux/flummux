@@ -119,6 +119,12 @@ display-time = 750                   # ms a message stays on screen; 0 keeps it 
 [options.prompt]
 position = "center"                  # where prompts go; the same values
 
+[options.notifications]              # see Notifications
+terminal = "off"                     # off | osc9 | osc99 | osc777
+command = []                         # a program and its arguments; [] runs nothing
+bell = true                          # ring the terminal
+when = "unfocused"                   # unfocused | always
+
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
 detach-client = "d"
@@ -226,7 +232,8 @@ Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on, or a prompt, a `choose-tree` tree, a warning's
 box, the pane numbers or a dead pane that a key closes is up, or, for a client
 whose terminal has been asked for mouse reports, by `mouse = true` or by a
-program (see [mouse](#mouse)), from then until it detaches, or for a client
+program (see [mouse](#mouse)), or for focus reports, by `focus-events = true` or
+for [notifications](#notifications), from then until it detaches, or for a client
 whose terminal has an erase character other than DEL (see
 [Key names](#key-names)).
 With none
@@ -1565,7 +1572,8 @@ always held for at least 1 ms, even when `escape-time` is 0. While input is
 decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or a prompt, a
 `choose-tree` tree, a warning's box, the pane numbers or a dead pane that a key
 closes, or, for a client whose terminal has been asked for mouse reports, by
-`mouse = true` or by a program, from then until it detaches, or for a client
+`mouse = true` or by a program, or for focus reports, by `focus-events = true` or
+for [notifications](#notifications), from then until it detaches, or for a client
 whose terminal has an erase character other than DEL), a lone Escape
 typed without the prefix is held in the same way. This is so that a key or
 report split across two reads, as
@@ -1711,11 +1719,13 @@ attaches, detaches or moves to another session, the pane that lost the user's
 focus is told so and the one that gained it is told too. A terminal that has
 reported losing focus counts as not looking until it reports gaining it. A pane
 is told only if its program asked for focus reports (mode 1004), as Vim and
-Neovim do to reread files on return. With `focus-events = false` the reports
-are not decoded and reach the pane as typed.
+Neovim do to reread files on return. With `focus-events = false` no pane is told.
 
-Turning it on makes the server decode input into keys, and an Escape is held
-for at least 1 ms, as with `mouse`.
+Asking makes the server decode the client's input into keys until it detaches,
+and an Escape is held for at least 1 ms, as with `mouse`. With
+`focus-events = false` the terminal is still asked once an agent has connected,
+if [notifications](#notifications) depend on its focus. A terminal that was never
+asked and sends such a report all the same has it typed into the pane.
 
 ## Options
 
@@ -1731,6 +1741,10 @@ for at least 1 ms, as with `mouse`.
 | `message.position` | `position` under `[options.message]`: where a message's box goes: `"top-left"`, `"top"`, `"top-right"` (default), `"center"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. It is checked but not used when `type` is `"line"` |
 | `message.display-time` | `display-time` under `[options.message]`: milliseconds a message stays on a client's screen (default 750, at most 4294967295); `0` keeps it until that client types a key. A key takes a line down sooner, as in tmux, but not a box. Warnings ignore it |
 | `prompt.position` | `position` under `[options.prompt]`: where the confirmation, rename and search prompts go, with the values of `message.position` (default `"center"`). A prompt that does not fit there is centred |
+| `notifications.terminal` | `terminal` under `[options.notifications]`: the sequence that shows a [notification](#notifications) on each attached client's terminal: `"osc9"`, `"osc99"`, `"osc777"`, or `"off"` (default) for none |
+| `notifications.command` | `command` under `[options.notifications]`: a list of strings, a program and its first arguments, that the server runs once for each notification, with the title and the text as two more arguments. `[]` (default) runs nothing. A list whose first string is empty is an error |
+| `notifications.bell` | `bell` under `[options.notifications]`: whether a notification rings the terminal of each attached client (default `true`), whatever `bell-action` and `visual-bell` say |
+| `notifications.when` | `when` under `[options.notifications]`: `"unfocused"` (default) notifies you only while no attached client's terminal has said that it has focus, `"always"` whatever has focus |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh`. With an empty `default-command` a new pane runs it as a login shell, as tmux does: its argv[0] is `-` and the shell's file name (`-zsh`), so it reads your login files (`.zprofile`, `.bash_profile`, `.profile`) and gets the `PATH` a new terminal window gets. `ps` shows `-zsh`; window names and `#{pane_current_command}` still say `zsh`. A pane started with a command of its own is not a login shell |
@@ -1886,6 +1900,115 @@ the next key goes to the tree. The mouse passes a prompt
 and a warning's box, but a tree under either still takes it, and does nothing
 with it until the box is gone. Under any other message the tree gets its keys
 and the mouse as if the message were not there.
+
+### Notifications
+
+flummux can tell you, outside its own screen, that an agent waits for you or has
+finished. There are three ways, in any combination, and by default only the bell
+is on:
+
+```toml
+[options.notifications]
+terminal = "osc777"
+command = ["notify-send", "--app-name=flummux"]
+bell = false
+when = "unfocused"
+```
+
+- `terminal`: each attached client writes one escape sequence to its terminal,
+  which shows a desktop notification.
+- `command`: the server runs a program, once for each notification, however many
+  clients are attached, or with none.
+- `bell`: each attached client's terminal rings. `bell-action` and `visual-bell`
+  are about the bells of windows and change nothing here.
+
+Only the config file sets these options. An agent cannot change them, not with
+`set-option` either.
+
+**Which sequence.** Choose one that your terminal supports. flummux never sends
+two, because some terminals would show the notification twice.
+
+| `terminal` | Terminals |
+|---|---|
+| `"osc9"` | iTerm2, WezTerm, kitty, Ghostty, foot. It has no title of its own, so the title comes before the text: `TITLE: TEXT` |
+| `"osc99"` | kitty, foot |
+| `"osc777"` | WezTerm, foot, Ghostty |
+
+Alacritty shows none of them: use `command`. In `osc9` and `osc777` a `;` in the
+title or the text is written as `,`, because terminals cut the text at it. A
+client whose terminal has stopped reading keeps the latest 8 notifications.
+
+**What you are told.** The title is `An agent waits for you` or
+`An agent has finished`. The text names the agent and the window of its pane, and
+for a wait what the agent asks:
+
+```
+agent 3 claude in work:1 asks: Where should this build go?
+agent 3 claude in work:1 asks to run pane.kill
+```
+
+The number is the one the server gave the agent, and the name and the question
+are the agent's own words. The second line is a
+[confirmation](#agent-policy), which names the [kinds](#kinds-and-their-defaults)
+only. An agent that said that it waits, or has finished, is named with nothing
+after it. The text is one line of at most 256 characters: a longer one is cut
+and ends in `…`, a control character is a space, and any other hidden character
+is U+FFFD.
+
+**When.** You are notified when an agent begins to wait for you: it asks a
+[question](mcp.md#asking-you-a-question), you have to confirm what it does, or it
+[reports](mcp.md#what-an-agent-is-doing) `waiting`. An agent that waits already
+gives no second notification. You are also notified when it reports `idle` after
+`working` or `waiting`, whether or not you can see its pane, or, if a question of
+it is still open then, when that ends. An agent that disconnects has not
+finished.
+
+A question asked while you can see the agent's pane in flummux gives no
+notification, even if you are in another application. flummux
+[answers it `pane-visible`](mcp.md#asking-you-a-question) at once and no box
+opens: the agent is told to ask in its own session, and you are told that it
+waits only if it then reports `waiting`.
+
+With `when = "unfocused"`, nothing is sent in any way while the terminal of an
+attached client, whatever session it shows, has said that it has focus. What was
+held back is not sent later. A terminal that has not said does not hold anything
+back. Many say it only when it next changes, so the first notification can come
+while you look, and a terminal that never does notifies you every time. Inside
+tmux, flummux hears of focus only with tmux's own `focus-events` on.
+`when = "always"` notifies you whatever has focus.
+
+To know the focus, flummux asks each client's terminal to report it once the
+first agent has connected to the server, if `when` is `"unfocused"` and any of
+the three ways is on. The client's input is then decoded into keys until it
+detaches, and an Escape is held for at least 1 ms (see
+[escape-time](#escape-time)). `focus-events` still decides whether panes are
+told.
+
+**The command.** The title and the text are its last two arguments, after those
+you wrote. No shell reads them, so nothing an agent says can run. For a script,
+have the shell take them as `"$1"` and `"$2"`, and never put them into the script
+itself:
+
+```toml
+[options.notifications]
+command = ["sh", "-c", 'printf "%s: %s\n" "$1" "$2" >> notifications.log', "sh"]
+```
+
+The program is looked up in the server's `PATH` and runs in your home directory.
+Its environment is that of a [command in the status
+bar](#commands-in-the-status-bar). Its output is discarded, and one that cannot
+start is in the server's log. Its process group is killed 10 s after it started,
+once it has printed 64 KiB, or when the server stops. That includes a process it
+left in the background, for as long as that holds the command's standard output,
+so one meant to stay sends its output elsewhere. While the command runs, other
+users of the machine may be able to see its arguments, the question included.
+
+**Over SSH** the command runs on the machine where the flummux server runs, so
+`osascript` or `notify-send` there does not reach your own desktop. The bell or a
+sequence does, if your terminal supports it.
+
+The config guide has [recipes](config-guide.md#tell-me-when-an-agent-needs-me)
+for macOS and Linux.
 
 ### Window names and titles
 
