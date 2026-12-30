@@ -179,7 +179,8 @@ pub enum ServerMessage {
         /// The title, with no control character.
         title: String,
     },
-    /// A pane of the client's session rang its bell: ring the host terminal.
+    /// Ring the host terminal's bell: a pane of the client's session rang its
+    /// own, or the person is notified of an agent.
     Bell,
     /// Something the command a command-line client sent warns about, queued
     /// before the `CommandResult` that answers it. The command line writes it
