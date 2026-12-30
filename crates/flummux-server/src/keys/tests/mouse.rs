@@ -307,6 +307,14 @@ fn an_escape_before_a_motion_report_is_kept() {
 }
 
 #[test]
+fn every_escape_typed_before_a_motion_report_is_kept() {
+    assert_eq!(
+        decode(b"\x1b\x1b\x1b[<35;2;2M"),
+        [forward(b"\x1b\x1b"), mouse(MouseKind::Move, 1, 1)]
+    );
+}
+
+#[test]
 fn a_click_right_after_the_prefix_is_a_mouse_event() {
     assert_eq!(
         decode(b"\x02\x1b[<0;2;2M"),

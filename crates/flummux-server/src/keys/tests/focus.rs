@@ -103,6 +103,16 @@ fn an_escape_before_a_focus_report_is_kept() {
 }
 
 #[test]
+fn every_escape_typed_before_a_focus_report_is_kept() {
+    let kept = [forward(b"\x1b\x1b"), InputAction::Focus(false)];
+    assert_eq!(decode(b"\x1b\x1b\x1b[O"), kept);
+    let keys = focus_on();
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x1b\x1b", t0(), &keys), []);
+    assert_eq!(decoder.feed(b"\x1b[O", t0(), &keys), kept);
+}
+
+#[test]
 fn a_focus_report_keeps_repeat_mode_without_extending_it() {
     let focus = [InputAction::Focus(true)];
     let (mut d, keys) = after_repeatable(500);

@@ -1314,14 +1314,16 @@ impl PrefixDecoder {
 
     /// Ends the escape sequence of a report and returns the prefix or repeat
     /// mode it cut into. A held Escape (`meta`) is a key of its own: it is
-    /// emitted first, uses up that prefix or repeat mode, and nothing is
-    /// returned.
+    /// emitted first, with any typed before it, uses up that prefix or repeat
+    /// mode, and nothing is returned. The report's own bytes, which begin at
+    /// the last Escape, are not typed.
     fn end_report(&mut self, meta: bool, out: &mut Output<'_>) -> Option<Pending> {
         let pending = self.pending;
         self.reported = !meta;
         if meta {
             if let Some(typed) = &mut self.typed {
-                typed.truncate(1);
+                let report = typed.iter().rposition(|&byte| byte == ESC);
+                typed.truncate(report.unwrap_or(0));
             }
             self.emit(with_meta(KeyCode::Escape, Mods::default(), false), out);
             self.end_key();
