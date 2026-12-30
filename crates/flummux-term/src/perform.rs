@@ -63,6 +63,7 @@ impl vte::Perform for Performer<'_> {
             ([b'?'], _) => private(emu, params, action),
             ([b'$'], 'p') => modes::report_ansi(emu, param(params, 0, 0)),
             ([b'?', b'$'], 'p') => modes::report_private(emu, param(params, 0, 0)),
+            ([b'>'], 'q') => reply::version(emu, param(params, 0, 0)),
             ([b' '], 'q') => modes::cursor_style(emu, param(params, 0, 0)),
             _ => {}
         }

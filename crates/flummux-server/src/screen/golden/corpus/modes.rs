@@ -413,7 +413,7 @@ pub(super) const REPLIES: &[Case<'static>] = &[
         "kitty keyboard and other key protocol queries get no reply",
         (12, 3),
         &[Step::Feed(
-            b"\x1b[?u\x1b[>1u\x1b[?u\x1b[<u\x1b[=1;1u\x1b[?u\x1b[>4;1m\x1b[?4m\x1b[>4;2m\x1b[>0q\x1b[>c",
+            b"\x1b[?u\x1b[>1u\x1b[?u\x1b[<u\x1b[=1;1u\x1b[?u\x1b[>4;1m\x1b[?4m\x1b[>4;2m\x1b[>c",
         )],
     ),
     reply(

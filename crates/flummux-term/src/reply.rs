@@ -1,5 +1,5 @@
 //! What the terminal writes back to the program: status and attribute
-//! reports, and the answer to the window size query.
+//! reports, and the answers to the version and window size queries.
 
 use crate::cursor;
 use crate::terminal::Emulator;
@@ -14,6 +14,9 @@ const PRIMARY_ATTRIBUTES: &str = "\x1b[?6c";
 /// programs that compare the version with xterm patch levels see the same
 /// value in every release; alacritty answers with its crate version (X34).
 const SECONDARY_ATTRIBUTES: &str = "\x1b[>84;0;0c";
+/// XTVERSION's answer: flummux's name and version, in the form tmux gives its
+/// own. alacritty gives none (X54).
+const VERSION: &str = concat!("\x1bP>|flummux ", env!("CARGO_PKG_VERSION"), "\x1b\\");
 
 /// The device status request that asks whether the terminal is working.
 const DEVICE_STATUS: u16 = 5;
@@ -56,6 +59,14 @@ pub(crate) fn device_attributes(emu: &mut Emulator, request: u16, mark: Option<u
         None => send(emu, PRIMARY_ATTRIBUTES),
         Some(b'>') => send(emu, SECONDARY_ATTRIBUTES),
         Some(_) => {}
+    }
+}
+
+/// XTVERSION: answers `CSI > q` with the name and version, when the request
+/// is 0 or absent. Other requests get no answer.
+pub(crate) fn version(emu: &mut Emulator, request: u16) {
+    if request == 0 {
+        send(emu, VERSION);
     }
 }
 
@@ -223,6 +234,15 @@ mod tests {
         assert_eq!(t.feed(b"c"), b"\x1b[>84;0;0c");
     }
 
+    /// X54: alacritty leaves XTVERSION unanswered.
+    #[test]
+    fn x54_the_version_query_gives_the_name_and_version() {
+        let answer = concat!("\x1bP>|flummux ", env!("CARGO_PKG_VERSION"), "\x1b\\");
+        assert_eq!(replies(10, 4, b"\x1b[>q"), answer);
+        assert_eq!(replies(10, 4, b"\x1b[>0q"), answer);
+        assert_eq!(replies(10, 4, b"\x1b[>1q\x1b[>2q\x1b[2 q"), "");
+    }
+
     #[test]
     fn device_attributes_with_another_argument_or_mark_get_no_answer() {
         for request in ["\x1b[1c", "\x1b[>1c", "\x1b[?c", "\x1b[=c", "\x1b[ c"] {
@@ -253,7 +273,6 @@ mod tests {
             "\x1bP$qm\x1b\\",
             "\x1b[?u",
             "\x1b[>1u",
-            "\x1b[>0q",
             "\x1b[1 q",
         ];
         for query in queries {

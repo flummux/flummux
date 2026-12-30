@@ -14,6 +14,7 @@ mod help;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod messages;
+mod queries;
 mod script;
 mod sessions;
 mod start;
