@@ -8,8 +8,8 @@
 //! a pane, a dead pane that a key closes, the pane numbers, a warning's box or
 //! one of the kinds of floating box, some of which go after one key. It feeds
 //! the input in chunks, moves the clock, lets deadlines pass, resets the
-//! decoder, has it expect mouse reports and puts copy mode's tables in place of
-//! the root table and back, as the input says, and checks that:
+//! decoder, has it expect mouse or focus reports and puts copy mode's tables
+//! in place of the root table and back, as the input says, and checks that:
 //!
 //! - the bytes the decoder holds stay within a fixed bound after every step,
 //!   however long the input;
@@ -21,10 +21,10 @@
 //! - once a final expiry an hour after the last step has run, the pane has
 //!   been given exactly the input when no input byte is a prefix byte, copy
 //!   mode was never entered, and
-//!   either the table decodes nothing, mouse reports were never expected and
-//!   a live pane takes the keys, or the mouse is off and its reports never
-//!   expected, no key, mouse event or focus report was decoded and nothing
-//!   covering the pane was given bytes;
+//!   either the table decodes nothing, neither mouse nor focus reports were
+//!   ever expected and a live pane takes the keys, or the mouse is off and
+//!   its reports never expected, no key, mouse event or focus report was
+//!   decoded and nothing covering the pane was given bytes;
 //! - the input fed in its chunks and fed one byte at a time, at the same
 //!   instants, decodes to the same keys, mouse events, focus reports and
 //!   bytes typed, in the same order: how a client's reads split never
@@ -43,7 +43,7 @@ use flummux_protocol::fuzz::FuzzInput;
 
 use crate::bindings::{Binding, KeyTable, TableId};
 use crate::format::Reading;
-use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Taker, Under};
+use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Reports, Taker, Under};
 
 /// The op that resets the decoder.
 const RESET: u8 = 0xFF;
@@ -54,6 +54,8 @@ const EXPECT_MOUSE: u8 = 0xFD;
 /// The op that puts the next base table in place: `copy-mode` for the root
 /// table, `copy-mode-vi` for that, then the root table again.
 const NEXT_BASE: u8 = 0xFC;
+/// The op that has the decoder expect focus reports from then on.
+const EXPECT_FOCUS: u8 = 0xFB;
 /// How far the clock moves on [`JUMP`].
 const JUMP_BY: Duration = Duration::from_secs(10);
 /// How long after the last op the final expiry runs.
@@ -111,6 +113,8 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// - `0xFC` puts the next base table in place, as entering and leaving copy
 ///   mode does: the root table at first, then `copy-mode`, `copy-mode-vi` and
 ///   the root table again;
+/// - `0xFB` has the decoder expect focus reports, as it does once the
+///   client's terminal was asked for them;
 /// - `ms len data` moves the clock `ms` milliseconds on, lets a deadline
 ///   pass if it is due, as the server's timer would, then feeds the `len`
 ///   bytes of `data`.
@@ -131,10 +135,10 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// - K3, nothing lost: the bytes given to the pane differ from the input
 ///   although no input byte is a prefix byte, copy mode was never entered,
 ///   and either the table decodes
-///   nothing, mouse reports were never expected and a live pane takes the
-///   keys, or the mouse is off and its reports never expected, no key, mouse
-///   event or focus report was decoded and nothing covering the pane was
-///   given bytes;
+///   nothing, neither mouse nor focus reports were ever expected and a live
+///   pane takes the keys, or the mouse is off and its reports never expected,
+///   no key, mouse event or focus report was decoded and nothing covering the
+///   pane was given bytes;
 /// - K4, split alike: after an op, what the input decoded to differs
 ///   between the run fed whole chunks and the run fed one byte at a time.
 ///   The bytes forwarded, pasted or given to what covers the pane count as
@@ -179,6 +183,8 @@ enum Op<'a> {
     Jump,
     /// Have the decoder expect mouse reports.
     ExpectMouse,
+    /// Have the decoder expect focus reports.
+    ExpectFocus,
     /// Put the next base table in place (see [`NEXT_BASE`]).
     NextBase,
     /// Move the clock `ms` milliseconds on, let a deadline due pass, then
@@ -193,6 +199,7 @@ impl<'a> Op<'a> {
             RESET => Op::Reset,
             JUMP => Op::Jump,
             EXPECT_MOUSE => Op::ExpectMouse,
+            EXPECT_FOCUS => Op::ExpectFocus,
             NEXT_BASE => Op::NextBase,
             ms => {
                 let len = usize::from(input.byte());
@@ -215,8 +222,8 @@ struct Run<'a> {
     /// What took the keys at the start: anything but the pane has every
     /// byte decoded.
     first_taker: Taker,
-    /// Whether the decoder was told to expect mouse reports.
-    expects_mouse: bool,
+    /// The reports the decoder was told to expect.
+    expects: Reports,
     /// Whether the base table was ever one of copy mode's, which gives the
     /// pane no typing.
     copied: bool,
@@ -250,7 +257,7 @@ impl<'a> Run<'a> {
             },
             next_taker,
             first_taker: taker,
-            expects_mouse: false,
+            expects: Reports::default(),
             copied: false,
             decoder: PrefixDecoder::default(),
             now: Instant::now(),
@@ -284,7 +291,11 @@ impl<'a> Run<'a> {
             }
             Op::ExpectMouse => {
                 self.decoder.expect_mouse();
-                self.expects_mouse = true;
+                self.expects.mouse = true;
+            }
+            Op::ExpectFocus => {
+                self.decoder.expect_focus();
+                self.expects.focus = true;
             }
             Op::NextBase => {
                 self.under.base = match self.under.base {
@@ -431,8 +442,8 @@ impl<'a> Run<'a> {
         );
         let no_prefix = !self.fed.iter().any(|&byte| self.keys.is_prefix(byte));
         let decodes_all =
-            self.keys.decodes_all() || self.first_taker != Taker::Pane || self.expects_mouse;
-        let reads_mouse = self.keys.mouse() || self.expects_mouse;
+            self.keys.decodes_all() || self.first_taker != Taker::Pane || self.expects.any();
+        let reads_mouse = self.keys.mouse() || self.expects.mouse;
         let nothing_consumed =
             !decodes_all || (!reads_mouse && !self.decoded && self.covered.is_empty());
         if no_prefix && !self.copied && nothing_consumed {
@@ -508,13 +519,19 @@ mod tests {
     use flummux_protocol::fuzz::check_seeds;
 
     use super::{
-        JUMP, JUMP_BY, NEXT_BASE, Op, Run, TABLES, TAKER_SHIFT, decode_keys, is_subsequence, table,
+        EXPECT_FOCUS, JUMP, JUMP_BY, NEXT_BASE, Op, Run, TABLES, TAKER_SHIFT, decode_keys,
+        is_subsequence, table,
     };
     use crate::keys::{MAX_PENDING, PrefixDecoder};
 
     #[test]
     fn the_seed_corpus_holds_the_properties() {
         check_seeds("keys", 10, decode_keys);
+    }
+
+    #[test]
+    fn expected_focus_reports_hold_the_properties() {
+        decode_keys(&[&[0, EXPECT_FOCUS, 0, 5][..], b"a\x1b[Ib"].concat());
     }
 
     #[test]

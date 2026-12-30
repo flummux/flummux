@@ -158,9 +158,9 @@ pub(crate) struct PrefixDecoder {
     /// Bytes to decode before the next of the client's input: one that cut a
     /// key short, or those of a start bracket that did not complete.
     replay: VecDeque<u8>,
-    /// Whether the client's terminal may send mouse reports, whatever the
-    /// key table says: see [`PrefixDecoder::expect_mouse`].
-    expects_mouse: bool,
+    /// The reports the client's terminal may send, whatever the key table
+    /// says.
+    expects: Reports,
     /// The byte that is the Backspace key besides DEL: see
     /// [`PrefixDecoder::set_erase`].
     erase: Option<u8>,
@@ -180,6 +180,22 @@ pub(crate) struct PrefixDecoder {
     /// once for each byte of a read searched for a paste.
     #[cfg(test)]
     examined: std::cell::Cell<usize>,
+}
+
+/// The reports a client's terminal may send, whatever the key table says.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reports {
+    /// Mouse reports: see [`PrefixDecoder::expect_mouse`].
+    pub(crate) mouse: bool,
+    /// Focus reports: see [`PrefixDecoder::expect_focus`].
+    pub(crate) focus: bool,
+}
+
+impl Reports {
+    /// Whether it may send reports of either kind.
+    pub(crate) fn any(self) -> bool {
+        self.mouse || self.focus
+    }
 }
 
 /// What a client did in one step of decoding besides its actions.
@@ -250,7 +266,7 @@ impl Default for PrefixDecoder {
             typed: None,
             pending: None,
             replay: VecDeque::new(),
-            expects_mouse: false,
+            expects: Reports::default(),
             erase: None,
             undecided: Vec::new(),
             reported: false,
@@ -320,11 +336,11 @@ impl PrefixDecoder {
     /// paste that went quiet for [`PASTE_IDLE`] are over too. Its actions
     /// were typed when the bytes they came from arrived, not at `now`.
     ///
-    /// Every byte is decoded into keys, whatever `keys` say, once mouse
-    /// reports are expected ([`PrefixDecoder::expect_mouse`]), while the
-    /// client's terminal has an erase byte other than DEL
-    /// ([`PrefixDecoder::set_erase`]), and while anything but a live pane
-    /// takes them: that is then given only whole keys and whole characters,
+    /// Every byte is decoded into keys, whatever `keys` say, once mouse or
+    /// focus reports are expected ([`PrefixDecoder::expect_mouse`],
+    /// [`PrefixDecoder::expect_focus`]), while the client's terminal has an
+    /// erase byte other than DEL ([`PrefixDecoder::set_erase`]), and while
+    /// anything but a live pane takes them: that is then given only whole keys and whole characters,
     /// and never part of a paste, however the input is split across reads.
     pub(crate) fn decode_next(
         &mut self,
@@ -337,7 +353,7 @@ impl PrefixDecoder {
         self.set_taker(under.taker);
         self.take_next_base();
         let decodes_all = keys.decodes_all()
-            || self.expects_mouse
+            || self.expects.any()
             || self.erase.is_some()
             || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
@@ -482,7 +498,15 @@ impl PrefixDecoder {
     /// switch of table included: reports the terminal sent before it heard
     /// that it was to stop are still on their way, and must not be typed.
     pub(crate) fn expect_mouse(&mut self) {
-        self.expects_mouse = true;
+        self.expects.mouse = true;
+    }
+
+    /// Has every byte from now on decoded, and focus reports read as events,
+    /// also under a key table with `focus-events` off: the client's terminal
+    /// is being asked to report its focus. Nothing undoes it, for the reason
+    /// [`PrefixDecoder::expect_mouse`] gives.
+    pub(crate) fn expect_focus(&mut self) {
+        self.expects.focus = true;
     }
 
     /// Has `erase`, the erase character of the client's terminal, read as the
@@ -721,8 +745,8 @@ impl PrefixDecoder {
     /// whose rest is owed stays held, to be decoded as typed if the bracket
     /// does not complete by the deadline it had, which the reset keeps. Bytes
     /// to replay are kept too: they come after the key that asked for the
-    /// reset. A table that waited for the owed bytes is forgotten. Mouse
-    /// reports are still expected if they were, and a key that may yet be one
+    /// reset. A table that waited for the owed bytes is forgotten. Mouse and
+    /// focus reports are still expected if they were, and a key that may yet be one
     /// is then not forgotten but held for its rest, which would be typed
     /// without its start. The erase byte is kept: it is the terminal's.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
@@ -746,7 +770,7 @@ impl PrefixDecoder {
             next_base: self.next_base,
             partial_due: self.partial_due,
             replay: std::mem::take(&mut self.replay),
-            expects_mouse: self.expects_mouse,
+            expects: self.expects,
             erase: self.erase,
             undecided: std::mem::take(&mut self.undecided),
             paste_start: self.paste_start,
@@ -767,8 +791,8 @@ impl PrefixDecoder {
             .collect()
     }
 
-    /// Takes a sequence that stopped part way and may be a mouse report out
-    /// of the decoder, if reports are expected and it holds one: a decoder
+    /// Takes a sequence that stopped part way and may be a mouse or focus
+    /// report out of the decoder, if reports are expected and it holds one: a decoder
     /// that holds the sequence alone, as a key of the base table, without the
     /// prefix or repeat window it cut into. If it was typed after the prefix
     /// and turns out to be a key, it is swallowed.
@@ -778,7 +802,7 @@ impl PrefixDecoder {
             State::Csi { params, .. } => params.is_empty() || params.starts_with(b"<"),
             _ => false,
         };
-        (self.expects_mouse && may_be_report).then(|| {
+        (self.expects.any() && may_be_report).then(|| {
             let typed = self.typed.take();
             PrefixDecoder {
                 state: std::mem::take(&mut self.state),
@@ -802,7 +826,7 @@ impl PrefixDecoder {
     /// until they are decoded or forgotten.
     /// A key that asked for the switch has ended by now. A command from
     /// elsewhere may come while one is half typed: it is dropped, unless
-    /// [`PrefixDecoder::reset`] holds it as a possible mouse report, which
+    /// [`PrefixDecoder::reset`] holds it as a possible mouse or focus report, which
     /// then leaves `table` waiting as one typed after the switch does.
     pub(crate) fn switch_table(&mut self, table: TableId) {
         if matches!(self.state, State::Paste { .. }) {
@@ -1224,12 +1248,13 @@ impl PrefixDecoder {
             return;
         }
         if (0x40..=0x7E).contains(&byte) {
-            let reads_mouse = out.keys.mouse() || self.expects_mouse;
+            let reads_mouse = out.keys.mouse() || self.expects.mouse;
             if reads_mouse && params.first() == Some(&b'<') && matches!(byte, b'M' | b'm') {
                 self.mouse_report(&params, byte, meta, out);
                 return;
             }
-            if out.keys.focus_events() && params.is_empty() && matches!(byte, b'I' | b'O') {
+            let reads_focus = out.keys.focus_events() || self.expects.focus;
+            if reads_focus && params.is_empty() && matches!(byte, b'I' | b'O') {
                 let pending = self.end_report(meta, out);
                 self.resume(pending);
                 out.focus(byte == b'I');

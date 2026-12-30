@@ -389,7 +389,9 @@ pub(crate) struct KeyTable {
     /// Whether flummux acts on the mouse itself. Mouse reports are decoded
     /// while it does, and otherwise only by a decoder that expects them.
     mouse: bool,
-    /// Whether the host's focus reports are decoded and passed on.
+    /// Whether the host's focus reports are passed on to panes. They are
+    /// decoded while they are, and otherwise only by a decoder that expects
+    /// them.
     focus_events: bool,
     /// What the user should be told about the table.
     warnings: Vec<String>,
@@ -514,8 +516,8 @@ impl KeyTable {
 
     /// Whether every input byte must be decoded into keys, rather than only
     /// the prefix bytes looked for: true while the root table has a binding or
-    /// the mouse or focus events are on. A decoder that expects mouse
-    /// reports, or whose client's terminal has an erase byte other than DEL,
+    /// the mouse or focus events are on. A decoder that expects mouse or
+    /// focus reports, or whose client's terminal has an erase byte other than DEL,
     /// decodes every byte whatever this says.
     pub(crate) fn decodes_all(&self) -> bool {
         self.mouse

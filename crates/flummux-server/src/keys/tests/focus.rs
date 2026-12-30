@@ -1,5 +1,5 @@
-//! Focus reports: decoded while `focus-events` is on, forwarded as typed
-//! otherwise.
+//! Focus reports: decoded while `focus-events` is on or by a decoder that
+//! expects them, forwarded as typed otherwise.
 
 use super::*;
 use crate::testing::key_table;
@@ -35,6 +35,18 @@ fn focus_events_off_forwards_bytes_verbatim() {
         &[(Table::Root, "C-x", "next-window", false)],
     );
     assert_eq!(decoder.feed(b"\x1b[I", t0(), &rooted), [forward(b"\x1b[I")]);
+}
+
+#[test]
+fn a_decoder_that_expects_focus_reads_reports_with_the_option_off() {
+    let mut decoder = PrefixDecoder::default();
+    decoder.expect_focus();
+    let keys = KeyTable::defaults();
+    assert_eq!(decoder.feed(b"\x1b[", t0(), &keys), []);
+    let gained = [InputAction::Focus(true)];
+    assert_eq!(decoder.feed(b"I", t0(), &keys), gained);
+    decoder.reset();
+    assert_eq!(decoder.feed(b"\x1b[I", t0(), &keys), gained);
 }
 
 #[test]
