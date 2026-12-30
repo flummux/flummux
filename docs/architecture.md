@@ -827,10 +827,11 @@ between two reads. An answer cut into two reads within its first five bytes
 looks like the Escape key, so while an answer is awaited, until both have come
 and at most 5 s after asking, such a start is held for up to 500 ms, tmux's
 times. The cost is that on a terminal that never answers, a lone Escape in those
-5 s comes late, and a key typed before it is let go joins it. An answer that
-comes after those 5 s and is cut within its first five bytes has that start
-typed; the rest is swallowed if the next read begins with all that was missing
-of the five. Holding Escape for good would close that gap.
+5 s comes late, and a key typed before it is let go joins it. An answer cut
+within its first five bytes has that start typed if it comes after those 5 s, or
+if its rest takes longer than the 500 ms; the rest is swallowed if the next read
+begins with all that was missing of the five. Holding Escape for good would
+close that gap.
 
 ### Rendering: the server composes, the client paints
 

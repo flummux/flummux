@@ -1574,8 +1574,8 @@ on in the same way: the prefix is spent then, and what is typed next is typed
 as usual. Over a slow connection that splits an arrow key by more than
 `escape-time`, raise it.
 
-When you attach, and when you resize the terminal more than 30 seconds after
-that, flummux asks the terminal for its colours. Until the terminal has
+When you attach, and when you resize the terminal more than 30 seconds after it
+was last asked, flummux asks the terminal for its colours. Until the terminal has
 answered, for 5 seconds at most, a lone Escape is held for up to 500 ms whatever
 `escape-time` is, as in tmux, because it may be the start of the answer. A key
 you type in that time joins it: Escape, then `j`, is `M-j`. Most terminals answer
@@ -1735,7 +1735,7 @@ for at least 1 ms, as with `mouse`.
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh`. With an empty `default-command` a new pane runs it as a login shell, as tmux does: its argv[0] is `-` and the shell's file name (`-zsh`), so it reads your login files (`.zprofile`, `.bash_profile`, `.profile`) and gets the `PATH` a new terminal window gets. `ps` shows `-zsh`; window names and `#{pane_current_command}` still say `zsh`. A pane started with a command of its own is not a login shell |
 | `default-command` | Empty runs `default-shell` as a login shell (see `default-shell`); otherwise runs `default-shell -c <command>`, which is not a login shell. `default-command = "exec zsh"` gives a shell that is not a login shell |
-| `default-terminal` | `TERM` in panes; not empty. Whatever it names, flummux answers a program's secondary device attributes query (`CSI > c`) as tmux does, with `CSI > 84 ; 0 ; 0 c`, because it sits where tmux sits, so a program that picks its behaviour from that reply picks what it picks under tmux (programs that look for `$TMUX` or a tmux `TERM` do not see tmux). A program that asks for the name and version (XTVERSION, `CSI > q`) is told `flummux` and its version. One that asks for the foreground or background colour (`OSC 10 ; ?`, `OSC 11 ; ?`) is told that of the terminal of an attached client, the one that connected first of those whose terminal has told flummux that colour; with none it gets no answer |
+| `default-terminal` | `TERM` in panes; not empty. Whatever it names, flummux answers a program's secondary device attributes query (`CSI > c`) as tmux does, with `CSI > 84 ; 0 ; 0 c`, because it sits where tmux sits, so a program that picks its behaviour from that reply picks what it picks under tmux (programs that look for `$TMUX` or a tmux `TERM` do not see tmux). A program that asks for the name and version (XTVERSION, `CSI > q`) is told `flummux` and its version. One that asks for the foreground or background colour (`OSC 10 ; ?`, `OSC 11 ; ?`) is told that of the terminal of a client attached to its session, the one that connected first of those whose terminal has told flummux that colour; with none it gets no answer |
 | `pane-border-style`, `pane-active-border-style` | Styles, see below |
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
 | `pane-highlight-colour` | Border colour of a pane an agent created, steady for as long as the pane lives, and of a pane an agent is typing into, for 3 s |

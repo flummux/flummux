@@ -1012,8 +1012,8 @@ These are deliberately not built yet.
   restore its title (`CSI 22 t`, `CSI 23 t`).
 - A program cannot set its pane's foreground or background colour (OSC 10, 11),
   nor ask for the palette or the cursor's colour (OSC 4, 12). It can ask for the
-  foreground and background, but gets no answer while no client is attached or
-  before the client's terminal has told flummux its colours.
+  foreground and background, but gets no answer while no client is attached to
+  its session or before the client's terminal has told flummux its colours.
 - A program sets the shape of its cursor, but there is no `cursor-style`,
   `cursor-colour` or `prompt-cursor-style` option, and no cursor colour.
 - Panes do not get the environment of the client that creates or attaches to a
