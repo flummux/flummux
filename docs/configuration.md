@@ -1905,14 +1905,13 @@ and the mouse as if the message were not there.
 
 flummux can tell you, outside its own screen, that an agent waits for you or has
 finished. There are three ways, in any combination, and by default only the bell
-is on:
+is on. For example, to have WezTerm, foot or Ghostty show a desktop notification
+in place of the bell:
 
 ```toml
 [options.notifications]
 terminal = "osc777"
-command = ["notify-send", "--app-name=flummux"]
 bell = false
-when = "unfocused"
 ```
 
 - `terminal`: each attached client writes one escape sequence to its terminal,
