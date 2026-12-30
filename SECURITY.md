@@ -418,6 +418,8 @@ those in the config: flummux gives them to no shell, so an agent's words run
 nothing unless the configured program itself runs them. The title is always
 flummux's, and the text begins with the id flummux gave the agent, before
 anything the agent says. The command has the same limits of 10 s and 64 KiB of
-output, and its process group is killed with the server, but there is no limit on
-how many run at once. Other users of the machine may be able to see the arguments
-while it runs. See [Notifications](docs/configuration.md#notifications).
+output, and its process group is killed if it still runs when the server stops; a
+process it leaves running in the background, its output sent elsewhere, is not
+killed. There is no limit on how many run at once. Other users of the machine may
+be able to see the arguments while it runs. See
+[Notifications](docs/configuration.md#notifications).

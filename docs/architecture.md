@@ -1446,12 +1446,14 @@ notified of outside flummux (`state/notifications.rs`): an agent whose shown
 state becomes waiting, an agent outside any pane that begins to ask, and one that
 has finished. Finished comes from the report, not from the state of that name,
 which exists only while the pane is hidden: a person in another application with
-the agent's pane on their screen is the very one to tell. A notification goes to
-every attached client, as a bell and as `Notification { sequence, title, text }`,
-and once to the configured command, which is an `Effect` run by the status bar's
-job runner with a program and arguments in place of a shell line. The server
-sends plain text and the client writes the escape sequence, the same rule as for
-the clipboard: a server that wrote the bytes could write anything to a terminal.
+the agent's pane on their screen is the very one to tell. There are three ways
+out, each used only if its option turns it on: a bell to every attached client,
+`Notification { sequence, title, text }` to every attached client, and one run of
+the configured command. The run is an `Effect` for the status bar's job runner,
+with a program and arguments in place of a shell line. By default only the bell
+is on. The server sends plain text and the client writes the escape sequence, the
+same rule as for the clipboard: a server that wrote the bytes could write
+anything to a terminal.
 
 Under `when = "unfocused"` one client whose terminal has focus holds a
 notification back. The server knows that only from a focus report, so

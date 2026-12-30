@@ -210,8 +210,8 @@ async fn panes_reaped(panes: mpsc::Receiver<()>, deadline: Instant) {
 }
 
 /// Stops the runs of status and notification commands, waits until `deadline`
-/// at most for each one to have ended, its process group killed, and only then
-/// releases the server's name with `claim`. The runtime drops the tasks of a
+/// at most for each one to have ended, its process group killed, and then
+/// releases the server's name with `claim`, even if one has not ended by then. The runtime drops the tasks of a
 /// server that has stopped without waiting for them, so a run still going when
 /// the process exited would leave its group running. A run inherits `FLUMMUX`,
 /// so one still going once the name is free could reach the next server to

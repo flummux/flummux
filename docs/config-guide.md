@@ -671,7 +671,9 @@ With `mouse` and `focus-events` on, which also need decoding, an Escape is held
 for at least 1 ms so that reports split across two reads stay whole. Without
 them the same holds from when the first agent connects, because
 [notifications](configuration.md#notifications) then ask the terminal for its
-focus, unless `when = "always"` or all three ways to notify you are off.
+focus, unless `when = "always"` or all three ways to notify you are off. Once a
+client's terminal has been asked for reports, the hold lasts until that client
+detaches, even if you then change these options and reload.
 
 ## Letting agents do more
 
