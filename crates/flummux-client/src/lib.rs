@@ -7,6 +7,7 @@ mod clipboard;
 mod fold;
 mod frame_painter;
 mod host_colors;
+mod notification;
 mod paint;
 mod renderer;
 mod signals;

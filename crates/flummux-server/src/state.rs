@@ -14,6 +14,7 @@ use crate::command::{
 };
 use crate::floating::Boxes;
 use crate::format::UserValues;
+use crate::job::JobStart;
 use crate::keys::{PrefixDecoder, Taker};
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
@@ -81,6 +82,7 @@ mod layouts;
 mod mouse;
 mod naming;
 mod notices;
+mod notifications;
 mod options;
 mod output;
 mod panes;
@@ -162,6 +164,8 @@ pub(crate) enum Effect {
         /// How many entries were dropped from the history.
         dropped: u64,
     },
+    /// Run this notification command as a task. Nothing is reported back.
+    Notify(JobStart),
     /// Read the system's time zone on a blocking task for the view of what
     /// agents did on this client's screen, then report back with
     /// `StateMsg::ZoneRead`.
@@ -506,6 +510,7 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current {
                     mouse: MouseReport::Off,
+                    focus_events: false,
                 },
                 last_frame: None,
                 offsets: FrameOffsets::default(),
@@ -518,7 +523,7 @@ impl State {
                 grab: None,
                 clicks: None,
                 waiting_copy: None,
-                host_focused: true,
+                host_focused: None,
                 paste_taker: Taker::default(),
                 agent: None,
                 peer: None,

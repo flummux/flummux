@@ -106,13 +106,16 @@ impl State {
 
     /// Tells `client` which reporting modes its terminal should have on. If
     /// its outbox is full they are owed, and offered again on every render
-    /// pass until they fit. A client told to report the mouse has its input
-    /// decoded for mouse reports from then on.
+    /// pass until they fit. A client told to report the mouse or its focus
+    /// has its input decoded for those reports from then on. That a terminal
+    /// has focus is forgotten when it is told not to report it, since nothing
+    /// would say that it lost it; that it has none is kept.
     pub(crate) fn send_host_modes(&mut self, client: ClientId) {
         let mouse = self.host_mouse(client);
+        let focus_events = self.host_reports_focus();
         let msg = ServerMessage::HostModes {
             mouse,
-            focus_events: self.config.keys.focus_events(),
+            focus_events,
         };
         let Some(entry) = self.clients.get_mut(&client) else {
             tracing::debug!(%client, "host modes for an unknown client dropped");
@@ -127,7 +130,15 @@ impl State {
             if mouse != MouseReport::Off {
                 entry.keys.expect_mouse();
             }
-            HostModesSent::Current { mouse }
+            if focus_events {
+                entry.keys.expect_focus();
+            } else if entry.host_focused == Some(true) {
+                entry.host_focused = None;
+            }
+            HostModesSent::Current {
+                mouse,
+                focus_events,
+            }
         };
     }
 

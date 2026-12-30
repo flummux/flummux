@@ -10,7 +10,7 @@ mod name;
 mod paste;
 mod taker;
 
-pub(crate) use decode::{Activity, Decoded, MAX_PENDING, PrefixDecoder, Under};
+pub(crate) use decode::{Activity, Decoded, MAX_PENDING, PrefixDecoder, Reports, Under};
 pub(crate) use encode::encode_key;
 pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;
@@ -141,7 +141,8 @@ pub(crate) enum InputAction {
     /// terminal was asked to report the mouse.
     Mouse(MouseEvent),
     /// The host terminal gained (`true`) or lost focus, decoded while
-    /// `focus-events` is on.
+    /// `focus-events` is on or once the client's terminal was asked to report
+    /// its focus.
     Focus(bool),
 }
 

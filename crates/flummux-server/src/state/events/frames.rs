@@ -166,20 +166,25 @@ impl State {
     /// layout, then sends one round of frames to every client that needs one,
     /// after the host modes of every client that is owed them or that is
     /// attached and whose terminal is now to report another level of the
-    /// mouse.
+    /// mouse, or to start or stop reporting its focus.
     fn render_pass(&mut self) {
         self.deliver_bells();
         self.clear_shown_flags();
         self.settle_sizes();
         self.schedule_names();
         self.refresh_status();
+        let reports_focus = self.host_reports_focus();
         let owed: Vec<ClientId> = self
             .clients
             .iter()
             .filter(|&(&id, client)| match client.host_modes {
                 HostModesSent::Owed => true,
-                HostModesSent::Current { mouse } => {
-                    client.attached.is_some() && self.host_mouse(id) != mouse
+                HostModesSent::Current {
+                    mouse,
+                    focus_events,
+                } => {
+                    client.attached.is_some()
+                        && (focus_events != reports_focus || self.host_mouse(id) != mouse)
                 }
             })
             .map(|(&id, _)| id)

@@ -23,5 +23,7 @@ pub use schema::{
     MessageType, ModeKeys, Options, PromptOptions, PulseEffect, RemainOnExit, RippleDirection,
     SetClipboard, Status, StatusPosition,
 };
-pub use schema::{BellAction, VisualBell, WindowSize};
+pub use schema::{
+    BellAction, NotificationOptions, NotificationTerminal, NotificationWhen, VisualBell, WindowSize,
+};
 pub use source::ConfigSource;

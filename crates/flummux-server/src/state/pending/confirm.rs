@@ -16,7 +16,7 @@ use crate::floating::{
     Body, BoxSize, Content, Ending, Float, KeyRule, Layer, MAX_BODY_CHARS, Opener,
 };
 use crate::keys::{Key, KeyCode, Mods};
-use crate::model::{ClientId, PaneId};
+use crate::model::{AgentId, ClientId, PaneId};
 use crate::policy::Denied;
 use crate::state::State;
 use crate::state::agent_history::{AgentEvent, EntryResult};
@@ -170,7 +170,7 @@ fn unanswered<T>(
     (kept, Err(denial(kinds, reason)))
 }
 
-/// `kinds` by name, for the log.
+/// `kinds` by name.
 fn names(kinds: &[CommandKind]) -> String {
     let names: Vec<String> = kinds.iter().map(ToString::to_string).collect();
     names.join(", ")
@@ -194,13 +194,22 @@ fn log_ended(
 }
 
 impl State {
-    /// The origin pane of the agent of each confirmation that has not ended,
-    /// asked or waiting its turn.
-    pub(in crate::state) fn confirming_panes(&mut self) -> Vec<PaneId> {
+    /// The agent of each confirmation that has not ended, asked or waiting its
+    /// turn.
+    pub(in crate::state) fn confirming_agents(&mut self) -> Vec<Actor> {
         let confirmations = self.pending.each_mut::<Confirmation>();
         confirmations
-            .filter_map(|confirmation| confirmation.actor.origin_pane())
+            .map(|confirmation| confirmation.actor)
             .collect()
+    }
+
+    /// The kinds, by name, that the person is asked about in the first
+    /// confirmation of `agent` that has not ended.
+    pub(in crate::state) fn confirming_kinds(&mut self, agent: AgentId) -> Option<String> {
+        let mut confirmations = self.pending.each_mut::<Confirmation>();
+        confirmations
+            .find(|confirmation| confirmation.actor.agent() == Some(agent))
+            .map(|confirmation| names(&confirmation.kinds))
     }
 
     /// Holds `commands`, which `actor` asked for as request `ticket` and

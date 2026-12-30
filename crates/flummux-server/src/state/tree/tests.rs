@@ -390,10 +390,10 @@ fn mouse_under_the_tree_is_swallowed() {
 fn focus_reports_pass_through_the_tree() {
     let (mut h, _rx) = under_a_tree(config_from("[options]\nfocus-events = true\n"));
     h.input(1, b"\x1b[O");
-    assert!(!h.state.clients[&ClientId(1)].host_focused);
+    assert_eq!(h.state.clients[&ClientId(1)].host_focused, Some(false));
     assert_eq!(trees(&h), 1);
     h.input(1, b"\x1b[I");
-    assert!(h.state.clients[&ClientId(1)].host_focused);
+    assert_eq!(h.state.clients[&ClientId(1)].host_focused, Some(true));
     assert_eq!(trees(&h), 1);
     assert_eq!(selected(&mut h), 2);
 }

@@ -93,8 +93,9 @@ impl Scene {
     /// the fake is asked for is the agent's own.
     pub(super) async fn new(origin: Option<u32>) -> Scene {
         let rig = Rig::start();
-        let (person, first) = rig.create_with_pane().await;
+        let (mut person, first) = rig.create_with_pane().await;
         let agent = agent(&rig, 2, origin, 0).await;
+        assert_eq!(recv(&mut person).await, focus_asked());
         Scene {
             rig,
             person,
@@ -312,6 +313,7 @@ async fn agent_whose_outbox_is_full_when_its_reply_is_due_is_dropped() {
     let (mut person, _first) = rig.create_with_pane().await;
     let mut agent_rx = rig.connect(2, 1).await;
     rig.request(2, hello(Some(0), None)).await;
+    assert_eq!(recv(&mut person).await, focus_asked());
     let release = rig.hold_next_spawn();
     rig.request(2, split(5, None, false)).await;
     rig.settle().await;

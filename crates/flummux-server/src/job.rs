@@ -1,6 +1,7 @@
-//! Running one `#(command)` of a status format: `/bin/sh -c` in its own
-//! process group, with its output and its time bounded, keeping only the
-//! last line it printed.
+//! Running one command: a `#(command)` of a status format with `/bin/sh -c`,
+//! or a program with its arguments. It runs in its own process group, with
+//! its output and its time bounded, and only the last line it printed is
+//! kept.
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -21,8 +22,12 @@ use crate::start_dir;
 /// What to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JobStart {
-    /// The command, as `/bin/sh -c` takes it.
+    /// The command: a line for `/bin/sh -c`, or with `args` the program to
+    /// run.
     pub(crate) command: String,
+    /// The arguments of the program, which no shell reads. They are never
+    /// logged, since they can hold what an agent asks.
+    pub(crate) args: Option<Vec<String>>,
     /// The directory to run it in: when it cannot be used, or is `None`,
     /// `home`, then `/`.
     pub(crate) dir: Option<PathBuf>,
@@ -45,7 +50,7 @@ pub(crate) struct JobLimits {
 }
 
 impl JobLimits {
-    /// The limits of a status command: 10 seconds, 64 KiB read, 1024 bytes
+    /// The limits of every command: 10 seconds, 64 KiB read, 1024 bytes
     /// kept.
     pub(crate) const DEFAULT: JobLimits = JobLimits {
         timeout: Duration::from_secs(10),
@@ -54,13 +59,13 @@ impl JobLimits {
     };
 }
 
-/// Ends every status run made with one of its [`Runs`]: each one still
+/// Ends every run made with one of its [`Runs`]: each one still
 /// going is dropped, which kills its process group.
 #[derive(Debug)]
 pub(crate) struct RunsStop(watch::Sender<()>);
 
-/// What status runs watch to know when to stop. Each run holds a clone
-/// until it has ended, its process group killed if it had to be.
+/// What runs watch to know when to stop. Each run holds a clone until it
+/// has ended, its process group killed if it had to be.
 #[derive(Debug, Clone)]
 pub(crate) struct Runs(watch::Receiver<()>);
 
@@ -87,7 +92,7 @@ impl Runs {
     /// [`run_job`] of `start` within `limits`, or [`Stopped`] once the run
     /// is dropped, its group killed, if the [`RunsStop`] stops it or is
     /// dropped first. A run stopped before it is first polled never spawns
-    /// its shell.
+    /// its command.
     pub(crate) async fn run(
         mut self,
         start: JobStart,
@@ -103,10 +108,10 @@ impl Runs {
 
 /// Runs `start` within `limits` and gives the last line it printed, or
 /// `None` when it printed none or could not be started. When the read stops
-/// short of end of file, or the shell has not exited by the deadline, its
-/// process group is killed; the shell is always reaped. A run dropped before
-/// it has reaped its shell, as when the server stops, has its process group
-/// killed too.
+/// short of end of file, or the command has not exited by the deadline, its
+/// process group is killed; the group's leader is always reaped. A run
+/// dropped before it has reaped the leader, as when the server stops, has its
+/// process group killed too.
 ///
 /// The command gets the server's environment without a [`PANE_VAR`] the
 /// server inherited, which would name a pane of another server, and `PWD`
@@ -119,14 +124,21 @@ pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String
     let dir = match spawn_blocking(move || usable_dir(dir, home)).await {
         Ok(dir) => dir,
         Err(err) => {
-            tracing::warn!(command = %start.command, %err, "cannot find a status command's directory");
+            tracing::warn!(command = %start.command, %err, "cannot find a command's directory");
             return None;
         }
     };
     let deadline = Instant::now() + limits.timeout;
-    let spawned = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(&start.command)
+    let mut command = if let Some(args) = &start.args {
+        let mut program = Command::new(&start.command);
+        program.args(args);
+        program
+    } else {
+        let mut shell = Command::new("/bin/sh");
+        shell.arg("-c").arg(&start.command);
+        shell
+    };
+    let spawned = command
         .env_remove(PANE_VAR)
         .envs(start.env)
         .current_dir(&dir)
@@ -140,7 +152,7 @@ pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String
     let mut child = match spawned {
         Ok(child) => child,
         Err(err) => {
-            tracing::warn!(command = %start.command, %err, "cannot run a status command");
+            tracing::warn!(command = %start.command, %err, "cannot run a command");
             return None;
         }
     };
@@ -153,7 +165,7 @@ pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String
         kill_group(&mut child);
     }
     if let Err(err) = child.wait().await {
-        tracing::warn!(command = %start.command, %err, "cannot reap a status command");
+        tracing::warn!(command = %start.command, %err, "cannot reap a command");
     }
     guard.0 = None;
     last_line(&read, at_end, limits.kept)
@@ -170,7 +182,7 @@ async fn read_bounded(mut stdout: ChildStdout, bound: usize, deadline: Instant) 
             Ok(Ok(0)) => return (read, true),
             Ok(Ok(n)) => read.extend_from_slice(&chunk[..n]),
             Ok(Err(err)) => {
-                tracing::debug!(%err, "cannot read a status command's output");
+                tracing::debug!(%err, "cannot read a command's output");
                 break;
             }
             Err(_) => break,
@@ -205,9 +217,9 @@ fn kill_group(child: &mut Child) {
         return;
     };
     if !kill_led_group(leader) {
-        tracing::warn!("killing a status command's leader instead");
+        tracing::warn!("killing a command's leader instead");
         if let Err(err) = child.start_kill() {
-            tracing::warn!(%err, "cannot kill a status command");
+            tracing::warn!(%err, "cannot kill a command");
         }
     }
 }
@@ -218,7 +230,7 @@ fn kill_led_group(leader: Pid) -> bool {
     match kill_process_group(leader, Signal::KILL) {
         Ok(()) | Err(Errno::SRCH) => true,
         Err(err) => {
-            tracing::warn!(%err, "cannot kill a status command's group");
+            tracing::warn!(%err, "cannot kill a command's group");
             false
         }
     }
@@ -226,7 +238,7 @@ fn kill_led_group(leader: Pid) -> bool {
 
 /// The leader of a run's process group until the run has reaped it. A run
 /// dropped before then kills the group on the way out: dropping its
-/// [`Child`] would kill the shell alone, and the rest of the group would
+/// [`Child`] would kill the leader alone, and the rest of the group would
 /// outlive the run.
 struct GroupGuard(Option<Pid>);
 
@@ -275,6 +287,7 @@ mod tests {
     fn job(command: &str) -> JobStart {
         JobStart {
             command: command.to_owned(),
+            args: None,
             dir: None,
             home: None,
             env: Vec::new(),
@@ -311,6 +324,39 @@ mod tests {
     #[tokio::test]
     async fn nothing_printed_is_none() {
         assert_eq!(run("true").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_program_gets_its_arguments_as_they_are() {
+        let args = ["%s|", "$(echo a)", "; exit 1", "-n"].map(str::to_owned);
+        let start = JobStart {
+            args: Some(args.to_vec()),
+            ..job("printf")
+        };
+        let printed = run_job(start, JobLimits::DEFAULT).await;
+        assert_eq!(printed.as_deref(), Some("$(echo a)|; exit 1|-n|"));
+    }
+
+    #[tokio::test]
+    async fn a_program_that_is_not_there_prints_nothing() {
+        let start = JobStart {
+            args: Some(vec![]),
+            ..job("/no/such/program")
+        };
+        assert_eq!(run_job(start, JobLimits::DEFAULT).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_program_past_its_time_is_killed() {
+        let start = JobStart {
+            args: Some(vec!["60".to_owned()]),
+            ..job("sleep")
+        };
+        let limits = JobLimits {
+            timeout: Duration::from_millis(100),
+            ..JobLimits::DEFAULT
+        };
+        assert_eq!(timeout(GUARD, run_job(start, limits)).await, Ok(None));
     }
 
     #[test]

@@ -48,7 +48,7 @@ impl State {
     /// Rings the host terminal's bell of `client`. A client whose outbox is
     /// full misses it, quietly: a program ringing in a loop would otherwise
     /// log on every render.
-    fn ring_client(&self, client: ClientId) {
+    pub(super) fn ring_client(&self, client: ClientId) {
         let Some(entry) = self.clients.get(&client) else {
             return;
         };

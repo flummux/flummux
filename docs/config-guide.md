@@ -668,7 +668,12 @@ Asking a client's terminal for mouse reports turns it on too, for that client
 until it detaches: `mouse = true` does that, and so does a program in the active
 pane that asks for the mouse.
 With `mouse` and `focus-events` on, which also need decoding, an Escape is held
-for at least 1 ms so that reports split across two reads stay whole.
+for at least 1 ms so that reports split across two reads stay whole. Without
+them the same holds from when the first agent connects, because
+[notifications](configuration.md#notifications) then ask the terminal for its
+focus, unless `when = "always"` or all three ways to notify you are off. Once a
+client's terminal has been asked for reports, the hold lasts until that client
+detaches, even if you then change these options and reload.
 
 ## Letting agents do more
 
@@ -786,6 +791,50 @@ Prompts come one at a time. flummux checks the action again when it runs, so a
 pane that has closed or a policy you have reloaded can still refuse it. A
 paste never answers a prompt. The agent is told only that you refused, did not
 answer, or could not be asked.
+
+### Tell me when an agent needs me
+
+When an agent waits for you or has finished, your terminal rings its bell, unless
+the terminal of an attached client has said that it has focus. Many say so only
+when it next changes, so the first bell can ring while you look. For a desktop
+notification too, choose the sequence your terminal supports:
+
+```toml
+[options.notifications]
+terminal = "osc777"   # WezTerm, foot, Ghostty; "osc9" for iTerm2, "osc99" for kitty
+```
+
+Alacritty supports none of them, so have flummux run a command instead. On macOS:
+
+```toml
+[options.notifications]
+command = [
+  "osascript",
+  "-e", "on run argv",
+  "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+  "-e", "end run",
+]
+```
+
+On Linux:
+
+```toml
+[options.notifications]
+command = ["notify-send", "--app-name=flummux"]
+```
+
+flummux adds the title and the text as two more arguments. `notify-send` needs
+the session bus of your desktop, so the flummux server must have been started
+from the desktop session. Some notification daemons read markup in the text,
+which can hold an agent's words.
+
+The command runs where the flummux server runs. Over SSH that is the remote
+machine, and only the bell or a sequence reaches your desktop.
+
+Add `bell = false` for silence, and `when = "always"` to be told also while you
+look at flummux. An agent says that it works, waits or has finished with
+`report-state`, so one that never calls it notifies you only of its questions and
+confirmations. The [reference](configuration.md#notifications) has the rest.
 
 ### Why `config.reload` can only be requested
 
@@ -981,6 +1030,10 @@ These are deliberately not built yet.
   search is plain text: no regular expressions, no incremental search (`C-s`
   and `C-r` ask for the whole text first), no search for the word under the
   cursor (`*`, `#`) and no count of matches.
+- A [notification command](configuration.md#notifications) runs on the machine
+  where the flummux server runs. Over SSH `osascript` or `notify-send` does not
+  reach your own desktop; the bell or a sequence does, if your terminal supports
+  it.
 - The status bar has one row; `status-justify`, the `*-style` options but
   `status-style`, and the bell and activity flags
   are not built.

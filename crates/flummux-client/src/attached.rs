@@ -309,6 +309,11 @@ fn handle_server(
         ServerMessage::SetClipboard { text } => renderer.clipboard(text),
         ServerMessage::Title { title } => renderer.title(title),
         ServerMessage::Bell => renderer.bell(),
+        ServerMessage::Notification {
+            sequence,
+            title,
+            text,
+        } => renderer.notification(sequence, &title, &text),
         // After attaching, an error does not end the attachment by itself;
         // it is kept only to explain a session that ends right after it (a
         // first pane that failed to start). Key-press failures, refused
@@ -485,7 +490,7 @@ mod tests {
     use crate::renderer::test_terminal::{Probe, TestTerminal};
     use flummux_protocol::{
         Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, HostColors, MouseReport,
-        TermModes, read_message, write_message,
+        NotificationSequence, TermModes, read_message, write_message,
     };
     use std::future::Future;
     use std::pin::Pin;
@@ -1402,6 +1407,18 @@ mod tests {
         let written = run.out.find("\x1b]52;c;aGk=\x07");
         assert!(written.is_some(), "{:?}", run.out);
         assert!(written < run.out.find("hi"), "{:?}", run.out);
+    }
+
+    #[tokio::test]
+    async fn a_notification_from_the_server_reaches_the_host() {
+        let notification = ServerMessage::Notification {
+            sequence: NotificationSequence::Osc777,
+            title: "t".into(),
+            text: "hi".into(),
+        };
+        let run = drive_painted(vec![notification], vec![detach()]).await;
+        let written = "\x1b]777;notify;t;hi\x1b\\";
+        assert_eq!(run.out.matches(written).count(), 1, "{:?}", run.out);
     }
 
     #[tokio::test]

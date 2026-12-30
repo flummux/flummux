@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use flummux_config::{
     BellAction, BoxPosition, Config, ConfigError, MessageOptions, MessageType, ModeKeys,
-    PromptOptions, RemainOnExit, SetClipboard, VisualBell,
+    NotificationOptions, PromptOptions, RemainOnExit, SetClipboard, VisualBell,
 };
 use flummux_protocol::Color;
 
@@ -211,6 +211,8 @@ pub struct ServerConfig {
     pub(crate) message: MessageSettings,
     /// How the boxes that ask the person something are shown.
     pub(crate) prompt: PromptOptions,
+    /// How the person is told that an agent waits for them or has finished.
+    pub(crate) notifications: NotificationOptions,
     /// The user options formats read.
     pub(crate) user_options: UserOptions,
     /// How paste buffers are kept and who may set the host clipboard.
@@ -280,6 +282,7 @@ impl ServerConfig {
             main_pane: main_pane(options)?,
             message: message_settings(options.message),
             prompt: options.prompt,
+            notifications: notification_options(options)?,
             buffers: buffer_options(options)?,
             naming: naming_options(options, &user_options, &mut reading)?,
             bells: Bells {
@@ -364,6 +367,20 @@ fn buffer_options(options: &flummux_config::Options) -> Result<BufferOptions, Se
         limit: usize::try_from(options.buffer_limit).unwrap_or(usize::MAX),
         clipboard: options.set_clipboard,
     })
+}
+
+/// The notification options, whose command must name a program if it is set.
+fn notification_options(
+    options: &flummux_config::Options,
+) -> Result<NotificationOptions, SettingsError> {
+    let notifications = &options.notifications;
+    if notifications.command.first().is_some_and(String::is_empty) {
+        return Err(SettingsError::option(
+            "notifications.command",
+            "must start with a program",
+        ));
+    }
+    Ok(notifications.clone())
 }
 
 /// The variables `set-titles-string` refuses, each with the reason. Both are
@@ -995,6 +1012,18 @@ mod tests {
             let config = resolve_with(|o| o.buffer_limit = good).unwrap();
             assert_eq!(config.buffers.limit, usize::try_from(good).unwrap());
         }
+    }
+
+    #[test]
+    fn a_notification_command_without_a_program_is_rejected() {
+        let set = |command: &[&str]| {
+            let command = command.iter().map(|&arg| arg.to_owned()).collect();
+            resolve_with(|o| o.notifications.command = command)
+        };
+        let err = set(&["", "x"]).unwrap_err().to_string();
+        assert!(err.contains("notifications.command"), "{err}");
+        assert!(err.contains("must start with a program"), "{err}");
+        assert!(set(&["x", ""]).is_ok());
     }
 
     #[test]

@@ -20,6 +20,7 @@ async fn ticker_runs_only_while_animating() {
     assert!(!rig.animating.has_changed().unwrap());
 
     let _agent = agent(&rig, 2, Some(0), 0).await;
+    assert_eq!(recv(&mut rx).await, focus_asked());
     rig.request(2, split(1, None, false)).await;
     border_drawn(&mut rx).await;
     assert!(rig.animating.has_changed().unwrap());

@@ -43,13 +43,13 @@ impl State {
     }
 
     /// The active pane of the active window of each session that has an
-    /// attached client whose terminal has focus, with the client that connected
-    /// last (the highest [`ClientId`]).
+    /// attached client whose terminal has focus or has not said, with the
+    /// client that connected last (the highest [`ClientId`]).
     fn focused_panes(&self) -> Focused {
         let mut clients: Vec<_> = self
             .clients
             .iter()
-            .filter(|(_, entry)| entry.host_focused)
+            .filter(|(_, entry)| entry.host_focused != Some(false))
             .filter_map(|(&id, entry)| Some((id, entry.attached?)))
             .collect();
         clients.sort_unstable();
@@ -62,11 +62,14 @@ impl State {
             .collect()
     }
 
-    /// Records that the terminal of `client` gained or lost focus.
+    /// Records that the terminal of `client` gained or lost focus. A gain
+    /// that arrives once terminals are no longer asked leaves the focus
+    /// unknown, since nothing would say that it was lost again.
     pub(crate) fn host_focus(&mut self, client: ClientId, gained: bool) {
+        let known = !gained || self.host_reports_focus();
         self.tracking_focus(|state| {
             if let Some(entry) = state.clients.get_mut(&client) {
-                entry.host_focused = gained;
+                entry.host_focused = known.then_some(gained);
             }
         });
     }
@@ -157,6 +160,12 @@ mod tests {
             assert_eq!(self.typed(0), [OUT.to_vec()]);
         }
 
+        /// Client 1's terminal gains focus, and `%0` is told.
+        fn regain_host_focus(&mut self) {
+            self.state.host_focus(CLIENT, true);
+            assert_eq!(self.typed(0), [IN.to_vec()]);
+        }
+
         fn select(&mut self, pane: crate::model::PaneId) {
             let select = Command::SelectPane {
                 window: WindowId(0),
@@ -172,8 +181,7 @@ mod tests {
         let (mut h, _rx) = viewing(true);
         h.state.pane_output(P0, WANTS_FOCUS);
         h.lose_host_focus();
-        h.state.host_focus(CLIENT, true);
-        assert_eq!(h.typed(0), [IN.to_vec()]);
+        h.regain_host_focus();
         assert_eq!(h.typed(1), nothing());
     }
 
@@ -262,6 +270,17 @@ mod tests {
         assert_eq!((h.typed(0), h.typed(1)), (nothing(), nothing()));
         h.state.host_focus(CLIENT, true);
         assert_eq!((h.typed(0), h.typed(1)), (nothing(), vec![IN.to_vec()]));
+    }
+
+    #[test]
+    fn focus_lost_before_the_option_was_off_for_a_while_is_told_when_it_returns() {
+        let (mut h, _rx) = viewing_with_both_wanting_focus();
+        h.lose_host_focus();
+        for on in [false, true] {
+            let toml = format!("[options]\nfocus-events = {on}\n");
+            h.state.apply_config(crate::testing::config_from(&toml));
+        }
+        h.regain_host_focus();
     }
 
     #[test]

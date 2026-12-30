@@ -4,6 +4,7 @@
 mod agent_state;
 mod gap;
 mod history;
+mod notifications;
 mod outlive;
 mod summary;
 mod visible;

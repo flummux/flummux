@@ -43,6 +43,9 @@ pub(crate) struct PaneAgent {
     /// Whether it went from working or waiting to idle and the person has not
     /// seen the pane since.
     unseen: bool,
+    /// Whether it went from working or waiting to idle and
+    /// [`PaneAgent::take_finish`] has not said so yet.
+    finishing: bool,
     /// The state shown, as [`PaneAgent::settle`] last worked it out.
     shown: AgentState,
     /// When `shown` last changed, in Unix seconds.
@@ -56,6 +59,7 @@ impl PaneAgent {
             label: String::new(),
             reported: None,
             unseen: false,
+            finishing: false,
             shown: AgentState::Unknown,
             since: now,
         }
@@ -64,12 +68,12 @@ impl PaneAgent {
     /// Notes that it reported `state`. What is shown follows at the next
     /// [`PaneAgent::settle`].
     pub(crate) fn report(&mut self, state: ReportedState) {
-        self.unseen = match state {
+        (self.unseen, self.finishing) = match state {
             ReportedState::Idle => match self.reported {
-                Some(ReportedState::Working | ReportedState::Waiting) => true,
-                Some(ReportedState::Idle) | None => self.unseen,
+                Some(ReportedState::Working | ReportedState::Waiting) => (true, true),
+                Some(ReportedState::Idle) | None => (self.unseen, self.finishing),
             },
-            ReportedState::Working | ReportedState::Waiting => false,
+            ReportedState::Working | ReportedState::Waiting => (false, false),
         };
         self.reported = Some(state);
     }
@@ -95,6 +99,15 @@ impl PaneAgent {
         let before = (self.shown, now.saturating_sub(self.since));
         (self.shown, self.since) = (shown, now);
         Some(before)
+    }
+
+    /// Whether it has finished since the last call: it went from working or
+    /// waiting to idle, whether or not the person has the pane on show. While
+    /// it is shown as waiting, for a question or a confirmation still open, it
+    /// has not yet.
+    pub(crate) fn take_finish(&mut self) -> bool {
+        matches!(self.shown, AgentState::Finished | AgentState::Idle)
+            && std::mem::take(&mut self.finishing)
     }
 
     /// The state shown.

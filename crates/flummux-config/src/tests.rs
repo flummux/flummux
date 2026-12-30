@@ -8,7 +8,9 @@ use crate::{
     PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition, Table, load,
     parse,
 };
-use crate::{BellAction, VisualBell, WindowSize};
+use crate::{
+    BellAction, NotificationOptions, NotificationTerminal, NotificationWhen, VisualBell, WindowSize,
+};
 
 #[test]
 fn empty_file_is_the_defaults() {
@@ -208,6 +210,50 @@ fn display_time_outside_the_message_table_is_refused_by_name() {
         message.contains("unknown field `display-time`"),
         "{message}"
     );
+}
+
+#[test]
+fn notifications_ring_the_bell_alone_by_default() {
+    let defaults = NotificationOptions {
+        terminal: NotificationTerminal::Off,
+        command: Vec::new(),
+        bell: true,
+        when: NotificationWhen::Unfocused,
+    };
+    assert_eq!(Options::default().notifications, defaults);
+    let empty = parse("[options.notifications]").expect("parses").options;
+    assert_eq!(empty.notifications, defaults);
+}
+
+#[test]
+fn notification_options_parse() {
+    let terminals = [
+        ("off", NotificationTerminal::Off),
+        ("osc9", NotificationTerminal::Osc9),
+        ("osc99", NotificationTerminal::Osc99),
+        ("osc777", NotificationTerminal::Osc777),
+    ];
+    assert_parses_words("notifications.terminal", &terminals, |options| {
+        options.notifications.terminal
+    });
+    let whens = [
+        ("unfocused", NotificationWhen::Unfocused),
+        ("always", NotificationWhen::Always),
+    ];
+    assert_parses_words("notifications.when", &whens, |options| {
+        options.notifications.when
+    });
+    let set = "[options.notifications]\ncommand = [\"notify-send\", \"-u\"]\nbell = false";
+    let set = parse(set).expect("parses").options.notifications;
+    assert_eq!(set.command, ["notify-send", "-u"]);
+    assert!(!set.bell);
+}
+
+#[test]
+fn an_unknown_notification_option_is_an_error() {
+    let err = parse("[options.notifications]\nsound = true").expect_err("rejected");
+    let message = err.to_string();
+    assert!(message.contains("unknown field `sound`"), "{message}");
 }
 
 #[test]

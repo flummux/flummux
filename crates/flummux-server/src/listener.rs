@@ -38,11 +38,11 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to pause after a failed `accept`.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 /// How long a stopping server waits, all told, for its connections to write
-/// their last messages, its panes' processes to be reaped and its status
-/// commands to be stopped. The waits run together against it. Bounded so a
-/// stuck peer or a process that cannot be killed cannot keep a dead server
-/// alive; longer than [`TEARDOWN_GRACE`], so a pane that ignores the hang-up
-/// is still killed in time.
+/// their last messages, its panes' processes to be reaped and its status and
+/// notification commands to be stopped. The waits run together against it.
+/// Bounded so a stuck peer or a process that cannot be killed cannot keep a
+/// dead server alive; longer than [`TEARDOWN_GRACE`], so a pane that ignores
+/// the hang-up is still killed in time.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const _: () = assert!(TEARDOWN_GRACE.as_millis() < SHUTDOWN_TIMEOUT.as_millis());
 
@@ -105,9 +105,10 @@ pub enum ServeError {
 }
 
 /// Runs a server on `opts.paths` until no sessions or clients remain, until
-/// SIGTERM or SIGINT, or until a kill-server. SIGHUP is ignored. Before returning it waits, for
-/// at most 2 s in all, for its clients to be told, its panes' processes to
-/// be reaped and its status commands' process groups to be killed.
+/// SIGTERM or SIGINT, or until a kill-server. SIGHUP is ignored. Before
+/// returning it waits, for at most 2 s in all, for its clients to be told, its
+/// panes' processes to be reaped and the process groups of its status and
+/// notification commands to be killed.
 ///
 /// Only one server runs per set of paths: the lock file decides which, and
 /// only its holder touches the socket. With `opts.starter_on_stdin`, the
@@ -208,15 +209,16 @@ async fn panes_reaped(panes: mpsc::Receiver<()>, deadline: Instant) {
     }
 }
 
-/// Stops the status runs, waits until `deadline` at most for each one to
-/// have ended, its process group killed, and only then releases the server's
-/// name with `claim`. The runtime drops the tasks of a server that has
-/// stopped without waiting for them, so a run still going when the process
-/// exited would leave its group running. A run inherits `FLUMMUX`, so one
-/// still going once the name is free could reach the next server to take it.
+/// Stops the runs of status and notification commands, waits until `deadline`
+/// at most for each one to have ended, its process group killed, and then
+/// releases the server's name with `claim`, even if one has not ended by then. The runtime drops the tasks of a
+/// server that has stopped without waiting for them, so a run still going when
+/// the process exited would leave its group running. A run inherits `FLUMMUX`,
+/// so one still going once the name is free could reach the next server to
+/// take it.
 async fn release_after_status_runs(stop: RunsStop, claim: Claim, deadline: Instant) {
     if !stop.stop_by(deadline).await {
-        tracing::warn!("status commands still running after the shutdown grace period");
+        tracing::warn!("commands still running after the shutdown grace period");
     }
     drop(claim);
 }
@@ -956,7 +958,7 @@ mod tests {
         assert_eq!(start.elapsed(), SHUTDOWN_TIMEOUT);
     }
 
-    /// A claim on a socket file being released after the status runs, as a
+    /// A claim on a socket file being released after the runs, as a
     /// stopping server does, in a task started now with the shutdown bound.
     /// Gives the file's directory, its path, a run still going, the release
     /// and when it started.

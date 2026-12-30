@@ -30,14 +30,16 @@ pub use flummux_types::{
 };
 pub use frame::{CellRun, FrameUpdate, TermModes};
 pub use handshake::{HandshakeError, client_handshake, server_handshake};
-pub use message::{ClientMessage, DetachReason, HostTerminal, NewSession, ServerMessage};
+pub use message::{
+    ClientMessage, DetachReason, HostTerminal, NewSession, NotificationSequence, ServerMessage,
+};
 pub use socket::{
     DEFAULT_SOCKET_NAME, SERVER_VAR, SocketError, SocketPaths, ensure_private_dir, from_env,
     resolve, server_var, socket_from_var,
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 28;
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

@@ -81,13 +81,13 @@ impl Scene {
     }
 
     /// Sets the scene under the config `toml`, with agents started in `%0`.
-    fn configured(toml: &str) -> Scene {
+    pub(super) fn configured(toml: &str) -> Scene {
         Scene::started(toml, Some(0))
     }
 
     /// Sets the scene under the config `toml`, with agents started in
     /// `origin`.
-    fn started(toml: &str, origin: Option<u32>) -> Scene {
+    pub(super) fn started(toml: &str, origin: Option<u32>) -> Scene {
         let mut wire = Wire::connect(config_from(toml), INPUT_BACKLOG, 4);
         wire.run_in_every_pane("zsh");
         wire.request(PERSON, session("w", true));

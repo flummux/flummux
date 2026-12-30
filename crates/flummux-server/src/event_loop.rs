@@ -209,7 +209,7 @@ pub(crate) enum Flow {
 /// the inbox, since those clients are about to appear in the state.
 ///
 /// `outlet` is where the results of [`Effect`](crate::state::Effect)s are
-/// posted, and what the status runs they start watch to know when to stop.
+/// posted, and what the commands they run watch to know when to stop.
 ///
 /// Messages are handled in batches: the first one that arrives, then those
 /// already queued behind it, until a frame is due or a deadline is (see
