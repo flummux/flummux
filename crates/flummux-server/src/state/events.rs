@@ -107,8 +107,9 @@ impl State {
     /// Tells `client` which reporting modes its terminal should have on. If
     /// its outbox is full they are owed, and offered again on every render
     /// pass until they fit. A client told to report the mouse or its focus
-    /// has its input decoded for those reports from then on. What is known of
-    /// the focus of one told not to report it is forgotten.
+    /// has its input decoded for those reports from then on. That a terminal
+    /// has focus is forgotten when it is told not to report it, since nothing
+    /// would say that it lost it; that it has none is kept.
     pub(crate) fn send_host_modes(&mut self, client: ClientId) {
         let mouse = self.host_mouse(client);
         let focus_events = self.host_reports_focus();
@@ -131,7 +132,7 @@ impl State {
             }
             if focus_events {
                 entry.keys.expect_focus();
-            } else {
+            } else if entry.host_focused == Some(true) {
                 entry.host_focused = None;
             }
             HostModesSent::Current {

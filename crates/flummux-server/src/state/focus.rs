@@ -265,6 +265,18 @@ mod tests {
     }
 
     #[test]
+    fn focus_lost_before_the_option_was_off_for_a_while_is_told_when_it_returns() {
+        let (mut h, _rx) = viewing_with_both_wanting_focus();
+        h.lose_host_focus();
+        for on in [false, true] {
+            let toml = format!("[options]\nfocus-events = {on}\n");
+            h.state.apply_config(crate::testing::config_from(&toml));
+        }
+        h.state.host_focus(CLIENT, true);
+        assert_eq!(h.typed(0), [IN.to_vec()]);
+    }
+
+    #[test]
     fn attach_sends_focus_in_and_detach_focus_out() {
         let (mut h, _rx) = detached();
         h.attach(1, Some("a")).unwrap();

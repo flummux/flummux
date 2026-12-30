@@ -979,8 +979,9 @@ pub(crate) struct ClientEntry {
     pub(crate) clicks: Option<Clicks>,
     /// Its double or triple click's copy, while it waits.
     pub(crate) waiting_copy: Option<WaitingCopy>,
-    /// Whether its terminal has focus, or `None` while it has not said: since
-    /// it was attached, or since it was last told not to report it.
+    /// Whether its terminal has focus, as it last said, or `None` while that
+    /// is not known: it has not said since it was attached, or it had focus
+    /// when it was told not to report it any more.
     pub(crate) host_focused: Option<bool>,
     /// What took its keys when the paste in progress began, which takes all
     /// of that paste, whatever comes or goes meanwhile.
