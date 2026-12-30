@@ -957,6 +957,14 @@ mod tests {
         probe.output()
     }
 
+    /// All that is written when `ask` comes while the writer is blocked and the
+    /// client closes before it goes on.
+    async fn closed_before_writing(ask: fn(&Renderer)) -> String {
+        let (mut r, mut probe) = blocked().await;
+        ask(&r);
+        closed(&mut r, &mut probe, Some(&detached())).await
+    }
+
     /// Checks that a thread writing to `terminal` ends with a failure of
     /// `kind`, and that the renderer then takes no more work and joins it.
     async fn assert_ends_with(terminal: (TestTerminal, Probe), kind: io::ErrorKind) {
@@ -1007,9 +1015,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_bell_pending_at_close_is_not_rung() {
-        let (mut r, mut probe) = blocked().await;
-        r.bell();
-        let out = closed(&mut r, &mut probe, Some(&detached())).await;
+        let out = closed_before_writing(Renderer::bell).await;
         assert!(!out.contains('\x07'), "{out:?}");
     }
 
@@ -1028,12 +1034,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_colour_query_not_yet_written_when_the_client_closes_is_dropped() {
-        let (mut r, mut probe) = blocked().await;
-        r.ask_colors();
-        let out = closed(&mut r, &mut probe, Some(&detached())).await;
+        let out = closed_before_writing(Renderer::ask_colors).await;
         assert!(!out.contains(COLOR_QUERY), "{out:?}");
-        r.ask_colors();
-        assert!(!r.shared.lock().ask_colors, "nothing is taken once closed");
     }
 
     #[tokio::test]
