@@ -85,7 +85,7 @@ TOML. Names are exact.
 | `prefix` | string | `"C-b"` | a one-byte key |
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
-| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane (after the prefix, after `switch-client -T` and in copy mode it is swallowed); either is held at least 1, even at `0`; at most 10000 |
+| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane (after the prefix, after `switch-client -T` and in copy mode it is swallowed); either is held at least 1, even at `0`; at most 10000; just after attaching, and after a resize more than 30 s later, a lone Escape is held up to 500 ms whatever this is, until the terminal has told flummux its colours, for 5 s at most, and a key typed meanwhile joins it (`M-j`) |
 | `mouse` | boolean | `false` | click focuses a pane, clicking a window in the status bar selects it and the wheel over one steps windows, left-drag on a border resizes, apps that ask get mouse events (the sideways wheel and buttons 8 to 11 included, which do nothing else), otherwise the wheel scrolls history (arrow keys on the alternate screen unless the app turns mode 1007 off), drag selects, or in copy mode adjusts the selection it begins on, and copies on release (entering copy mode), double/triple click copy a word/line, and in `choose-tree` the wheel moves the selection and a click selects a line (in the view of an agent's activity the wheel scrolls and a click does nothing); with `false` flummux itself does nothing with the mouse, and while the active pane's program asks for it, events go to the program under the pointer, if that one asked too |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs; each line costs about 90 bytes plus 24 per column up to its last non-blank cell, and a cell with combining marks or the further characters of an emoji another 16 bytes plus 4 per mark (1000000 full lines at 200 columns without marks: about 4.9 GB per pane) |
@@ -97,7 +97,7 @@ TOML. Names are exact.
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
 | `default-command` | string | `""` | `""` runs the shell as a login shell (argv[0] `-<name>`, as tmux); else `default-shell -c <command>`, not a login shell; `"exec zsh"` gives a non-login shell |
-| `default-terminal` | string | `"xterm-256color"` | not empty |
+| `default-terminal` | string | `"xterm-256color"` | not empty; whatever it is, XTVERSION (`CSI > q`) gives `flummux` and its version, and an OSC 10 or 11 query the colour of an attached client's terminal, or no answer without one that knows it |
 | `pane-border-style` | string | `"default"` | a style |
 | `pane-active-border-style` | string | `"fg=green"` | a style |
 | `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |

@@ -323,7 +323,7 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 | `flummux-types` | The types that several crates share: what a screen is made of (cells, colours, the cursor, sizes) and how panes are arranged (split axis, direction, preset layout). Depends on no other workspace crate. |
 | `flummux-protocol` | IPC message types, version handshake, framing, where a server's socket is and the format of `$FLUMMUX`. Re-exports `flummux-types`. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. Each command's help text is part of its entry in the command-line parser's table. |
-| `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded, rendering frames to the host terminal. |
+| `flummux-client` | TUI client: raw mode, forwarding input to the server undecoded but for the terminal's answers to its own colour query, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in eight blocks (see below). |
@@ -584,7 +584,10 @@ OSC 52 useless: at 1 KiB it carries at most 765 bytes of clipboard text, at
 64 KiB 49,149. A string that fills the buffer may have been cut, so it never
 reaches the clipboard, and titles keep their own 1,024-byte bound. A
 program's clipboard is decoded in `flummux-term` (base64 by hand) and taken by
-the server after each feed; a query is never answered.
+the server after each feed; a query for the clipboard is never answered. A
+query for the foreground or background (`OSC 10 ; ?`, `OSC 11 ; ?`) is answered
+with the colours of a client's terminal, below, and ended as the query was;
+setting either is ignored, as are OSC 4 and 12.
 
 **Bounded work per read.** Bounding one sequence was not enough. Most
 sequences that touch the whole screen (erases, DECALN, scrolls) share one
@@ -795,6 +798,39 @@ escape sequences and multi-byte characters keep theirs, as in tmux. The key is
 then `BSpace`, whose byte, DEL, is the pane's erase character. DEL is Backspace
 on every terminal, where tmux only passes it to the pane if the erase character
 is another byte.
+
+### The colours of a client's terminal
+
+The client asks its terminal for its foreground and background (OSC 10 and 11)
+and tells the server what it learns (`ClientMessage::HostColors`, since protocol
+28), which answers panes from that. It asks with the first paint after the
+server has confirmed the attachment: were the attachment refused, the client
+would exit and the answer be typed into the user's shell. It asks again when the
+terminal is resized more than 30 s after it last asked, as tmux does. Nothing
+waits for the answer, which is why the colours are not part of `HostTerminal`: a
+terminal may never give one. They are recorded without a `Command`, like the
+erase character: a fact about the sender's own terminal.
+
+Just before a pane's output is fed, its emulator is given the colours that hold
+for its session, so attaching, detaching and moving a pane need not push them.
+Each colour comes, on its own, from the client that connected first of those
+attached that know it, as in tmux. With none, the query gets no answer. A
+program in a pane created together with the session can ask before the terminal
+has answered the client, and gets none either.
+
+The answers come among what is typed, so the client takes them out before it
+sends the input on (`ColorAnswers`); the server could not tell when one is due.
+An answer is untrusted: only `rgb:` with two or four digits a component counts,
+64 bytes of it are kept, and anything else is swallowed. One that breaks off is
+swallowed up to the next control byte or byte from 0x7f up, or until 5 s pass
+between two reads. An answer cut into two reads within its first five bytes
+looks like the Escape key, so while an answer is awaited, until both have come
+and at most 5 s after asking, such a start is held for up to 500 ms, tmux's
+times. The cost is that on a terminal that never answers, a lone Escape in those
+5 s comes late, and a key typed before it is let go joins it. An answer that
+comes after those 5 s and is cut within its first five bytes has that start
+typed; the rest is swallowed if the next read begins with all that was missing
+of the five. Holding Escape for good would close that gap.
 
 ### Rendering: the server composes, the client paints
 
@@ -1876,7 +1912,8 @@ or audit line an agent gets holds search text it did not supply.
   input) waits in the pane's input queue for its writer task, up to 16 MiB
   (`INPUT_BACKLOG`, the largest message); a write that would not fit is refused
   whole and the pane is reported busy. The terminal's replies to its program
-  (cursor position, device attributes, mode reports) join the same queue, so the
+  (cursor position, device attributes, mode reports, the name and version, the
+  colours of a client's terminal) join the same queue, so the
   writer delivers them in order with the input queued before them, and writes
   each write whole before starting the next: a reply never lands inside one
   write, so never inside a key's bytes or a paste that arrived in one read. A
