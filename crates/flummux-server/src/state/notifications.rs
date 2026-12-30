@@ -48,6 +48,7 @@ impl State {
         self.config.keys.focus_events()
             || (self.next_agent > 0 && any_way && options.when == NotificationWhen::Unfocused)
     }
+
     /// The agent to name in news of `pane`: of the agents started there the
     /// one connected longest, of those in `asking` if any is.
     pub(super) fn spokesman(&self, pane: PaneId, asking: &[Actor]) -> Option<AgentId> {

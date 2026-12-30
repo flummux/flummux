@@ -163,14 +163,11 @@ impl State {
         self.questions.each().map(|question| question.asking.actor)
     }
 
-    /// What the first question of `agent` asks that has not ended and that
-    /// the person need not allow first.
+    /// What the first question of `agent` asks that has not ended.
     pub(in crate::state) fn asked_text(&self, agent: AgentId) -> Option<&str> {
         let mut questions = self.questions.each();
         questions
-            .find(|question| {
-                question.asking.actor.agent() == Some(agent) && question.stage != Stage::Confirming
-            })
+            .find(|question| question.asking.actor.agent() == Some(agent))
             .map(|question| question.asking.asks.text.as_str())
     }
 
