@@ -25,6 +25,15 @@ const MAX_ANSWER: usize = 64;
 /// How long after the last read an answer that has not ended is given up.
 const ANSWER_IDLE: Duration = Duration::from_secs(5);
 
+/// How long after asking the terminal's answers are awaited.
+const AWAITED: Duration = Duration::from_secs(5);
+
+/// How long what may be the start of an awaited answer is held back.
+const HOLD: Duration = Duration::from_millis(500);
+
+/// How long after asking the terminal is not asked again.
+const ASK_AGAIN: Duration = Duration::from_secs(30);
+
 /// Which colour an answer tells.
 #[derive(Clone, Copy)]
 enum Told {
@@ -72,10 +81,16 @@ impl Answer {
 #[derive(Default)]
 pub(crate) struct ColorAnswers {
     known: HostColors,
+    /// When the terminal was last asked.
+    asked: Option<Instant>,
+    /// Which answers have ended since then: the foreground's, the background's.
+    ended: [bool; 2],
     open: Option<Answer>,
     /// The end of the last read, which goes in front of the next: an ESC that
-    /// may end the answer.
+    /// may end the open answer, or without one, what may begin an awaited one.
     pending: Vec<u8>,
+    /// When the ESC that `pending` begins with was read, while it holds any.
+    pending_since: Option<Instant>,
     /// The end of the last read, if it may begin an answer. It was typed.
     typed_start: Vec<u8>,
     last_read: Option<Instant>,
@@ -100,6 +115,47 @@ impl Taken {
 }
 
 impl ColorAnswers {
+    /// Whether to ask the terminal now: it never was, or more than
+    /// [`ASK_AGAIN`] ago. If so, its answers are awaited from now.
+    pub(crate) fn ask(&mut self, now: Instant) -> bool {
+        if self
+            .asked
+            .is_some_and(|asked| now.duration_since(asked) <= ASK_AGAIN)
+        {
+            return false;
+        }
+        self.asked = Some(now);
+        self.ended = [false; 2];
+        true
+    }
+
+    /// Whether an answer is still to come at `now`, as far as is known.
+    fn awaits(&self, now: Instant) -> bool {
+        self.ended != [true; 2]
+            && self
+                .asked
+                .is_some_and(|asked| now.duration_since(asked) < AWAITED)
+    }
+
+    /// When the typed bytes held back are to be let go, if any are.
+    pub(crate) fn held_until(&self) -> Option<Instant> {
+        if self.open.is_some() {
+            return None;
+        }
+        self.pending_since.map(|since| since + HOLD)
+    }
+
+    /// Lets the bytes held back go: they were typed. An answer they begin is
+    /// still known by its rest.
+    pub(crate) fn release(&mut self) -> Vec<u8> {
+        if self.held_until().is_none() {
+            return Vec::new();
+        }
+        self.pending_since = None;
+        self.typed_start = mem::take(&mut self.pending);
+        self.typed_start.clone()
+    }
+
     /// Takes the answers out of `bytes`, read at `now`.
     pub(crate) fn take(&mut self, bytes: &[u8], now: Instant) -> Taken {
         let last_read = self.last_read.replace(now);
@@ -109,6 +165,7 @@ impl ColorAnswers {
             self.pending.clear();
         }
         let known = self.known;
+        let pending_since = self.pending_since.take();
         let mut read = mem::take(&mut self.pending);
         read.extend_from_slice(bytes);
         let mut input = Vec::new();
@@ -116,8 +173,12 @@ impl ColorAnswers {
         while !rest.is_empty() {
             rest = match self.open.take() {
                 Some(answer) => self.answered(answer, rest),
-                None => self.typed(rest, &mut input),
+                None => self.typed(rest, now, &mut input),
             };
+        }
+        if !self.pending.is_empty() {
+            let from_before = self.pending.len() > bytes.len();
+            self.pending_since = pending_since.filter(|_| from_before).or(Some(now));
         }
         Taken {
             colors: (self.known != known).then_some(self.known),
@@ -140,8 +201,9 @@ impl ColorAnswers {
     }
 
     /// Moves what was typed at the front of `rest`, up to the next answer or
-    /// one more ESC, to `input`. Returns what follows it.
-    fn typed<'a>(&mut self, rest: &'a [u8], input: &mut Vec<u8>) -> &'a [u8] {
+    /// one more ESC, to `input`. What may begin an answer at the end of `rest`
+    /// is held back if one is awaited at `now`. Returns what follows it all.
+    fn typed<'a>(&mut self, rest: &'a [u8], now: Instant, input: &mut Vec<u8>) -> &'a [u8] {
         let plain = rest.iter().take_while(|&&byte| byte != ESC).count();
         let (typed, rest) = rest.split_at(plain);
         input.extend_from_slice(typed);
@@ -150,8 +212,12 @@ impl ColorAnswers {
             return &rest[FOREGROUND.len()..];
         }
         if FOREGROUND.starts_with(rest) || BACKGROUND.starts_with(rest) {
-            input.extend_from_slice(rest);
-            self.typed_start = rest.to_vec();
+            if self.awaits(now) {
+                self.pending = rest.to_vec();
+            } else {
+                input.extend_from_slice(rest);
+                self.typed_start = rest.to_vec();
+            }
             return &[];
         }
         input.push(ESC);
@@ -164,12 +230,13 @@ impl ColorAnswers {
         let printable = |byte: &&u8| matches!(byte, 0x20..=0x7e);
         let (payload, end) = rest.split_at(rest.iter().take_while(printable).count());
         answer.push(payload);
+        if let [] | [ESC] = end {
+            self.pending = end.to_vec();
+            self.open = Some(answer);
+            return &[];
+        }
+        self.ended[answer.told as usize] = true;
         match end {
-            [] | [ESC] => {
-                self.pending = end.to_vec();
-                self.open = Some(answer);
-                &[]
-            }
             [BEL, after @ ..] | [ESC, b'\\', after @ ..] => {
                 self.learn(&answer);
                 after
@@ -386,6 +453,102 @@ mod tests {
                 input: Vec::new()
             }
         );
+    }
+
+    /// Has asked the terminal for its colours at `now`.
+    fn asked(now: Instant) -> ColorAnswers {
+        let mut answers = ColorAnswers::default();
+        assert!(answers.ask(now));
+        answers
+    }
+
+    #[test]
+    fn an_awaited_answer_cut_anywhere_is_never_typed() {
+        for cut in 1..FG.len() {
+            let cut_there = cut_at(&mut asked(Instant::now()), cut);
+            assert_eq!(cut_there, (b"ab".to_vec(), Some(FG_KNOWN)), "cut at {cut}");
+        }
+        let now = Instant::now();
+        let bytes: Vec<&[u8]> = FG.chunks(1).collect();
+        assert_eq!(
+            taken_from(&mut asked(now), &bytes, now),
+            (Vec::new(), Some(FG_KNOWN))
+        );
+    }
+
+    #[test]
+    fn an_escape_is_held_only_while_an_answer_is_awaited() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+
+        let mut answers = asked(start);
+        assert_eq!(answers.take(b"\x1b", after(1000)).input, b"");
+        assert_eq!(answers.held_until(), Some(after(1500)));
+        assert_eq!(answers.release(), b"\x1b");
+        assert_eq!(answers.held_until(), None);
+
+        assert_eq!(answers.take(b"\x1b", after(1000)).input, b"");
+        assert_eq!(answers.take(b"[A", after(1200)).input, b"\x1b[A");
+        assert_eq!(answers.held_until(), None);
+
+        assert_eq!(answers.take(b"\x1b", after(5000)).input, b"\x1b");
+        assert_eq!(answers.held_until(), None);
+
+        let mut answered = asked(start);
+        answered.take(FG, start);
+        answered.take(b"\x1b]11;none\x07", start);
+        assert_eq!(answered.take(b"\x1b", start).input, b"\x1b");
+
+        let mut never_asked = ColorAnswers::default();
+        assert_eq!(never_asked.take(b"\x1b", start).input, b"\x1b");
+        assert_eq!(never_asked.held_until(), None);
+    }
+
+    /// The time runs from the read an ESC came in, not from the last.
+    #[test]
+    fn more_of_a_start_is_held_no_longer_but_another_escape_is() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut answers = asked(start);
+        answers.take(b"\x1b", start);
+        assert_eq!(answers.take(b"]", after(300)).input, b"");
+        assert_eq!(answers.held_until(), Some(after(500)));
+        assert_eq!(answers.take(b"\x1b", after(400)).input, b"\x1b]");
+        assert_eq!(answers.held_until(), Some(after(900)));
+    }
+
+    #[test]
+    fn an_answer_that_has_begun_holds_no_typed_bytes() {
+        let start = Instant::now();
+        let mut answers = asked(start);
+        assert_eq!(answers.take(b"\x1b]10;rgb:12\x1b", start).input, b"");
+        assert_eq!(answers.held_until(), None);
+    }
+
+    #[test]
+    fn an_answer_whose_start_was_let_go_is_still_swallowed() {
+        let now = Instant::now();
+        let mut answers = asked(now);
+        answers.take(b"\x1b", now);
+        assert_eq!(answers.release(), b"\x1b");
+        let taken = answers.take(b"]10;rgb:12/56/9a\x07x", now);
+        assert_eq!(
+            taken,
+            Taken {
+                colors: Some(FG_KNOWN),
+                input: b"x".to_vec()
+            }
+        );
+    }
+
+    #[test]
+    fn the_terminal_is_asked_again_only_after_thirty_seconds() {
+        let start = Instant::now();
+        let mut answers = asked(start);
+        for (ms, again) in [(0, false), (30_000, false), (30_001, true), (40_000, false)] {
+            let now = start + Duration::from_millis(ms);
+            assert_eq!(answers.ask(now), again, "after {ms} ms");
+        }
     }
 
     #[test]

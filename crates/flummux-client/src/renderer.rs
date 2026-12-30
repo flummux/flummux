@@ -2,12 +2,13 @@
 //!
 //! Writes to a terminal block while it is not reading, so they happen on their
 //! own OS thread and the async loop only ever takes a lock that the thread
-//! never holds while writing. The loop's pending work is five slots, never a
+//! never holds while writing. The loop's pending work is six slots, never a
 //! queue: the unpainted frame, into which newer frames are folded, the latest
-//! host modes, the latest title, the latest clipboard text and whether a bell
-//! is owed. Each is a state the terminal only needs the latest of, so however
-//! long the terminal stalls, the client holds at most two screens of cells,
-//! one mode value, one title, one clipboard text and one bell.
+//! host modes, the latest title, the latest clipboard text, whether a bell is
+//! owed and whether the terminal is to be asked for its colours. Each is a
+//! state the terminal only needs the latest of, so however long the terminal
+//! stalls, the client holds at most two screens of cells, one mode value, one
+//! title, one clipboard text, one bell and one query.
 
 use crate::AttachOutcome;
 use crate::clipboard::osc52;
@@ -27,6 +28,10 @@ use tokio::sync::oneshot;
 
 /// The byte that rings the host terminal's bell.
 const BEL: u8 = 0x07;
+
+/// Asks the host terminal for its foreground and its background (OSC 10 and
+/// 11). The answers come among what is typed.
+pub(crate) const COLOR_QUERY: &str = "\x1b]10;?\x1b\\\x1b]11;?\x1b\\";
 
 /// The reporting modes the server wants the host terminal to have on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +57,9 @@ struct Slots {
     /// Whether the host terminal is owed a bell: every bell not yet rung
     /// rings once.
     bell: bool,
+    /// Whether the next write asks the terminal for its colours. It is no work
+    /// by itself: the query waits for some.
+    ask_colors: bool,
     /// Set by [`Renderer::close`].
     closing: Option<Closing>,
     /// The write error the thread ended with.
@@ -164,6 +172,7 @@ impl Shared {
                 title: slots.title.take(),
                 frame: slots.frame.take(),
                 bell: std::mem::take(&mut slots.bell),
+                ask_colors: std::mem::take(&mut slots.ask_colors),
             },
         }
     }
@@ -171,15 +180,16 @@ impl Shared {
 
 /// One wake's work for the paint thread.
 enum Work {
-    /// Write the clipboard text, if any, then the host modes, if any, then
-    /// the title, if any, then paint the frame, if any, then ring the bell if
-    /// it is owed.
+    /// Ask the terminal for its colours, if that is wanted, then write the
+    /// clipboard text, if any, then the host modes, if any, then the title, if
+    /// any, then paint the frame, if any, then ring the bell if it is owed.
     Paint {
         clipboard: Option<String>,
         host_modes: Option<HostModes>,
         title: Option<String>,
         frame: Option<FrameUpdate>,
         bell: bool,
+        ask_colors: bool,
     },
     /// Write the teardown, then, for an unbounded close, the clipboard text,
     /// if any, and end.
@@ -295,8 +305,15 @@ impl Renderer {
         self.put(|slots| slots.bell = true);
     }
 
-    /// Drops the frame, host modes, title and bell not yet written and has
-    /// the thread write the teardown, after any write it has already started:
+    /// Has the thread ask the host terminal for its colours with its next
+    /// write. Does nothing once closed.
+    pub(crate) fn ask_colors(&self) {
+        self.put(|slots| slots.ask_colors = true);
+    }
+
+    /// Drops the frame, host modes, title, bell and colour query not yet
+    /// written and has the thread write the teardown, after any write it has
+    /// already started:
     /// every mode off, leave the alternate screen, show the cursor, then
     /// `exit_line` if given. Under [`CloseWait::Unbounded`] the clipboard text
     /// not yet written follows in a write of its own; under
@@ -322,6 +339,7 @@ impl Renderer {
             slots.title = None;
             slots.frame = None;
             slots.bell = false;
+            slots.ask_colors = false;
         });
     }
 
@@ -477,7 +495,11 @@ fn serve<W: Write>(
                 title,
                 frame,
                 bell,
+                ask_colors,
             } => {
+                if ask_colors {
+                    buf.extend_from_slice(COLOR_QUERY.as_bytes());
+                }
                 if let Some(text) = clipboard {
                     osc52(&text, buf);
                 }
@@ -989,6 +1011,29 @@ mod tests {
         r.bell();
         let out = closed(&mut r, &mut probe, Some(&detached())).await;
         assert!(!out.contains('\x07'), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn the_colour_query_goes_out_once_with_the_next_paint_and_before_the_frame() {
+        let (mut r, mut probe) = blocked().await;
+        r.ask_colors();
+        r.frame(full_frame("x"));
+        release_one_wake(&mut probe).await;
+        r.frame(delta(0, 1, "y"));
+        probe.written(3).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        assert_eq!(out.matches(COLOR_QUERY).count(), 1, "{out:?}");
+        assert!(out.find(COLOR_QUERY) < out.find("\x1b[1;1Hx"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_colour_query_not_yet_written_when_the_client_closes_is_dropped() {
+        let (mut r, mut probe) = blocked().await;
+        r.ask_colors();
+        let out = closed(&mut r, &mut probe, Some(&detached())).await;
+        assert!(!out.contains(COLOR_QUERY), "{out:?}");
+        r.ask_colors();
+        assert!(!r.shared.lock().ask_colors, "nothing is taken once closed");
     }
 
     #[tokio::test]

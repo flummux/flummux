@@ -1,7 +1,7 @@
 //! The attached loop: raw input goes to the server, without the terminal's own
 //! answers to what the client asked it; frames come back.
 
-use crate::host_colors::ColorAnswers;
+use crate::host_colors::{ColorAnswers, Taken};
 use crate::renderer::{CloseWait, Renderer};
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
@@ -254,6 +254,30 @@ async fn send_all<W: AsyncWrite + Unpin>(
     Ok(true)
 }
 
+/// The message that sends `bytes` as typed, unless there are none.
+fn typed(bytes: Vec<u8>) -> Vec<ClientMessage> {
+    let taken = Taken {
+        colors: None,
+        input: bytes,
+    };
+    taken.messages()
+}
+
+/// Asks the terminal for its colours, unless it was asked not long ago.
+fn ask_colors(answers: &mut ColorAnswers, renderer: &Renderer) {
+    if answers.ask(Instant::now()) {
+        renderer.ask_colors();
+    }
+}
+
+/// Resolves at `deadline`, or never without one.
+async fn reached(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Handles one server message; `Some` ends the attachment.
 ///
 /// `last_error` holds the latest error no later message has followed: an
@@ -413,6 +437,7 @@ where
     }
     let mut last_error = None;
     let mut answers = ColorAnswers::default();
+    ask_colors(&mut answers, renderer);
     let mut buf = [0u8; 4096];
     let mut resizes_open = true;
     let mut sending = true;
@@ -428,10 +453,16 @@ where
                 }
             },
             n = input.read(&mut buf), if sending => match n? {
-                0 => return Ok(AttachOutcome::LostTty),
+                // What was held goes out first; the next read ends here again.
+                0 => match typed(answers.release()) {
+                    held if held.is_empty() => return Ok(AttachOutcome::LostTty),
+                    held => held,
+                },
                 n => answers.take(&buf[..n], Instant::now()).messages(),
             },
+            () = reached(answers.held_until()), if sending => typed(answers.release()),
             changed = size.changed(), if sending && resizes_open => if changed.is_ok() {
+                ask_colors(&mut answers, renderer);
                 vec![ClientMessage::Resize(*size.borrow_and_update())]
             } else {
                 resizes_open = false;
@@ -449,6 +480,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::COLOR_QUERY;
     use crate::renderer::test_terminal::{Probe, TestTerminal};
     use flummux_protocol::{
         Cell, CellRun, Cursor, CursorStyle, DetachReason, FrameUpdate, HostColors, MouseReport,
@@ -1155,6 +1187,63 @@ mod tests {
         };
         let typed = ClientMessage::Input(b"x".to_vec());
         assert_eq!(run.seen, [ClientMessage::HostColors(colors), typed]);
+    }
+
+    #[tokio::test]
+    async fn the_terminal_is_asked_for_its_colours_once_attached_and_not_before() {
+        let run = drive_painted(vec![hi_frame(), ServerMessage::Bell], vec![detach()]).await;
+        assert_eq!(run.out.matches(COLOR_QUERY).count(), 1, "{:?}", run.out);
+        let asked = run.out.find(COLOR_QUERY);
+        assert!(run.out.find("\x1b[?1049h") < asked, "{:?}", run.out);
+        assert!(asked < run.out.find("hi"), "{:?}", run.out);
+
+        let message = "no".into();
+        let refused = drive_script(vec![ServerMessage::Error { message }]).await;
+        assert!(!refused.out.contains(COLOR_QUERY), "{:?}", refused.out);
+    }
+
+    /// The frame after the resize would carry a second query.
+    #[tokio::test]
+    async fn a_resize_just_after_attaching_does_not_ask_again() {
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
+        let (resize, size) = watch::channel(Size::new(80, 24));
+        let (_stop, stop) = oneshot::channel();
+        let events = HostEvents { size, stop };
+        let (terminal, mut probe) = TestTerminal::open();
+        let waits = &mut probe;
+        let (_typist, keys) = tokio::io::duplex(64);
+        let script = async {
+            send(&mut server, &[attached(), hi_frame()]).await;
+            waits.written(2).await;
+            resize.send(Size::new(100, 40)).unwrap();
+            read_until(&mut server, |m| m.len() == 2).await;
+            send(&mut server, &[hi_frame()]).await;
+            waits.written(3).await;
+            send(&mut server, &[detach()]).await;
+        };
+        let run = run_attached(client, attach_request(), keys, terminal, events, GRACE);
+        let (result, ()) = tokio::join!(run, script);
+        assert!(matches!(result, Ok(AttachOutcome::Detached { .. })));
+        let out = probe.output();
+        assert_eq!(out.matches(COLOR_QUERY).count(), 1, "{out:?}");
+    }
+
+    /// The terminal never answers, so the client itself must let the key go.
+    #[tokio::test]
+    async fn a_held_escape_reaches_the_server_by_itself() {
+        let run = drive(b"\x1b", &[], |mut s, _stop| async move {
+            serve_until(&mut s, |m| input_len(m) >= 1).await
+        })
+        .await;
+        assert_eq!(run.seen, [ClientMessage::Input(b"\x1b".to_vec())]);
+    }
+
+    #[tokio::test]
+    async fn a_held_escape_is_sent_when_the_input_ends() {
+        let (terminal, _probe) = TestTerminal::open();
+        let (result, seen) = drive_input_end(Client::on(terminal).input(b"\x1b")).await;
+        assert_eq!(result.unwrap(), AttachOutcome::LostTty);
+        assert_eq!(seen, [ClientMessage::Input(b"\x1b".to_vec())]);
     }
 
     fn input_len(msgs: &[ClientMessage]) -> usize {
