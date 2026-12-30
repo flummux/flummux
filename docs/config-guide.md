@@ -792,9 +792,10 @@ answer, or could not be asked.
 
 ### Tell me when an agent needs me
 
-When an agent waits for you or has finished, your terminal rings its bell unless
-it has focus. For a desktop notification too, choose the sequence your terminal
-supports:
+When an agent waits for you or has finished, your terminal rings its bell, unless
+the terminal of an attached client has said that it has focus. Many say so only
+when it next changes, so the first bell can ring while you look. For a desktop
+notification too, choose the sequence your terminal supports:
 
 ```toml
 [options.notifications]
