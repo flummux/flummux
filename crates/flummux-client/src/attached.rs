@@ -11,11 +11,12 @@ use flummux_protocol::{
 };
 use std::fmt;
 use std::io::{self, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 /// What to attach to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,7 +274,7 @@ fn ask_colors(answers: &mut ColorAnswers, renderer: &Renderer) {
 /// Resolves at `deadline`, or never without one.
 async fn reached(deadline: Option<Instant>) {
     match deadline {
-        Some(at) => tokio::time::sleep_until(at.into()).await,
+        Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
     }
 }
@@ -1202,9 +1203,9 @@ mod tests {
         assert!(!refused.out.contains(COLOR_QUERY), "{:?}", refused.out);
     }
 
-    /// The frame after the resize would carry a second query.
-    #[tokio::test]
-    async fn a_resize_just_after_attaching_does_not_ask_again() {
+    /// How many times the terminal is asked for its colours if it is resized
+    /// `wait` after the first time. The clock must be paused.
+    async fn queries_after_a_resize(wait: Duration) -> usize {
         let (client, mut server) = tokio::io::duplex(64 * 1024);
         let (resize, size) = watch::channel(Size::new(80, 24));
         let (_stop, stop) = oneshot::channel();
@@ -1215,6 +1216,7 @@ mod tests {
         let script = async {
             send(&mut server, &[attached(), hi_frame()]).await;
             waits.written(2).await;
+            tokio::time::advance(wait).await;
             resize.send(Size::new(100, 40)).unwrap();
             read_until(&mut server, |m| m.len() == 2).await;
             send(&mut server, &[hi_frame()]).await;
@@ -1224,8 +1226,17 @@ mod tests {
         let run = run_attached(client, attach_request(), keys, terminal, events, GRACE);
         let (result, ()) = tokio::join!(run, script);
         assert!(matches!(result, Ok(AttachOutcome::Detached { .. })));
-        let out = probe.output();
-        assert_eq!(out.matches(COLOR_QUERY).count(), 1, "{out:?}");
+        probe.output().matches(COLOR_QUERY).count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resize_just_after_attaching_does_not_ask_again() {
+        assert_eq!(queries_after_a_resize(Duration::ZERO).await, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resize_long_after_the_last_query_asks_again() {
+        assert_eq!(queries_after_a_resize(Duration::from_secs(31)).await, 2);
     }
 
     /// The terminal never answers, so the client itself must let the key go.

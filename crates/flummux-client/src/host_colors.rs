@@ -6,9 +6,10 @@
 //! trusted to end it.
 
 use std::mem;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use flummux_protocol::{ClientMessage, HostColors};
+use tokio::time::Instant;
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
