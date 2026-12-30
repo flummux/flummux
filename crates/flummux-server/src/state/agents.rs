@@ -71,6 +71,7 @@ impl State {
             label: label.clone(),
             root: entry.peer.as_ref().and_then(|peer| peer.root),
             withdrawn: VecDeque::new(),
+            asks: false,
         });
         let time = self.clock.unix_seconds();
         self.agent_history.connect(time, id, label, origin_pane);

@@ -1,7 +1,10 @@
 //! What the agent in a pane is doing. It is kept on the pane and not on the
 //! connection that reported it: some hosts open a connection for each report.
 
+use std::collections::BTreeSet;
+
 use super::State;
+use super::notifications::News;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::floating::tree::Item;
 use crate::layout::cycle;
@@ -61,24 +64,42 @@ impl State {
     /// Works out the state shown of the agent in each pane that has one, and
     /// logs those that changed, for which a status bar that shows agents is
     /// expanded again. The person sees a pane that the client used
-    /// most recently [has on show](State::has_on_show).
+    /// most recently [has on show](State::has_on_show). They are notified of
+    /// each agent that now waits for them or has finished, one that asks
+    /// outside any pane included.
     pub(crate) fn settle_agent_states(&mut self) {
         let now = self.clock.unix_seconds();
         let client = self.most_recent_client();
-        let mut asking = self.confirming_panes();
-        asking.extend(self.questioning_panes());
-        let origins: Vec<PaneId> = self.seats().filter_map(|seat| seat.origin_pane).collect();
+        let mut asking = self.confirming_agents();
+        asking.extend(self.questioning_agents());
+        let origins: BTreeSet<PaneId> = self.seats().filter_map(|seat| seat.origin_pane).collect();
+        let mut news = Vec::new();
         for origin in origins {
-            let asks = asking.contains(&origin);
+            let asks = asking.iter().any(|a| a.origin_pane() == Some(origin));
             let seen = client.is_some_and(|client| self.has_on_show(client, origin));
             let Some(agent) = self.pane_mut(origin).and_then(|pane| pane.agent.as_mut()) else {
                 continue;
             };
-            if let Some((before, lasted)) = agent.settle(asks, seen, now) {
-                let state = agent.shown();
+            let changed = agent.settle(asks, seen, now);
+            let state = agent.shown();
+            if agent.take_finish() {
+                news.push((origin, News::Finished));
+            }
+            if let Some((before, lasted)) = changed {
                 self.status.stale |= self.config.status.agents;
                 tracing::debug!(pane = %origin, ?before, ?state, lasted, "agent state changed");
+                if state == AgentState::Waiting {
+                    news.push((origin, News::Waits));
+                }
             }
+        }
+        for (origin, news) in news {
+            if let Some(agent) = self.spokesman(origin, &asking) {
+                self.notify(agent, news);
+            }
+        }
+        for agent in self.newly_asking_outside(&asking) {
+            self.notify(agent, News::Waits);
         }
     }
 

@@ -14,6 +14,7 @@ use crate::command::{
 };
 use crate::floating::Boxes;
 use crate::format::UserValues;
+use crate::job::JobStart;
 use crate::keys::{PrefixDecoder, Taker};
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, History, HostModesSent, Pane, PaneId, Session, SessionId,
@@ -163,6 +164,8 @@ pub(crate) enum Effect {
         /// How many entries were dropped from the history.
         dropped: u64,
     },
+    /// Run this notification command as a task. Nothing is reported back.
+    Notify(JobStart),
     /// Read the system's time zone on a blocking task for the view of what
     /// agents did on this client's screen, then report back with
     /// `StateMsg::ZoneRead`.

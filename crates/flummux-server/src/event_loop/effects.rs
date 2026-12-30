@@ -1,6 +1,7 @@
 //! Work the state task starts and never waits for: loads, pane starts,
 //! checks of directories, waits' searches, listings of what agents did and
-//! reads of the time zone on blocking threads, and pane events forwarded to its inbox.
+//! reads of the time zone on blocking threads, status and notification
+//! commands as tasks, and pane events forwarded to its inbox.
 
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use tokio::task::JoinError;
 use super::command_line::activity_listing;
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
-use crate::job::{JobLimits, Runs};
+use crate::job::{JobLimits, JobStart, Runs};
 use crate::local_time::{self, Zone};
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{ConfigLoader, LoadError, ServerConfig};
@@ -24,14 +25,15 @@ pub(crate) struct Outlet {
     /// state task (a load, a pane's start) cannot keep the loop's own
     /// channel open.
     pub(crate) inbox: mpsc::WeakSender<StateMsg>,
-    /// What its status runs watch to know when to stop.
+    /// What the runs of its commands watch to know when to stop.
     pub(crate) runs: Runs,
 }
 
 /// Starts the work the state queued. Nothing here waits: each load, each
 /// pane's start, each check of a directory, each search, each listing of what
 /// agents did and each read of the time zone runs on a blocking thread, each
-/// status run as a task, and posts its result to the outlet's inbox.
+/// status run as a task, and posts its result to the outlet's inbox. Each
+/// notification command runs as a task and posts nothing.
 pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
     for effect in state.take_effects() {
         if outlet.inbox.upgrade().is_none() {
@@ -97,9 +99,20 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
                 };
                 tokio::spawn(off_the_state_task(Zone::system, report, inbox));
             }
+            Effect::Notify(start) => run_notification_command(start, outlet.runs.clone()),
             Effect::Status(work) => do_status_work(work, outlet),
         }
     }
+}
+
+/// Runs the notification command `start` as a task, until `runs` are stopped
+/// at the latest. What it prints is dropped.
+fn run_notification_command(start: JobStart, runs: Runs) {
+    tokio::spawn(async move {
+        if runs.run(start, JobLimits::DEFAULT).await.is_err() {
+            tracing::debug!("a notification command was stopped with the server");
+        }
+    });
 }
 
 /// Starts `work` for the status line: the clock is read on a blocking thread,

@@ -37,7 +37,7 @@ impl Scene {
 
     /// Has agent client `n` report `state`.
     #[track_caller]
-    fn reports(&mut self, n: u64, state: ReportedState) {
+    pub(super) fn reports(&mut self, n: u64, state: ReportedState) {
         self.send(n, 99, report(state));
         assert_eq!(self.replies(n), [done(99)]);
     }

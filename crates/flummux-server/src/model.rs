@@ -1048,6 +1048,9 @@ pub(crate) struct AgentSeat {
     /// The questions the agent withdrew before they came, oldest first:
     /// they are not to show.
     pub(crate) withdrawn: VecDeque<String>,
+    /// Whether a question or confirmation of it was open when the agents'
+    /// states were last worked out.
+    pub(crate) asks: bool,
 }
 
 /// A message on a client's message line, laid out once for the width it is

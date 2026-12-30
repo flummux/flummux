@@ -6,13 +6,13 @@ mod fifo;
 mod support;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fifo::{closed, fifo, reading_end};
 use flummux_config::{RemainOnExit, Status};
 use flummux_protocol::{
     AgentReply, AgentRequest, ClientMessage, DetachReason, MouseReport, PROTOCOL_VERSION, PanesOf,
-    ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
+    ReportedState, ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
 };
 use flummux_server::{ServeOutcome, serve};
 use support::{
@@ -20,6 +20,7 @@ use support::{
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::{UnixSocket, UnixStream};
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 /// Prints `hello` and waits for a line, so the pane stays up.
@@ -624,4 +625,31 @@ async fn a_program_that_outlives_its_dead_pane_loses_its_terminal() {
     read.expect("the job ends")
         .expect("the watcher reports")
         .expect("read the FIFO");
+}
+
+/// Everything written to the FIFO at `path` until its writer is gone. The
+/// open waits for a writer, so a thread of its own does the reading: one
+/// left blocked by a failed test holds nothing up.
+async fn written_to(path: PathBuf) -> String {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || tx.send(std::fs::read_to_string(path)));
+    let read = timeout(GUARD, rx).await.expect("the FIFO is written to");
+    read.expect("the reader reports").expect("read the FIFO")
+}
+
+#[tokio::test]
+async fn the_notification_command_runs_with_the_title_and_text() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = fifo(dir.path());
+    let script = format!("printf '%s|' \"$@\" > '{}'", path.display());
+    let command = ["/bin/sh", "-c", &script, "sh", "$(a)"].map(str::to_owned);
+    let server = TestServer::start_with(|o| o.notifications.command = command.to_vec());
+    let _person = TestClient::create(&server.paths, sh("read _")).await;
+    let mut agent = agent(&server, Some(0), 0).await;
+    let waits = AgentRequest::ReportState {
+        state: ReportedState::Waiting,
+    };
+    assert_eq!(ask(&mut agent, 1, waits).await, Ok(AgentReply::Done));
+    let printed = written_to(path).await;
+    assert_eq!(printed, "$(a)|An agent waits for you|agent 0 in 0:0|");
 }

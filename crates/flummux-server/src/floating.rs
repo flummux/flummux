@@ -131,7 +131,7 @@ impl Content {
 
 /// `text` with hidden characters marked (but `\n` kept when `lines`), cut to
 /// `max` characters with a final `…` when it was longer.
-fn safe(text: &str, max: usize, lines: bool) -> String {
+pub(crate) fn safe(text: &str, max: usize, lines: bool) -> String {
     let mut marked: String = text
         .chars()
         .take(max + 1)

@@ -235,6 +235,7 @@ mod tests {
                 | Effect::CheckDirectory { .. }
                 | Effect::Match(_)
                 | Effect::WriteActivity { .. }
+                | Effect::Notify(_)
                 | Effect::ReadZone(_)
                 | Effect::Status(_) => None,
             })
