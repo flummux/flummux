@@ -11,7 +11,7 @@ use flummux_types::fuzz::FuzzInput;
 use flummux_types::{Cell, CellWidth};
 
 use crate::grid::{Grid, orphan_at};
-use crate::notification::Unfinished;
+use crate::notification::{MAX_WAITING, Unfinished};
 use crate::rename::NameString;
 use crate::terminal::Emulator;
 use crate::{Config, MAX_TITLE_BYTES, Size, Terminal};
@@ -175,7 +175,7 @@ fn check(t: &Terminal) {
 /// Checks what is held of notifications (E7).
 fn check_notifications(emu: &Emulator) {
     let waiting = emu.notifications.len();
-    assert!(waiting <= 8, "E7: {waiting} notifications wait");
+    assert!(waiting <= MAX_WAITING, "E7: {waiting} notifications wait");
     for (title, text) in &emu.notifications {
         let (title, text) = (title.len(), text.len());
         assert!(

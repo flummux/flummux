@@ -162,7 +162,8 @@ impl Field {
     }
 
     /// Adds `payload` to its end, or `None` if that, or what is held of the
-    /// part before it, is not base64 and should be.
+    /// part before it, is not base64 and should be. Digits held once bytes
+    /// were cut are ignored: the parser may have cut their group too.
     fn add(&mut self, payload: &[u8], base64: bool) -> Option<()> {
         let held = std::mem::take(&mut self.digits);
         if base64 {
@@ -171,7 +172,9 @@ impl Field {
             self.keep(&clipboard::base64(groups)?);
             self.digits = rest.to_vec();
         } else {
-            self.keep(&clipboard::base64(&held)?);
+            if !self.cut {
+                self.keep(&clipboard::base64(&held)?);
+            }
             self.keep(payload);
         }
         Some(())
@@ -331,6 +334,12 @@ mod tests {
         let split = format!("{shorter}é");
         assert_eq!(taken(&[&format!("9;{split}")]), [format!("|{shorter}")]);
         assert_eq!(taken(&[&format!("99;;{split}")]), [format!("{shorter}|")]);
+
+        let long = "YWFh".repeat(20_000);
+        for id in ["i", "ii", "iii", "iiii"] {
+            let osc = format!("99;i={id}:e=1;{long}");
+            assert_eq!(taken(&[&osc]), [format!("{most}|")], "{id}");
+        }
 
         let id = "i".repeat(256);
         assert_eq!(taken(&[&format!("99;i={id};t")]), ["t|"]);
