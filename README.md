@@ -1,4 +1,4 @@
-<h1>
+<h1 id="flummux">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flummux-logo-dark-blink.svg">
     <img alt="flummux" src="docs/assets/flummux-logo-light-blink.svg" height="96">
