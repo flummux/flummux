@@ -142,7 +142,7 @@ impl State {
     /// are blank.
     fn program_text(&self, at: PaneLoc, title: &str, text: &str) -> Option<String> {
         let mut words = vec![title, text];
-        words.retain(|part| !one_line(part).trim().is_empty());
+        words.retain(|part| !part.chars().all(|c| c.is_whitespace() || c.is_control()));
         if words.is_empty() {
             return None;
         }
@@ -335,6 +335,10 @@ mod tests {
         let mut s = Scene::notifying("");
         let printed = b"\x1b]99;e=1;AAo=\x07\x1b]777;notify; ;\x07";
         assert_eq!(s.prints(P0, printed), []);
+        let long = " ".repeat(257);
+        assert_eq!(s.prints(P0, format!("\x1b]9;{long}\x07").as_bytes()), []);
+        let blank_title = format!("\x1b]777;notify;{long};done\x07");
+        assert_eq!(s.prints(P0, blank_title.as_bytes()), [note("done")]);
     }
 
     #[test]
