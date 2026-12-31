@@ -263,8 +263,9 @@ whichever agent asks and however often it reconnects. An answer starts no gap. A
 question may outlive the call that asked it, but one that no call has waited for
 in 30 seconds is taken down. No box is put up while the client you used last
 shows the agent's pane, and one that is already up goes by itself when the
-client it is on comes to show that pane. This rule is a convenience and no
-protection: the bridge takes the pane from `$FLUMMUX_PANE`, and a program running as you can start it without one.
+client it is on comes to show that pane, unless `close-question-in-view` is off.
+This rule is a convenience and no protection: the bridge takes the pane from
+`$FLUMMUX_PANE`, and a program running as you can start it without one.
 
 Neither a key typed before that pause nor a paste ever answers a question. The
 server logs that a question was put up and how it ended. Neither the server nor

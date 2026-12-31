@@ -4,6 +4,9 @@
 use super::withdraw::withdrawal;
 use super::*;
 
+/// [`ALLOW`], with a box that is up staying in view of its agent's pane.
+const KEEP: &str = "allow = [\"client.prompt\"]\n[options.prompt]\nclose-question-in-view = false";
+
 impl Scene {
     /// Has agent 0 ask `a` with request 1 and asserts that its box is up on
     /// the person's screen before and after the command line `line`.
@@ -26,7 +29,7 @@ impl Scene {
 
 #[test]
 fn a_question_from_a_pane_in_view_ends_at_once_and_nothing_shows() {
-    for agents in [ALLOW, REQUEST] {
+    for agents in [ALLOW, REQUEST, KEEP] {
         let mut s = Scene::new(agents);
         s.send(AGENT, 1, prompt("a"));
         s.assert_over(&[ended(1, PromptEnd::PaneVisible)]);
@@ -88,6 +91,14 @@ fn a_box_that_is_up_stays_while_a_zoom_hides_its_pane() {
     s.person_leaves();
     s.asks_a_and_it_stays_through(&["select-window", "-t", "w:0"]);
     s.assert_in_view_after(&["resize-pane", "-Z"]);
+}
+
+#[test]
+fn a_box_that_is_up_stays_in_view_of_its_pane_with_the_option_off() {
+    let mut s = Scene::new(KEEP);
+    s.person_leaves();
+    s.asks_a_and_it_stays_through(&["select-window", "-t", "w:0"]);
+    s.chooses_first(PERSON, 1);
 }
 
 #[test]

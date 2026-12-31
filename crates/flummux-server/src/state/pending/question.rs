@@ -7,8 +7,9 @@
 //! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)). None shows on a client
 //! that has the agent's pane on show, judged when it is asked and again when
 //! its turn comes: it ends, and the agent is told to ask in that pane. So does
-//! a box that is up once its client has that pane on show; it stays while the
-//! client goes anywhere else.
+//! a box that is up once its client has that pane on show, unless
+//! `close-question-in-view` is off; it stays while the client goes anywhere
+//! else.
 //!
 //! However a question ends, one call is answered with how: the one that waits
 //! for it, or else the next, for which the result is kept. Only a cancel, a
@@ -367,9 +368,10 @@ impl State {
 
     /// Ends every question whose box is on a client that now [shows its
     /// agent's pane](State::sees_asker), where the agent is to ask instead. It
-    /// does nothing while the server is stopping.
+    /// does nothing while the server is stopping or with
+    /// `close-question-in-view` off.
     fn end_questions_in_view(&mut self) {
-        if self.stopping {
+        if self.stopping || !self.config.prompt.close_question_in_view {
             return;
         }
         let in_view = |q: &&OpenQuestion| {

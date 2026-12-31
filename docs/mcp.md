@@ -477,7 +477,9 @@ the client you used last and no other pane is zoomed over it. It need not be the
 active pane. An agent that was not started in a pane, or whose pane has closed,
 always gets the box. A box that is up closes once the client it is on shows the
 pane, with the same reason, and what you had typed in it is lost. It stays while
-you go to any other window.
+you go to any other window, and with
+[`close-question-in-view = false`](configuration.md#options) under
+`[options.prompt]` also when you go to the pane.
 
 Allowing it lets the agent's model ask whatever it likes whenever it likes, not
 only a plugin of the agent's host, and what you answer goes to that agent. Under

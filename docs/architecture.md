@@ -1382,9 +1382,9 @@ the screen, so no gap follows. A box already up is judged after every message by
 the client it is on (`State::end_questions_in_view`), however the pane came into
 view: it would cover the place where the agent asks. It ends the same way, but
 with the gap and the pause for keys of a question that goes by itself. Going to
-any other window leaves it up. Boxes, trees and a
-client smaller than the window are left out on purpose, so that the answer does
-not change with them.
+any other window leaves it up, and so does everything with
+`close-question-in-view` off. Boxes, trees and a client smaller than the window
+are left out on purpose, so that the answer does not change with them.
 
 **A question outlives its call.** Hosts move or end calls that take minutes, so
 `prompt-user` may say how long it waits (`wait_ms`), from when it reaches the
