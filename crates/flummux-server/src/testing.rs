@@ -8,7 +8,7 @@ use std::sync::{Arc, LockResult, Mutex, MutexGuard, OnceLock};
 use flummux_config::{
     BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, Config, MessageType, Origin, Status, Table,
 };
-use flummux_protocol::{ClientEnvironment, Size};
+use flummux_protocol::{ClientEnvironment, NotificationSequence, ServerMessage, Size};
 use flummux_pty::PtyError;
 use tokio::sync::watch;
 
@@ -16,6 +16,7 @@ use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::event_loop::StateMsg;
 use crate::format::Reading;
+use crate::job::JobStart;
 use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::peer::Lineage;
@@ -23,7 +24,7 @@ use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::Grid;
 use crate::settings::{ConfigLoader, LoadError, LoadedConfig, ServerConfig, SettingsError};
-use crate::state::{Limits, State};
+use crate::state::{Effect, Limits, State};
 
 /// Every spawn the fake was asked for, in order.
 pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
@@ -506,6 +507,47 @@ impl tracing::field::Visit for LineVisitor {
             self.fields.push(format!("{}={value}", field.name()));
         }
     }
+}
+
+/// The notifications and bells among `messages`.
+pub(crate) fn notices(mut messages: Vec<ServerMessage>) -> Vec<ServerMessage> {
+    messages.retain(|msg| {
+        matches!(
+            msg,
+            ServerMessage::Notification { .. } | ServerMessage::Bell
+        )
+    });
+    messages
+}
+
+/// The notification of `title` and `text` by OSC 777.
+pub(crate) fn osc777(title: &str, text: &str) -> ServerMessage {
+    ServerMessage::Notification {
+        sequence: NotificationSequence::Osc777,
+        title: title.to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+/// The notification commands `state` queued since its effects were last
+/// taken, which drops the other effects.
+pub(crate) fn notification_commands(state: &mut State) -> Vec<JobStart> {
+    let effects = state.take_effects().into_iter();
+    effects
+        .filter_map(|effect| match effect {
+            Effect::Notify(start) => Some(start),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the last of `messages` that sets a terminal's modes has it report
+/// its focus, if one does.
+pub(crate) fn last_focus_request(messages: Vec<ServerMessage>) -> Option<bool> {
+    messages.into_iter().rev().find_map(|msg| match msg {
+        ServerMessage::HostModes { focus_events, .. } => Some(focus_events),
+        _ => None,
+    })
 }
 
 /// The characters of row `row` of `grid`.

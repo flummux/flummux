@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use fifo::{closed, fifo, reading_end};
-use flummux_config::{RemainOnExit, Status};
+use flummux_config::{NotificationWhen, RemainOnExit, Status};
 use flummux_protocol::{
     AgentReply, AgentRequest, ClientMessage, DetachReason, MouseReport, PROTOCOL_VERSION, PanesOf,
     ReportedState, ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
@@ -637,13 +637,24 @@ async fn written_to(path: PathBuf) -> String {
     read.expect("the reader reports").expect("read the FIFO")
 }
 
+/// A server whose notification command writes its arguments, the first of
+/// which is `$(a)`, to the FIFO at `path`, whatever has focus, with programs
+/// allowed to notify if `allow_programs`.
+fn notifying_server(path: &Path, allow_programs: bool) -> TestServer {
+    let script = format!("printf '%s|' \"$@\" > '{}'", path.display());
+    let command = ["/bin/sh", "-c", &script, "sh", "$(a)"].map(str::to_owned);
+    TestServer::start_with(|o| {
+        o.notifications.command = command.to_vec();
+        o.notifications.allow_programs = allow_programs;
+        o.notifications.when = NotificationWhen::Always;
+    })
+}
+
 #[tokio::test]
 async fn the_notification_command_runs_with_the_title_and_text() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = fifo(dir.path());
-    let script = format!("printf '%s|' \"$@\" > '{}'", path.display());
-    let command = ["/bin/sh", "-c", &script, "sh", "$(a)"].map(str::to_owned);
-    let server = TestServer::start_with(|o| o.notifications.command = command.to_vec());
+    let server = notifying_server(&path, false);
     let _person = TestClient::create(&server.paths, sh("read _")).await;
     let mut agent = agent(&server, Some(0), 0).await;
     let waits = AgentRequest::ReportState {
@@ -652,4 +663,18 @@ async fn the_notification_command_runs_with_the_title_and_text() {
     assert_eq!(ask(&mut agent, 1, waits).await, Ok(AgentReply::Done));
     let printed = written_to(path).await;
     assert_eq!(printed, "$(a)|An agent waits for you|agent 0 in 0:0|");
+}
+
+#[tokio::test]
+async fn a_programs_notification_reaches_the_command_as_arguments() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = fifo(dir.path());
+    let server = notifying_server(&path, true);
+    let prints = "printf '\\033]777;notify;$(b);c\\007'; read _";
+    let _person = TestClient::create(&server.paths, sh(prints)).await;
+    let printed = written_to(path).await;
+    assert_eq!(
+        printed,
+        "$(a)|A program notifies you|program in 0:0: $(b): c|"
+    );
 }

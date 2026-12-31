@@ -211,7 +211,8 @@ pub struct ServerConfig {
     pub(crate) message: MessageSettings,
     /// How the boxes that ask the person something are shown.
     pub(crate) prompt: PromptOptions,
-    /// How the person is told that an agent waits for them or has finished.
+    /// How the person is told that an agent waits for them or has finished, or
+    /// what a program in a pane notifies them of.
     pub(crate) notifications: NotificationOptions,
     /// The user options formats read.
     pub(crate) user_options: UserOptions,

@@ -80,6 +80,9 @@ pub(crate) struct Fed {
     /// The text the pane's program put on the clipboard (OSC 52), the newest
     /// if it set it more than once.
     pub(crate) clipboard: Option<String>,
+    /// Title and text of each notification the pane's program finished (OSC 9,
+    /// OSC 99 or OSC 777), oldest first. Either may be empty.
+    pub(crate) notifications: Vec<(String, String)>,
     /// The name the pane's program set with `ESC k`, if it finished one; the
     /// latest wins.
     pub(crate) window_name: Option<String>,

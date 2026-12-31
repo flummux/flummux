@@ -1,9 +1,10 @@
-//! Telling the person outside flummux that an agent waits or has finished.
+//! Telling the person outside flummux that an agent waits or has finished, or
+//! what a program in a pane notifies them of.
 
 use flummux_config::{NotificationTerminal, NotificationWhen};
 use flummux_protocol::{NotificationSequence, ServerMessage};
 
-use super::{Effect, State};
+use super::{Effect, PaneLoc, State};
 use crate::command::Actor;
 use crate::floating::safe;
 use crate::job::JobStart;
@@ -12,6 +13,10 @@ use crate::same_variants::same_variants;
 
 /// The most characters of a notification's text.
 const MAX_TEXT: usize = 256;
+
+/// The title of a program's notification, which holds nothing of the
+/// program's.
+const PROGRAM_TITLE: &str = "A program notifies you";
 
 /// What the person is notified of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,14 +44,15 @@ impl State {
     /// while there is a way to send one and focus decides whether it is sent.
     /// The latter waits for the first agent to connect, since asking has
     /// every byte typed decoded, which someone without agents need not pay
-    /// for.
+    /// for. With `allow-programs` it does not wait: any pane may notify then,
+    /// though not by the bell.
     pub(super) fn host_reports_focus(&self) -> bool {
         let options = &self.config.notifications;
-        let any_way = options.bell
-            || options.terminal != NotificationTerminal::Off
-            || !options.command.is_empty();
+        let shown = options.terminal != NotificationTerminal::Off || !options.command.is_empty();
+        let agents = self.next_agent > 0 && (options.bell || shown);
+        let programs = options.allow_programs && shown;
         self.config.keys.focus_events()
-            || (self.next_agent > 0 && any_way && options.when == NotificationWhen::Unfocused)
+            || (options.when == NotificationWhen::Unfocused && (agents || programs))
     }
 
     /// The agent to name in news of `pane`: of the agents started there the
@@ -81,44 +87,83 @@ impl State {
         began.into_iter().map(|(agent, _)| agent).collect()
     }
 
-    /// Tells the person `news` of `agent` in each way the options turn on:
-    /// through the terminal of every attached client, and once by the command.
-    /// With `when = "unfocused"` nobody is told while one of those terminals
-    /// is known to have focus, nor later.
+    /// Tells the person `news` of `agent`, as [`State::tell`] does, with the
+    /// bell if the options turn it on.
     pub(super) fn notify(&mut self, agent: AgentId, news: News) {
+        let text = self.news_text(agent, news);
+        self.tell(news.title(), text, self.config.notifications.bell);
+    }
+
+    /// Passes on `notes`, title and text of what the program of a pane at
+    /// `at` notifies of, if the options let programs notify, as
+    /// [`State::tell`] does without the bell. Blank ones are dropped.
+    pub(super) fn pane_notifications(&mut self, at: PaneLoc, notes: Vec<(String, String)>) {
+        if !self.config.notifications.allow_programs {
+            return;
+        }
+        for (title, text) in notes {
+            if let Some(text) = self.program_text(at, &title, &text) {
+                self.tell(PROGRAM_TITLE, text, false);
+            }
+        }
+    }
+
+    /// What the notification of `title` and `text` of a program at `at` says:
+    /// its window, then the program's words, so that it begins with flummux's
+    /// own and no command can take it for an option. `None` if the program's
+    /// are blank.
+    fn program_text(&self, at: PaneLoc, title: &str, text: &str) -> Option<String> {
+        let mut words = vec![title, text];
+        words.retain(|part| !one_line(part).trim().is_empty());
+        if words.is_empty() {
+            return None;
+        }
+        let window = self.window_place(at)?;
+        let words = words.join(": ");
+        Some(one_line(&format!("program in {window}: {words}")))
+    }
+
+    /// Tells the person `title` and `text` in each way the options turn on:
+    /// through the terminal of every attached client, which also rings its
+    /// bell if `bell`, and once by the command. With `when = "unfocused"`
+    /// nobody is told while one of those terminals is known to have focus, nor
+    /// later. Returns whether it was told in any way.
+    fn tell(&mut self, title: &str, text: String, bell: bool) -> bool {
         let options = self.config.notifications.clone();
         let attached = || self.clients.iter().filter(|(_, c)| c.attached.is_some());
         if options.when == NotificationWhen::Unfocused
             && attached().any(|(_, client)| client.host_focused == Some(true))
         {
-            return;
+            return false;
         }
         let clients: Vec<ClientId> = attached().map(|(&id, _)| id).collect();
-        let title = news.title().to_owned();
-        let text = self.news_text(agent, news);
+        let sequence = sequence_of(options.terminal);
+        let in_terminals = !clients.is_empty() && (sequence.is_some() || bell);
         for client in clients {
-            if let Some(sequence) = sequence_of(options.terminal) {
+            if let Some(sequence) = sequence {
                 let notification = ServerMessage::Notification {
                     sequence,
-                    title: title.clone(),
+                    title: title.to_owned(),
                     text: text.clone(),
                 };
                 self.send_to(client, notification);
             }
-            if options.bell {
+            if bell {
                 self.ring_client(client);
             }
         }
         let mut args = options.command.into_iter();
-        if let Some(command) = args.next() {
-            self.effects.push(Effect::Notify(JobStart {
-                command,
-                args: Some(args.chain([title, text]).collect()),
-                dir: None,
-                home: self.reload.home.clone(),
-                env: self.pane_env.clone(),
-            }));
-        }
+        let Some(command) = args.next() else {
+            return in_terminals;
+        };
+        self.effects.push(Effect::Notify(JobStart {
+            command,
+            args: Some(args.chain([title.to_owned(), text]).collect()),
+            dir: None,
+            home: self.reload.home.clone(),
+            env: self.pane_env.clone(),
+        }));
+        true
     }
 
     /// What a notification of `news` of `agent` says: the id flummux gave the
@@ -139,23 +184,189 @@ impl State {
                 text.push_str(question);
             }
         }
-        safe(&text.replace(char::is_control, " "), MAX_TEXT, false)
+        one_line(&text)
     }
 
     /// The window `agent` was started in, `session:window`, while its pane
     /// exists.
     fn origin_text(&self, agent: AgentId) -> Option<String> {
         let origin = self.seats().find(|seat| seat.id == agent)?.origin_pane?;
-        let at = self.locate(origin)?;
+        self.window_place(self.locate(origin)?)
+    }
+
+    /// The window at `at`, `session:window`.
+    fn window_place(&self, at: PaneLoc) -> Option<String> {
         let session = self.sessions.get(&at.session)?;
         let window = session.windows.get(&at.window)?;
         Some(format!("{}:{}", session.name, window.index))
     }
 }
 
+/// `text` in one line without hidden characters, cut to [`MAX_TEXT`].
+fn one_line(text: &str) -> String {
+    safe(&text.replace(char::is_control, " "), MAX_TEXT, false)
+}
+
 same_variants! {
     /// The sequence a terminal's kind names, if it names one.
     fn sequence_of(NotificationTerminal => Option<NotificationSequence>) {
         Off => None, Osc9, Osc99, Osc777
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_protocol::{ServerMessage, Size};
+
+    use super::super::harness::{Harness, INPUT_BACKLOG, P0, drain};
+    use crate::outbox::OutboxReceiver;
+    use crate::testing::{config_from, last_focus_request, notices, notification_commands, osc777};
+
+    /// What a program prints to say `done`.
+    const DONE: &[u8] = b"\x1b]9;done\x07";
+
+    /// Client 1 of 80x24 viewing session `a`, whose window `a:0` holds `%0`,
+    /// under the `[options.notifications]` lines `lines`. The receiver is
+    /// client 1's outbox.
+    fn viewing(lines: &str) -> (Harness, OutboxReceiver) {
+        let config = config_from(&format!("[options.notifications]\n{lines}"));
+        Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    /// [`viewing`] with programs allowed to notify by OSC 777, and `lines`
+    /// as well; every message so far is drained.
+    fn notifying(lines: &str) -> (Harness, OutboxReceiver) {
+        let allowed = format!("allow-programs = true\nterminal = \"osc777\"\n{lines}");
+        let (h, mut rx) = viewing(&allowed);
+        drain(&mut rx);
+        (h, rx)
+    }
+
+    /// The notifications and bells sent to `rx` since the last look.
+    fn told(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
+        notices(drain(rx))
+    }
+
+    /// The notification of a program in `a:0` that says `words`.
+    fn note(words: &str) -> ServerMessage {
+        osc777(
+            "A program notifies you",
+            &format!("program in a:0: {words}"),
+        )
+    }
+
+    #[test]
+    fn a_programs_notification_is_dropped_by_default() {
+        let (mut h, mut rx) = viewing("terminal = \"osc777\"\ncommand = [\"x\"]");
+        h.state
+            .pane_output(P0, b"\x1b]9;a\x07\x1b]99;;a\x07\x1b]777;notify;a;b\x07");
+        assert_eq!(told(&mut rx), []);
+        assert_eq!(notification_commands(&mut h.state), []);
+    }
+
+    #[test]
+    fn the_text_names_the_window_before_a_programs_words() {
+        let (mut h, mut rx) = notifying("");
+        for (printed, words) in [
+            (
+                &b"\x1b]777;notify;An agent has finished;agent 3\x07"[..],
+                "An agent has finished: agent 3",
+            ),
+            (DONE, "done"),
+            (b"\x1b]99;;hi\x07", "hi"),
+        ] {
+            h.state.pane_output(P0, printed);
+            assert_eq!(told(&mut rx), [note(words)]);
+        }
+    }
+
+    #[test]
+    fn a_blank_notification_is_not_sent() {
+        let (mut h, mut rx) = notifying("");
+        h.state
+            .pane_output(P0, b"\x1b]99;e=1;AAo=\x07\x1b]777;notify; ;\x07");
+        assert_eq!(told(&mut rx), []);
+    }
+
+    #[test]
+    fn a_programs_text_is_one_bounded_line_without_hidden_characters() {
+        let (mut h, mut rx) = notifying("");
+        let body = "é".repeat(300);
+        let printed = format!("\x1b]99;i=1:e=1:d=0;YQpi4oCu\x07\x1b]99;i=1:p=body;{body}\x07");
+        h.state.pane_output(P0, printed.as_bytes());
+        let kept = "é".repeat(255 - "program in a:0: a b?: ".len());
+        assert_eq!(told(&mut rx), [note(&format!("a b\u{FFFD}: {kept}…"))]);
+    }
+
+    #[test]
+    fn every_client_is_told_of_a_pane_not_on_show() {
+        let (mut h, mut rx) = notifying("");
+        let mut elsewhere = h.client(2, 80, 24);
+        h.create(Some("b"));
+        h.attach(2, Some("b")).unwrap();
+        h.new_window(0, true);
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+        assert_eq!(told(&mut elsewhere), [note("done")]);
+    }
+
+    #[test]
+    fn the_command_gets_a_programs_words_as_arguments() {
+        let (mut h, _rx) = notifying("command = [\"notify\", \"-a\"]");
+        h.detach(1);
+        let mut args = |printed: &[u8]| {
+            h.state.pane_output(P0, printed);
+            let commands = notification_commands(&mut h.state);
+            let [start] = &commands[..] else {
+                panic!("{commands:?}");
+            };
+            assert_eq!(start.command, "notify");
+            start.args.clone().unwrap()
+        };
+        let title = "A program notifies you";
+        assert_eq!(
+            args(b"\x1b]777;notify;$(x);`y`\x07"),
+            ["-a", title, "program in a:0: $(x): `y`"]
+        );
+        assert_eq!(
+            args(b"\x1b]9;--wait\x07"),
+            ["-a", title, "program in a:0: --wait"]
+        );
+    }
+
+    #[test]
+    fn focus_holds_a_programs_notification_back_for_good() {
+        let (mut h, mut rx) = notifying("");
+        h.state.render_dirty();
+        h.input(1, b"\x1b[I");
+        h.state.pane_output(P0, DONE);
+        h.input(1, b"\x1b[O");
+        assert_eq!(told(&mut rx), []);
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+
+        let (mut h, mut rx) = notifying("when = \"always\"\n[options]\nfocus-events = true");
+        h.state.render_dirty();
+        h.input(1, b"\x1b[I");
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+    }
+
+    #[test]
+    fn terminals_are_asked_for_focus_without_an_agent_only_if_it_decides() {
+        let allowed = "allow-programs = true\n";
+        let terminal = "terminal = \"osc9\"\n";
+        for (lines, asked) in [
+            (format!("{allowed}{terminal}"), true),
+            (format!("{allowed}command = [\"x\"]"), true),
+            (allowed.to_owned(), false),
+            (terminal.to_owned(), false),
+            (format!("{allowed}{terminal}when = \"always\""), false),
+        ] {
+            let (mut h, mut rx) = viewing(&lines);
+            h.state.render_dirty();
+            let request = last_focus_request(drain(&mut rx));
+            assert_eq!(request == Some(true), asked, "{lines}");
+        }
     }
 }

@@ -310,7 +310,8 @@ impl Default for PromptOptions {
 }
 
 /// The `[options.notifications]` table: how the person is told that an agent
-/// waits for them or has finished. The ways out are independent.
+/// waits for them or has finished, and whether programs in panes may tell
+/// them something too. The ways out are independent.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct NotificationOptions {
@@ -320,10 +321,14 @@ pub struct NotificationOptions {
     /// notification, with the title and the text as two more arguments. Empty
     /// runs nothing.
     pub command: Vec<String>,
-    /// Whether the terminal of each attached client rings its bell.
+    /// Whether the terminal of each attached client rings its bell for news of
+    /// an agent. It does not ring for a program's notification.
     pub bell: bool,
     /// When notifications are sent.
     pub when: NotificationWhen,
+    /// Whether a program in a pane may send a notification with OSC 9, OSC 99
+    /// or OSC 777.
+    pub allow_programs: bool,
 }
 
 impl Default for NotificationOptions {
@@ -333,6 +338,7 @@ impl Default for NotificationOptions {
             command: Vec::new(),
             bell: true,
             when: NotificationWhen::Unfocused,
+            allow_programs: false,
         }
     }
 }

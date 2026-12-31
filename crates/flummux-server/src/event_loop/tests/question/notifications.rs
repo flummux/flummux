@@ -1,12 +1,11 @@
 //! Telling the person outside flummux that an agent waits or has finished.
 
-use flummux_protocol::NotificationSequence;
 use flummux_protocol::ReportedState::{Idle, Waiting, Working};
 
 use super::super::wire::Wire;
 use super::*;
 use crate::job::JobStart;
-use crate::state::Effect;
+use crate::testing::{last_focus_request, notices, notification_commands, osc777};
 
 /// The titles.
 const WAITS: &str = "An agent waits for you";
@@ -28,14 +27,7 @@ impl Scene {
 
     /// The notifications and bells client `n` was sent since the last look.
     fn told(&mut self, n: u64) -> Vec<ServerMessage> {
-        let mut told = self.wire.queued(n);
-        told.retain(|msg| {
-            matches!(
-                msg,
-                ServerMessage::Notification { .. } | ServerMessage::Bell
-            )
-        });
-        told
+        notices(self.wire.queued(n))
     }
 
     /// Asserts that client `n` was sent one bell and one notification, of
@@ -43,25 +35,14 @@ impl Scene {
     #[track_caller]
     fn assert_told(&mut self, n: u64, title: &str, text: &str) {
         let told = self.told(n);
-        let notification = ServerMessage::Notification {
-            sequence: NotificationSequence::Osc777,
-            title: title.to_owned(),
-            text: text.to_owned(),
-        };
-        assert!(told.contains(&notification), "{told:?}");
+        assert!(told.contains(&osc777(title, text)), "{told:?}");
         assert!(told.contains(&ServerMessage::Bell), "{told:?}");
         assert_eq!(told.len(), 2, "{told:?}");
     }
 
     /// The notification commands queued since the last look.
     fn commands(&mut self) -> Vec<JobStart> {
-        let effects = self.wire.state.take_effects().into_iter();
-        effects
-            .filter_map(|effect| match effect {
-                Effect::Notify(start) => Some(start),
-                _ => None,
-            })
-            .collect()
+        notification_commands(&mut self.wire.state)
     }
 
     /// Has the person leave `%0` and agent 0 ask `a` with request 1, of which
@@ -103,11 +84,7 @@ impl Scene {
     /// report its focus, if it was told anything since the last look.
     fn asked_for_focus(&mut self) -> Option<bool> {
         self.wire.state.render_dirty();
-        let told = self.wire.queued(PERSON).into_iter().rev();
-        told.into_iter().find_map(|msg| match msg {
-            ServerMessage::HostModes { focus_events, .. } => Some(focus_events),
-            _ => None,
-        })
+        last_focus_request(self.wire.queued(PERSON))
     }
 
     /// Reloads the configuration with the `[options.notifications]` lines
@@ -378,7 +355,12 @@ fn a_client_that_attaches_again_is_not_known_to_have_focus() {
 #[test]
 fn an_agent_cannot_set_how_the_person_is_notified() {
     let mut s = Scene::new("allow = [\"session.option\"]");
-    let names = ["bell", "notifications.bell", "notifications.command"];
+    let names = [
+        "bell",
+        "notifications.bell",
+        "notifications.command",
+        "notifications.allow-programs",
+    ];
     for (id, name) in (1..).zip(names) {
         let set = AgentRequest::SetOption {
             session: None,

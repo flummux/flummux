@@ -71,6 +71,7 @@ impl Screen for TermScreen {
             consumed,
             replies,
             clipboard: self.term.take_clipboard(),
+            notifications: self.term.take_notifications(),
             window_name: self.term.take_window_name(),
             rang: self.term.bells() != bells,
             sync_began: self.term.sync_epoch() != epoch,
