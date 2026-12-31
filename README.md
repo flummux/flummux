@@ -1,9 +1,9 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flummux-logo-dark-blink.svg">
-  <img alt="flummux" src="docs/assets/flummux-logo-light-blink.svg" height="96">
-</picture>
-
-# flummux
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flummux-logo-dark-blink.svg">
+    <img alt="flummux" src="docs/assets/flummux-logo-light-blink.svg" height="96">
+  </picture>
+</h1>
 
 flummux is a terminal multiplexer in the style of tmux, written in Rust.
 Sessions survive detach, and each holds windows split into panes, driven
