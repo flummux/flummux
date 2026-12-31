@@ -1260,7 +1260,9 @@ command has not run yet, it starts without waiting for the tick. Its
 environment is the server's plus `FLUMMUX` (as in panes; there is no
 `FLUMMUX_PANE`: one the server was started with is removed, so a `flummux`
 command there that names no target acts on the session you created or attached
-to last), with its input and its errors on `/dev/null`, in a process group of
+to last), without what the session took from a client (see
+[The environment of panes](#the-environment-of-panes)), as in tmux. It runs
+with its input and its errors on `/dev/null`, in a process group of
 its own, without holding up the server. Its output is read up to 64 KiB. The
 last line is kept: a final newline ends it, and a final line without one counts
 once the output ends. At most 1,024 bytes of it are kept, cut at a character
@@ -1799,6 +1801,30 @@ while its own pane takes as many turns as it needs. The program is held back by
 its terminal: at most one read (64 KiB) per pane waits to be fed. Memory stays
 bounded. See
 [terminal emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
+
+### The environment of panes
+
+A pane starts with the server's environment, which is that of the command that
+started the server, plus `TERM`, `FLUMMUX` and `FLUMMUX_PANE`. Five variables
+come from you instead: `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
+`WAYLAND_DISPLAY` and `XAUTHORITY` are those of the client that created the
+session or attached to it last. So after you log in again over SSH and run
+`flummux attach`, `git push` in a new window reaches the new login's SSH agent.
+
+- A client that `switch-client -t`, `next-agent` or a choice in `choose-tree`
+  moves to another session attaches to it, and gives it the variables it was
+  started with.
+- A variable that this client does not have is not set in the pane, even if the
+  server has it. An empty one is empty.
+- Each session has its own. They hold for every pane, window and respawn from
+  then on, and stay when the client detaches.
+- A program that is already running keeps the values it started with.
+- A command run from a shell, such as `flummux new-window`, changes nothing, nor
+  does `flummux new -A -d` for a session that exists.
+- A session that an agent created has the server's values until a person
+  attaches to it.
+
+This is tmux's `update-environment` with a fixed list.
 
 ### Messages
 
@@ -3038,3 +3064,6 @@ sends nothing.
 - Hyperlinks: the text of an `OSC 8` link is shown without its link
 - The title stack: a program that saves and restores its title (`CSI 22 t`,
   `CSI 23 t`) is ignored, so the last title it set stays
+- `update-environment`, `set-environment` and `show-environment`, and `-e` and
+  `-E` of the commands that have them in tmux: see
+  [The environment of panes](#the-environment-of-panes)

@@ -114,6 +114,12 @@ it, and `respawn-pane` with `kill` leaves the running program alone. Without
 session's directory (`respawn-pane`: in the pane's own, the one it was last
 given), or in your home directory if that is gone.
 
+Panes of a session that an agent created have the environment of the server, not
+that of the agent's host. Once a person attaches to the session, new panes there
+have that person's `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
+`WAYLAND_DISPLAY` and `XAUTHORITY`, as in a session the person created: see
+[The environment of panes](configuration.md#the-environment-of-panes).
+
 ### Arrange
 
 | Tool | Kind | Takes | By default |

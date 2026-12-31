@@ -328,7 +328,7 @@ bare attach picks from, is separate, and follows creating and attaching alone.
 | `flummux-config` | Reading and deserialising the TOML file (serde + `toml`). It is told where to look: one file, or a list whose first existing file is used, alone. It also holds the defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in eight blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of the shared cells with scrollback, reflow on resize and synchronized updates. |
-| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment, and the erase character of the terminal it attaches. It lays out the help of every command. |
+| `flummux` (bin) | CLI entry point that selects the role, and the ordered list of places a config file is looked for. It reads what loading the config needs from the environment, the erase character of the terminal it attaches, and the variables that a session takes from its clients. It lays out the help of every command. |
 
 Dependency direction:
 
@@ -832,6 +832,40 @@ within its first five bytes has that start typed if it comes after those 5 s, or
 if its rest takes longer than the 500 ms; the rest is swallowed if the next read
 begins with all that was missing of the five. Holding Escape for good would
 close that gap.
+
+### The environment of a client
+
+A session's new panes have the `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
+`WAYLAND_DISPLAY` and `XAUTHORITY` of the client that created the session or
+attached to it last, as with tmux's `update-environment`. The client sends the
+five with its request to create a session or to attach to one
+(`ClientEnvironment`, since protocol 30).
+
+Only values cross the wire, each at its name's place in a fixed list, present or
+not. So no peer can name another variable, such as `PATH` or `FLUMMUX`, and the
+server has nothing to check. The cost is that a new name needs a new protocol
+version. A value need not be UTF-8, as a socket's path need not.
+
+The connection holds them, recorded without a `Command` like the erase
+character: a fact about the sender. `Command::NewSession` and
+`Command::AttachClient`, which have passed the policy, copy them to the session.
+So every way to attach follows, a client moved by `switch-client` or
+`choose-tree` included: it gives the session its own variables, whoever ran the
+command.
+
+The start of a pane carries the session's variables, and a respawn reads them
+afresh, so they are not kept with the pane's command. One that the client does
+not have is removed from what the pane inherits from the server
+(`PtyCommand::unset`), as in tmux: the server's value is that of the login that
+started it, which may have ended. The cost is tmux's too: a session that a cron
+job creates has no SSH agent until someone attaches.
+
+A session that no client has given any keeps the server's values, which is not
+the same as a client that has none of the five. An agent's session starts so,
+because the MCP bridge sends none: some agent hosts start it with a reduced
+environment, which would take `SSH_AUTH_SOCK` away from the agent's panes.
+Commands in the status bar and the notification command never get a client's
+variables, as they belong to the server and not to one session's client.
 
 ### Rendering: the server composes, the client paints
 
