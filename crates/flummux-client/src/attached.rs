@@ -6,8 +6,8 @@ use crate::renderer::{CloseWait, Renderer};
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
 use flummux_protocol::{
-    ClientMessage, CodecError, DetachReason, HostTerminal, NewSession, ServerMessage, Size,
-    read_message, write_message,
+    ClientEnvironment, ClientMessage, CodecError, DetachReason, HostTerminal, NewSession,
+    ServerMessage, Size, read_message, write_message,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -30,6 +30,8 @@ pub enum AttachTarget {
         /// Session name; the session a person created or attached to last if
         /// absent.
         target: Option<String>,
+        /// The variables that the session takes from this client.
+        environment: ClientEnvironment,
     },
 }
 
@@ -116,7 +118,14 @@ fn request(target: AttachTarget, terminal: HostTerminal) -> ClientMessage {
             attach: Some(terminal),
             ..new
         }),
-        AttachTarget::Existing { target } => ClientMessage::AttachSession { target, terminal },
+        AttachTarget::Existing {
+            target,
+            environment,
+        } => ClientMessage::AttachSession {
+            target,
+            terminal,
+            environment,
+        },
     }
 }
 
@@ -582,7 +591,10 @@ mod tests {
     fn attach_request() -> ClientMessage {
         let size = Size::new(80, 24);
         request(
-            AttachTarget::Existing { target: None },
+            AttachTarget::Existing {
+                target: None,
+                environment: ClientEnvironment::default(),
+            },
             HostTerminal { size, erase: 0x7f },
         )
     }
@@ -605,6 +617,25 @@ mod tests {
             ..asked
         };
         assert_eq!(sent, ClientMessage::NewSession(expected));
+    }
+
+    #[test]
+    fn an_attach_sends_the_clients_environment() {
+        let environment = ClientEnvironment::read(|name| Some(name.into()));
+        let terminal = HostTerminal {
+            size: Size::new(80, 24),
+            erase: 0x7f,
+        };
+        let target = AttachTarget::Existing {
+            target: None,
+            environment: environment.clone(),
+        };
+        let expected = ClientMessage::AttachSession {
+            target: None,
+            terminal,
+            environment,
+        };
+        assert_eq!(request(target, terminal), expected);
     }
 
     /// When a scripted server starts.

@@ -173,9 +173,9 @@ impl State {
                 message: "unexpected hello: the handshake is already done".to_owned(),
             })),
             ClientMessage::NewSession(asked) => self.new_session_request(client, asked),
-            ClientMessage::AttachSession { target, terminal } => {
-                self.attach_request(client, target, terminal)
-            }
+            ClientMessage::AttachSession {
+                target, terminal, ..
+            } => self.attach_request(client, target, terminal),
             ClientMessage::Input(bytes) => {
                 self.client_input(client, &bytes);
                 Ok(None)

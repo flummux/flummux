@@ -4,6 +4,7 @@
 //! of the wire format. The handshake variants are frozen at the front.
 
 use crate::agent::{AgentReply, AgentRequest};
+use crate::environment::ClientEnvironment;
 use crate::frame::FrameUpdate;
 use flummux_types::{HostColors, MouseReport, Size};
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,9 @@ pub struct NewSession {
     pub reuse: bool,
     /// The format of a line that describes the session, if one is wanted.
     pub print: Option<String>,
+    /// The variables that the session takes from the sending client when it
+    /// is created or, with `attach`, attached to.
+    pub environment: ClientEnvironment,
 }
 
 /// Messages sent by a client.
@@ -62,6 +66,8 @@ pub enum ClientMessage {
         target: Option<String>,
         /// The terminal to attach.
         terminal: HostTerminal,
+        /// The variables that the session takes from the sending client.
+        environment: ClientEnvironment,
     },
     /// Raw bytes typed at the client's terminal. The server acts on its own
     /// key bindings and forwards the rest to the attached pane.
@@ -271,7 +277,9 @@ mod tests {
     #[test]
     fn new_session_encoding_is_frozen() {
         let encoded = |asked| postcard::to_stdvec(&ClientMessage::NewSession(asked)).unwrap();
-        let detached = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let detached = [
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
         assert_eq!(encoded(NewSession::default()), detached);
         let asked = NewSession {
             name: Some("w".into()),
@@ -279,11 +287,13 @@ mod tests {
             ..NewSession::default()
         };
         let plain = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x00, 0x00,
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00,
         ];
         assert_eq!(encoded(asked.clone()), plain);
         let reused = [
-            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x01, 0x00,
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x01, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00,
         ];
         assert_eq!(
             encoded(NewSession {
@@ -294,6 +304,7 @@ mod tests {
         );
         let printed = [
             0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x01, 0x50, 0x18, 0x7f, 0x00, 0x01, 0x01, b'a',
+            0x00, 0x00, 0x00, 0x00, 0x00,
         ];
         assert_eq!(
             encoded(NewSession {
@@ -309,8 +320,9 @@ mod tests {
         let attach = ClientMessage::AttachSession {
             target: None,
             terminal: TERMINAL,
+            environment: ClientEnvironment::default(),
         };
-        let expected = [0x02, 0x00, 0x50, 0x18, 0x7f];
+        let expected = [0x02, 0x00, 0x50, 0x18, 0x7f, 0x00, 0x00, 0x00, 0x00, 0x00];
         assert_eq!(postcard::to_stdvec(&attach).unwrap(), expected);
     }
 
