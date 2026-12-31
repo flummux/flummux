@@ -1728,9 +1728,10 @@ Neovim do to reread files on return. With `focus-events = false` no pane is told
 Asking makes the server decode the client's input into keys until it detaches,
 and an Escape is held for at least 1 ms, as with `mouse`. With
 `focus-events = false` the terminal is still asked once an agent has connected,
-or from when the client attaches if programs may notify you,
-if [notifications](#notifications) depend on its focus. A terminal that was never
-asked and sends such a report all the same has it typed into the pane.
+or from when the client attaches, with `allow-programs = true` and `terminal` or
+`command` set, if [notifications](#notifications) depend on its focus. A
+terminal that was never asked and sends such a report all the same has it typed
+into the pane.
 
 ## Options
 
