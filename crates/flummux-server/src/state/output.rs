@@ -183,9 +183,9 @@ impl State {
     /// Feeds `bytes` to `pane`'s screen within the feed budget, writes the
     /// terminal's replies (such as cursor position reports, and the colours of
     /// its session's clients) back to the pane, takes what the pane's program
-    /// put on the clipboard, and counts them in the pane's output cursor.
-    /// Returns how many bytes were fed and the output cursor of the first, or
-    /// `None` if the pane is gone.
+    /// put on the clipboard and notifies of, and counts them in the pane's
+    /// output cursor. Returns how many bytes were fed and the output cursor of
+    /// the first, or `None` if the pane is gone.
     ///
     /// Output of a pane on show marks its session printed. Output of any
     /// pane, on show or not, counts as a change to its screen, for the trees
@@ -245,6 +245,7 @@ impl State {
         if let Some(text) = fed.clipboard {
             self.pane_clipboard(pane, text);
         }
+        self.pane_notifications(pane, loc, fed.notifications);
         if let Some(name) = fed.window_name {
             self.program_named(loc.window, &name);
         }

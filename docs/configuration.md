@@ -125,6 +125,7 @@ terminal = "off"                     # off | osc9 | osc99 | osc777
 command = []                         # a program and its arguments; [] runs nothing
 bell = true                          # ring the terminal
 when = "unfocused"                   # unfocused | always
+allow-programs = false               # true: programs in panes may notify you too
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -1727,8 +1728,10 @@ Neovim do to reread files on return. With `focus-events = false` no pane is told
 Asking makes the server decode the client's input into keys until it detaches,
 and an Escape is held for at least 1 ms, as with `mouse`. With
 `focus-events = false` the terminal is still asked once an agent has connected,
-if [notifications](#notifications) depend on its focus. A terminal that was never
-asked and sends such a report all the same has it typed into the pane.
+or from when the client attaches, with `allow-programs = true` and `terminal` or
+`command` set, if [notifications](#notifications) depend on its focus. A
+terminal that was never asked and sends such a report all the same has it typed
+into the pane.
 
 ## Options
 
@@ -1747,8 +1750,9 @@ asked and sends such a report all the same has it typed into the pane.
 | `prompt.close-question-in-view` | `close-question-in-view` under `[options.prompt]`: whether the box of an agent's [question](mcp.md#asking-you-a-question) closes once its client shows the agent's pane, where the agent then asks instead (default `true`). `false` keeps a box that is up until it ends another way. A question asked while you can see the pane shows no box either way |
 | `notifications.terminal` | `terminal` under `[options.notifications]`: the sequence that shows a [notification](#notifications) on each attached client's terminal: `"osc9"`, `"osc99"`, `"osc777"`, or `"off"` (default) for none |
 | `notifications.command` | `command` under `[options.notifications]`: a list of strings, a program and its first arguments, that the server runs once for each notification, with the title and the text as two more arguments. `[]` (default) runs nothing. A list whose first string is empty is an error |
-| `notifications.bell` | `bell` under `[options.notifications]`: whether a notification rings the terminal of each attached client (default `true`), whatever `bell-action` and `visual-bell` say |
+| `notifications.bell` | `bell` under `[options.notifications]`: whether a notification about an agent rings the terminal of each attached client (default `true`), whatever `bell-action` and `visual-bell` say. One from a program never does |
 | `notifications.when` | `when` under `[options.notifications]`: `"unfocused"` (default) notifies you only while no attached client's terminal has said that it has focus, `"always"` whatever has focus |
+| `notifications.allow-programs` | `allow-programs` under `[options.notifications]`: whether a program in a pane may send you a [notification](#notifications) with OSC 9, OSC 99 or OSC 777 (default `false`) |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh`. With an empty `default-command` a new pane runs it as a login shell, as tmux does: its argv[0] is `-` and the shell's file name (`-zsh`), so it reads your login files (`.zprofile`, `.bash_profile`, `.profile`) and gets the `PATH` a new terminal window gets. `ps` shows `-zsh`; window names and `#{pane_current_command}` still say `zsh`. A pane started with a command of its own is not a login shell |
@@ -1933,7 +1937,8 @@ and the mouse as if the message were not there.
 ### Notifications
 
 flummux can tell you, outside its own screen, that an agent waits for you or has
-finished. There are three ways, in any combination, and by default only the bell
+finished, and, if you allow it, what a program in a pane wants to tell you. There
+are three ways, in any combination, and by default only the bell
 is on. For example, to have WezTerm, foot or Ghostty show a desktop notification
 in place of the bell:
 
@@ -1947,7 +1952,8 @@ bell = false
   which shows a desktop notification.
 - `command`: the server runs a program, once for each notification, however many
   clients are attached, or with none.
-- `bell`: each attached client's terminal rings. `bell-action` and `visual-bell`
+- `bell`: each attached client's terminal rings, for news of agents only.
+  `bell-action` and `visual-bell`
   are about the bells of windows and change nothing here.
 
 Only the config file sets these options. An agent cannot change them, not with
@@ -1967,8 +1973,8 @@ your terminal: use `command` or the bell. In `osc9` and `osc777` a `;` in the
 title or the text is written as `,`, because terminals cut the text at it. A
 client whose terminal has stopped reading keeps the latest 8 notifications.
 
-**What you are told.** The title is `An agent waits for you` or
-`An agent has finished`. The text names the agent and the window of its pane, and
+**What you are told.** For news of an agent the title is `An agent waits for you`
+or `An agent has finished` (for a program, see below). The text names the agent and the window of its pane, and
 for a wait what the agent asks:
 
 ```
@@ -1986,7 +1992,7 @@ question or a confirmation names the agent that asks. The text is one line of at
 most 256 characters: a longer one is cut and ends in `…`, a control character is
 a space, and any other hidden character is U+FFFD.
 
-**When.** You are notified when an agent begins to wait for you: it asks a
+**When.** You are notified of an agent when it begins to wait for you: it asks a
 [question](mcp.md#asking-you-a-question), you have to confirm what it does, or it
 [reports](mcp.md#what-an-agent-is-doing) `waiting`. An agent that waits already
 gives no second notification. You are also notified when it reports `idle` after
@@ -2003,7 +2009,8 @@ waits only if it then reports `waiting`.
 A question or a confirmation that comes while no client is attached, or is too
 long to show, gives no notification either: it ends at once, and the agent is
 told why. So while you are detached, `command` runs only when an agent reports
-that it waits or has finished.
+that it waits or has finished or, with `allow-programs`, when a program notifies
+you.
 
 With `when = "unfocused"`, nothing is sent in any way while the terminal of an
 attached client, whatever session it shows, has said that it has focus. What was
@@ -2015,13 +2022,50 @@ tmux, flummux hears of focus only with tmux's own `focus-events` on.
 
 To know the focus, flummux asks each client's terminal to report it once the
 first agent has connected to the server, if `when` is `"unfocused"` and any of
-the three ways is on. The client's input is then decoded into keys until it
+the three ways is on. With `allow-programs = true` and `terminal` or `command`
+set, it asks from when the client attaches, without an agent. The client's input is then decoded into keys until it
 detaches, and an Escape is held for at least 1 ms (see
 [escape-time](#escape-time)). `focus-events` still decides whether panes are
 told.
 
+**Programs in panes.** A program can ask its terminal for a desktop notification
+with an escape sequence. By default flummux drops these, as tmux does. With
+`allow-programs = true` it passes them on through `terminal` and `command`, so
+set at least one of the two:
+
+```toml
+[options.notifications]
+allow-programs = true
+terminal = "osc777"
+```
+
+It reads three sequences, each ended by BEL or `ESC \`. `terminal` need not name
+the one the program uses.
+
+| Sequence | What is read |
+|---|---|
+| `ESC ] 9 ; TEXT` | The text. If its only or first field, up to a `;`, is a whole number (`9;4;1;50`, `9;12`), it is a ConEmu command, such as a progress report, and is ignored |
+| `ESC ] 777 ; notify ; TITLE ; TEXT` | The title, up to the next `;`, and the text, which may be missing |
+| `ESC ] 99 ; METADATA ; TEXT` | kitty's. Parts, base64, title and body are read. Buttons, icons, sounds and the other keys are ignored, and a query gets no answer |
+
+The title you see is always `A program notifies you`. The text names the window,
+then gives the program's title and text, cleaned and cut as an agent's is:
+
+```
+program in work:1: Build: 5 tests failed
+```
+
+`when` applies as it does to agents. No bell rings: a program that wants one
+sends it, and [`bell-action`](#options) decides about that. Each pane sends at
+most 5 notifications in any 60 s, and the rest are dropped.
+
+Turn it on only if you accept that anything a pane shows can then notify you with
+words of its choosing, a file you print and a remote host's output included.
+[`[agents]`](#agent-policy) does not judge it. An agent's host that sends
+notifications of its own then adds them to those flummux sends about the agent.
+
 **The command.** The title and the text are its last two arguments, after those
-you wrote. No shell reads them, so nothing an agent says can run. For a script,
+you wrote. No shell reads them, so nothing an agent or a program says can run. For a script,
 have the shell take them as `"$1"` and `"$2"`, and never put them into the script
 itself:
 
@@ -2037,7 +2081,8 @@ start is in the server's log. Its process group is killed 10 s after it started,
 once it has printed 64 KiB, or when the server stops. That includes a process it
 left in the background, for as long as that holds the command's standard output,
 so one meant to stay sends its output elsewhere. While the command runs, other
-users of the machine may be able to see its arguments, the question included.
+users of the machine may be able to see its arguments, an agent's question or a
+program's text included.
 
 **Over SSH** the command runs on the machine where the flummux server runs, so
 `osascript` or `notify-send` there does not reach your own desktop. The bell or a
@@ -2831,6 +2876,12 @@ and cannot refuse it: a program an agent started in a pane can name its window
 whatever it likes (the name is made visible, at most 32 characters). It is off
 by default.
 
+`allow-programs = true` under `[options.notifications]` lets any program in a
+pane, and any text a pane shows, send you a [notification](#notifications) with
+OSC 9, OSC 99 or OSC 777, at most 5 in 60 s for each pane. `[agents]` never sees
+that either. The title and the beginning of the text are flummux's, so you can
+tell it from news of an agent. It is off by default.
+
 `command-line = "deny"` goes by the process that asks: its parents and its
 session. That stops an agent's shell, and what it starts in a pane, from
 running `flummux` as you. It does not stop:
@@ -3063,6 +3114,9 @@ sends nothing.
   `prompt-cursor-colour`, and the cursor's colour (`OSC 12`): a pane whose
   program asks for no shape shows the terminal's own cursor
 - Hyperlinks: the text of an `OSC 8` link is shown without its link
+- The rest of kitty's notifications (`OSC 99`): queries, buttons, icons, sounds,
+  urgency, and closing or updating one. An update is a notification of its own
+- Progress reports (`OSC 9;4`), tmux's `pane_pb_state` and `pane_pb_progress`
 - The title stack: a program that saves and restores its title (`CSI 22 t`,
   `CSI 23 t`) is ignored, so the last title it set stays
 - `update-environment`, `set-environment` and `show-environment`, and `-e` and

@@ -319,6 +319,12 @@ default, `"external"`, ignores OSC 52 from panes. Nor does it make every paste
 safe: a paste without `-p`, or into a program that has not asked for
 bracketed paste, is typed as keys, so a shell runs each line of it.
 
+It does not keep programs in panes from notifying you under
+`allow-programs = true` in `[options.notifications]`. A program in any pane, and
+any text a pane shows, can then send you a desktop notification with words of its
+choosing, at most 5 in 60 s for each pane. That is not checked against `[agents]`.
+The default, `false`, drops them all.
+
 It does not govern key bindings, or `flummux <command line>` run by you: both
 act as the person who owns the socket.
 
@@ -413,12 +419,15 @@ never read as a format or a style. See [Commands in the status
 bar](docs/configuration.md#commands-in-the-status-bar).
 
 The server also runs the notification command, if the config file sets one, when
-an agent waits for you or has finished. Only the config file sets it. What it is
-told, an agent's question included, is passed as two separate arguments, after
-those in the config: flummux gives them to no shell, so an agent's words run
+an agent waits for you or has finished and, with `allow-programs = true`, when a
+program in a pane notifies you. Only the config file sets either. What it is
+told, an agent's question or a program's text included, is passed as two separate
+arguments, after those in the config: flummux gives them to no shell, so the
+words of an agent or a program run
 nothing unless the configured program itself runs them. The title is always
-flummux's, and the text begins with the id flummux gave the agent, before
-anything the agent says. The command has the same limits of 10 s and 64 KiB of
+flummux's, and the text begins with flummux's own words, the id it gave the agent
+or `program in` and the program's window, before anything the agent or the program
+says. So neither argument begins with `-`. The command has the same limits of 10 s and 64 KiB of
 output, and its process group is killed if it still runs when the server stops; a
 process it leaves running in the background, its output sent elsewhere, is not
 killed. There is no limit on how many run at once. Other users of the machine may

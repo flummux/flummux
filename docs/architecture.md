@@ -584,7 +584,13 @@ OSC 52 useless: at 1 KiB it carries at most 765 bytes of clipboard text, at
 64 KiB 49,149. A string that fills the buffer may have been cut, so it never
 reaches the clipboard, and titles keep their own 1,024-byte bound. A
 program's clipboard is decoded in `flummux-term` (base64 by hand) and taken by
-the server after each feed; a query for the clipboard is never answered. A
+the server after each feed; a query for the clipboard is never answered. The
+notifications a program asks for (OSC 9, 99 and 777) are read in `flummux-term`
+too (`notification.rs`), whatever the options say, and taken after each feed. At
+most 8 wait to be taken, and later ones are dropped. An OSC 99 can come in parts,
+so a pane holds one unfinished notification: at most 1,024 bytes of title and
+1,024 of text, an id of 256 bytes, and 3 base64 digits for each of the first two.
+Another unfinished one replaces it, and a reset or a respawn drops it. A
 query for the foreground or background (`OSC 10 ; ?`, `OSC 11 ; ?`) is answered
 with the colours of a client's terminal, below, and ended as the query was;
 setting either is ignored, as are OSC 4 and 12.
@@ -1505,7 +1511,20 @@ byte the client types decoded into keys and a lone Escape held, which flummux
 otherwise avoids. Asking always would change the input of people without agents,
 and asking only with `focus-events` would leave the default without effect for
 most. So the cost falls on those who gain from it, and `focus-events` alone still
-decides whether panes are told.
+decides whether panes are told. With `allow-programs` and a sequence or a command
+set, terminals are asked from attaching on: any pane may notify then, and `when`
+would otherwise not hold for someone without agents.
+
+What a program in a pane notifies of goes out the same way
+(`State::pane_notifications`), if `allow-programs` is on. It is no `Command`:
+like an OSC 52 it is a pane's output, with no actor, and the option is its only
+policy. The title is flummux's, and the text begins with `program in` and the
+window, with the program's own title after that. So output shown by `cat` cannot
+pass for news of an agent, and neither argument of the command can begin with `-`
+and be read as an option. It rings no bell: a program that wants one sends BEL,
+which `bell-action` judges. A pane has at most 5 sent in any 60 s, by the counter
+that also limits `highlight-pane` (`recent.rs`), and the rest are dropped. Only
+one that was sent counts, so those held back by focus do not use up the limit.
 
 **The server's own text.** The status bar, messages, boxes and trees are laid
 out as cells by `render/text.rs`, with no emulator: programs set some of the

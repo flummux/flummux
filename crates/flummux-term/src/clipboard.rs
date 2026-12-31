@@ -40,7 +40,7 @@ fn decode(params: &[&[u8]]) -> Option<String> {
 
 /// Decodes standard base64, padded or not. Anything else, white space
 /// included, is `None`.
-fn base64(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn base64(data: &[u8]) -> Option<Vec<u8>> {
     let unpadded = match data {
         [rest @ .., b'=', b'='] | [rest @ .., b'='] if data.len().is_multiple_of(4) => rest,
         _ => data,

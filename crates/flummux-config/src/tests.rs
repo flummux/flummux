@@ -223,6 +223,7 @@ fn notifications_ring_the_bell_alone_by_default() {
         command: Vec::new(),
         bell: true,
         when: NotificationWhen::Unfocused,
+        allow_programs: false,
     };
     assert_eq!(Options::default().notifications, defaults);
     let empty = parse("[options.notifications]").expect("parses").options;
@@ -251,6 +252,12 @@ fn notification_options_parse() {
     let set = parse(set).expect("parses").options.notifications;
     assert_eq!(set.command, ["notify-send", "-u"]);
     assert!(!set.bell);
+    let allow = |value: &str| {
+        let set = format!("[options.notifications]\nallow-programs = {value}");
+        parse(&set).map(|config| config.options.notifications.allow_programs)
+    };
+    assert!(allow("true").expect("parses"));
+    assert!(allow("\"on\"").is_err());
 }
 
 #[test]
