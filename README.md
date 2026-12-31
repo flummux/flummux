@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/flummux-logo-dark-blink.svg">
+  <img alt="flummux" src="docs/assets/flummux-logo-light-blink.svg" height="96">
+</picture>
+
 # flummux
 
 flummux is a terminal multiplexer in the style of tmux, written in Rust.
@@ -56,17 +61,17 @@ Everything else works as before, the config's `[agents]` table included.
 Run `flummux`. It starts a server and a session and attaches to it. The prefix
 is `C-b`. After it:
 
-| Key | Action |
-|---|---|
-| `%` | split side by side |
-| `"` | split stacked |
-| arrows | move between panes |
-| `o` | next pane |
-| `z` | zoom the pane |
-| `c` | new window |
+| Key      | Action                |
+| -------- | --------------------- |
+| `%`      | split side by side    |
+| `"`      | split stacked         |
+| arrows   | move between panes    |
+| `o`      | next pane             |
+| `z`      | zoom the pane         |
+| `c`      | new window            |
 | `n`, `p` | next, previous window |
-| `0`-`9` | select a window |
-| `d` | detach |
+| `0`-`9`  | select a window       |
+| `d`      | detach                |
 
 Close a pane by exiting its shell. `kill-pane` exists but is unbound.
 
@@ -105,7 +110,7 @@ lists every option. If you want an AI agent to edit your config, point it at
 Add flummux to your agent host's MCP servers:
 
 ```json
-{"command": "flummux", "args": ["mcp"]}
+{ "command": "flummux", "args": ["mcp"] }
 ```
 
 What the agent may do through these tools is the `[agents]` table in your
