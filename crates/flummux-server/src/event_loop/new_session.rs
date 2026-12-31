@@ -59,6 +59,7 @@ impl State {
                 }));
             }
         };
+        self.set_environment(client, asked.environment);
         if asked.reuse
             && let Some(found) = self.session_to_reuse(asked.name.as_deref())
         {

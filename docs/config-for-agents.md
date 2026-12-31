@@ -682,6 +682,8 @@ Do not write these. They are errors or do nothing.
   `list-buffers -F` and `set-buffer -t`.
 - `cursor-style`, `cursor-colour`, `prompt-cursor-style` and
   `prompt-cursor-colour`. A program sets its cursor's shape itself.
+- `update-environment`. Which variables a session takes from its clients is
+  fixed.
 
 The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 `capture-pane`, `display-message -p`, `list-buffers` and `list-agent-activity`

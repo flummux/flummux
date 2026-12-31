@@ -98,7 +98,8 @@ impl State {
 
     /// Starts `launch` in `pane`, whose process is gone: on a fresh screen at
     /// the pane's size, which keeps only the shape of the old one's cursor,
-    /// out of copy mode, with a new handle. Waits that have not yet ended on
+    /// out of copy mode, with a new handle and the variables its session has
+    /// from a client by now. Waits that have not yet ended on
     /// the old process's exit end first, as on an exit, marked cut where
     /// their start lies in its output not yet fed. That output is dropped, so
     /// none of it reaches the new screen, and every gesture in the pane ends,
@@ -123,7 +124,10 @@ impl State {
         for client in in_pane {
             self.end_gesture(client);
         }
-        let spec = self.spawn_spec(pane, &launch);
+        let environment = self
+            .locate(pane)
+            .and_then(|loc| self.sessions.get(&loc.session)?.environment.clone());
+        let spec = self.spawn_spec(pane, &launch, environment);
         let (backlog, history) = (self.limits.input_backlog, self.config.panes.history);
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             return;

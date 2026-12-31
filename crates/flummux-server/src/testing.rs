@@ -8,7 +8,7 @@ use std::sync::{Arc, LockResult, Mutex, MutexGuard, OnceLock};
 use flummux_config::{
     BindingSpec, COPY_MODE_TABLE, COPY_MODE_VI_TABLE, Config, MessageType, Origin, Status, Table,
 };
-use flummux_protocol::Size;
+use flummux_protocol::{ClientEnvironment, Size};
 use flummux_pty::PtyError;
 use tokio::sync::watch;
 
@@ -284,6 +284,12 @@ impl PaneSpawner for FakeSpawner {
             pane,
         }))
     }
+}
+
+/// What a client sends that has an SSH agent at `path` and none of the other
+/// variables a session takes.
+pub(crate) fn agent_socket(path: &str) -> ClientEnvironment {
+    ClientEnvironment::read(|name| (name == "SSH_AUTH_SOCK").then(|| path.into()))
 }
 
 /// The built-in configuration with `/bin/sh` as the shell and the status

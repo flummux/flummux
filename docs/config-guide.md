@@ -1069,13 +1069,15 @@ These are deliberately not built yet.
   its session or before the client's terminal has told flummux its colours.
 - A program sets the shape of its cursor, but there is no `cursor-style`,
   `cursor-colour` or `prompt-cursor-style` option, and no cursor colour.
-- Panes do not get the environment of the client that creates or attaches to a
-  session. Every pane starts with the environment of the server, which is that
-  of the command that started it, plus flummux's own variables. tmux copies the
-  variables in `update-environment` (`SSH_AUTH_SOCK`, `DISPLAY` and others)
-  from the client instead. So after you log out and in again over SSH, new
-  panes still have the first login's `SSH_AUTH_SOCK`, and `git push` cannot
-  reach your agent. To work around it, give the agent's socket a fixed path
+- A session takes only `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
+  `WAYLAND_DISPLAY` and `XAUTHORITY` from the client that creates it or attaches
+  to it (see
+  [The environment of panes](configuration.md#the-environment-of-panes)). The
+  list cannot be changed and is shorter than tmux's: there is no
+  `update-environment`, and no `set-environment`, `show-environment` or `-E`. As
+  in tmux, a program that is already running keeps the values it started with,
+  so after a new login a shell from before still has the old `SSH_AUTH_SOCK`. To
+  have such shells reach your agent too, give the agent's socket a fixed path
   that each login points at its own socket, in the file your login shell reads
   (`~/.zprofile` for zsh; for bash, `~/.bash_profile` if you have one, else
   `~/.profile`):
@@ -1088,9 +1090,9 @@ These are deliberately not built yet.
   fi
   ```
 
-  It works for servers started after you add it, and the path leads to the
-  agent of the latest login. For `DISPLAY` and the like, `export` the new value
-  in the pane's shell.
+  It works for shells in panes that start after you have logged in with it and
+  attached, and the path leads to the agent of the latest login. For `DISPLAY`
+  and the like, `export` the new value in the shell.
 - An emoji made of several characters takes two columns, as in tmux, but there
   is no `codepoint-widths` and no `variation-selector-always-wide`. A few emoji
   printed alone, such as `☝` and `✌`, take one column where tmux gives them

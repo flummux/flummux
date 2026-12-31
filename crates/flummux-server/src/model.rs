@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
-use flummux_protocol::{Cell, HostColors, Size};
+use flummux_protocol::{Cell, ClientEnvironment, HostColors, Size};
 
 use crate::command::Axis;
 use crate::copy::{CopyMode, LastSearch};
@@ -651,6 +651,10 @@ pub(crate) struct Session {
     /// Where new panes start while it can be used; in the home directory
     /// when it cannot, or when `None`.
     pub(crate) cwd: Option<PathBuf>,
+    /// The variables its panes start with, from the client that created it or
+    /// attached to it last. `None` while no client has given it any: its panes
+    /// then start with the server's.
+    pub(crate) environment: Option<ClientEnvironment>,
     /// The options it holds of its own.
     pub(crate) options: SessionOptions,
     /// When it was last used, in whole seconds since the Unix epoch: when a
@@ -946,6 +950,9 @@ pub(crate) struct ClientEntry {
     pub(crate) size: Size,
     /// The colours of the client's terminal, as far as it has told them.
     pub(crate) host_colors: HostColors,
+    /// The variables it gives the sessions it creates or attaches to, or
+    /// `None` until it has sent them.
+    pub(crate) environment: Option<ClientEnvironment>,
     /// The session it shows, if any.
     pub(crate) attached: Option<SessionId>,
     /// Whether its next frame must be a full one rather than a diff: set

@@ -304,6 +304,14 @@ impl Wire {
             .collect()
     }
 
+    /// The variables of a client that the pane the fake spawner started last
+    /// was given.
+    pub(super) fn last_environment(&self) -> Option<ClientEnvironment> {
+        let spawned = self.spawned.lock().unwrap();
+        let (_, spec, _) = spawned.last().expect("a pane started");
+        spec.environment.clone()
+    }
+
     /// Connects client `n`, which must be the next one, from outside every
     /// pane.
     pub(super) fn join(&mut self, n: u64) {

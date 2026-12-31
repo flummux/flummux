@@ -75,6 +75,9 @@ pub struct PtyCommand {
     pub cwd: Option<PathBuf>,
     /// Environment variables to set, applied after `clear_env`.
     pub env: Vec<(OsString, OsString)>,
+    /// Inherited environment variables that the child does not get. One that
+    /// `env` also names is set.
+    pub unset: Vec<OsString>,
     /// Start from an empty environment instead of inheriting the caller's.
     pub clear_env: bool,
 }

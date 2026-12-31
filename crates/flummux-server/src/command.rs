@@ -192,7 +192,10 @@ impl Requester {
 /// A state change request, or a read of the state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Create a session running `command`.
+    /// Create a session running `command`. Its panes start with the
+    /// `SSH_AUTH_SOCK` and the other variables that the person's client sent
+    /// ([`ClientEnvironment`](flummux_protocol::ClientEnvironment)), or, when
+    /// an agent creates it, with the server's.
     NewSession {
         /// The session's name; generated when `None`.
         name: Option<String>,
@@ -204,7 +207,9 @@ pub enum Command {
         /// The initial pane size.
         size: Size,
     },
-    /// Show a session on a client.
+    /// Show a session on a client. Panes started in the session from then on
+    /// get the client's
+    /// [`ClientEnvironment`](flummux_protocol::ClientEnvironment).
     AttachClient {
         /// The client to attach.
         client: ClientId,

@@ -27,7 +27,8 @@ pub(crate) fn is_safe_name(name: &str) -> bool {
 
 impl State {
     /// Creates a session at `size`, or at `default-size` under
-    /// `window-size = "manual"`, where no client sizes a session.
+    /// `window-size = "manual"`, where no client sizes a session. It takes
+    /// the variables of the client that creates it.
     pub(super) fn new_session(
         &mut self,
         actor: &Actor,
@@ -44,7 +45,8 @@ impl State {
             WindowSize::Manual => self.default_size(),
             _ => Size::new(size.cols, size.rows),
         };
-        let pane = self.spawn_pane(actor, command, cwd.clone(), size)?;
+        let environment = self.environment_for(actor);
+        let pane = self.spawn_pane(actor, command, cwd.clone(), size, environment.clone())?;
         let pane_id = pane.id;
         let id = SessionId(self.next_session);
         self.next_session += 1;
@@ -62,6 +64,7 @@ impl State {
             last_windows: History::new(),
             size,
             cwd: cwd.into_path(),
+            environment,
             options: SessionOptions::default(),
             activity: self.clock.unix_seconds(),
             dirty: false,
@@ -121,8 +124,9 @@ impl State {
     }
 
     /// Shows `session` on `client`, which counts as a use of the session and
-    /// of the client. Only if it showed another session or none are its pane
-    /// numbers taken down and its screen redrawn whole.
+    /// of the client, and gives the session the client's variables. Only if it
+    /// showed another session or none are its pane numbers taken down and its
+    /// screen redrawn whole.
     pub(super) fn attach_client(
         &mut self,
         client: ClientId,
@@ -132,6 +136,7 @@ impl State {
             return Err(CommandError::ClientNotFound(client));
         }
         self.session(session)?;
+        self.update_environment(session, client);
         let old = self.clients.get_mut(&client).and_then(|c| {
             let old = c.attached.replace(session);
             if old != Some(session) {

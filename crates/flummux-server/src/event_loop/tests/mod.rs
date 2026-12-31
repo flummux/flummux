@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use flummux_protocol::{
-    CellRun, DetachReason, FrameUpdate, HostTerminal, MouseReport, NewSession, ServerMessage, Size,
+    CellRun, ClientEnvironment, DetachReason, FrameUpdate, HostTerminal, MouseReport, NewSession,
+    ServerMessage, Size,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -490,6 +491,7 @@ fn attach_session(target: &str, size: Size) -> ClientMessage {
     ClientMessage::AttachSession {
         target: Some(target.into()),
         terminal: terminal(size),
+        environment: ClientEnvironment::default(),
     }
 }
 

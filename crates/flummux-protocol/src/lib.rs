@@ -7,6 +7,7 @@
 
 mod agent;
 mod codec;
+mod environment;
 mod excerpt;
 mod frame;
 pub mod fuzz;
@@ -22,6 +23,7 @@ pub use agent::{
     WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, encode_message, read_message, write_message};
+pub use environment::ClientEnvironment;
 pub use excerpt::excerpt;
 pub use flummux_types::{
     Attrs, Cell, CellWidth, Color, Cursor, CursorShape, CursorStyle, HostColors, MAX_COLS,
@@ -39,7 +41,7 @@ pub use socket::{
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

@@ -21,8 +21,8 @@ use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
 use flummux_client::{AttachOutcome, AttachTarget};
 use flummux_protocol::{
-    ClientMessage, SERVER_VAR, ServerMessage, SocketPaths, ensure_private_dir, read_message,
-    write_message,
+    ClientEnvironment, ClientMessage, SERVER_VAR, ServerMessage, SocketPaths, ensure_private_dir,
+    read_message, write_message,
 };
 use flummux_server::{ConfigLoader, ServeOptions, ServeOutcome, serve};
 use rustix::termios::{SpecialCodeIndex, tcgetattr};
@@ -137,9 +137,9 @@ impl NewSession {
         })
     }
 
-    /// The request for this session, from the working directory the client
-    /// runs in, as `new -d` sends it: it does not attach. To attach, it goes
-    /// in an [`AttachTarget::New`].
+    /// The request for this session, from the working directory and with the
+    /// environment the client runs in, as `new -d` sends it: it does not
+    /// attach. To attach, it goes in an [`AttachTarget::New`].
     fn into_request(self) -> flummux_protocol::NewSession {
         flummux_protocol::NewSession {
             print: self.print_format(),
@@ -147,6 +147,7 @@ impl NewSession {
             reuse: self.reuse,
             command: non_empty(self.command),
             cwd: std::env::current_dir().ok(),
+            environment: ClientEnvironment::read(std::env::var_os),
             ..flummux_protocol::NewSession::default()
         }
     }
@@ -197,7 +198,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::AttachSession { target } => {
             let server = server()?;
             refuse_unattachable(&server)?;
-            let action = Action::Attach(AttachTarget::Existing { target });
+            let action = Action::Attach(AttachTarget::Existing {
+                target,
+                environment: ClientEnvironment::read(std::env::var_os),
+            });
             run_client(&server, &config()?, action)
         }
         Command::NewSession(new) if new.detached => {

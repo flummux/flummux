@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use flummux_config::{Config, ConfigSource, Options};
 use flummux_protocol::{
-    Cell, CellWidth, ClientMessage, FrameUpdate, HostTerminal, MouseReport, NewSession,
-    ServerMessage, Size, SocketPaths, client_handshake, read_message, resolve, write_message,
+    Cell, CellWidth, ClientEnvironment, ClientMessage, FrameUpdate, HostTerminal, MouseReport,
+    NewSession, ServerMessage, Size, SocketPaths, client_handshake, read_message, resolve,
+    write_message,
 };
 use flummux_server::{ConfigLoader, ServeError, ServeOptions, ServeOutcome, ServerConfig, serve};
 use tempfile::TempDir;
@@ -260,6 +261,7 @@ impl TestClient {
         let msg = ClientMessage::AttachSession {
             target: None,
             terminal: TERMINAL,
+            environment: ClientEnvironment::default(),
         };
         client.send(&msg).await;
         client.expect_attached().await;

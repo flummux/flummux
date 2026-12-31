@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use flummux_protocol::Size;
+use flummux_protocol::{ClientEnvironment, Size};
 use flummux_pty::{
     ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter, process_group_exists,
 };
@@ -66,6 +66,10 @@ pub(crate) struct SpawnSpec {
     pub(crate) home: Option<PathBuf>,
     /// Variables added to the inherited environment.
     pub(crate) env: Vec<(String, String)>,
+    /// The variables that the pane's session took from a client: those the
+    /// client has are set, and the others are left out of the inherited
+    /// environment. `None` leaves the inherited ones as they are.
+    pub(crate) environment: Option<ClientEnvironment>,
 }
 
 impl SpawnSpec {
@@ -413,21 +417,35 @@ fn start_error(error: flummux_pty::PtyError, dir: &Path) -> SpawnError {
     }
 }
 
+/// The command that runs `spec` in `dir`.
+fn pty_command(spec: SpawnSpec, dir: PathBuf) -> PtyCommand {
+    let mut env: Vec<(OsString, OsString)> = spec
+        .env
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    let mut unset = Vec::new();
+    for (name, value) in spec.environment.iter().flat_map(ClientEnvironment::vars) {
+        match value {
+            Some(value) => env.push((name.into(), value.to_owned())),
+            None => unset.push(name.into()),
+        }
+    }
+    PtyCommand {
+        argv: spec.argv.into_iter().map(OsString::from).collect(),
+        arg0: spec.arg0.map(OsString::from),
+        cwd: Some(dir),
+        env,
+        unset,
+        clear_env: false,
+    }
+}
+
 impl PaneSpawner for PtySpawner {
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
         let (pane, spec, size, mut io) = start.open()?;
         let dir = resolve_while_open(&mut io.alive, || spec.cwd.resolve(spec.home.as_deref()))?;
-        let command = PtyCommand {
-            argv: spec.argv.into_iter().map(OsString::from).collect(),
-            arg0: spec.arg0.map(OsString::from),
-            cwd: Some(dir.clone()),
-            env: spec
-                .env
-                .into_iter()
-                .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-                .collect(),
-            clear_env: false,
-        };
+        let command = pty_command(spec, dir.clone());
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size))
             .map_err(|error| start_error(error, &dir))?;
         let probe = Box::new(PaneProcess {
@@ -791,6 +809,7 @@ pub(crate) mod fifo;
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::ffi::OsStringExt;
     use std::os::unix::process::ExitStatusExt;
     use std::pin::{Pin, pin};
     use std::sync::Arc;
@@ -818,6 +837,7 @@ mod tests {
             cwd: StartDir::Remembered(None),
             home: None,
             env: Vec::new(),
+            environment: None,
         }
     }
 
@@ -1625,6 +1645,22 @@ mod tests {
         let out = collect_until_exit(&mut rx).await;
         let expected = format!("%3 {}", dir.path().display());
         assert_eq!(out.trim_end(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_pane_gets_its_sessions_client_variables() {
+        let mut pane = sh(r#"printf '[%s|%s|%s|%s]' \
+            "${SSH_AUTH_SOCK-none}" "${DISPLAY-none}" "${SSH_CONNECTION-none}" \
+            "${XAUTHORITY-none}""#);
+        pane.environment = Some(ClientEnvironment::read(|name| match name {
+            "SSH_AUTH_SOCK" => Some("/one".into()),
+            "DISPLAY" => Some(OsString::new()),
+            "SSH_CONNECTION" => Some(OsString::from_vec(vec![0xff])),
+            _ => None,
+        }));
+        let (_handle, mut rx) = start(pane);
+        let out = collect_until_exit(&mut rx).await;
+        assert_eq!(out.trim_end(), "[/one||\u{fffd}|none]");
     }
 
     #[tokio::test]
