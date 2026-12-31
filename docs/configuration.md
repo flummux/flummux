@@ -1805,8 +1805,8 @@ bounded. See
 ### The environment of panes
 
 A pane starts with the server's environment, which is that of the command that
-started the server, plus `TERM`, `FLUMMUX` and `FLUMMUX_PANE`. Five variables
-come from you instead: `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
+started the server, plus `TERM`, `PWD`, `FLUMMUX` and `FLUMMUX_PANE`. Five
+variables come from you instead: `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `DISPLAY`,
 `WAYLAND_DISPLAY` and `XAUTHORITY` are those of the client that created the
 session or attached to it last. So after you log in again over SSH and run
 `flummux attach`, `git push` in a new window reaches the new login's SSH agent.
@@ -1819,8 +1819,9 @@ session or attached to it last. So after you log in again over SSH and run
 - Each session has its own. They hold for every pane, window and respawn from
   then on, and stay when the client detaches.
 - A program that is already running keeps the values it started with.
-- A command run from a shell, such as `flummux new-window`, changes nothing, nor
-  does `flummux new -A -d` for a session that exists.
+- A command that neither creates a session nor attaches a client changes nothing,
+  such as `flummux new-window` from another shell, or `flummux new -A -d` for a
+  session that exists.
 - A session that an agent created has the server's values until a person
   attaches to it.
 
