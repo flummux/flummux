@@ -118,6 +118,7 @@ display-time = 750                   # ms a message stays on screen; 0 keeps it 
 
 [options.prompt]
 position = "center"                  # where prompts go; the same values
+close-question-in-view = true        # an agent's question closes when you go to its pane
 
 [options.notifications]              # see Notifications
 terminal = "off"                     # off | osc9 | osc99 | osc777
@@ -1741,6 +1742,7 @@ asked and sends such a report all the same has it typed into the pane.
 | `message.position` | `position` under `[options.message]`: where a message's box goes: `"top-left"`, `"top"`, `"top-right"` (default), `"center"`, `"bottom-left"`, `"bottom"` or `"bottom-right"`. It is checked but not used when `type` is `"line"` |
 | `message.display-time` | `display-time` under `[options.message]`: milliseconds a message stays on a client's screen (default 750, at most 4294967295); `0` keeps it until that client types a key. A key takes a line down sooner, as in tmux, but not a box. Warnings ignore it |
 | `prompt.position` | `position` under `[options.prompt]`: where the confirmation, rename and search prompts go, with the values of `message.position` (default `"center"`). A prompt that does not fit there is centred |
+| `prompt.close-question-in-view` | `close-question-in-view` under `[options.prompt]`: whether the box of an agent's [question](mcp.md#asking-you-a-question) closes once its client shows the agent's pane, where the agent then asks instead (default `true`). `false` keeps a box that is up until it ends another way. A question asked while you can see the pane shows no box either way |
 | `notifications.terminal` | `terminal` under `[options.notifications]`: the sequence that shows a [notification](#notifications) on each attached client's terminal: `"osc9"`, `"osc99"`, `"osc777"`, or `"off"` (default) for none |
 | `notifications.command` | `command` under `[options.notifications]`: a list of strings, a program and its first arguments, that the server runs once for each notification, with the title and the text as two more arguments. `[]` (default) runs nothing. A list whose first string is empty is an error |
 | `notifications.bell` | `bell` under `[options.notifications]`: whether a notification rings the terminal of each attached client (default `true`), whatever `bell-action` and `visual-bell` say |

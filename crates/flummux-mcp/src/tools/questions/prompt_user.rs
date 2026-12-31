@@ -83,8 +83,8 @@ impl Tool for PromptUser {
         terminal it was on detached. `no-client`: no terminal is attached. `cannot-show`: a part \
         is over its limit or the terminal is too small; nothing is ever cut. `too-many`: you \
         have 4 unfinished questions already. `pane-visible`: the person can see the pane you \
-        run in, also if they came to it while the question waited its turn; ask there, as you \
-        would without this tool, since the question will not show later. One question \
+        run in, also if they came to it while the question waited its turn or was up; ask \
+        there, as you would without this tool, since the question will not show later. One question \
         shows at a time on a terminal and the others wait their turn. After a question that \
         showed and was not answered, the next one on that terminal shows only 5 seconds later, \
         whoever asks it. `timeout` counts only from when the question shows, not from the call. \

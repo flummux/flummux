@@ -295,12 +295,16 @@ pub enum MessageType {
 pub struct PromptOptions {
     /// Where a prompt goes. One that does not fit there is centred.
     pub position: BoxPosition,
+    /// Whether the box of an agent's question closes once its client shows
+    /// the agent's pane.
+    pub close_question_in_view: bool,
 }
 
 impl Default for PromptOptions {
     fn default() -> Self {
         Self {
             position: BoxPosition::Center,
+            close_question_in_view: true,
         }
     }
 }

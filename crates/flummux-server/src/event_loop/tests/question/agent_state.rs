@@ -294,8 +294,10 @@ fn a_question_that_ends_as_its_turn_comes_is_waiting_no_longer() {
     s.send(AGENT, 1, prompt("a"));
     s.send(AGENT, 2, prompt("b"));
     s.person_returns();
-    s.press(PERSON, &[b"1", b"\r"]);
-    s.assert_over(&[answered(1, &[0], None), ended(2, PromptEnd::PaneVisible)]);
+    assert_eq!(s.replies(AGENT), [ended(1, PromptEnd::PaneVisible)]);
+    s.assert_shown(AgentState::Waiting);
+    s.after(QUESTION_GAP);
+    s.assert_over(&[ended(2, PromptEnd::PaneVisible)]);
     s.assert_shown(AgentState::Working);
 }
 
@@ -341,13 +343,14 @@ fn a_report_that_needs_a_yes_counts_after_it() {
 }
 
 #[test]
-fn a_pane_seen_during_a_question_is_idle_after_it() {
+fn a_pane_whose_question_ended_as_it_was_seen_is_idle_after_it() {
     let mut s = Scene::finished(ALLOW);
     s.send(AGENT, 1, prompt("a"));
-    s.person_returns();
     s.assert_shown(AgentState::Waiting);
+    s.person_returns();
+    s.assert_over(&[ended(1, PromptEnd::PaneVisible)]);
+    s.assert_shown(AgentState::Idle);
     s.person_leaves_by_command();
-    s.chooses_first(PERSON, 1);
     s.assert_shown(AgentState::Idle);
 }
 

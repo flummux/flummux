@@ -6,8 +6,10 @@
 //! after one that was not answered
 //! ([`QUESTION_GAP`](crate::floating::QUESTION_GAP)). None shows on a client
 //! that has the agent's pane on show, judged when it is asked and again when
-//! its turn comes: it ends, and the agent is told to ask in that pane. A box
-//! that is up stays.
+//! its turn comes: it ends, and the agent is told to ask in that pane. So does
+//! a box that is up once its client has that pane on show, unless
+//! `close-question-in-view` is off; it stays while the client goes anywhere
+//! else.
 //!
 //! However a question ends, one call is answered with how: the one that waits
 //! for it, or else the next, for which the result is kept. Only a cancel, a
@@ -97,7 +99,7 @@ impl Awaiting for QuestionCall {
     }
 }
 
-/// How a question that was over before it could show ended, in words.
+/// How a question that ended as `end`, and not by its box, did so, in words.
 fn over_text(end: &PromptEnd) -> &'static str {
     match end {
         PromptEnd::Withdrawn => "withdrawn",
@@ -364,13 +366,39 @@ impl State {
         }
     }
 
-    /// Shows the oldest question waiting its turn on the attached client used
-    /// most recently, unless that client shows one or still has the gap that
+    /// Ends every question whose box is on a client that now [shows its
+    /// agent's pane](State::sees_asker), where the agent is to ask instead. It
+    /// does nothing while the server is stopping or with
+    /// `close-question-in-view` off.
+    fn end_questions_in_view(&mut self) {
+        if self.stopping || !self.config.prompt.close_question_in_view {
+            return;
+        }
+        let in_view = |q: &&OpenQuestion| {
+            q.shown_on()
+                .is_some_and(|client| self.sees_asker(client, &q.asking.actor))
+        };
+        let seen = self.questions.each().filter(in_view);
+        let numbers: Vec<u64> = seen.map(|q| q.number).collect();
+        for number in numbers {
+            if let Some(question) = self.questions.take(|q| q.number == number) {
+                let end = PromptEnd::PaneVisible;
+                question.take_down(self, &over_text(&end));
+                self.settle_question(question, Ok(end));
+            }
+        }
+    }
+
+    /// Ends the questions that show [in view](State::end_questions_in_view) of
+    /// their agent's pane, then shows the oldest question waiting its turn on
+    /// the attached client used most recently, unless that client shows one or
+    /// still has the gap that
     /// [`Boxes::questions_from`](crate::floating::Boxes::questions_from) ends.
     /// With no client attached, every waiting question ends; one that ends as
     /// its turn comes, because its agent's pane is visible or it cannot show,
     /// is followed by the next. It does nothing while the server is stopping.
     pub(crate) fn ask_next_question(&mut self) {
+        self.end_questions_in_view();
         while self.has_waiting_question() {
             let Some(client) = self.most_recent_client() else {
                 self.end_waiting_question(PromptEnd::NoClient);

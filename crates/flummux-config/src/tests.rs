@@ -165,7 +165,11 @@ const POSITIONS: [(&str, BoxPosition); 7] = [
 #[test]
 fn prompt_position_defaults_to_the_center_and_takes_seven_names() {
     assert_eq!(Options::default().prompt.position, BoxPosition::Center);
+    assert!(Options::default().prompt.close_question_in_view);
+    let kept = parse("[options.prompt]\nclose-question-in-view = false").expect("parses");
+    assert!(!kept.options.prompt.close_question_in_view);
     let empty = parse("[options.prompt]").expect("parses").options;
+    assert!(empty.prompt.close_question_in_view);
     assert_eq!(empty.prompt.position, BoxPosition::Center);
     assert_parses_words("prompt.position", &POSITIONS, |options| {
         options.prompt.position
