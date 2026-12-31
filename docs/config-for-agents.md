@@ -94,10 +94,11 @@ TOML. Names are exact.
 | `message.display-time` | integer | `750` | `display-time` under `[options.message]`: milliseconds a message stays, from 0 to 4294967295; `0` keeps it until the client types any key, the prefix and Escape included (focus reports and mouse events do not count). A key takes a line down sooner, but not a box. In both cases the key still does what it does without the message. A config warning ignores this and stays until a key, which its box takes |
 | `prompt.position` | string | `"center"` | `position` under `[options.prompt]`, where the confirmation, rename and search prompts go; the values of `message.position`; a prompt that does not fit there is centred |
 | `prompt.close-question-in-view` | boolean | `true` | `close-question-in-view` under `[options.prompt]`: the box of an agent's question closes (`pane-visible`) once its client shows the agent's pane; `false` keeps a box that is up; a question asked while the pane is in view shows no box either way |
-| `notifications.terminal` | string | `"off"` | `terminal` under `[options.notifications]`, how a client's terminal shows that an agent waits or has finished: `off`, `osc9` (iTerm2, WezTerm, kitty, Ghostty, foot), `osc99` (kitty, foot), `osc777` (WezTerm, foot, Ghostty); Alacritty shows none |
+| `notifications.terminal` | string | `"off"` | `terminal` under `[options.notifications]`, how a client's terminal shows a notification, that an agent waits or has finished or, with `allow-programs`, one of a program: `off`, `osc9` (iTerm2, WezTerm, kitty, Ghostty, foot), `osc99` (kitty, foot), `osc777` (WezTerm, foot, Ghostty); Alacritty shows none |
 | `notifications.command` | array of strings | `[]` | `command` under `[options.notifications]`: a program and its first arguments, run by the server once for each notification with the title and the text as two more arguments, no shell; for a script `["sh", "-c", 'notify "$1" "$2"', "sh"]`; the first string must not be empty; killed after 10 s; it runs on the server's machine, so over SSH it does not reach the person's desktop |
-| `notifications.bell` | boolean | `true` | `bell` under `[options.notifications]`: a notification rings each attached client's terminal, whatever `bell-action` and `visual-bell` say |
-| `notifications.when` | string | `"unfocused"` | `when` under `[options.notifications]`: `unfocused` (nothing is sent while an attached client's terminal has said that it has focus; once an agent has connected, terminals are asked to report it and input is decoded) or `always` |
+| `notifications.bell` | boolean | `true` | `bell` under `[options.notifications]`: a notification about an agent rings each attached client's terminal, whatever `bell-action` and `visual-bell` say; a program's never rings |
+| `notifications.when` | string | `"unfocused"` | `when` under `[options.notifications]`: `unfocused` (nothing is sent while an attached client's terminal has said that it has focus; once an agent has connected, or from attaching on with `allow-programs` and `terminal` or `command` set, terminals are asked to report it and input is decoded) or `always` |
+| `notifications.allow-programs` | boolean | `false` | `allow-programs` under `[options.notifications]`: any program in a pane, and any text a pane shows, may notify the person with OSC 9, 99 or 777, at most 5 in 60 s for each pane; needs `terminal` or `command` set |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
@@ -550,6 +551,9 @@ elsewhere, is taken for the user's.
 - Do not print OSC 52 in a pane to set the user's clipboard or paste buffers.
   Under `set-clipboard = "on"` any program in a pane can, unchecked by
   `client.clipboard` or the buffer kinds.
+- Do not print OSC 9, 99 or 777 in a pane to reach the user, though
+  `allow-programs = true` lets any program in a pane do so. Report your state with
+  `report-state`, or ask with `prompt-user`.
 
 The user-facing version is in
 [configuration.md](configuration.md#what-the-policy-does-not-cover).
