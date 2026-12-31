@@ -250,110 +250,121 @@ mod tests {
 
     use super::super::harness::{Harness, INPUT_BACKLOG, P0, P1, drain, respawn_restarted};
     use crate::command::Axis;
+    use crate::model::PaneId;
     use crate::outbox::OutboxReceiver;
     use crate::testing::{config_from, last_focus_request, notices, notification_commands, osc777};
 
     /// What a program prints to say `done`.
     const DONE: &[u8] = b"\x1b]9;done\x07";
 
-    /// Client 1 of 80x24 viewing session `a`, whose window `a:0` holds `%0`,
-    /// under the `[options.notifications]` lines `lines`. The receiver is
-    /// client 1's outbox.
-    fn viewing(lines: &str) -> (Harness, OutboxReceiver) {
-        let config = config_from(&format!("[options.notifications]\n{lines}"));
-        Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24))
-    }
-
-    /// [`viewing`] with programs allowed to notify by OSC 777, and `lines`
-    /// as well; every message so far is drained.
-    fn notifying(lines: &str) -> (Harness, OutboxReceiver) {
-        let allowed = format!("allow-programs = true\nterminal = \"osc777\"\n{lines}");
-        let (h, mut rx) = viewing(&allowed);
-        drain(&mut rx);
-        (h, rx)
-    }
-
-    /// The notifications and bells sent to `rx` since the last look.
-    fn told(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
-        notices(drain(rx))
-    }
+    /// The `[options.notifications]` lines that let programs notify by OSC
+    /// 777.
+    const ALLOWED: &str = "allow-programs = true\nterminal = \"osc777\"";
 
     /// The notification of a program in `a:0` that says `words`.
     fn note(words: &str) -> ServerMessage {
-        osc777(
-            "A program notifies you",
-            &format!("program in a:0: {words}"),
-        )
+        let text = format!("program in a:0: {words}");
+        osc777("A program notifies you", &text)
     }
 
-    /// Has client 1's terminal, once asked, say that it has focus.
-    fn gains_focus(h: &mut Harness) {
-        h.state.render_dirty();
-        h.input(1, b"\x1b[I");
+    /// Client 1 of 80x24 viewing session `a`, whose window `a:0` holds `%0`.
+    struct Scene {
+        h: Harness,
+        rx: OutboxReceiver,
     }
 
-    #[test]
-    fn a_programs_notification_is_dropped_by_default() {
-        let (mut h, mut rx) = viewing("terminal = \"osc777\"\ncommand = [\"x\"]");
-        h.state
-            .pane_output(P0, b"\x1b]9;a\x07\x1b]99;;a\x07\x1b]777;notify;a;b\x07");
-        assert_eq!(told(&mut rx), []);
-        assert_eq!(notification_commands(&mut h.state), []);
-    }
+    impl Scene {
+        /// The scene under the `[options.notifications]` lines `lines`.
+        fn under(lines: &str) -> Scene {
+            let config = config_from(&format!("[options.notifications]\n{lines}"));
+            let (h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+            Scene { h, rx }
+        }
 
-    #[test]
-    fn the_text_names_the_window_before_a_programs_words() {
-        let (mut h, mut rx) = notifying("");
-        for (printed, words) in [
-            (
-                &b"\x1b]777;notify;An agent has finished;agent 3\x07"[..],
-                "An agent has finished: agent 3",
-            ),
-            (DONE, "done"),
-            (b"\x1b]99;;hi\x07", "hi"),
-        ] {
-            h.state.pane_output(P0, printed);
-            assert_eq!(told(&mut rx), [note(words)]);
+        /// The scene under [`ALLOWED`] and `lines`.
+        fn notifying(lines: &str) -> Scene {
+            Scene::under(&format!("{ALLOWED}\n{lines}"))
+        }
+
+        /// The notifications and bells client 1 was sent since the last look.
+        fn told(&mut self) -> Vec<ServerMessage> {
+            notices(drain(&mut self.rx))
+        }
+
+        /// Has the program in `pane` print `printed`, then gives what client
+        /// 1 is [`told`](Scene::told).
+        fn prints(&mut self, pane: PaneId, printed: &[u8]) -> Vec<ServerMessage> {
+            self.h.state.pane_output(pane, printed);
+            self.told()
+        }
+
+        /// Asserts that client 1 is told of the next notification in `pane`,
+        /// and of nothing else.
+        #[track_caller]
+        fn assert_next_is_told(&mut self, pane: PaneId) {
+            assert_eq!(self.prints(pane, DONE), [note("done")]);
+        }
+
+        /// Has client 1's terminal, once asked, say whether it has focus.
+        fn says_focus(&mut self, focused: bool) {
+            self.h.state.render_dirty();
+            self.h.input(1, if focused { b"\x1b[I" } else { b"\x1b[O" });
         }
     }
 
     #[test]
+    fn a_programs_notification_is_dropped_by_default() {
+        let mut s = Scene::under("terminal = \"osc777\"\ncommand = [\"x\"]");
+        let printed = b"\x1b]9;a\x07\x1b]99;;a\x07\x1b]777;notify;a;b\x07";
+        assert_eq!(s.prints(P0, printed), []);
+        assert_eq!(notification_commands(&mut s.h.state), []);
+    }
+
+    #[test]
+    fn the_text_names_the_window_before_a_programs_words() {
+        let mut s = Scene::notifying("");
+        let imitation = b"\x1b]777;notify;An agent has finished;agent 3\x07";
+        let words = "An agent has finished: agent 3";
+        assert_eq!(s.prints(P0, imitation), [note(words)]);
+        assert_eq!(s.prints(P0, b"\x1b]99;;hi\x07"), [note("hi")]);
+        s.assert_next_is_told(P0);
+    }
+
+    #[test]
     fn a_blank_notification_is_not_sent() {
-        let (mut h, mut rx) = notifying("");
-        h.state
-            .pane_output(P0, b"\x1b]99;e=1;AAo=\x07\x1b]777;notify; ;\x07");
-        assert_eq!(told(&mut rx), []);
+        let mut s = Scene::notifying("");
+        let printed = b"\x1b]99;e=1;AAo=\x07\x1b]777;notify; ;\x07";
+        assert_eq!(s.prints(P0, printed), []);
     }
 
     #[test]
     fn a_programs_text_is_one_bounded_line_without_hidden_characters() {
-        let (mut h, mut rx) = notifying("");
+        let mut s = Scene::notifying("");
         let body = "é".repeat(300);
         let printed = format!("\x1b]99;i=1:e=1:d=0;YQpi4oCu\x07\x1b]99;i=1:p=body;{body}\x07");
-        h.state.pane_output(P0, printed.as_bytes());
         let kept = "é".repeat(255 - "program in a:0: a b?: ".len());
-        assert_eq!(told(&mut rx), [note(&format!("a b\u{FFFD}: {kept}…"))]);
+        let words = format!("a b\u{FFFD}: {kept}…");
+        assert_eq!(s.prints(P0, printed.as_bytes()), [note(&words)]);
     }
 
     #[test]
     fn every_client_is_told_of_a_pane_not_on_show() {
-        let (mut h, mut rx) = notifying("");
-        let mut elsewhere = h.client(2, 80, 24);
-        h.create(Some("b"));
-        h.attach(2, Some("b")).unwrap();
-        h.new_window(0, true);
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
-        assert_eq!(told(&mut elsewhere), [note("done")]);
+        let mut s = Scene::notifying("");
+        let mut elsewhere = s.h.client(2, 80, 24);
+        s.h.create(Some("b"));
+        s.h.attach(2, Some("b")).unwrap();
+        s.h.new_window(0, true);
+        s.assert_next_is_told(P0);
+        assert_eq!(notices(drain(&mut elsewhere)), [note("done")]);
     }
 
     #[test]
     fn the_command_gets_a_programs_words_as_arguments() {
-        let (mut h, _rx) = notifying("command = [\"notify\", \"-a\"]");
-        h.detach(1);
+        let mut s = Scene::notifying("command = [\"notify\", \"-a\"]");
+        s.h.detach(1);
         let mut args = |printed: &[u8]| {
-            h.state.pane_output(P0, printed);
-            let commands = notification_commands(&mut h.state);
+            s.h.state.pane_output(P0, printed);
+            let commands = notification_commands(&mut s.h.state);
             let [start] = &commands[..] else {
                 panic!("{commands:?}");
             };
@@ -373,101 +384,89 @@ mod tests {
 
     #[test]
     fn focus_holds_a_programs_notification_back_for_good() {
-        let (mut h, mut rx) = notifying("");
-        gains_focus(&mut h);
-        h.state.pane_output(P0, DONE);
-        h.input(1, b"\x1b[O");
-        assert_eq!(told(&mut rx), []);
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::notifying("");
+        s.says_focus(true);
+        assert_eq!(s.prints(P0, DONE), []);
+        s.says_focus(false);
+        assert_eq!(s.told(), []);
+        s.assert_next_is_told(P0);
 
-        let (mut h, mut rx) = notifying("when = \"always\"\n[options]\nfocus-events = true");
-        gains_focus(&mut h);
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::notifying("when = \"always\"\n[options]\nfocus-events = true");
+        s.says_focus(true);
+        s.assert_next_is_told(P0);
     }
 
     #[test]
     fn terminals_are_asked_for_focus_without_an_agent_only_if_it_decides() {
-        let allowed = "allow-programs = true\n";
-        let terminal = "terminal = \"osc9\"\n";
         for (lines, asked) in [
-            (format!("{allowed}{terminal}"), true),
-            (format!("{allowed}command = [\"x\"]"), true),
-            (allowed.to_owned(), false),
-            (terminal.to_owned(), false),
-            (format!("{allowed}{terminal}when = \"always\""), false),
+            ("allow-programs = true\nterminal = \"osc9\"", true),
+            ("allow-programs = true\ncommand = [\"x\"]", true),
+            ("allow-programs = true", false),
+            ("terminal = \"osc9\"", false),
+            (
+                "allow-programs = true\nterminal = \"osc9\"\nwhen = \"always\"",
+                false,
+            ),
         ] {
-            let (mut h, mut rx) = viewing(&lines);
-            h.state.render_dirty();
-            let request = last_focus_request(drain(&mut rx));
+            let mut s = Scene::under(lines);
+            s.h.state.render_dirty();
+            let request = last_focus_request(drain(&mut s.rx));
             assert_eq!(request == Some(true), asked, "{lines}");
         }
     }
 
     #[test]
     fn a_pane_may_notify_5_times_in_60_seconds() {
-        let (mut h, mut rx) = notifying("");
-        h.state.pane_output(P0, &DONE.repeat(6));
-        assert_eq!(told(&mut rx), vec![note("done"); 5]);
-        h.clock.advance(Duration::from_secs(59));
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), []);
-        h.clock.advance(Duration::from_secs(1));
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::notifying("");
+        assert_eq!(s.prints(P0, &DONE.repeat(6)), vec![note("done"); 5]);
+        s.h.clock.advance(Duration::from_secs(59));
+        assert_eq!(s.prints(P0, DONE), []);
+        s.h.clock.advance(Duration::from_secs(1));
+        s.assert_next_is_told(P0);
     }
 
     #[test]
     fn each_pane_has_a_count_of_its_own() {
-        let (mut h, mut rx) = notifying("");
-        h.split(0, Axis::LeftRight, false);
-        h.state.pane_output(P0, &DONE.repeat(6));
-        assert_eq!(told(&mut rx).len(), 5);
-        h.state.pane_output(P1, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::notifying("");
+        s.h.split(0, Axis::LeftRight, false);
+        assert_eq!(s.prints(P0, &DONE.repeat(6)).len(), 5);
+        s.assert_next_is_told(P1);
     }
 
     #[test]
     fn what_focus_held_back_does_not_count() {
-        let (mut h, mut rx) = notifying("");
-        gains_focus(&mut h);
-        h.state.pane_output(P0, &DONE.repeat(6));
-        h.input(1, b"\x1b[O");
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::notifying("");
+        s.says_focus(true);
+        assert_eq!(s.prints(P0, &DONE.repeat(6)), []);
+        s.says_focus(false);
+        s.assert_next_is_told(P0);
     }
 
     #[test]
     fn a_blank_notification_does_not_count() {
-        let (mut h, mut rx) = notifying("");
-        h.state.pane_output(P0, &b"\x1b]9; \x07".repeat(5));
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::notifying("");
+        assert_eq!(s.prints(P0, &b"\x1b]9; \x07".repeat(5)), []);
+        s.assert_next_is_told(P0);
     }
 
     #[test]
     fn what_had_no_way_out_does_not_count() {
-        let shown = "[options.notifications]\nallow-programs = true\nterminal = \"osc777\"";
-        let (mut h, mut rx) = viewing("allow-programs = true");
-        h.state.pane_output(P0, &DONE.repeat(5));
-        assert_eq!(told(&mut rx), []);
-        assert_eq!(notification_commands(&mut h.state), []);
-        h.state.apply_config(config_from(shown));
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), [note("done")]);
+        let mut s = Scene::under("allow-programs = true");
+        assert_eq!(s.prints(P0, &DONE.repeat(5)), []);
+        assert_eq!(notification_commands(&mut s.h.state), []);
+        let shown = config_from(&format!("[options.notifications]\n{ALLOWED}"));
+        s.h.state.apply_config(shown);
+        s.assert_next_is_told(P0);
     }
 
     #[test]
     fn a_respawn_keeps_the_count_and_drops_an_unfinished_notification() {
-        let (mut h, mut rx) = notifying("");
-        h.state.pane_output(P0, &DONE.repeat(4));
-        h.state.pane_output(P0, b"\x1b]99;i=1:d=0;old\x07");
-        respawn_restarted(&mut h, P0);
-        drain(&mut rx);
-        h.state.pane_output(P0, b"\x1b]99;i=1:p=body;new\x07");
-        assert_eq!(told(&mut rx), [note("new")]);
-        h.state.pane_output(P0, DONE);
-        assert_eq!(told(&mut rx), []);
+        let mut s = Scene::notifying("");
+        s.prints(P0, &DONE.repeat(4));
+        assert_eq!(s.prints(P0, b"\x1b]99;i=1:d=0;old\x07"), []);
+        respawn_restarted(&mut s.h, P0);
+        let end = b"\x1b]99;i=1:p=body;new\x07";
+        assert_eq!(s.prints(P0, end), [note("new")]);
+        assert_eq!(s.prints(P0, DONE), []);
     }
 }

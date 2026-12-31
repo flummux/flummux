@@ -193,21 +193,29 @@ impl Field {
 
 #[cfg(test)]
 mod tests {
+    use crate::Terminal;
     use crate::testing::{term, text};
 
-    /// The notifications a program that prints `osc`, each an OSC string
-    /// without its start and end, leaves to be taken.
-    fn taken(oscs: &[&str]) -> Vec<(String, String)> {
+    const NONE: [&str; 0] = [];
+
+    /// The notifications `t` has waiting, each as `title|text`.
+    fn take(t: &mut Terminal) -> Vec<String> {
+        let taken = t.take_notifications().into_iter();
+        taken
+            .map(|(title, text)| format!("{title}|{text}"))
+            .collect()
+    }
+
+    /// What a program that prints `printed` leaves, as [`take`] gives it.
+    fn taken_from(printed: &[u8]) -> Vec<String> {
+        take(&mut term(10, 2, printed))
+    }
+
+    /// What a program that prints `oscs`, each an OSC string without its
+    /// start and end, leaves, as [`take`] gives it.
+    fn taken(oscs: &[&str]) -> Vec<String> {
         let printed: String = oscs.iter().flat_map(|osc| ["\x1b]", osc, "\x07"]).collect();
         taken_from(printed.as_bytes())
-    }
-
-    fn taken_from(printed: &[u8]) -> Vec<(String, String)> {
-        term(10, 2, printed).take_notifications()
-    }
-
-    fn pair(title: &str, text: &str) -> (String, String) {
-        (title.to_owned(), text.to_owned())
     }
 
     #[test]
@@ -218,10 +226,10 @@ mod tests {
             ("9;5 tests failed", "5 tests failed"),
             ("9;;x", ";x"),
         ] {
-            assert_eq!(taken(&[osc]), [pair("", text)], "{osc}");
+            assert_eq!(taken(&[osc]), [format!("|{text}")], "{osc}");
         }
         for osc in ["9", "9;4", "9;4;1;50", "9;9;/tmp", "9;12", "9;100;x"] {
-            assert_eq!(taken(&[osc]), [], "{osc}");
+            assert_eq!(taken(&[osc]), NONE, "{osc}");
         }
     }
 
@@ -232,34 +240,34 @@ mod tests {
             ("777;notify;t;b;c", "b;c"),
             ("777;notify;t", ""),
         ] {
-            assert_eq!(taken(&[osc]), [pair("t", text)], "{osc}");
+            assert_eq!(taken(&[osc]), [format!("t|{text}")], "{osc}");
         }
         for osc in ["777", "777;notify", "777;preexec;x"] {
-            assert_eq!(taken(&[osc]), [], "{osc}");
+            assert_eq!(taken(&[osc]), NONE, "{osc}");
         }
     }
 
     #[test]
     fn osc_99_parts_are_joined_by_id() {
-        let cases: [(&[&str], (&str, &str)); 6] = [
-            (&["99;;hi"], ("hi", "")),
-            (&["99;;a;b"], ("a;b", "")),
+        let cases: [(&[&str], &str); 6] = [
+            (&["99;;hi"], "hi|"),
+            (&["99;;a;b"], "a;b|"),
             (
                 &["99;i=1:d=0;Ti", "99;i=1:d=0;tle", "99;i=1:p=body;text"],
-                ("Title", "text"),
+                "Title|text",
             ),
-            (&["99;d=0;T", "99;p=body;b"], ("T", "b")),
+            (&["99;d=0;T", "99;p=body;b"], "T|b"),
             (
                 &["99;i=1:d=0;T", "99;i=1:p=body:d=0;b", "99;i=1:d=1;"],
-                ("T", "b"),
+                "T|b",
             ),
-            (&["99;p=body:x=y:u=2:o=unfocused;b"], ("", "b")),
+            (&["99;p=body:x=y:u=2:o=unfocused;b"], "|b"),
         ];
-        for (oscs, (title, text)) in cases {
-            assert_eq!(taken(oscs), [pair(title, text)], "{oscs:?}");
+        for (oscs, want) in cases {
+            assert_eq!(taken(oscs), [want], "{oscs:?}");
         }
         for osc in ["99", "99;i=1", "99;i=1:d=0;T"] {
-            assert_eq!(taken(&[osc]), [], "{osc}");
+            assert_eq!(taken(&[osc]), NONE, "{osc}");
         }
     }
 
@@ -269,13 +277,13 @@ mod tests {
         for payload in ["?", "alive", "close"] {
             let replies = t.feed(format!("\x1b]99;i=1:p={payload};\x07").as_bytes());
             assert_eq!(replies, b"", "{payload}");
-            assert_eq!(t.take_notifications(), [], "{payload}");
+            assert_eq!(take(&mut t), NONE, "{payload}");
         }
         t.feed(b"\x1b]99;i=1:p=body;b\x07");
-        assert_eq!(t.take_notifications(), [pair("T", "b")]);
+        assert_eq!(take(&mut t), ["T|b"]);
 
         let icon = taken(&["99;i=1:d=0;T", "99;i=1:p=icon:e=1;####"]);
-        assert_eq!(icon, [pair("T", "")]);
+        assert_eq!(icon, ["T|"]);
     }
 
     #[test]
@@ -287,27 +295,27 @@ mod tests {
                 format!("99;i=1:e=1;{end}"),
             ];
             let parts = parts.each_ref().map(String::as_str);
-            assert_eq!(taken(&parts), [pair("é€x", "")], "{at}");
+            assert_eq!(taken(&parts), ["é€x|"], "{at}");
         }
-        for (oscs, title) in [
-            (&["99;i=1:e=1:d=0;YQ==", "99;i=1:e=1;Yg=="][..], "ab"),
-            (&["99;e=1;YWI"], "ab"),
-            (&["99;i=1:e=1:d=0;YWI", "99;i=1;c"], "abc"),
+        for (oscs, want) in [
+            (&["99;i=1:e=1:d=0;YQ==", "99;i=1:e=1;Yg=="][..], "ab|"),
+            (&["99;e=1;YWI"], "ab|"),
+            (&["99;i=1:e=1:d=0;YWI", "99;i=1;c"], "abc|"),
         ] {
-            assert_eq!(taken(oscs), [pair(title, "")], "{oscs:?}");
+            assert_eq!(taken(oscs), [want], "{oscs:?}");
         }
         let broken = ["99;i=1:d=0;T", "99;i=1:e=1:p=body;$$$$"];
-        assert_eq!(taken(&broken), []);
+        assert_eq!(taken(&broken), NONE);
         let after = taken(&[broken[0], broken[1], "99;i=1;new"]);
-        assert_eq!(after, [pair("new", "")]);
+        assert_eq!(after, ["new|"]);
     }
 
     #[test]
     fn an_unfinished_notification_meets_other_ids() {
         let whole = taken(&["99;i=1:d=0;one", "99;i=2;two", "99;i=1:p=body;b"]);
-        assert_eq!(whole, [pair("two", ""), pair("one", "b")]);
+        assert_eq!(whole, ["two|", "one|b"]);
         let parted = taken(&["99;i=1:d=0;one", "99;i=2:d=0;two", "99;i=1:p=body;b"]);
-        assert_eq!(parted, [pair("", "b")]);
+        assert_eq!(parted, ["|b"]);
     }
 
     #[test]
@@ -317,20 +325,20 @@ mod tests {
         let parts = ["title:d=0", "title:d=0", "body:d=0", "body"]
             .map(|kind| format!("99;i=1:p={kind};{half}"));
         let parts = parts.each_ref().map(String::as_str);
-        assert_eq!(taken(&parts), [pair(&most, &most)]);
+        assert_eq!(taken(&parts), [format!("{most}|{most}")]);
 
         let shorter = "a".repeat(1023);
         let split = format!("{shorter}é");
-        assert_eq!(taken(&[&format!("9;{split}")]), [pair("", &shorter)]);
-        assert_eq!(taken(&[&format!("99;;{split}")]), [pair(&shorter, "")]);
+        assert_eq!(taken(&[&format!("9;{split}")]), [format!("|{shorter}")]);
+        assert_eq!(taken(&[&format!("99;;{split}")]), [format!("{shorter}|")]);
 
         let id = "i".repeat(256);
-        assert_eq!(taken(&[&format!("99;i={id};t")]), [pair("t", "")]);
-        assert_eq!(taken(&[&format!("99;i={id}i;t")]), []);
+        assert_eq!(taken(&[&format!("99;i={id};t")]), ["t|"]);
+        assert_eq!(taken(&[&format!("99;i={id}i;t")]), NONE);
 
         let many: Vec<String> = (0..10).map(|n| format!("9;{n}x")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
-        let first: Vec<_> = (0..8).map(|n| pair("", &format!("{n}x"))).collect();
+        let first: Vec<_> = (0..8).map(|n| format!("|{n}x")).collect();
         assert_eq!(taken(&many), first);
     }
 
@@ -338,14 +346,14 @@ mod tests {
     fn text_that_is_not_utf8_is_dropped() {
         for start in ["9;", "777;notify;", "777;notify;t;", "99;;"] {
             let printed = [b"\x1b]", start.as_bytes(), b"a\xffb\x07"].concat();
-            assert_eq!(taken_from(&printed), [], "{start}");
+            assert_eq!(taken_from(&printed), NONE, "{start}");
         }
     }
 
     #[test]
     fn a_reset_drops_the_unfinished_one_alone() {
         let printed = b"\x1b]9;a\x07\x1b]99;i=1:d=0;T\x07\x1bc\x1b]99;i=1:p=body;b\x07";
-        assert_eq!(taken_from(printed), [pair("", "a"), pair("", "b")]);
+        assert_eq!(taken_from(printed), ["|a", "|b"]);
     }
 
     #[test]
@@ -355,7 +363,7 @@ mod tests {
             let (start, end) = printed.split_at(at);
             let mut t = term(10, 2, start);
             t.feed(end);
-            assert_eq!(t.take_notifications(), [pair("t", "é")], "{at}");
+            assert_eq!(take(&mut t), ["t|é"], "{at}");
             assert_eq!(text(&t, 0), "x", "{at}");
         }
     }
