@@ -3,7 +3,9 @@
 use vte::Params;
 
 use crate::terminal::Emulator;
-use crate::{charset, clipboard, cursor, edit, modes, print, rename, reply, sgr, title};
+use crate::{
+    charset, clipboard, cursor, edit, modes, notification, print, rename, reply, sgr, title,
+};
 
 const BEL: u8 = 0x07;
 const BS: u8 = 0x08;
@@ -73,6 +75,7 @@ impl vte::Perform for Performer<'_> {
         rename::end(self.emu);
         title::osc(self.emu, params);
         clipboard::osc(self.emu, params);
+        notification::osc(self.emu, params);
         reply::host_color(self.emu, params, bell_terminated);
     }
 

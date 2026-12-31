@@ -17,6 +17,7 @@ pub mod fuzz;
 mod grid;
 mod join;
 mod modes;
+mod notification;
 mod perform;
 mod print;
 mod reflow;

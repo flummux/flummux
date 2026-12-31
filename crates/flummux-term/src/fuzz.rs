@@ -11,7 +11,9 @@ use flummux_types::fuzz::FuzzInput;
 use flummux_types::{Cell, CellWidth};
 
 use crate::grid::{Grid, orphan_at};
+use crate::notification::Unfinished;
 use crate::rename::NameString;
+use crate::terminal::Emulator;
 use crate::{Config, MAX_TITLE_BYTES, Size, Terminal};
 
 /// The op that resizes the terminal; two bytes follow.
@@ -59,7 +61,9 @@ const UNLIMITED: u8 = 0xFC;
 ///   writing as many cells as its budget (at least 1), or takes nothing
 ///   twice in a row;
 /// - E6, title: the title, or a name string `ESC k` opened or finished, is
-///   longer than `MAX_TITLE_BYTES`.
+///   longer than `MAX_TITLE_BYTES`;
+/// - E7, notifications: more than 8 wait, one has a title or text longer
+///   than `MAX_TITLE_BYTES`, or an unfinished one holds more than its bound.
 pub fn feed(data: &[u8]) {
     let mut input = FuzzInput::new(data);
     let cols = 1 + u16::from(input.byte() % 64);
@@ -122,8 +126,8 @@ fn feed_all(t: &mut Terminal, bytes: &[u8], budget: usize) {
     }
 }
 
-/// Checks the sizes, pairs, cursor, view, title and name strings of `t` (E1
-/// to E4, E6).
+/// Checks the sizes, pairs, cursor, view, title, name strings and
+/// notifications of `t` (E1 to E4, E6, E7).
 fn check(t: &Terminal) {
     let emu = t.emulator();
     let size = t.size();
@@ -164,6 +168,25 @@ fn check(t: &Terminal) {
     assert!(
         name_bytes.max(finished) <= MAX_TITLE_BYTES,
         "E6: a name string is {name_bytes} or {finished} bytes"
+    );
+    check_notifications(emu);
+}
+
+/// Checks what is held of notifications (E7).
+fn check_notifications(emu: &Emulator) {
+    let waiting = emu.notifications.len();
+    assert!(waiting <= 8, "E7: {waiting} notifications wait");
+    for (title, text) in &emu.notifications {
+        let (title, text) = (title.len(), text.len());
+        assert!(
+            title.max(text) <= MAX_TITLE_BYTES,
+            "E7: a notification is {title} and {text} bytes"
+        );
+    }
+    let held = emu.unfinished.as_ref().map_or(0, Unfinished::bytes);
+    assert!(
+        held <= Unfinished::MAX_BYTES,
+        "E7: an unfinished notification holds {held} bytes"
     );
 }
 

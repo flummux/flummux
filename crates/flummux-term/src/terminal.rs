@@ -9,6 +9,7 @@ use crate::cursor::Saved;
 use crate::edit;
 use crate::grid::{self, Grid, History, Row};
 use crate::modes::DecModes;
+use crate::notification;
 use crate::reflow;
 use crate::rename::NameString;
 use crate::scrollback::Scrollback;
@@ -191,6 +192,11 @@ pub(crate) struct Emulator {
     /// The text the program last put on the clipboard with OSC 52, until
     /// it is taken.
     pub(crate) clipboard: Option<String>,
+    /// Title and text of each notification the program finished, oldest
+    /// first, until they are taken.
+    pub(crate) notifications: Vec<(String, String)>,
+    /// The OSC 99 notification of which more parts are to come.
+    pub(crate) unfinished: Option<notification::Unfinished>,
     /// The name string `ESC k` opened, while it is open.
     pub(crate) naming: Option<NameString>,
     /// The latest name string that ended, until it is taken.
@@ -239,6 +245,8 @@ impl Emulator {
             homed_at: None,
             title: String::new(),
             clipboard: None,
+            notifications: Vec::new(),
+            unfinished: None,
             naming: None,
             window_name: None,
             host_colors: HostColors::default(),
@@ -319,10 +327,10 @@ impl Emulator {
     /// is kept, as in tmux (X37), and the view returns to the live screen.
     /// The lines in history then stay there when the pane grows (X39).
     /// Everything else but the character REP repeats, the title, the
-    /// cursor's shape (X40), the host's colours, the replies, clipboard and
-    /// window name not yet taken and the counts of freezes, bells and cell
-    /// writes goes back to how a new terminal starts, so the primary screen is
-    /// on show. It is charged a screen of cell writes.
+    /// cursor's shape (X40), the host's colours, the replies, clipboard,
+    /// notifications and window name not yet taken and the counts of freezes,
+    /// bells and cell writes goes back to how a new terminal starts, so the
+    /// primary screen is on show. It is charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         alt::leave(self, Switch::Plain);
         edit::retire_screen(self);
@@ -340,6 +348,7 @@ impl Emulator {
             cells_written: self.cells_written,
             title: std::mem::take(&mut self.title),
             clipboard: self.clipboard.take(),
+            notifications: std::mem::take(&mut self.notifications),
             window_name: std::mem::take(&mut self.window_name),
             host_colors: self.host_colors,
             cursor_style: self.style_after_reset(),
@@ -544,6 +553,15 @@ impl Terminal {
     /// A reset keeps it until it is taken.
     pub fn take_clipboard(&mut self) -> Option<String> {
         self.emu.clipboard.take()
+    }
+
+    /// Title and text of each notification the program finished with OSC 9,
+    /// OSC 99 or OSC 777 since the last take, oldest first. Either may be
+    /// empty, and each is at most [`MAX_TITLE_BYTES`](crate::MAX_TITLE_BYTES)
+    /// bytes. At most 8 wait; the ones after them are dropped. A reset keeps
+    /// them until they are taken.
+    pub fn take_notifications(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.emu.notifications)
     }
 
     /// The name the program finished with `ESC k` since the last call; the

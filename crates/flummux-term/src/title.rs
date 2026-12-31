@@ -27,22 +27,31 @@ pub(crate) fn osc(emu: &mut Emulator, params: &[&[u8]]) {
     if !matches!(params.first(), Some(&(b"0" | b"2"))) {
         return;
     }
-    let text = params[1..].join(&b';');
-    let mut title = match String::from_utf8(text) {
-        Ok(title) => title,
-        Err(e) if filled(params) && e.utf8_error().error_len().is_none() => e
+    if let Some(title) = bounded(params[1..].join(&b';'), filled(params)) {
+        emu.title = title;
+    }
+}
+
+/// `text` as UTF-8, at most [`MAX_TITLE_BYTES`] bytes of it, cut at a
+/// character boundary. `None` if it is not UTF-8, except that if `cut`, so
+/// that its end may be missing, a last character that is incomplete is left
+/// out.
+pub(crate) fn bounded(text: Vec<u8>, cut: bool) -> Option<String> {
+    let mut text = match String::from_utf8(text) {
+        Ok(text) => text,
+        Err(e) if cut && e.utf8_error().error_len().is_none() => e
             .as_bytes()
             .utf8_chunks()
             .next()
             .map_or_else(String::new, |chunk| chunk.valid().to_owned()),
-        Err(_) => return,
+        Err(_) => return None,
     };
-    let mut end = title.len().min(MAX_TITLE_BYTES);
-    while !title.is_char_boundary(end) {
+    let mut end = text.len().min(MAX_TITLE_BYTES);
+    while !text.is_char_boundary(end) {
         end -= 1;
     }
-    title.truncate(end);
-    emu.title = title;
+    text.truncate(end);
+    Some(text)
 }
 
 #[cfg(test)]
