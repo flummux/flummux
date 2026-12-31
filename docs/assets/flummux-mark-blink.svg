@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="flummux">
+<title>flummux</title>
+<style>.cursor{transform-origin:72.5px 43px;animation:blink 3.6s step-end infinite}@keyframes blink{0%{transform:scaleY(1)}84%{transform:scaleY(.28)}92%{transform:scaleY(1)}}@media (prefers-reduced-motion:reduce){.cursor{animation:none}}</style><clipPath id="lp"><path d="M0 0H45V96H0Z"/></clipPath><clipPath id="rp"><path d="M51 0H96V96H51Z"/></clipPath>
+<path fill="#52738A" d="M14 14H45V90H14A14 14 0 0 1 0 76V28A14 14 0 0 1 14 14Z"/>
+<path fill="#D4B877" d="M51 6H82A14 14 0 0 1 96 20V68A14 14 0 0 1 82 82H51Z"/>
+<path fill="none" stroke="#EDE8DA" stroke-width="8" d="M15 26L28 39L15 52"/>
+<path fill="none" stroke="#EDE8DA" stroke-width="8" clip-path="url(#lp)" d="M19.13 78.12C17.87 69.20 23.40 65.40 30.33 64.42C35.78 63.66 41.89 65.83 48.00 68.00"/>
+<path fill="none" stroke="#2B3138" stroke-width="8" clip-path="url(#rp)" d="M48.00 68.00C54.11 70.17 60.22 72.34 65.67 71.58C72.60 70.60 78.13 66.80 76.87 57.88"/>
+<path class="cursor" fill="#C3453D" d="M66 18H79V43H66Z"/>
+</svg>
