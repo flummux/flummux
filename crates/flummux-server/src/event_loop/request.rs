@@ -174,8 +174,13 @@ impl State {
             })),
             ClientMessage::NewSession(asked) => self.new_session_request(client, asked),
             ClientMessage::AttachSession {
-                target, terminal, ..
-            } => self.attach_request(client, target, terminal),
+                target,
+                terminal,
+                environment,
+            } => {
+                self.set_environment(client, environment);
+                self.attach_request(client, target, terminal)
+            }
             ClientMessage::Input(bytes) => {
                 self.client_input(client, &bytes);
                 Ok(None)

@@ -68,6 +68,7 @@ mod clipboard;
 mod copy_mode;
 mod dead;
 mod describe;
+mod environment;
 mod events;
 mod floating;
 mod focus;
@@ -506,6 +507,7 @@ impl State {
                 tx,
                 size: Size::new(size.cols, size.rows),
                 host_colors: HostColors::default(),
+                environment: None,
                 attached: None,
                 needs_full: true,
                 host_modes: HostModesSent::Current {

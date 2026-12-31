@@ -5,7 +5,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use flummux_protocol::{ServerMessage, Size};
+use flummux_protocol::{ClientEnvironment, ServerMessage, Size};
 
 use super::dead::stays;
 use super::{Effect, State};
@@ -77,7 +77,8 @@ impl State {
     }
 
     /// Makes a pane for `session` at `size`, whose process starts in the
-    /// session's working directory unless `launch` names one.
+    /// session's working directory unless `launch` names one, with the
+    /// variables the session took from a client.
     pub(super) fn spawn_in(
         &mut self,
         actor: &Actor,
@@ -85,14 +86,16 @@ impl State {
         launch: Launch,
         size: Size,
     ) -> Result<Pane, CommandError> {
-        let session_cwd = self.session(session)?.cwd.clone();
-        let cwd = StartDir::new(launch.cwd, session_cwd);
-        self.spawn_pane(actor, launch.command, cwd, size)
+        let session = self.session(session)?;
+        let cwd = StartDir::new(launch.cwd, session.cwd.clone());
+        let environment = session.environment.clone();
+        self.spawn_pane(actor, launch.command, cwd, size, environment)
     }
 
     /// Makes a pane that runs `command` (the default command when `None`) in
-    /// `cwd` at `size`, owned by `actor` if it is an agent, and queues the
-    /// start of its process. The process starts later, off the state task,
+    /// `cwd` at `size` with the variables of a client in `environment`, owned
+    /// by `actor` if it is an agent, and queues the start of its process. The
+    /// process starts later, off the state task,
     /// and [`State::pane_started`] has the result; the pane id is used up
     /// now, unless the command is empty.
     pub(super) fn spawn_pane(
@@ -101,6 +104,7 @@ impl State {
         command: Option<Vec<String>>,
         cwd: StartDir,
         size: Size,
+        environment: Option<ClientEnvironment>,
     ) -> Result<Pane, CommandError> {
         let id = self.next_pane_id();
         let (argv, name) = match command {
@@ -115,7 +119,7 @@ impl State {
             arg0: name,
             cwd,
         };
-        let spec = self.spawn_spec(id, &launch);
+        let spec = self.spawn_spec(id, &launch, environment);
         spec.check()?;
         let program = program_name(&launch.argv[0]);
         self.next_pane += 1;
@@ -152,8 +156,14 @@ impl State {
     }
 
     /// What starts `launch` for pane `id`: with the environment every pane
-    /// gets, its `TERM` and its `FLUMMUX_PANE`.
-    pub(super) fn spawn_spec(&self, id: PaneId, launch: &Launched) -> SpawnSpec {
+    /// gets, its `TERM`, its `FLUMMUX_PANE` and the variables of a client in
+    /// `environment`.
+    pub(super) fn spawn_spec(
+        &self,
+        id: PaneId,
+        launch: &Launched,
+        environment: Option<ClientEnvironment>,
+    ) -> SpawnSpec {
         let mut env = self.pane_env.clone();
         env.push(("TERM".to_owned(), self.config.panes.term.clone()));
         env.push((PANE_VAR.to_owned(), id.to_string()));
@@ -163,6 +173,7 @@ impl State {
             cwd: launch.cwd.clone(),
             home: self.reload.home.clone(),
             env,
+            environment,
         }
     }
 

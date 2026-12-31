@@ -6,7 +6,7 @@ use flummux_protocol::AgentRequest;
 use super::wire::Wire;
 use super::*;
 use crate::start_dir::StartDir;
-use crate::testing::{cannot_start, config_from};
+use crate::testing::{agent_socket, cannot_start, config_from};
 
 /// Runs the command lines; the other clients are 1 to 3.
 const CLI: u64 = 4;
@@ -78,6 +78,39 @@ fn an_existing_session_is_attached_to_and_its_command_ignored() {
     wire.state.start_queued_panes();
     assert_eq!(wire.started(), 1, "nothing was started");
     assert_eq!(sessions(&mut wire), "$0=work (1)\n");
+}
+
+#[test]
+fn finding_a_session_without_attaching_keeps_its_environment() {
+    let mut wire = Wire::connect(line_config(), INPUT_BACKLOG, CLI);
+    let creating = NewSession {
+        environment: agent_socket("/one"),
+        ..reusing(Some("work"), false)
+    };
+    ask(&mut wire, 1, creating);
+    wire.state.start_queued_panes();
+    ask(&mut wire, 2, reusing(Some("work"), false));
+    assert_eq!(
+        new_window_environment(&mut wire),
+        Some(agent_socket("/one"))
+    );
+
+    let attaching = NewSession {
+        environment: agent_socket("/two"),
+        ..reusing(Some("work"), true)
+    };
+    ask(&mut wire, 3, attaching);
+    assert_eq!(
+        new_window_environment(&mut wire),
+        Some(agent_socket("/two"))
+    );
+}
+
+/// What the pane of a window that a command line opens starts with.
+fn new_window_environment(wire: &mut Wire) -> Option<ClientEnvironment> {
+    wire.request(CLI, command(&["new-window"], None));
+    wire.state.start_queued_panes();
+    wire.last_environment()
 }
 
 #[test]
