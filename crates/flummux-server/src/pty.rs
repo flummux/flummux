@@ -426,6 +426,7 @@ impl PaneSpawner for PtySpawner {
                 .into_iter()
                 .map(|(k, v)| (OsString::from(k), OsString::from(v)))
                 .collect(),
+            unset: Vec::new(),
             clear_env: false,
         };
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size))

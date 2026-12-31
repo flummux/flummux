@@ -202,6 +202,7 @@ impl Harness {
             arg0: None,
             cwd: Some(self.dir.path().to_owned()),
             env: self.env(extra),
+            unset: Vec::new(),
             clear_env: true,
         };
         let (pty, child) = spawn(&cmd, SIZE).expect("start flummux");

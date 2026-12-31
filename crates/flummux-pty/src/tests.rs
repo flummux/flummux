@@ -23,6 +23,7 @@ fn command(argv: &[&str]) -> PtyCommand {
         arg0: None,
         cwd: None,
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+        unset: Vec::new(),
         clear_env: true,
     }
 }
@@ -111,6 +112,22 @@ async fn pwd_is_the_directory_the_child_starts_in() {
     cmd.cwd = Some("/usr/bin".into());
     let out = run_command(&cmd).await;
     assert_eq!(out.trim_end(), "/usr/bin");
+}
+
+#[tokio::test]
+async fn an_unset_variable_is_not_inherited() {
+    let inherits_path = |unset: Vec<OsString>| async move {
+        let cmd = PtyCommand {
+            env: Vec::new(),
+            unset,
+            clear_env: false,
+            ..command(&["/usr/bin/env"])
+        };
+        let out = run_command(&cmd).await;
+        out.lines().any(|line| line.starts_with("PATH="))
+    };
+    assert!(inherits_path(Vec::new()).await);
+    assert!(!inherits_path(vec!["PATH".into()]).await);
 }
 
 #[tokio::test]
