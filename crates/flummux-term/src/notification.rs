@@ -162,8 +162,9 @@ impl Field {
     }
 
     /// Adds `payload` to its end, or `None` if that, or what is held of the
-    /// part before it, is not base64 and should be. Digits held once bytes
-    /// were cut are ignored: the parser may have cut their group too.
+    /// part before it, is not base64 and should be. Before a plain part and
+    /// at the end, digits held once bytes were cut are ignored: the parser may
+    /// have cut their group too.
     fn add(&mut self, payload: &[u8], base64: bool) -> Option<()> {
         let held = std::mem::take(&mut self.digits);
         if base64 {
