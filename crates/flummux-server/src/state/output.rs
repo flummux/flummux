@@ -245,7 +245,7 @@ impl State {
         if let Some(text) = fed.clipboard {
             self.pane_clipboard(pane, text);
         }
-        self.pane_notifications(loc, fed.notifications);
+        self.pane_notifications(pane, loc, fed.notifications);
         if let Some(name) = fed.window_name {
             self.program_named(loc.window, &name);
         }

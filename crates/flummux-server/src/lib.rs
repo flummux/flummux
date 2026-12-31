@@ -23,6 +23,7 @@ mod peer;
 mod plain;
 mod policy;
 mod pty;
+mod recent;
 mod render;
 mod same_variants;
 mod screen;

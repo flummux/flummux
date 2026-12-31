@@ -19,6 +19,7 @@ use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
 use crate::peer::Lineage;
 use crate::pty::PaneHandle;
+use crate::recent::Recent;
 use crate::render::{Grid, styled_cells};
 use crate::screen::{MouseReport, Screen};
 use crate::session_options::SessionOptions;
@@ -205,6 +206,9 @@ pub(crate) struct Pane {
     /// The terminal replies refused because this pane's reply budget
     /// ([`REPLY_BACKLOG`](crate::pty::REPLY_BACKLOG)) was full, not yet logged.
     pub(crate) dropped_replies: DroppedReplies,
+    /// When its program last sent notifications that reached the person. A
+    /// respawn keeps it.
+    pub(crate) notified: Recent,
     /// The name of the program the pane was started with, as [`Window::new`]
     /// names a window.
     pub(crate) program: String,

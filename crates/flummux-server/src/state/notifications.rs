@@ -1,6 +1,8 @@
 //! Telling the person outside flummux that an agent waits or has finished, or
 //! what a program in a pane notifies them of.
 
+use std::time::Duration;
+
 use flummux_config::{NotificationTerminal, NotificationWhen};
 use flummux_protocol::{NotificationSequence, ServerMessage};
 
@@ -17,6 +19,14 @@ const MAX_TEXT: usize = 256;
 /// The title of a program's notification, which holds nothing of the
 /// program's.
 const PROGRAM_TITLE: &str = "A program notifies you";
+
+/// The most notifications the program of one pane may send in any
+/// [`NOTIFICATION_SPAN`].
+const NOTIFICATION_LIMIT: usize = 5;
+
+/// The span in which the program of one pane may send at most
+/// [`NOTIFICATION_LIMIT`] notifications.
+const NOTIFICATION_SPAN: Duration = Duration::from_secs(60);
 
 /// What the person is notified of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,16 +104,34 @@ impl State {
         self.tell(news.title(), text, self.config.notifications.bell);
     }
 
-    /// Passes on `notes`, title and text of what the program of a pane at
-    /// `at` notifies of, if the options let programs notify, as
-    /// [`State::tell`] does without the bell. Blank ones are dropped.
-    pub(super) fn pane_notifications(&mut self, at: PaneLoc, notes: Vec<(String, String)>) {
+    /// Passes on `notes`, title and text of what the program of `pane`, which
+    /// is at `at`, notifies of, if the options let programs notify, as
+    /// [`State::tell`] does without the bell. Blank ones are dropped, and so
+    /// are those past [`NOTIFICATION_LIMIT`], for which only the ones that
+    /// were told count.
+    pub(super) fn pane_notifications(
+        &mut self,
+        pane: PaneId,
+        at: PaneLoc,
+        notes: Vec<(String, String)>,
+    ) {
         if !self.config.notifications.allow_programs {
             return;
         }
+        let now = self.clock.now();
         for (title, text) in notes {
-            if let Some(text) = self.program_text(at, &title, &text) {
-                self.tell(PROGRAM_TITLE, text, false);
+            let sent = self
+                .pane(pane)
+                .map_or(0, |found| found.notified.count(now, NOTIFICATION_SPAN));
+            if sent >= NOTIFICATION_LIMIT {
+                tracing::debug!(%pane, "too many notifications from a pane; dropped");
+                return;
+            }
+            if let Some(text) = self.program_text(at, &title, &text)
+                && self.tell(PROGRAM_TITLE, text, false)
+                && let Some(found) = self.pane_mut(pane)
+            {
+                found.notified.record(now, NOTIFICATION_SPAN);
             }
         }
     }
@@ -216,9 +244,12 @@ same_variants! {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use flummux_protocol::{ServerMessage, Size};
 
-    use super::super::harness::{Harness, INPUT_BACKLOG, P0, drain};
+    use super::super::harness::{Harness, INPUT_BACKLOG, P0, P1, drain, respawn_restarted};
+    use crate::command::Axis;
     use crate::outbox::OutboxReceiver;
     use crate::testing::{config_from, last_focus_request, notices, notification_commands, osc777};
 
@@ -253,6 +284,12 @@ mod tests {
             "A program notifies you",
             &format!("program in a:0: {words}"),
         )
+    }
+
+    /// Has client 1's terminal, once asked, say that it has focus.
+    fn gains_focus(h: &mut Harness) {
+        h.state.render_dirty();
+        h.input(1, b"\x1b[I");
     }
 
     #[test]
@@ -337,8 +374,7 @@ mod tests {
     #[test]
     fn focus_holds_a_programs_notification_back_for_good() {
         let (mut h, mut rx) = notifying("");
-        h.state.render_dirty();
-        h.input(1, b"\x1b[I");
+        gains_focus(&mut h);
         h.state.pane_output(P0, DONE);
         h.input(1, b"\x1b[O");
         assert_eq!(told(&mut rx), []);
@@ -346,8 +382,7 @@ mod tests {
         assert_eq!(told(&mut rx), [note("done")]);
 
         let (mut h, mut rx) = notifying("when = \"always\"\n[options]\nfocus-events = true");
-        h.state.render_dirty();
-        h.input(1, b"\x1b[I");
+        gains_focus(&mut h);
         h.state.pane_output(P0, DONE);
         assert_eq!(told(&mut rx), [note("done")]);
     }
@@ -368,5 +403,71 @@ mod tests {
             let request = last_focus_request(drain(&mut rx));
             assert_eq!(request == Some(true), asked, "{lines}");
         }
+    }
+
+    #[test]
+    fn a_pane_may_notify_5_times_in_60_seconds() {
+        let (mut h, mut rx) = notifying("");
+        h.state.pane_output(P0, &DONE.repeat(6));
+        assert_eq!(told(&mut rx), vec![note("done"); 5]);
+        h.clock.advance(Duration::from_secs(59));
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), []);
+        h.clock.advance(Duration::from_secs(1));
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+    }
+
+    #[test]
+    fn each_pane_has_a_count_of_its_own() {
+        let (mut h, mut rx) = notifying("");
+        h.split(0, Axis::LeftRight, false);
+        h.state.pane_output(P0, &DONE.repeat(6));
+        assert_eq!(told(&mut rx).len(), 5);
+        h.state.pane_output(P1, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+    }
+
+    #[test]
+    fn what_focus_held_back_does_not_count() {
+        let (mut h, mut rx) = notifying("");
+        gains_focus(&mut h);
+        h.state.pane_output(P0, &DONE.repeat(6));
+        h.input(1, b"\x1b[O");
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+    }
+
+    #[test]
+    fn a_blank_notification_does_not_count() {
+        let (mut h, mut rx) = notifying("");
+        h.state.pane_output(P0, &b"\x1b]9; \x07".repeat(5));
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+    }
+
+    #[test]
+    fn what_had_no_way_out_does_not_count() {
+        let shown = "[options.notifications]\nallow-programs = true\nterminal = \"osc777\"";
+        let (mut h, mut rx) = viewing("allow-programs = true");
+        h.state.pane_output(P0, &DONE.repeat(5));
+        assert_eq!(told(&mut rx), []);
+        assert_eq!(notification_commands(&mut h.state), []);
+        h.state.apply_config(config_from(shown));
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), [note("done")]);
+    }
+
+    #[test]
+    fn a_respawn_keeps_the_count_and_drops_an_unfinished_notification() {
+        let (mut h, mut rx) = notifying("");
+        h.state.pane_output(P0, &DONE.repeat(4));
+        h.state.pane_output(P0, b"\x1b]99;i=1:d=0;old\x07");
+        respawn_restarted(&mut h, P0);
+        drain(&mut rx);
+        h.state.pane_output(P0, b"\x1b]99;i=1:p=body;new\x07");
+        assert_eq!(told(&mut rx), [note("new")]);
+        h.state.pane_output(P0, DONE);
+        assert_eq!(told(&mut rx), []);
     }
 }

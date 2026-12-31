@@ -1,6 +1,6 @@
 //! `highlight-pane`: pulsing a pane's border to draw the eye to it.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 use std::time::Instant;
 
 use flummux_protocol::{DEFAULT_HIGHLIGHT_MS, HIGHLIGHT_MS_RANGE};
@@ -9,6 +9,7 @@ use super::State;
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{AgentId, Cause, PaneId, SessionId};
 use crate::policy::HIGHLIGHT_WINDOW;
+use crate::recent::Recent;
 use crate::render::ticks_for;
 
 /// The fewest ticks a requested highlight runs. A tick already queued when
@@ -20,35 +21,28 @@ const MIN_HIGHLIGHT_TICKS: u64 = 2;
 /// limit; at most [`HIGHLIGHT_LIMIT`](crate::policy::HIGHLIGHT_LIMIT) each.
 #[derive(Debug, Default)]
 pub(super) struct HighlightLog {
-    /// The starts, oldest first.
-    starts: BTreeMap<AgentId, VecDeque<Instant>>,
+    starts: BTreeMap<AgentId, Recent>,
 }
 
 impl HighlightLog {
     /// How many highlights `agent` started in the window ending at `now`.
     pub(super) fn recent(&self, agent: AgentId, now: Instant) -> usize {
-        self.starts.get(&agent).map_or(0, |starts| {
-            starts.iter().filter(|start| within(**start, now)).count()
-        })
+        self.starts
+            .get(&agent)
+            .map_or(0, |starts| starts.count(now, HIGHLIGHT_WINDOW))
     }
 
     /// Notes that `agent` started a highlight at `now`, dropping the starts
     /// the window has left behind.
     pub(super) fn record(&mut self, agent: AgentId, now: Instant) {
         let starts = self.starts.entry(agent).or_default();
-        starts.retain(|start| within(*start, now));
-        starts.push_back(now);
+        starts.record(now, HIGHLIGHT_WINDOW);
     }
 
     /// Drops everything noted about `agent`.
     pub(super) fn forget(&mut self, agent: AgentId) {
         self.starts.remove(&agent);
     }
-}
-
-/// Whether a highlight started at `start` still counts at `now`.
-fn within(start: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(start) < HIGHLIGHT_WINDOW
 }
 
 impl State {
@@ -919,19 +913,13 @@ mod tests {
     }
 
     #[test]
-    fn the_log_prunes_old_starts_and_forgets() {
-        let (agent, t0) = (AgentId(1), Instant::now());
+    fn the_log_forgets_an_agent() {
+        let (agent, now) = (AgentId(1), Instant::now());
         let mut log = HighlightLog::default();
-        for _ in 0..5 {
-            log.record(agent, t0);
-        }
-        assert_eq!(log.recent(agent, t0), 5);
-        let later = t0 + Duration::from_secs(61);
-        assert_eq!(log.recent(agent, later), 0);
-        log.record(agent, later);
-        assert_eq!(log.starts[&agent].len(), 1);
+        log.record(agent, now);
+        assert_eq!(log.recent(agent, now), 1);
         log.forget(agent);
-        assert_eq!(log.recent(agent, later), 0);
+        assert_eq!(log.recent(agent, now), 0);
     }
 
     #[test]

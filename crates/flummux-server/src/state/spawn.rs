@@ -15,6 +15,7 @@ use crate::model::{
     RecentOutput, SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
+use crate::recent::Recent;
 use crate::render::PULSE_TICKS;
 use crate::screen::new_screen;
 use crate::start_dir::StartDir;
@@ -142,6 +143,7 @@ impl State {
             asked: None,
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
+            notified: Recent::default(),
             program,
             life: Life::Live,
             checking: None,
