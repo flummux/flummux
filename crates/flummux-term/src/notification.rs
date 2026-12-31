@@ -170,6 +170,9 @@ impl Field {
         if base64 {
             let digits = [&held, payload].concat();
             let (groups, rest) = digits.split_at(digits.len() / 4 * 4);
+            if groups.ends_with(b"=") && !rest.is_empty() {
+                return None;
+            }
             self.keep(&clipboard::base64(groups)?);
             self.digits = rest.to_vec();
         } else {
@@ -312,6 +315,17 @@ mod tests {
         assert_eq!(taken(&broken), NONE);
         let after = taken(&[broken[0], broken[1], "99;i=1;new"]);
         assert_eq!(after, ["new|"]);
+    }
+
+    #[test]
+    fn base64_that_goes_on_after_its_padding_is_dropped() {
+        for oscs in [
+            &["99;e=1;YQ==YQ"][..],
+            &["99;e=1;YWI=YQ"],
+            &["99;i=1:e=1:d=0;YQ=", "99;i=1:e=1;=YQ"],
+        ] {
+            assert_eq!(taken(oscs), NONE, "{oscs:?}");
+        }
     }
 
     #[test]
