@@ -392,7 +392,8 @@ pub enum AgentRequest {
     /// recently. Answered [`AgentReply::Prompted`] once the question ends, or
     /// with [`PromptEnd::Pending`] once `wait_ms` runs out; a
     /// question that waits its turn holds back no other request. While that
-    /// client shows the agent's origin pane, no box shows and it is answered
+    /// client shows the agent's origin pane, no box shows, and once the client
+    /// a box is on comes to show it that box goes, and it is answered
     /// with [`PromptEnd::PaneVisible`] instead. The server refuses a question
     /// that breaks a bound said to be refused below.
     PromptUser {
@@ -498,8 +499,8 @@ pub enum PromptEnd {
     TooMany,
     /// It has not ended: the time its request may wait ran out first.
     Pending,
-    /// It was not shown, because the person can see the agent's pane: the
-    /// agent is to ask there.
+    /// It was not shown, or its box was taken down, because the person can
+    /// see the agent's pane: the agent is to ask there.
     PaneVisible,
 }
 

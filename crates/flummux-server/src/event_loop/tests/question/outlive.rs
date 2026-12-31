@@ -225,8 +225,9 @@ fn a_pane_that_comes_into_view_between_two_calls_is_told_to_the_next() {
     let mut s = Scene::asked_out_of_view(ALLOW);
     s.leave_b_pending();
     s.person_returns();
-    s.answer_red();
-    s.assert_over(&[answered(1, &[0], None)]);
+    assert_eq!(s.replies(AGENT), [ended(1, PromptEnd::PaneVisible)]);
+    s.after(QUESTION_GAP);
+    s.assert_over(&[]);
     s.assert_awaited(3, "b", ended(3, PromptEnd::PaneVisible));
     s.assert_awaited(4, "b", unknown(4, "b"));
 }

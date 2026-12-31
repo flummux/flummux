@@ -475,7 +475,9 @@ the agent is told at once to ask in its own session instead, with the reason
 `pane-visible` below. You can see the pane when it is in the current window of
 the client you used last and no other pane is zoomed over it. It need not be the
 active pane. An agent that was not started in a pane, or whose pane has closed,
-always gets the box. A box that is up stays up when you go to the pane.
+always gets the box. A box that is up closes once the client it is on shows the
+pane, with the same reason, and what you had typed in it is lost. It stays while
+you go to any other window.
 
 Allowing it lets the agent's model ask whatever it likes whenever it likes, not
 only a plugin of the agent's host, and what you answer goes to that agent. Under
@@ -540,7 +542,7 @@ where `reason` is one of:
 | `no-client` | No client is attached |
 | `cannot-show` | A part of it is over its limit, or it does not fit your terminal. Nothing is ever cut |
 | `too-many` | The agent already has 4 unfinished questions |
-| `pane-visible` | You can see the agent's pane, so no box shows. The agent asks in its own session instead |
+| `pane-visible` | You can see the agent's pane, so no box shows, or the one that was up closed. The agent asks in its own session instead |
 
 `pane-visible` comes with a `message` that tells the agent what to do:
 
